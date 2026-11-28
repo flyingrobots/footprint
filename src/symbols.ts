@@ -35,6 +35,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { $ } from "bun";
+import { drain, killedBy, killGroup } from "./bounded.ts";
 import { codeSpan } from "./cell.ts";
 import { extensionOf, parsableByGraft } from "./languages.ts";
 import type { ConflictEdge, PullRequest, SharedWith } from "./overlap.ts";
@@ -271,7 +272,7 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
     writeFileSync(join(dir, name), content);
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn([graft, "--cwd", dir, "read", "outline", name, "--json"], { cwd: dir, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
+      proc = Bun.spawn([graft, "--cwd", dir, "read", "outline", name, "--json"], { cwd: dir, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
     } catch (e) {
       return { code: "graft.outline_failed", reason: `graft read outline could not start: ${e instanceof Error ? e.message : String(e)}` };
     }
@@ -287,13 +288,13 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
     const settled = await Promise.race([done, deadline]);
     clearTimeout(timer);
     if (settled === "timeout") {
-      proc.kill("SIGKILL");
+      killGroup(proc);
       outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
       done.catch(() => {});
       return timedOut;
     }
     const [code, out, err] = settled;
-    if (proc.signalCode !== null && proc.signalCode !== undefined) return timedOut;
+    if (proc.signalCode !== null && proc.signalCode !== undefined) return { code: "graft.outline_failed", reason: killedBy(`graft read outline ${codeSpan(path)}`, proc.signalCode, err) };
     if (code !== 0) return { code: "graft.outline_failed", reason: `graft read outline ${codeSpan(path)} exited ${code}: ${err.trim().split("\n")[0] || "(no message)"}` };
     return parseOutline(out);
   };
@@ -313,16 +314,6 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
   });
 }
 
-/** A stream read to its end as text; cancelling the reader ends it early. */
-async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
-  const decoder = new TextDecoder();
-  let text = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    text += decoder.decode(value, { stream: true });
-  }
-}
 
 /** One side of a comparison: a revision range, or why it has none. */
 type Side = { readonly ok: true; readonly base: string; readonly head: string; readonly label: string; readonly compare?: RemoteCompare } | ({ readonly ok: false } & Failure);
