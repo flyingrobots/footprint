@@ -8,8 +8,9 @@ composition, the landing plan and the blast radius:
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
 
-It reports. It does not change a branch, does not rebase anything, and is not a gate. The
-merges it runs (`git merge-tree`) write objects only; no branch, index or working tree moves.
+It reports. It does not change a branch, does not rebase anything, and is not a gate. It never
+writes to the clone: the merges it runs, and the pull request heads it fetches for them, live in a
+scratch repository footprint owns ([where merges run](#where-merges-run)).
 
 ## Where the facts come from
 
@@ -21,7 +22,7 @@ merges it runs (`git merge-tree`) write objects only; no branch, index or workin
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
 | The top-level symbols of that file at each end | `graft read outline <file> --json`, its jump table |
 | Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --name-only --no-messages -z <a> <b>`; see [Merge results](#merge-results) |
-| A pull request head **not in the local clone** | `git fetch --quiet --no-tags --no-write-fetch-head origin +refs/pull/<n>/head:refs/footprint/pull/<n>`, unless `--no-fetch` |
+| A pull request head **not in the local clone** | `git fetch --quiet --no-tags --no-write-fetch-head <origin's URL> +refs/pull/<n>/head:refs/footprint/pull/<n>` in the scratch repository, unless `--no-fetch` |
 | The same two facts for a pull request whose head or base commit is still **not in the local clone** | `gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>` (merge base and per-file patch) and `gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>` at the merge base and the head; see [Commits the clone lacks](#commits-the-clone-lacks) |
 
 The `gh` calls and the `git fetch` of a missing head are the whole of footprint's contact with
@@ -147,8 +148,10 @@ the end, the run carries a `symbols.cleanup_failed` warning and keeps the levels
 
 ### Commits the clone lacks
 
-A pull request's head that is not in the local repository is fetched first, read-only, into
-`refs/footprint/pull/<n>` ([merge results](#merge-results)), so the symbol level reads it locally.
+A pull request's head that is not in the local repository is fetched first into footprint's
+scratch repository ([where merges run](#where-merges-run)). The symbol level reads its objects
+from there through `GIT_ALTERNATE_OBJECT_DIRECTORIES`, so it reads that side locally while the
+clone stays unwritten.
 When that cannot happen (`--no-fetch`, a failed fetch, the fetch budget spent, or a base commit the
 clone lacks, which is never fetched), footprint reads that side over the GitHub API with `gh`,
 pinned to exact commit ids:
@@ -182,13 +185,13 @@ say whether git would conflict, and on two real repositories it left 173 of 175 
 undetermined (flyingrobots/footprint#79). So footprint asks git (flyingrobots/footprint#80):
 
 ```text
-git -c merge.renames=true -c merge.directoryRenames=conflict -c core.attributesFile=/dev/null \
+git --attr-source=<merge base of a and b> -c core.attributesFile=/dev/null \
   merge-tree --write-tree --name-only --no-messages -z <a> <b>
 ```
 
 It performs the three-way merge without a checkout or the index and names the conflicted paths.
-The three settings are pinned to git's defaults, so a user's configuration cannot change which
-paths conflict. It runs on:
+It runs in footprint's scratch repository, with no user configuration
+([where merges run](#where-merges-run)). It runs on:
 
 - **every edge**, the two pull requests' heads: the edge's `merge`;
 - **every overlapping pull request**, against this change's head: the entry's `merge`;
@@ -208,24 +211,48 @@ The `unavailable` codes:
 | --- | --- |
 | `merge.not_run` | the merge was not attempted: no head commit for this change, or none for its base |
 | `merge.budget_spent` | this run's merges are spent (300, `MERGE_BUDGET` in `src/mergetree.ts`) |
-| `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree` (git 2.38 or later) |
-| `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1; the reason carries git's message |
+| `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree`, or no `--attr-source` |
+| `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1, or the two commits have no common commit; the reason carries git's message. A missing object also removes the scratch repository, which the next run rebuilds |
+| `merge.scratch_failed` | the scratch repository could not be created or pointed at the clone; the reason says why |
 | `git.timeout` | a merge (10 s) or a fetch (30 s) did not answer and was stopped |
 | `git.head_missing` | a head is not in the clone and was not fetched: `--no-fetch`, the fetch budget (100) spent, or gh reported no head; the reason names `git fetch origin pull/<n>/head` |
 | `git.fetch_failed` | `git fetch` failed; the reason carries git's first line |
 | `git.head_moved` | the fetched head is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see |
 
-**Fetching.** A head the clone lacks is fetched read-only by default, the maintainer's decision on
-flyingrobots/footprint#80:
-`git fetch --quiet --no-tags --no-write-fetch-head origin +refs/pull/<n>/head:refs/footprint/pull/<n>`.
-It writes that one ref and the objects it reaches into `.git`, nothing else: no branch, no tag, no
-`FETCH_HEAD`. `--no-fetch` turns it off, and such an edge is `unavailable` with the command to run.
+**Fetching.** A head the clone lacks is fetched by default, the maintainer's decision on
+flyingrobots/footprint#80, into the scratch repository:
+`git fetch --quiet --no-tags --no-write-fetch-head <origin's URL> +refs/pull/<n>/head:refs/footprint/pull/<n>`,
+with origin's URL as the clone resolves it (`git ls-remote --get-url origin`). The clone is not
+written. `--no-fetch` turns it off, and such an edge is `unavailable` with the command to run.
 `mergeAnalysis` on the result records `fetch`, `mergesRun`, `mergeBudget`, `mergeTimeoutMs`,
 `fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each pair is merged once
 per run, however often it is asked for.
 
 **Waves.** A `conflicted` edge separates waves and a `clean` one does not. With no merge result
-(`unavailable`), the symbol level decides, as the next section describes.
+(`unavailable`), the symbol level decides, as the decision below describes.
+
+### Where merges run
+
+Decided in [ADR 0001](../../adr/0001-merges-run-in-a-footprint-owned-scratch-repository.md). In
+the user's clone, `merge-tree` reads the checked-out `.gitattributes`, `.git/info/attributes` and
+every configuration file, so its answer would depend on the user. So it runs in a bare **scratch
+repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
+`~/.cache/footprint/scratch/`):
+
+- **Objects.** Its `objects/info/alternates` names the clone's object store, so nothing is copied.
+  Fetched heads, and the trees `merge-tree` writes, are its own objects.
+- **No user configuration.** Every merge runs with no `GIT_*` variable from the caller,
+  `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1` and
+  `core.attributesFile=/dev/null`.
+- **The repository's attributes.** `--attr-source` reads `.gitattributes` from the two commits'
+  merge base: the repository's committed merge rules apply, and nobody's checkout or personal
+  attributes do.
+- **The fetch keeps the user's configuration**, since a credential helper may be needed, and a
+  fetch cannot change a merge result.
+- **Pruning.** Each run deletes `refs/footprint/pull/<n>` for every pull request `gh` no longer
+  lists as open. It skips this when the list is truncated, so a pull request past the limit is
+  never pruned. GitHub keeps `refs/pull/<n>/head` after a pull request closes, so the open list is
+  the test, not the remote.
 
 ### Decision: a symbol-disjoint edge does not separate waves
 

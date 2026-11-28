@@ -221,7 +221,7 @@ request or answered in a PR comment that says why it needs nothing. Silence is n
   naming the conflicted paths and the shared symbols when the report gives them. Land in the
   proposed waves unless there is a reason not to, and state that reason. A clean merge does not
   separate waves and is textual evidence only: it does not say the two changes work together.
-  footprint fetches a head the clone lacks read-only into `refs/footprint/`; with `--no-fetch` an
+  footprint fetches a head the clone lacks into its own scratch repository, never the clone; with `--no-fetch` an
   edge whose head is not local says `merge result unavailable` and names the `git fetch` to run.
   Without a merge result, a `different symbols` file does not separate waves, but git can still
   conflict on it: rerun footprint after the first of the two merges. An `undetermined` file is

@@ -55,7 +55,7 @@ Measured with git 2.56.1 on a fixture (flyingrobots/footprint#80):
 - footprint writes only under its own cache directory. The effects declaration names that, not
   `.git`.
 - The scratch repository depends on objects in the clone. If the clone prunes an object the
-  scratch repository needs, the commit check before each merge fails, and footprint rebuilds the
-  scratch repository.
+  scratch repository needs, the merge fails with git's message (`git.merge_tree_failed`), and
+  footprint removes the scratch repository so the next run rebuilds it.
 - `--attr-source` raises the oldest git footprint can merge with. A git without it is a stated
   limitation (`git.merge_tree_unsupported`), not a silent fall back to unscoped attributes.

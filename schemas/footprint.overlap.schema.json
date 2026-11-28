@@ -601,7 +601,8 @@
                 "git.timeout",
                 "git.head_missing",
                 "git.fetch_failed",
-                "git.head_moved"
+                "git.head_moved",
+                "merge.scratch_failed"
               ]
             },
             "reason": {

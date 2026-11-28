@@ -22,7 +22,7 @@ import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./
 import { COMMENT_SCHEMA, COMMENT_TYPE, commentCommand, commentProse } from "./comment.ts";
 import { readFileSync } from "node:fs";
 import { noMentions } from "./cell.ts";
-import { resolve as resolvePath } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 
 let markdown = "";
 let landingMarkdown = "";
@@ -37,9 +37,9 @@ const tool = defineTool({
       intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
       // The network is read-only and optional: `gh` for the open pull requests, nothing else.
       // The working tree itself is read for the call sites of the changed symbols (#10).
-      // A pull request head the clone lacks is fetched read-only into refs/footprint/ for git
-      // merge-tree (flyingrobots/footprint#80); --no-fetch writes nothing.
-      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["<cwd>/.git: refs/footprint/pull/<n> and the objects it reaches, fetched from origin (none with --no-fetch)"], network: true, idempotent: true },
+      // git merge-tree runs in a scratch repository footprint owns, where a pull request head the
+      // clone lacks is fetched (flyingrobots/footprint#80, docs/adr/0001); the clone is never written.
+      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes"], network: true, idempotent: true },
       // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
       secrets: [],
       emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
@@ -254,9 +254,16 @@ async function crossPullRequest(
   }
   const self = underReview(pulls.pullRequests, await rangeHead(headRef.ref, headRef.commit));
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit });
-  // git merge-tree on every edge (flyingrobots/footprint#80). The heads it needs are made local
-  // first, fetched read-only unless --no-fetch, so the symbol level below reads them locally too.
+  // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
+  // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
+  // level below borrows its objects, so the clone is never written.
   const runner = mergeRunner({ repo: run.cwd, fetch: mergeOpts.fetch });
+  // Refs of pull requests no longer open go; only from a complete list, or an open pull request
+  // past the list's limit would lose its ref.
+  if (!(pulls.pullRequests.length >= pulls.limit)) {
+    const { pruned } = await runner.prune(pulls.pullRequests.map((p) => p.number));
+    if (pruned.length > 0) run.step(`pruned ${pruned.length} fetched head${pruned.length === 1 ? "" : "s"} of pull requests no longer open`, `refs/footprint/pull/<n> deleted from the scratch repository ${runner.scratchDir} for ${pruned.map((n) => `#${n}`).join(", ")}, which gh no longer lists as open`);
+  }
   const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
   const sideOf = (n: number): Side | null => {
     const commit = byNumber.get(n)?.headCommit;
@@ -280,6 +287,7 @@ async function crossPullRequest(
       range: baseRef.ok ? { base: baseRef.ref, head: headRef.commit ?? headRef.ref } : { code: "git.merge_base", reason: `${baseRef.detail}, so this change has no merge base to compare symbols from` },
       outliner,
       remote: ghRemote(gh, run.cwd),
+      ...(runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
     });
   } catch (e) {
     // The symbol level is enrichment: a fault in it leaves every edge undetermined (file-level),
@@ -307,7 +315,7 @@ async function crossPullRequest(
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   run.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
-    `git merge-tree --write-tree on each pair of heads and on this change's head and its base's tip; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} merges, each stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched read-only into refs/footprint/ (at most ${merges.analysis.fetchBudget})` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
+    `git merge-tree --write-tree on each pair of heads and on this change's head and its base's tip; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} merges, each stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
   );
   const counted = (lv: string) => overlap.conflicts.filter((c) => c.symbolLevel.level === lv).length;
   if (symbols !== undefined) run.step(

@@ -15,11 +15,11 @@ export type Bounded =
   | { readonly ok: true; readonly code: number; readonly out: string; readonly err: string }
   | { readonly ok: false; readonly kind: "start" | "timeout" | "signal"; readonly reason: string };
 
-export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string): Promise<Bounded> {
+export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // Its own process group, so the deadline can stop the grandchildren too.
-    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true, ...(env === undefined ? {} : { env }) });
   } catch (e) {
     return { ok: false, kind: "start", reason: `${label} could not start: ${e instanceof Error ? e.message : String(e)}` };
   }

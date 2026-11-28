@@ -335,10 +335,21 @@ export interface AnalyseInput {
    * base commit is not in the local clone. Null or absent: such a side stays undetermined.
    */
   readonly remote?: Remote | null;
+  /**
+   * An object directory to read as well as the clone's: the scratch repository's, where the merge
+   * runner fetched the heads the clone lacks (ADR 0001). Read through
+   * GIT_ALTERNATE_OBJECT_DIRECTORIES, so the clone itself is never written.
+   */
+  readonly borrowObjects?: string;
 }
 
+/** Object directories lent to a repository for the length of one analyseSymbols call. */
+const borrowed = new Map<string, string>();
+
 async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text: string; err: string }> {
-  const r = await $`git -C ${repo} ${args}`.quiet().nothrow();
+  const lent = borrowed.get(repo);
+  const cmd = $`git -C ${repo} ${args}`.quiet().nothrow();
+  const r = await (lent === undefined ? cmd : cmd.env({ ...process.env, GIT_ALTERNATE_OBJECT_DIRECTORIES: lent }));
   return { ok: r.exitCode === 0, text: r.text(), err: r.stderr.toString().trim() };
 }
 
@@ -349,6 +360,16 @@ async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text
  * analysed first, since they are what the report is about, then the edges in number order.
  */
 export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
+  if (input.borrowObjects === undefined) return analyse(input);
+  borrowed.set(input.repo, input.borrowObjects);
+  try {
+    return await analyse(input);
+  } finally {
+    borrowed.delete(input.repo);
+  }
+}
+
+async function analyse(input: AnalyseInput): Promise<Symbols> {
   const budget = input.outlineBudget ?? OUTLINE_BUDGET;
   const remote = input.remote ?? null;
   const timeoutMs = (input.outliner as { timeoutMs?: number } | null)?.timeoutMs ?? OUTLINE_TIMEOUT_MS;

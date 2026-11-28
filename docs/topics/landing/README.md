@@ -136,8 +136,8 @@ it reports only that the manifest changed and its lockfile did not.
 
 It does not **run** anything. Not a step, not a check, not a release. The steps are quoted for a
 person or an agent to act on. footprint's effects declaration (`--help`) says what it writes: only
-`refs/footprint/pull/<n>` and the objects it reaches, when it fetches a pull request head the
-overlap needs, and nothing with `--no-fetch` (flyingrobots/footprint#80).
+its own scratch repository under `$XDG_CACHE_HOME/footprint/scratch/`, where the overlap's merges
+run and the heads they need are fetched (flyingrobots/footprint#80). It never writes the clone.
 
 It does not integrate with a deployment system, and it does not judge. Like the rest of footprint,
 treat it as input to a decision rather than a gate: a gate gets gamed.

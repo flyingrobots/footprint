@@ -18,13 +18,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   `git merge-tree --write-tree`, which merges without a checkout or the index. A conflicted edge
   separates waves and a clean one does not; without a result the symbol level decides as before.
   A clean merge is textual evidence, not a claim that the changes work together. Merges are
-  bounded (300 a run, 10 s each) and recorded in `mergeAnalysis`. Needs git 2.38 or later; an
-  older git is a stated limitation (`git.merge_tree_unsupported`). `footprint.overlap` moves to
-  2.3.0.
-- **A pull request head the clone lacks is fetched read-only** into `refs/footprint/pull/<n>`
-  (at most 100 a run, 30 s each), so the merge and the symbol level read it locally. The effects
-  declaration now names that write. **`--no-fetch`** turns it off: such an edge is `unavailable`
-  with the `git fetch` to run, and the symbol level falls back to the GitHub API as before.
+  bounded (300 a run, 10 s each) and recorded in `mergeAnalysis`. A git without
+  `merge-tree --write-tree` or `--attr-source` is a stated limitation
+  (`git.merge_tree_unsupported`). `footprint.overlap` moves to 2.3.0.
+- **Merges run in a scratch repository footprint owns**, never in the clone (ADR 0001). It
+  borrows the clone's objects, runs with no user configuration, and reads the repository's
+  committed `.gitattributes` from the merge base, so neither a user's settings nor their checkout
+  changes which paths conflict. It lives at `$XDG_CACHE_HOME/footprint/scratch/` (default
+  `~/.cache/footprint/scratch/`); the effects declaration names that write.
+- **A pull request head the clone lacks is fetched into the scratch repository** (at most 100 a
+  run, 30 s each), so the merge and the symbol level read it locally while the clone stays
+  unwritten. Refs of pull requests no longer open are pruned each run. **`--no-fetch`** turns the
+  fetch off: such an edge is `unavailable` with the `git fetch` to run, and the symbol level falls
+  back to the GitHub API as before.
 
 ### Fixed
 
