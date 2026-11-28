@@ -16,7 +16,8 @@ function standIn(body: string): string {
   chmodSync(path, 0o755);
   return path;
 }
-const STALLS = { sleeps: standIn("sleep 30"), "leaves a grandchild holding the pipe": standIn("(sleep 30) &\nexit 0") };
+// `exec` and a short grandchild, so a run leaves nothing sleeping behind it for long.
+const STALLS = { sleeps: standIn("exec sleep 5"), "leaves a grandchild holding the pipe": standIn("(sleep 3) &\nexit 0") };
 
 describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => {
   for (const [how, graft] of Object.entries(STALLS)) {
@@ -34,4 +35,15 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
       expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("did not answer within 300 ms") } });
     });
   }
+
+  // A crash is not a timeout: a graft killed by a signal before the deadline says which signal,
+  // never a duration that did not happen (AGENTS.md: never report a figure that was not computed).
+  test("a graft killed by a signal before the deadline is reported as killed, not as timed out", async () => {
+    const crashes = standIn("kill -SEGV $$");
+    const r = await structuralReview(crashes, repo, "HEAD~1", "HEAD", { timeoutMs: 10_000 });
+    expect(r).toMatchObject({ failed: expect.stringContaining("was killed by SIGSEGV") });
+    expect(JSON.stringify(r)).not.toContain("did not answer");
+    const e = await exportSurface(crashes, repo, "HEAD~1...HEAD", { timeoutMs: 10_000 });
+    expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("SIGSEGV") } });
+  });
 });

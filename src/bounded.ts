@@ -2,8 +2,11 @@
 // `graft struct exports` used to be awaited with no limit, so a graft that stalled held the whole
 // run. The deadline bounds the process and the reading of both its pipes, as the outliner's does
 // (flyingrobots/footprint#56): a child that exits while a grandchild still holds a pipe open is
-// stopped at the same deadline. Past it the process is killed and the caller states the section
-// unavailable, with this reason.
+// stopped at the same deadline. Past it the process group is killed (the child and anything it
+// started) and the caller states the section unavailable, with this reason. A child that dies of
+// a signal before the deadline is reported as killed by that signal, never as a timeout: only the
+// deadline footprint itself set may produce a duration (AGENTS.md: never report a figure that was
+// not computed).
 
 /** Each `graft struct` call is stopped after this long. Normally one answers in about a second. */
 export const GRAFT_TIMEOUT_MS = 60_000;
@@ -15,7 +18,8 @@ export type Bounded =
 export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
+    // Its own process group, so the deadline can stop the grandchildren too.
+    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
   } catch (e) {
     return { ok: false, reason: `${label} could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -28,14 +32,29 @@ export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs:
   const settled = await Promise.race([done, deadline]);
   clearTimeout(timer);
   if (settled === "timeout") {
-    proc.kill("SIGKILL");
+    killGroup(proc);
     outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
     done.catch(() => {});
     return timedOut;
   }
   const [code, out, err] = settled;
-  if (proc.signalCode !== null && proc.signalCode !== undefined) return timedOut;
+  if (proc.signalCode !== null && proc.signalCode !== undefined) return { ok: false, reason: killedBy(label, proc.signalCode, err) };
   return { ok: true, code, out, err };
+}
+
+/** A child that died of a signal footprint did not send: which signal, and graft's first line. */
+export function killedBy(label: string, signal: string, err: string): string {
+  const first = err.trim().split("\n")[0];
+  return `${label} was killed by ${signal}${first ? `: ${first}` : ""}`;
+}
+
+/** SIGKILL to the child's whole process group, falling back to the child alone. */
+export function killGroup(proc: { readonly pid: number; kill(signal?: number | NodeJS.Signals): void }): void {
+  try {
+    process.kill(-proc.pid, "SIGKILL");
+  } catch {
+    try { proc.kill("SIGKILL"); } catch { /* already gone */ }
+  }
 }
 
 /** A stream read to its end as text; cancelling the reader ends it early. */
