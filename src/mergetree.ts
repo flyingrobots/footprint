@@ -11,6 +11,8 @@
 // `unavailable` with the command to run. Every call is bounded: a budget of merges and of fetches
 // per run, and a timeout on each.
 
+import { runBounded } from "./bounded.ts";
+
 /** What one merge says. `unavailable` always carries why, so an absent answer never reads as clean. */
 export type MergeResult =
   | { readonly result: "clean" }
@@ -77,18 +79,17 @@ export const FETCH_TIMEOUT_MS = 30_000;
 const PINNED = ["-c", "merge.renames=true", "-c", "merge.directoryRenames=conflict", "-c", "core.attributesFile=/dev/null"];
 
 interface Ran {
-  readonly code: number | "timeout";
+  /** The exit code; "timeout" past the deadline; "failed" when git could not start or died of a signal, with `err` saying which. */
+  readonly code: number | "timeout" | "failed";
   readonly out: string;
   readonly err: string;
 }
 
+/** One git call under one deadline on the process, both pipes and its process group (flyingrobots/footprint#100). */
 async function spawn(cmd: readonly string[], cwd: string, timeoutMs: number): Promise<Ran> {
-  const proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
-  let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; proc.kill(); }, timeoutMs);
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  clearTimeout(timer);
-  return { code: timedOut ? "timeout" : code, out, err };
+  const r = await runBounded(cmd, cwd, timeoutMs, cmd.slice(0, 2).join(" "));
+  if (r.ok) return { code: r.code, out: r.out, err: r.err };
+  return { code: r.kind === "timeout" ? "timeout" : "failed", out: "", err: r.reason };
 }
 
 const unavailable = (code: MergeUnavailableCode, reason: string): MergeResult => ({ result: "unavailable", code, reason });
@@ -153,7 +154,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
       unsupported = unavailable("git.merge_tree_unsupported", `this git has no merge-tree --write-tree (git 2.38 or later): ${message}`);
       return unsupported;
     }
-    return unavailable("git.merge_tree_failed", `git merge-tree ${short(a.commit)} ${short(b.commit)} exited ${r.code}: ${message}`);
+    return unavailable("git.merge_tree_failed", r.code === "failed" ? message : `git merge-tree ${short(a.commit)} ${short(b.commit)} exited ${r.code}: ${message}`);
   };
 
   return {
