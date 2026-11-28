@@ -434,9 +434,9 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     return { number, title: `pull request ${number}`, isDraft: false, files, headCommit: head, baseBranch: "main", ...(baseCommit === undefined ? {} : { baseCommit }), ...extra } as PullRequest;
   }
 
-  async function levels(repoDir: string, prs: PullRequest[], opts: { outliner?: Outliner; budget?: number } = {}) {
+  async function levels(repoDir: string, prs: PullRequest[], opts: { outliner?: Outliner; budget?: number; borrowObjects?: string } = {}) {
     const fileLevel = computeOverlap([], prs);
-    const symbols = await analyseSymbols({ repo: repoDir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }) });
+    const symbols = await analyseSymbols({ repo: repoDir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }), ...(opts.borrowObjects === undefined ? {} : { borrowObjects: opts.borrowObjects }) });
     return { overlap: computeOverlap([], prs, { symbols }), symbols };
   }
 
@@ -451,6 +451,23 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     expect(inside.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "symbol-overlapping", shared: ["alpha"] });
     const outside = await levels(r.dir, [pr(3, r.heads.c!, ["lib.ts"], r.main), pr(4, r.heads.d!, ["lib.ts"], r.main)]);
     expect(outside.overlap.conflicts[0]!.symbolLevel.files[0]).toEqual({ path: "lib.ts", level: "symbol-disjoint", a: { symbols: [], outside: 0 }, b: { symbols: [], outside: 2 } });
+  });
+
+  // ADR 0001: heads are fetched into footprint's scratch repository, not the clone; the symbol
+  // level reads them through borrowed objects, and the clone is left as it was.
+  test("a head only in the scratch repository is read through borrowed objects, and the clone is not written", async () => {
+    const r = await repo({ "lib.ts": LIB }, { a: { files: { "lib.ts": alphaBody(LIB) } }, c: { files: { "lib.ts": LIB.replace("// header comment", "// header comment, edited") } } });
+    const clone = scratch("thin-clone-");
+    await git(clone, "init", "-q", "-b", "main");
+    await git(clone, "fetch", "-q", `file://${r.dir}`, "main:refs/remotes/origin/main");
+    const prs = [pr(1, r.heads.a!, ["lib.ts"], r.main), pr(2, r.heads.c!, ["lib.ts"], r.main)];
+    const without = await levels(clone, prs);
+    expect(without.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "git.head_missing" });
+    const objectsBefore = await git(clone, "count-objects", "-v");
+    const lent = await levels(clone, prs, { borrowObjects: join(r.dir, ".git", "objects") });
+    expect(lent.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "symbol-disjoint" });
+    expect(await git(clone, "count-objects", "-v")).toBe(objectsBefore);
+    expect(Bun.spawnSync(["git", "cat-file", "-e", `${r.heads.a!}^{commit}`], { cwd: clone }).exitCode).not.toBe(0);
   });
 
   test("an outline that is valid JSON of the wrong shape is unreadable, not a throw", () => {
