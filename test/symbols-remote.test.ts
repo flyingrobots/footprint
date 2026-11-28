@@ -341,7 +341,7 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(status).toBe(0);
     const lines = `${stdout}${stderr}`.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
     const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as Record<string, unknown> & { _schema: { version: string }; overlap: ReturnType<typeof computeOverlap> };
-    expect(result._schema.version).toBe("2.2.0");
+    expect(result._schema.version).toBe("2.3.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
     expect(validate(result)).toBe(true);
@@ -349,9 +349,9 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(result.overlap.symbolAnalysis.remoteCalls).toBe(3);
   }, 60_000);
 
-  test("the schema accepts github and every code the remote reader can produce, and 2.2.0 is declared", () => {
+  test("the schema accepts github and every code the remote reader can produce, and the current version, 2.3.0, is declared", () => {
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as { $defs: { fileLevel: { properties: { code: { enum: string[] }; github: unknown } } }; properties: { _schema: { properties: { version: { const: string } } } } };
-    expect(schema.properties._schema.properties.version.const).toBe("2.2.0");
+    expect(schema.properties._schema.properties.version.const).toBe("2.3.0");
     expect(schema.$defs.fileLevel.properties.github).toBeDefined();
     const source = readFileSync(join(ROOT, "src/remote.ts"), "utf8");
     const produced = [...new Set([...source.matchAll(/"(gh\.[a-z_]+)"/g)].map((m) => m[1]!))].sort();
