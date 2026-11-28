@@ -1,8 +1,9 @@
 // Read-only GitHub API fallback for the symbol level (flyingrobots/footprint#55).
 //
 // A pull request's head (or base) commit is often not in the local clone: a fork's head in CI, any
-// pull request nobody fetched. The symbol level then reads that side over `gh api` instead of
-// asking for a `git fetch`, which would write to `.git`; footprint declares no writes.
+// pull request nobody fetched. footprint fetches a missing head read-only first
+// (flyingrobots/footprint#80); when it cannot (`--no-fetch`, a failed fetch, the fetch budget spent,
+// or a missing base, which is never fetched), the symbol level reads that side over `gh api`.
 //
 // Two calls, both GET, both naming only commit ids and the file's own path:
 //

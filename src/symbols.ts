@@ -527,9 +527,10 @@ async function resolvePullSide(repo: string, p: PullRequest | undefined, remote:
   }
   const head = p.headCommit;
   const base = p.baseCommit;
-  // A commit the clone lacks is read over the GitHub API when there is a way to, never fetched:
-  // `git fetch` writes to `.git`. The API answer is pinned to the same commit ids, so the rule is
-  // the same: no exact comparison, no level (flyingrobots/footprint#55).
+  // A commit the clone still lacks (the overlap fetches missing heads first unless --no-fetch,
+  // flyingrobots/footprint#80) is read over the GitHub API when there is a way to. The API answer
+  // is pinned to the same commit ids, so the rule is the same: no exact comparison, no level
+  // (flyingrobots/footprint#55).
   const viaGitHub = async (local: Failure): Promise<Side> => {
     if (remote === null || base === undefined) return { ok: false, ...local };
     const c = await remote.compare(base, head);

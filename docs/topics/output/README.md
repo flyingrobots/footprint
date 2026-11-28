@@ -126,10 +126,13 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
 | `overlap.self` | This change's own pull request, excluded from `overlapping` and kept in `waves`; null when the branch has none |
 | `overlap.openPullRequests`, `limit`, `truncated` | How many open pull requests were listed, the `gh pr list --limit` used, and whether the list came back at it |
-| `overlap.overlapping` | Open pull requests changing a file this change changes: `number`, `title`, `isDraft`, `sharedFiles`, and `symbolLevel` with this change as side `a`. Ascending by number |
-| `overlap.conflicts` | One edge per pair of open pull requests sharing a file: `a`, `b`, `sharedFiles`, a `reason` naming them, and `symbolLevel` |
+| `overlap.overlapping` | Open pull requests changing a file this change changes: `number`, `title`, `isDraft`, `sharedFiles`, `symbolLevel` with this change as side `a`, and `merge`, git merge-tree on this change's head and that pull request's. Ascending by number |
+| `overlap.conflicts` | One edge per pair of open pull requests sharing a file: `a`, `b`, `sharedFiles`, a `reason` naming them, `symbolLevel`, and `merge`, git merge-tree on the two heads |
 | `…symbolLevel` | `level` (`symbol-disjoint`, `symbol-overlapping` or `undetermined`) and one entry per shared file: `path`, `level`, each side's `a` and `b` as `{symbols, outside}`, `shared` when overlapping, `github` (`["a"]`, `["b"]` or both) naming the sides read over the GitHub API because their commits are not in the clone, and `code` and `reason` when undetermined. See [the overlap reference](../overlap/README.md#the-symbol-level) |
-| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. No two in a wave share a file unless the edge between them is symbol-disjoint; wave N+1 lands after wave N |
+| `…merge` | `result`: `clean`; `conflicted` with the conflicted `paths`; or `unavailable` with a `code` and a `reason`. See [the overlap reference](../overlap/README.md#merge-results) |
+| `overlap.baseMerge` | A `merge`: git merge-tree on this change's head and its base's tip |
+| `overlap.mergeAnalysis` | `fetch` (false with `--no-fetch`), `mergesRun`, `mergeBudget`, `mergeTimeoutMs`, `fetched`, `fetchBudget` and `fetchTimeoutMs`: how the merges and the read-only fetches of missing heads were bounded |
+| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; wave N+1 lands after wave N |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
 | `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |

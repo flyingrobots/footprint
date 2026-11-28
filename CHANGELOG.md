@@ -12,6 +12,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   matters. `bunx @flyingrobots/footprint` still runs `footprint` (checked against a packed
   tarball). For help, run `git-footprint --help`: git turns `git footprint --help` into a man-page
   lookup. The skill uses `git footprint` when `command -v git-footprint` answers.
+- **git merge-tree results on overlap edges** (flyingrobots/footprint#80). Every edge, every
+  overlapping pull request and this change against its base carry a `merge`: `clean`,
+  `conflicted` with the paths git stops on, or `unavailable` with a code and a reason, from
+  `git merge-tree --write-tree`, which merges without a checkout or the index. A conflicted edge
+  separates waves and a clean one does not; without a result the symbol level decides as before.
+  A clean merge is textual evidence, not a claim that the changes work together. Merges are
+  bounded (300 a run, 10 s each) and recorded in `mergeAnalysis`. Needs git 2.38 or later; an
+  older git is a stated limitation (`git.merge_tree_unsupported`). `footprint.overlap` moves to
+  2.3.0.
+- **A pull request head the clone lacks is fetched read-only** into `refs/footprint/pull/<n>`
+  (at most 100 a run, 30 s each), so the merge and the symbol level read it locally. The effects
+  declaration now names that write. **`--no-fetch`** turns it off: such an edge is `unavailable`
+  with the `git fetch` to run, and the symbol level falls back to the GitHub API as before.
 
 ### Fixed
 

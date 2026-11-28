@@ -8,7 +8,8 @@ composition, the landing plan and the blast radius:
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
 
-It reports. It does not merge anything, does not rebase anything, and is not a gate.
+It reports. It does not change a branch, does not rebase anything, and is not a gate. The
+merges it runs (`git merge-tree`) write objects only; no branch, index or working tree moves.
 
 ## Where the facts come from
 
@@ -19,15 +20,20 @@ It reports. It does not merge anything, does not rebase anything, and is not a g
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
 | The top-level symbols of that file at each end | `graft read outline <file> --json`, its jump table |
-| The same two facts for a pull request whose head or base commit is **not in the local clone** | `gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>` (merge base and per-file patch) and `gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>` at the merge base and the head; see [Commits the clone lacks](#commits-the-clone-lacks) |
+| Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --name-only --no-messages -z <a> <b>`; see [Merge results](#merge-results) |
+| A pull request head **not in the local clone** | `git fetch --quiet --no-tags --no-write-fetch-head origin +refs/pull/<n>/head:refs/footprint/pull/<n>`, unless `--no-fetch` |
+| The same two facts for a pull request whose head or base commit is still **not in the local clone** | `gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>` (merge base and per-file patch) and `gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>` at the merge base and the head; see [Commits the clone lacks](#commits-the-clone-lacks) |
 
-The `gh` calls are the whole of footprint's contact with GitHub, and every one is read-only. Everything after them is
+The `gh` calls and the `git fetch` of a missing head are the whole of footprint's contact with
+GitHub, and every one is read-only on GitHub's side. Everything after them is
 computation over `{number, title, isDraft, files}` records, which is why the test suite needs
 neither the network nor an open pull request on this repository.
 
-Two pull requests are joined by an edge when they change a common file. That edge is then
-compared at the [symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to
-look. A symbol-level one is a sharper reason. Neither proves there will be a textual conflict.
+Two pull requests are joined by an edge when they change a common file. git then merges the two
+heads ([merge results](#merge-results)), and the edge is compared at the
+[symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to look; a
+symbol-level one is a sharper reason; a conflicted merge says git will stop on those paths. A
+clean merge is textual evidence only: it does not say the two changes work together.
 
 ## The conflict graph
 
@@ -141,8 +147,10 @@ the end, the run carries a `symbols.cleanup_failed` warning and keeps the levels
 
 ### Commits the clone lacks
 
-When a pull request's head or base commit is not in the local repository, footprint does not ask
-for a `git fetch`, which would write to `.git`. It reads that side over the GitHub API with `gh`,
+A pull request's head that is not in the local repository is fetched first, read-only, into
+`refs/footprint/pull/<n>` ([merge results](#merge-results)), so the symbol level reads it locally.
+When that cannot happen (`--no-fetch`, a failed fetch, the fetch budget spent, or a base commit the
+clone lacks, which is never fetched), footprint reads that side over the GitHub API with `gh`,
 pinned to exact commit ids:
 
 - **`gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>`** answers with the merge base
@@ -167,7 +175,63 @@ are bounded like the outline calls: at most 32 per run (`REMOTE_BUDGET` in `src/
 stopped after 20 seconds (`REMOTE_TIMEOUT_MS`), cached by request, and none after a rate limit.
 `symbolAnalysis` records `remoteCalls`, `remoteBudget` and `remoteTimeoutMs`.
 
+### Merge results
+
+The symbol level says which top-level symbols two pull requests touch in a shared file. It cannot
+say whether git would conflict, and on two real repositories it left 173 of 175 shared-file edges
+undetermined (flyingrobots/footprint#79). So footprint asks git (flyingrobots/footprint#80):
+
+```text
+git -c merge.renames=true -c merge.directoryRenames=conflict -c core.attributesFile=/dev/null \
+  merge-tree --write-tree --name-only --no-messages -z <a> <b>
+```
+
+It performs the three-way merge without a checkout or the index and names the conflicted paths.
+The three settings are pinned to git's defaults, so a user's configuration cannot change which
+paths conflict. It runs on:
+
+- **every edge**, the two pull requests' heads: the edge's `merge`;
+- **every overlapping pull request**, against this change's head: the entry's `merge`;
+- **this change against its base's tip**: `baseMerge`.
+
+Each `merge` is one of three results:
+
+| `result` | Means | Carries |
+| --- | --- | --- |
+| `clean` | git merges the two heads with no conflict | nothing more |
+| `conflicted` | git stops on these paths | `paths`, sorted, each once |
+| `unavailable` | there is no answer, and why | a `code` and a `reason` |
+
+The `unavailable` codes:
+
+| Code | When |
+| --- | --- |
+| `merge.not_run` | the merge was not attempted: no head commit for this change, or none for its base |
+| `merge.budget_spent` | this run's merges are spent (300, `MERGE_BUDGET` in `src/mergetree.ts`) |
+| `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree` (git 2.38 or later) |
+| `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1; the reason carries git's message |
+| `git.timeout` | a merge (10 s) or a fetch (30 s) did not answer and was stopped |
+| `git.head_missing` | a head is not in the clone and was not fetched: `--no-fetch`, the fetch budget (100) spent, or gh reported no head; the reason names `git fetch origin pull/<n>/head` |
+| `git.fetch_failed` | `git fetch` failed; the reason carries git's first line |
+| `git.head_moved` | the fetched head is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see |
+
+**Fetching.** A head the clone lacks is fetched read-only by default, the maintainer's decision on
+flyingrobots/footprint#80:
+`git fetch --quiet --no-tags --no-write-fetch-head origin +refs/pull/<n>/head:refs/footprint/pull/<n>`.
+It writes that one ref and the objects it reaches into `.git`, nothing else: no branch, no tag, no
+`FETCH_HEAD`. `--no-fetch` turns it off, and such an edge is `unavailable` with the command to run.
+`mergeAnalysis` on the result records `fetch`, `mergesRun`, `mergeBudget`, `mergeTimeoutMs`,
+`fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each pair is merged once
+per run, however often it is asked for.
+
+**Waves.** A `conflicted` edge separates waves and a `clean` one does not. With no merge result
+(`unavailable`), the symbol level decides, as the next section describes.
+
 ### Decision: a symbol-disjoint edge does not separate waves
+
+Since flyingrobots/footprint#80 this decides only when the edge has no merge result: a merge
+result, when there is one, decides instead.
+
 
 This decision was made under the owner's delegation of 2026-11-22 and is recorded on
 flyingrobots/footprint#33. The owner may overrule it.
@@ -182,7 +246,7 @@ append a different function at the end of one file are symbol-disjoint, and git 
 textual conflict between them. Predicting textual conflicts is out of scope.
 
 The waves invariant changed from "no two in a wave share a file" to "... unless the edge is
-symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed.
+symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed. 2.3.0 adds `merge` on every edge and every overlapping pull request, `baseMerge` and `mergeAnalysis` (flyingrobots/footprint#80); a merge result now decides an edge's waves, and the symbol level decides only without one.
 
 ### On a real pair
 
