@@ -1,10 +1,12 @@
 // Making a pull request head local in the scratch repository: network transport, kept apart from
 // repository plumbing. The adapter (flyingrobots/footprint#105) keeps the clone's credentials,
 // runs no hook, and redacts URLs.
-import type { Failure } from "../symbols.ts";
-import type { CommitId } from "./git.ts";
+import type { MergeResult, Side } from "../merge.ts";
 
 export interface FetchPort {
-  /** Fetch a pull request's head commit; null once it is local. */
-  fetchHead(pullRequest: number, expected: CommitId): Promise<Failure | null>;
+  /**
+   * Make a side's commit local, fetching it if allowed: null once it is local, otherwise the
+   * unavailable result that says why (`git.fetch_failed`, `git.head_moved`, `git.head_missing`).
+   */
+  ensure(side: Side): Promise<MergeResult | null>;
 }

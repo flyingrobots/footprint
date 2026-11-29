@@ -13,6 +13,8 @@ export interface WrittenComment {
 }
 
 export interface GhPort {
+  /** The gh that answers, as the steps and remedies name it. */
+  readonly location: string;
   /** The open pull requests of the repository the clone belongs to. */
   openPullRequests(): Promise<PullsResult>;
   /** The paths a pull request changes, or null when gh could not list them. */

@@ -12,11 +12,31 @@
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 
 setDefaultTimeout(0);
 
 const files = readdirSync(import.meta.dir).filter((f) => f.endsWith(".test.ts")).sort();
 const source = (f: string) => readFileSync(join(import.meta.dir, f), "utf8");
+
+
+const CLOCKS = new Set(["performance.now", "process.hrtime", "process.hrtime.bigint", "Bun.nanoseconds"]);
+const isDateNow = (n: ts.Node) => ts.isCallExpression(n) && n.expression.getText() === "Date.now";
+
+/** Each place a source measures elapsed time: a monotonic clock read, or `Date.now() - start`. */
+function elapsed(text: string, name = "x.ts"): string[] {
+  const file = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const hits: string[] = [];
+  const visit = (n: ts.Node): void => {
+    const at = () => `${name}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${n.getText().slice(0, 80)}`;
+    if (ts.isCallExpression(n) && CLOCKS.has(n.expression.getText().replace(/\s+/g, ""))) hits.push(at());
+    // `Date.now() - x` measures; `Date.now() - 2 * 60 * 1000` (a fixed offset) does not.
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusToken && isDateNow(n.left) && !ts.isNumericLiteral(n.right) && !ts.isBinaryExpression(n.right)) hits.push(at());
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return hits;
+}
 
 describe("no test runs against a clock", () => {
   test("every test file sets no default deadline", () => {
@@ -29,9 +49,18 @@ describe("no test runs against a clock", () => {
     expect(strays).toEqual([]);
   });
 
+  // Read from the syntax tree, so a test that names these in a string (the architecture scan's
+  // own cases) is not mistaken for one that calls them.
   test("no test measures elapsed time", () => {
-    const strays = files.flatMap((f) => source(f).split("\n").flatMap((line, i) =>
-      /Date\.now\(\) *- *[A-Za-z_]|performance\.now|process\.hrtime|Bun\.nanoseconds/.test(line) ? [`${f}:${i + 1}: ${line.trim()}`] : []));
-    expect(strays).toEqual([]);
+    expect(files.flatMap((f) => elapsed(source(f), f))).toEqual([]);
+  });
+
+  test("the elapsed-time check sees calls, not text", () => {
+    expect(elapsed("const t = performance.now();")).toHaveLength(1);
+    expect(elapsed("const d = Date.now() - started;")).toHaveLength(1);
+    expect(elapsed("process.hrtime.bigint();")).toHaveLength(1);
+    expect(elapsed("Bun.nanoseconds();")).toHaveLength(1);
+    expect(elapsed("const s = \"performance.now(); Date.now() - started\";")).toEqual([]);
+    expect(elapsed("const old = new Date(Date.now() - 2 * 60 * 60 * 1000);")).toEqual([]);
   });
 });

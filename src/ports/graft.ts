@@ -7,6 +7,8 @@ import type { Failure, Span } from "../symbols.ts";
 import type { CommitId } from "./git.ts";
 
 export interface GraftPort {
+  /** The graft that answers, as the steps and remedies name it. */
+  readonly location: string;
   /** Which changed files are structural, formatting, test, docs or config. */
   structuralReview(base: CommitId, head: CommitId): Promise<StructuralReview | Failure>;
   /** The exported symbols added, removed or re-signed over a range. */

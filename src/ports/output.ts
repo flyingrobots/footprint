@@ -1,31 +1,55 @@
 // What a run reports. The logic hands over domain values; the adapter (flyingrobots/footprint#109)
 // is the only code that imports @flyingrobots/parley-emit, and it encodes each value into its
-// footprint.* wire shape and renders --human.
+// footprint.* wire shape and renders --human. The output must stay byte-identical across that move.
+import type { SkippedFiles } from "../callsites.ts";
+import type { ChangelogRow } from "../comment.ts";
 import type { Exports } from "../exports.ts";
-import type { FileChange, Composition } from "../footprint.ts";
+import type { Composition, FileChange } from "../footprint.ts";
 import type { StructuralReview } from "../graft.ts";
-import type { Landing } from "../landing.ts";
+import type { DocumentRead, Guard, Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
 import type { Overlap } from "../overlap.ts";
 import type { GutCheck } from "../render.ts";
+
+/** What `footprint comment` did: footprint.comment 1.0.0. */
+export interface CommentOutcome {
+  readonly pullRequest: number;
+  readonly action: "created" | "updated";
+  readonly adopted: boolean;
+  readonly dryRun: boolean;
+  readonly comment: { readonly id: number | null; readonly url: string | null };
+  readonly headSha: string;
+  readonly row: ChangelogRow;
+  readonly changelog: { readonly rows: number; readonly carried: number; readonly dropped: number };
+  readonly chars: number;
+  readonly limit: number;
+}
 
 export type FootprintResult =
   | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly files: readonly FileChange[] }
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing }
   | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[] }
-  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap };
+  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap }
+  | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
-/** A warning or an error: what went wrong, and what the reader can do about it. */
+/** The structured detail some steps carry beside their prose. */
+export type StepDetail =
+  | { readonly kind: "landing"; readonly read: readonly DocumentRead[]; readonly guards: readonly Guard[] }
+  | { readonly kind: "call_sites"; readonly filesScanned: number; readonly filesSkipped: SkippedFiles };
+
+/** A warning or an error: what went wrong, what the reader can do, and what to act on. */
 export interface Problem {
   readonly code: string;
   readonly problem: string;
   readonly remedy: string;
+  /** The file, command or binary the remedy names, when it names one. */
+  readonly remedyTarget?: string;
 }
 
 export interface OutputPort {
   result(result: FootprintResult): void;
   /** A decision the run made, and why. */
-  step(decision: string, why: string): void;
+  step(decision: string, why: string, detail?: StepDetail): void;
   warning(problem: Problem): void;
   error(problem: Problem): void;
 }
