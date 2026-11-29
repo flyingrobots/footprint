@@ -65,6 +65,8 @@ describe("the scan itself", () => {
     expect(offences("const t = `Date.now() is text`;")).toEqual([]);
     expect(offences("const r: Record<string, unknown> = {};")).toEqual(["unknown", "record"]);
     expect(offences("Bun.spawn([\"git\"]);")).toEqual(["process"]);
+    expect(offences("const r = await $`git rev-parse HEAD`.quiet();")).toEqual(["process"]);
+    expect(offences("const t = `cost: ${'$'}`;")).toEqual([]);
     expect(offences("const v = process.env.HOME;")).toEqual(["env"]);
     expect(offences("import { spawn } from \"node:child_process\";")).toEqual(["process"]);
     expect(offences("import { readFileSync } from \"node:fs\";")).toEqual(["fs"]);

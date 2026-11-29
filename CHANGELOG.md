@@ -104,6 +104,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   as a mention once escaped. Changelog rows posted before this change are escaped when the comment is next
   updated.
 
+### Changed
+
+- **`zod` is a runtime dependency** (flyingrobots/footprint#103), the second after
+  `@flyingrobots/parley-emit`. Adapters use it to check what git, graft and `gh` answer before it
+  reaches footprint's logic. This starts moving all IO behind ports (flyingrobots/footprint#112):
+  `src/ports/` declares them, and `test/architecture.test.ts` keeps new IO out of the logic. No
+  output changes.
+
 ## [0.7.1] — 2026-11-24
 
 ### Changed

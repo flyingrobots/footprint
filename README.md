@@ -72,6 +72,8 @@ Overlap is evidence of possible interference, not proof of a conflict: nothing i
 - **Blast radius.** The symbols come from graft's `struct exports` contract. The call sites are footprint's own: every whole-word occurrence of the name in the tracked files, which is `grep -w`'s rule. That count includes the declaration, comments and prose, and cannot see dynamic dispatch, so it is evidence a reviewer can check with one `grep`, not a call graph.
 - **Landing.** Merging is not landing. Before merge, footprint names what the changed paths show by documented patterns. After merge, it quotes the steps a repository declares, citing file and heading, and invents none.
 
+footprint has two runtime dependencies. `@flyingrobots/parley-emit` writes its output as Parley JSON Lines. `zod` checks what git, graft and `gh` answer before it reaches footprint's logic, so a malformed answer becomes a stated limitation, never a figure.
+
 graft is optional. Without it, the report says the structural and blast-radius sections are unavailable and why, instead of leaving them out. Both `bun install` and `npm install` get it; this repository's `.npmrc` skips a native build graft's dependency chain cannot complete on newer Node, and nothing footprint uses needs it.
 
 ## Evidence, not authority

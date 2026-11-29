@@ -9,7 +9,7 @@ export type Rule = "process" | "fs" | "emit" | "clock" | "env" | "random" | "hos
  * imports, or both: `node:fs` is an import, `Bun.file(` is code.
  */
 export const RULES: Readonly<Record<Rule, { readonly says: string; readonly pattern?: RegExp; readonly module?: RegExp }>> = {
-  process: { says: "starts a process", module: /^(node:)?child_process$/, pattern: /\bBun\.spawn(Sync)?\b|\bBun\.\$/ },
+  process: { says: "starts a process", module: /^(node:)?child_process$/, pattern: /\bBun\.spawn(Sync)?\b|\bBun\.\$|(^|[^\w$.])\$`/ },
   fs: { says: "touches the filesystem", module: /^(node:)?fs(\/promises)?$/, pattern: /\bBun\.(file|write)\(/ },
   emit: { says: "writes output through parley-emit", module: /^@flyingrobots\/parley-emit$/ },
   clock: { says: "reads the clock", pattern: /\bDate\.now\(|\bnew Date\(/ },

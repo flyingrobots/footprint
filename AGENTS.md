@@ -8,7 +8,7 @@ General rules live in `~/.agents/AGENTS.md`. This records what is specific to `f
 bun test
 ```
 
-No build step. One runtime dependency, `@flyingrobots/parley-emit`; Bun runs the TypeScript directly.
+No build step. Two runtime dependencies, `@flyingrobots/parley-emit` and `zod`; Bun runs the TypeScript directly.
 
 ## The rule that matters
 
@@ -63,6 +63,30 @@ and its own version, declared in the command's `emits`, not a field bolted onto 
 The package is versioned on its own and the schemas shipped inside it are the parley drafts at a
 pinned commit; `bun install` needs the package on npm, or a `bun link` to a local checkout of
 `flyingrobots/parley` while it is not.
+
+## Architecture
+
+All IO and every external tool sit behind a port, as `~/.agents/TYPESCRIPT.md` requires
+(flyingrobots/footprint#112). The ports in `src/ports/` cover git, merges, fetch, graft, `gh`,
+files, the clock, the environment, randomness and output. They are written in footprint's own
+types, and they hold no code.
+
+Adapters in `src/adapters/` implement the ports, and they are the only code that:
+
+- starts a process;
+- touches the filesystem;
+- reads the clock, the environment or randomness;
+- imports `@flyingrobots/parley-emit`.
+
+Encoding and decoding happen there too. An adapter turns argv, JSON or `-z` text into footprint's
+domain values, validated with `zod`, and back. Application logic never holds a JSON shape, an
+`unknown` outside a `catch`, a `Record<string, unknown>`, or an `as` cast other than `as const`.
+
+`test/architecture.test.ts` enforces this on the source. The modules that still break it are
+listed in `test/architecture-allowlist.ts`, each with the task that removes it. That list may
+only shrink: a new module never joins it. Tests of the logic use in-memory fakes at the ports.
+Real git, graft and `gh` run only in the adapters' own tests and in the contract suites that hold
+each fake to the real tool.
 
 ## Classification
 

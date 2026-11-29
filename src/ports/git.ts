@@ -1,0 +1,36 @@
+// Reading a repository: the questions footprint's logic asks of git, in footprint's own types.
+// The adapter (flyingrobots/footprint#104) answers them through @git-stunts/plumbing and owns
+// every argv, environment and parse; nothing here names a git command.
+import type { FileChange } from "../footprint.ts";
+import type { ChangedLines, Failure } from "../symbols.ts";
+
+/** A full commit id: 40 hex characters, or 64 in a SHA-256 repository. */
+export type CommitId = string;
+
+/** A remote the clone knows, by name and fetch URL. */
+export interface RemoteUrl {
+  readonly name: string;
+  readonly url: string;
+}
+
+export interface GitPort {
+  /** The commit a revision names, or null when it names none. */
+  resolve(revision: string): Promise<CommitId | null>;
+  /** Whether a revision names a commit at all, without resolving it to one. */
+  exists(revision: string): Promise<boolean>;
+  /** The best common ancestor of two commits, or null when they share none. */
+  mergeBase(a: CommitId, b: CommitId): Promise<CommitId | null>;
+  /** Per-file added and removed lines from `base` to `head`, renames followed. */
+  changedFiles(base: CommitId, head: CommitId): Promise<readonly FileChange[] | Failure>;
+  /** The lines one file's change touches, on each side. */
+  changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure>;
+  /** A file's content at a commit; null when the commit has no such file. */
+  readFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  /** Every tracked path of the working tree, or null when the index cannot be read. */
+  trackedFiles(): Promise<readonly string[] | null>;
+  /** The branch HEAD is on, or null when it is detached. */
+  currentBranch(): Promise<string | null>;
+  remotes(): Promise<readonly RemoteUrl[]>;
+  /** What the clone cannot answer: a shallow clone lacks history, a partial clone lacks objects. */
+  limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
+}

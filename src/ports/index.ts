@@ -1,0 +1,13 @@
+// footprint's ports: every IO and every external tool, in footprint's own types (AGENTS.md,
+// "Architecture"; flyingrobots/footprint#103). Adapters live in src/adapters/ and are the only
+// code that encodes or decodes a tool's wire format.
+export type { ClockPort } from "./clock.ts";
+export type { EnvironmentPort } from "./environment.ts";
+export type { FetchPort } from "./fetch.ts";
+export type { FilesPort } from "./files.ts";
+export type { GhPort, WrittenComment } from "./gh.ts";
+export type { CommitId, GitPort, RemoteUrl } from "./git.ts";
+export type { GraftPort } from "./graft.ts";
+export type { MergeAnalysis, MergeResult, MergesPort, Side } from "./merges.ts";
+export type { FootprintResult, OutputPort, Problem } from "./output.ts";
+export type { RandomPort } from "./random.ts";
