@@ -13,6 +13,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
 import { analyseSymbols, attribute, changedLines, classifyFile, edgeKey, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
 import { isFailure, listOpenPullRequests } from "../src/pulls.ts";
+import { ghCli } from "../src/adapters/gh.ts";
 import { graftOutliner, parseOutline, resolveGraft } from "../src/adapters/graft.ts";
 import { renderOverlap } from "../src/render.ts";
 import { OVERLAP_BUDGET } from "../src/bound.ts";
@@ -588,7 +589,7 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
       "exit 1",
     ].join("\n"));
     chmodSync(gh, 0o755);
-    const pulls = await listOpenPullRequests(gh, r.dir);
+    const pulls = await listOpenPullRequests(ghCli(gh, r.dir));
     if (isFailure(pulls)) throw new Error(pulls.reason);
     const { overlap } = await levels(r.dir, [...pulls.pullRequests]);
     expect(overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "gh.head_moved" });

@@ -1,23 +1,252 @@
 // The gh adapter (flyingrobots/footprint#107): the only code that runs gh or reads its JSON.
-import type { PullsFailure } from "../pulls.ts";
-import type { GhPort } from "../ports/index.ts";
+//
+// Every gh call footprint makes is here, all through `gh pr` and `gh api`:
+//
+//   gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit <n>
+//   gh pr diff <number> --name-only
+//   gh repo view --json nameWithOwner,url
+//   gh api repos/{owner}/{repo}/compare/<base>...<head>                       (src/adapters/gh-remote.ts)
+//   gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>
+//   gh api user --jq .login
+//   gh pr view <pr> --json headRefOid --jq .headRefOid
+//   gh api repos/{owner}/{repo}/issues/<pr>/comments --paginate --jq <one JSON object per comment>
+//   gh api --method POST  repos/{owner}/{repo}/issues/<pr>/comments --input - --jq <id and url>
+//   gh api --method PATCH repos/{owner}/{repo}/issues/comments/<id> --input - --jq <id and url>
+//
+// Each answer is decoded here with zod into footprint's own types: a listed pull request, a
+// repository, a comment, a written comment. The comment body is encoded here, as the JSON gh sends.
+// An answer that cannot be decoded is a stated failure with a code, never a throw: the code that
+// already named the case where one did (gh.list_unreadable, gh.compare_unpinned, gh.call_failed),
+// gh.response_invalid otherwise. `{owner}/{repo}` is gh's own placeholder, filled from the working
+// directory's remote.
+//
+// `gh` missing, unauthenticated or rate-limited is a stated limitation, never an omitted section:
+// an absent signal that reads as a clean signal is worse than no signal.
+//
+// test/gh-adapter.test.ts holds this adapter and test/fakes/gh.ts to one contract.
+
+import { $ } from "bun";
+import { z } from "zod";
+import { runBounded } from "../bounded.ts";
+import type { PullComment } from "../comment.ts";
+import type { ListedPullRequest, PullsFailure } from "../pulls.ts";
+import type { GhFailure, GhPort, GhRepository, WrittenComment } from "../ports/index.ts";
+import { REMOTE_TIMEOUT_MS } from "../remote.ts";
+import type { Failure } from "../symbols.ts";
+import { ghRemote } from "./gh-remote.ts";
 
 export interface GhCliOptions {
+  /** At most this many `gh api` reads of contents and compares per run. */
   readonly remoteBudget?: number;
+  /** Each of those reads is stopped after this long. */
   readonly remoteTimeoutMs?: number;
 }
 
-/** `gh` on PATH (or on `path`, when given), or null. */
+/** `gh` on PATH, or on `path` when it is given, or null. Nothing is installed and nothing is prompted for. */
 export function resolveGh(path?: string): string | null {
-  throw new Error(`not implemented: resolveGh(${String(path)})`);
+  return path === undefined ? Bun.which("gh") : Bun.which("gh", { PATH: path });
 }
 
-/** Why gh could not answer, from what it said. */
+/**
+ * Why `gh` could not answer, from what it said. The codes are stable; the reason is gh's own
+ * message, because a paraphrase of an authentication failure helps nobody.
+ */
 export function classifyFailure(stderr: string, exitCode: number): PullsFailure {
-  throw new Error(`not implemented: classifyFailure(${stderr}, ${exitCode})`);
+  const said = stderr.trim().split("\n").filter((l) => l !== "").join("; ") || `(no message, exit ${exitCode})`;
+  if (/rate limit/i.test(said)) return { code: "gh.rate_limited", reason: said };
+  if (/auth login|not logged in|requires authentication|authentication failed|bad credentials|HTTP 401/i.test(said)) {
+    return { code: "gh.unauthenticated", reason: said };
+  }
+  if (/no git remotes|not a git repository|known GitHub host|could not determine/i.test(said)) {
+    return { code: "gh.no_remote", reason: said };
+  }
+  return { code: "gh.list_failed", reason: said };
 }
 
-/** gh run from `location` in `cwd`. */
+const FIELDS = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid";
+const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
+const WRITTEN_JQ = "{id, html_url} | @json";
+/** `gh repo view` is stopped after this long. */
+const REPO_VIEW_TIMEOUT_MS = 20_000;
+
+/** gh run from `location`, in the working directory `cwd`. */
 export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): GhPort {
-  throw new Error(`not implemented: ghCli(${location}, ${cwd}, ${JSON.stringify(opts)})`);
+  /** One comment-side call: its stdout, or why not, named by its first three arguments. */
+  const call = (args: readonly string[], input?: string): string | GhFailure => {
+    const named = `gh ${args.slice(0, 3).join(" ")}`;
+    let r: { readonly exitCode: number | null; readonly out: string; readonly err: string };
+    try {
+      const ran = Bun.spawnSync([location, ...args], { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" });
+      r = { exitCode: ran.exitCode, out: ran.stdout.toString(), err: ran.stderr.toString() };
+    } catch (e) {
+      return { code: "gh.call_failed", reason: `${named} failed: gh could not start: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    if (r.exitCode !== 0) {
+      const f = classifyFailure(r.err, r.exitCode ?? 1);
+      return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: `${named} failed: ${f.reason}` };
+    }
+    return r.out;
+  };
+
+  const list = async (limit: number): Promise<readonly ListedPullRequest[] | PullsFailure> => {
+    const listed = await $`${location} pr list --state open --json ${FIELDS} --limit ${limit}`.cwd(cwd).quiet().nothrow();
+    if (listed.exitCode !== 0) return classifyFailure(listed.stderr.toString(), listed.exitCode);
+    return decodePullList(listed.text());
+  };
+
+  return {
+    location,
+    openPullRequests: list,
+    async changedFiles(pullRequest) {
+      const diff = await $`${location} pr diff ${pullRequest} --name-only`.cwd(cwd).quiet().nothrow();
+      if (diff.exitCode !== 0) return null;
+      return diff.text().split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    },
+    async repository() {
+      const view = await runBounded([location, "repo", "view", "--json", "nameWithOwner,url"], cwd, REPO_VIEW_TIMEOUT_MS, "gh repo view");
+      if (!view.ok) return { code: view.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: view.reason };
+      if (view.code !== 0) {
+        const f = classifyFailure(view.err, view.code);
+        return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: f.reason };
+      }
+      return decodeRepository(view.out);
+    },
+    remote: ghRemote(location, cwd, {
+      ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
+      timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
+    }),
+    async login() {
+      const out = call(["api", "user", "--jq", ".login"]);
+      return typeof out === "string" ? out.trim() : out;
+    },
+    async headCommit(pullRequest) {
+      const out = call(["pr", "view", String(pullRequest), "--json", "headRefOid", "--jq", ".headRefOid"]);
+      if (typeof out !== "string") return out;
+      const head = out.trim();
+      if (!/^[0-9a-f]{40}$/.test(head)) {
+        return { code: "gh.call_failed", reason: `gh pr view ${pullRequest} answered ${JSON.stringify(head)} for the head commit, not a commit id`, remedy: "run gh pr view by hand to see why" };
+      }
+      return head;
+    },
+    async comments(pullRequest) {
+      const endpoint = `repos/{owner}/{repo}/issues/${pullRequest}/comments`;
+      const out = call(["api", endpoint, "--paginate", "--jq", COMMENTS_JQ]);
+      return typeof out === "string" ? decodeComments(out, `gh api ${endpoint}`) : out;
+    },
+    async createComment(pullRequest, body) {
+      const out = call(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${pullRequest}/comments`, "--input", "-", "--jq", WRITTEN_JQ], encodeBody(body));
+      return typeof out === "string" ? decodeWritten(out, "gh api --method POST") : out;
+    },
+    async updateComment(id, body) {
+      const out = call(["api", "--method", "PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, "--input", "-", "--jq", WRITTEN_JQ], encodeBody(body));
+      return typeof out === "string" ? decodeWritten(out, "gh api --method PATCH") : out;
+    },
+  };
+}
+
+// --- Encoding and decoding -------------------------------------------------------------------
+
+/** The request body of a comment write, as gh's `--input -` reads it. */
+function encodeBody(body: string): string {
+  return JSON.stringify({ body });
+}
+
+type Json = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string };
+
+function parseJson(text: string): Json {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** Where a zod issue is, as `body` or `files[0].patch`. */
+function where(issues: readonly z.core.$ZodIssue[]): string {
+  const issue = issues[0];
+  if (issue === undefined) return "";
+  const at = issue.path.reduce<string>((s, k) => (typeof k === "number" ? `${s}[${k}]` : s === "" ? String(k) : `${s}.${String(k)}`), "");
+  return `${at === "" ? "" : `${at}: `}${issue.message}`;
+}
+
+// gh pr list --json. A row is read field by field, as it always was: a row without a numeric
+// `number` is left out, a title that is not text is empty, a draft is only `true`, and any other
+// field of the wrong type is absent.
+const optional = <T extends z.ZodType>(schema: T) => schema.optional().catch(undefined);
+const ListedRow = z.object({
+  number: z.number(),
+  title: z.string().catch(""),
+  isDraft: z.unknown().optional(),
+  headRefOid: optional(z.string()),
+  headRefName: optional(z.string()),
+  isCrossRepository: optional(z.boolean()),
+  baseRefName: optional(z.string()),
+  baseRefOid: optional(z.string()),
+});
+const ListedRows = z.array(z.unknown());
+
+/** `gh pr list --json` as the pull requests it lists, or gh.list_unreadable. Pure. */
+export function decodePullList(text: string): readonly ListedPullRequest[] | PullsFailure {
+  const unreadable = (why: string): PullsFailure => ({ code: "gh.list_unreadable", reason: `gh pr list --json returned output footprint could not read: ${why}` });
+  const json = parseJson(text);
+  if (!json.ok) return unreadable(json.message);
+  const rows = ListedRows.safeParse(json.value);
+  if (!rows.success) return unreadable("gh pr list did not return an array");
+  return rows.data.flatMap((value) => {
+    const row = ListedRow.safeParse(value);
+    if (!row.success) return [];
+    const r = row.data;
+    return [{
+      number: r.number,
+      title: r.title,
+      isDraft: r.isDraft === true,
+      ...(r.headRefOid === undefined ? {} : { headCommit: r.headRefOid }),
+      ...(r.headRefName === undefined ? {} : { headBranch: r.headRefName }),
+      ...(r.isCrossRepository === undefined ? {} : { crossRepository: r.isCrossRepository }),
+      ...(r.baseRefName === undefined ? {} : { baseBranch: r.baseRefName }),
+      ...(r.baseRefOid === undefined ? {} : { baseCommit: r.baseRefOid }),
+    }];
+  });
+}
+
+const Repository = z.object({ nameWithOwner: z.string(), url: z.string() });
+
+/** `gh repo view --json nameWithOwner,url` as the repository, or gh.response_invalid. Pure. */
+export function decodeRepository(text: string): GhRepository | Failure {
+  const json = parseJson(text);
+  if (!json.ok) return { code: "gh.response_invalid", reason: `gh repo view did not answer with JSON: ${json.message}` };
+  const repo = Repository.safeParse(json.value);
+  if (!repo.success) return { code: "gh.response_invalid", reason: `gh repo view answered a repository footprint could not read: ${where(repo.error.issues)}` };
+  return { nameWithOwner: repo.data.nameWithOwner, url: repo.data.url };
+}
+
+// One comment per line, as COMMENTS_JQ prints it. `login` is null for a deleted account.
+const Comment = z.object({ id: z.number(), login: z.string().nullable(), body: z.string(), created_at: z.string() });
+
+/** The comments listing as comments, or gh.response_invalid naming the line. Pure. */
+export function decodeComments(text: string, label: string): readonly PullComment[] | GhFailure {
+  const comments: PullComment[] = [];
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    const invalid = (why: string): GhFailure => ({ code: "gh.response_invalid", reason: `${label} answered a comment footprint could not read, on line ${i + 1}: ${why}` });
+    const json = parseJson(line);
+    if (!json.ok) return invalid(json.message);
+    const c = Comment.safeParse(json.value);
+    if (!c.success) return invalid(where(c.error.issues));
+    comments.push({ id: c.data.id, login: c.data.login, body: c.data.body, created_at: c.data.created_at });
+  }
+  return comments;
+}
+
+const Written = z.object({ id: z.number(), html_url: z.string() });
+
+/** A comment write's answer as the comment GitHub stored, or gh.response_invalid. Pure. */
+export function decodeWritten(text: string, label: string): WrittenComment | GhFailure {
+  const remedy = "the comment may have been written: look at the pull request before running footprint comment again";
+  const json = parseJson(text.trim());
+  if (!json.ok) return { code: "gh.response_invalid", reason: `${label} did not answer with JSON: ${json.message}`, remedy };
+  const w = Written.safeParse(json.value);
+  if (!w.success) return { code: "gh.response_invalid", reason: `${label} answered a comment footprint could not read: ${where(w.error.issues)}`, remedy };
+  return { id: w.data.id, url: w.data.html_url };
 }

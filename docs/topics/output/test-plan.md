@@ -245,7 +245,7 @@ because a publish dry run asks the registry about the package.
 | OUT-23l | Edge: contents over 1 MiB | `gh.content_too_large`, and no outline call | `symbol level through the GitHub API (flyingrobots/footprint#55) > contents over 1 MiB are gh.content_too_large and are never outlined` (`test/symbols-remote.test.ts`) | implemented |
 | OUT-23m | A path with `#`, `?`, a space | each segment percent-encoded in the contents path | `symbol level through the GitHub API (flyingrobots/footprint#55) > a path with URL-significant characters is encoded segment by segment` (`test/symbols-remote.test.ts`) | implemented |
 | OUT-23n | End to end through the CLI: one pull request local, the other's head absent | the overlap result is `footprint.overlap` 2.2.0, validates, and names `github: ["b"]` with `remoteCalls` counted | `symbol level through the GitHub API, end to end > a pull request whose head is not local gets a decided symbol level through the CLI, and the record validates` (`test/symbols-remote.test.ts`) | implemented |
-| OUT-23o | Every code in `src/remote.ts`, and the `github` field | each is in the 2.2.0 schema | `symbol level through the GitHub API, end to end > the schema accepts github and every code the remote reader can produce, and 2.2.0 is declared` (`test/symbols-remote.test.ts`) | implemented |
+| OUT-23o | Every code in `src/remote.ts` and `src/adapters/gh-remote.ts` (the remote reader's rules and its gh calls, flyingrobots/footprint#107), and the `github` field | each is in the 2.2.0 schema | `symbol level through the GitHub API, end to end > the schema accepts github and every code the remote reader can produce, and 2.2.0 is declared` (`test/symbols-remote.test.ts`) | implemented |
 
 ## Known gaps
 

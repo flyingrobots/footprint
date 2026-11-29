@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
 import { analyseSymbols, type Outliner, type Span } from "../src/symbols.ts";
-import { ghRemote, parseCompare } from "../src/remote.ts";
+import { ghRemote, parseCompare } from "../src/adapters/gh-remote.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -345,7 +345,8 @@ describe("symbol level through the GitHub API, end to end", () => {
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as { $defs: { fileLevel: { properties: { code: { enum: string[] }; github: unknown } } }; properties: { _schema: { properties: { version: { const: string } } } } };
     expect(schema.properties._schema.properties.version.const).toBe("2.3.0");
     expect(schema.$defs.fileLevel.properties.github).toBeDefined();
-    const source = readFileSync(join(ROOT, "src/remote.ts"), "utf8");
+    // The remote reader is its rules (src/remote.ts) and its gh calls (src/adapters/gh-remote.ts, flyingrobots/footprint#107).
+    const source = ["src/remote.ts", "src/adapters/gh-remote.ts"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
     const produced = [...new Set([...source.matchAll(/"(gh\.[a-z_]+)"/g)].map((m) => m[1]!))].sort();
     expect(produced.length).toBeGreaterThanOrEqual(7);
     for (const code of produced) expect(schema.$defs.fileLevel.properties.code.enum).toContain(code);

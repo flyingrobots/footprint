@@ -3,7 +3,7 @@
 // requests.
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { computeOverlap, mergeWaves, sharedFiles, unavailableOverlap, type PullRequest } from "../src/overlap.ts";
-import { classifyFailure } from "../src/pulls.ts";
+import { classifyFailure } from "../src/adapters/gh.ts";
 import type { MergeResult } from "../src/merge.ts";
 import type { SymbolLevel } from "../src/symbols.ts";
 

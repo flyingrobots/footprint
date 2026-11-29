@@ -116,6 +116,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   output does not change for any answer graft 0.14.0 gives. A `graft struct review` answer under
   another `_schema` id or version, or without its `files` or `breakingChanges`, is now a stated
   limitation (`graft.review_failed`), where it used to be read as it came.
+- **gh runs, and its JSON is read, only in its adapter** (flyingrobots/footprint#107),
+  `src/adapters/gh.ts` and `src/adapters/gh-remote.ts`, which check each answer with `zod`. The
+  output does not change for any answer gh gives today. `footprint comment` now states an answer
+  it cannot read as `gh.response_invalid`: a comment line that is not JSON or lacks its id, body
+  or date, and a write answered without an id and URL, whose remedy says the comment may have been
+  written. These used to throw, or to be read as they came. A listed pull request that is not an
+  object (`null`, say) is left out, where reading it used to throw.
 
 ## [0.7.1] — 2026-11-24
 

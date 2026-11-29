@@ -295,8 +295,8 @@ describe("the gh adapter states an answer it cannot read; it never throws (flyin
   });
 
   test("a row without a number is left out, and a field of the wrong type is read as absent, as before", async () => {
-    const rows = [{ number: "7", title: "string number" }, null, [], { number: 9, title: 3, isDraft: "yes", headRefOid: 1, isCrossRepository: "no" }];
-    expect(await answering(JSON.stringify(rows)).openPullRequests(100)).toEqual([{ number: 9, title: "", isDraft: false }]);
+    const rows = [{ number: "7", title: "string number" }, null, [], { number: 9, title: 3, isDraft: "yes", headRefOid: 1, isCrossRepository: "no" }, { number: 10 }];
+    expect(await answering(JSON.stringify(rows)).openPullRequests(100)).toEqual([{ number: 9, title: "", isDraft: false }, { number: 10, title: "", isDraft: false }]);
   });
 
   test("a compare that is not JSON is gh.compare_unpinned, with today's reason", async () => {

@@ -1,0 +1,136 @@
+// The gh adapter's remote reads (flyingrobots/footprint#55, #107): the read-only `gh api` calls
+// the symbol level falls back to when a pull request's commits are not in the clone.
+//
+// Two calls, both GET, both naming only commit ids and the file's own path:
+//
+//   gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>
+//   gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>
+//
+// The compare is decoded here with zod into a RemoteCompare: `merge_base_commit.sha` is the merge
+// base, and each file's `patch` is the diff from that merge base to the head. An answer that does
+// not pin the comparison to exact commits is gh.compare_unpinned, never an empty answer. Each call
+// runs under a deadline with its stdout capped. The budget, the cache and the stop after a rate
+// limit are footprint's own rules, in src/remote.ts.
+
+import { z } from "zod";
+import type { ByteReader } from "../bounded.ts";
+import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type Remote, type RemoteApi, type RemoteCompare } from "../remote.ts";
+import type { Failure } from "../symbols.ts";
+import { classifyFailure } from "./gh.ts";
+
+// GitHub's compare. Read in the order footprint has always checked it: the merge base, then the
+// file list, then each file, where an entry without a file name is left out.
+const MergeBase = z.object({ merge_base_commit: z.object({ sha: z.string().regex(FULL_COMMIT) }) });
+const FileList = z.object({ files: z.array(z.unknown()) });
+const FileEntry = z.object({ filename: z.string(), status: z.unknown().optional(), patch: z.unknown().optional() });
+
+/** `gh api repos/.../compare/...` as the merge base it pins and the patches of its files. Pure. */
+export function parseCompare(text: string): RemoteCompare | Failure {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return { code: "gh.compare_unpinned", reason: "the GitHub compare answered output that is not JSON, so there is no exact merge base" };
+  }
+  const base = MergeBase.safeParse(v);
+  if (!base.success) {
+    return { code: "gh.compare_unpinned", reason: "the GitHub compare did not state its merge base as a commit id (merge_base_commit.sha), so the comparison is not pinned to exact commits" };
+  }
+  const files = FileList.safeParse(v);
+  if (!files.success) return { code: "gh.compare_unpinned", reason: "the GitHub compare carried no file list" };
+  const patches = new Map<string, string | Failure>();
+  for (const f of files.data.files) {
+    const parsed = FileEntry.safeParse(f);
+    if (!parsed.success) continue;
+    const e = parsed.data;
+    if (e.status === "renamed" || e.status === "copied") {
+      patches.set(e.filename, { code: "gh.patch_unavailable", reason: `GitHub reports ${e.filename} as ${String(e.status)}, and its patch is against another path; footprint reads renames as unknown rather than guess` });
+    } else if (typeof e.patch !== "string") {
+      patches.set(e.filename, { code: "gh.patch_unavailable", reason: `GitHub gave no patch for ${e.filename} (it omits one for binary files and very large diffs)` });
+    } else {
+      patches.set(e.filename, e.patch);
+    }
+  }
+  return { mergeBase: base.data.merge_base_commit.sha, patches };
+}
+
+/** The path of a contents read: each segment percent-encoded, so `#`, `?` and `%` in a file name stay in the path. */
+export function contentsPath(sha: string, path: string): string {
+  return `repos/{owner}/{repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`;
+}
+
+interface Ran { readonly code: number; readonly out: string; readonly err: string }
+
+/** `gh` with its stdout capped; killed at the deadline, or when stdout passes the cap. */
+async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number, maxBytes: number): Promise<Ran | "timeout" | "too_large"> {
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
+  } catch (e) {
+    return { code: 127, out: "", err: `gh could not start: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+  const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
+  let tooLarge = false;
+  const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
+    const decoder = new TextDecoder();
+    let text = "";
+    let bytes = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      bytes += value.length;
+      if (bytes > cap) {
+        if (isOut) { tooLarge = true; proc.kill("SIGKILL"); }
+        reader.cancel().catch(() => {});
+        return text;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
+  const done = Promise.all([proc.exited, drain(outReader, maxBytes, true), drain(errReader, 64 * 1024, false)]);
+  const settled = await Promise.race([done, deadline]);
+  clearTimeout(timer);
+  if (settled === "timeout") {
+    proc.kill("SIGKILL");
+    outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
+    done.catch(() => {});
+    return "timeout";
+  }
+  if (tooLarge) return "too_large";
+  const [code, out, err] = settled;
+  if (proc.signalCode !== null && proc.signalCode !== undefined) return "timeout";
+  return { code, out, err };
+}
+
+/** The two reads over `gh api`, unbounded: each call runs, under its deadline, when asked. */
+export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
+  const read = async (args: string[], what: string, maxBytes: number): Promise<string | Failure> => {
+    const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
+    if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
+    if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
+    if (r.code !== 0) {
+      const f = classifyFailure(r.err, r.code);
+      return f.code === "gh.rate_limited" ? f : { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
+    }
+    return r.out;
+  };
+  return {
+    timeoutMs,
+    async compare(base, head) {
+      const out = await read(["api", `repos/{owner}/{repo}/compare/${base}...${head}`], compareLabel(base, head), 64 * MAX_CONTENT_BYTES);
+      return typeof out === "string" ? parseCompare(out) : out;
+    },
+    content: (sha, path) => read(["api", "-H", "Accept: application/vnd.github.raw", contentsPath(sha, path)], contentLabel(sha, path), MAX_CONTENT_BYTES),
+  };
+}
+
+/**
+ * The real remote reader, over `gh`: `budget` calls per run (counted when started, cached by
+ * request), `timeoutMs` each, and no further call after a rate limit.
+ */
+export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeoutMs?: number } = {}): Remote {
+  return boundedRemote(ghApi(gh, cwd, opts.timeoutMs ?? REMOTE_TIMEOUT_MS), opts.budget === undefined ? {} : { budget: opts.budget });
+}
