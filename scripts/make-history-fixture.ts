@@ -121,6 +121,6 @@ write({ "README.md": "# fixture\n\nA small project for footprint's CLI tests.\n\
 commit("docs", "Point the README at the guide");
 
 mkdirSync(dirname(OUT), { recursive: true });
-git("-c", "pack.threads=1", "bundle", "create", "-q", OUT, "main", "--tags");
+git("-c", "pack.threads=1", "bundle", "create", "-q", OUT, "HEAD", "main", "--tags");
 console.log(OUT);
 for (const line of git("tag", "--format=%(refname:short) %(objectname)").split("\n")) console.log(line);
