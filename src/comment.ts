@@ -20,6 +20,7 @@ import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
 import { cellText, noMentions } from "./cell.ts";
 import { classifyFailure, resolveGh } from "./pulls.ts";
+import type { ClockPort, FilesPort } from "./ports/index.ts";
 
 export const COMMENT_SCHEMA = JSON.parse(readFileSync(new URL("../schemas/footprint.comment.schema.json", import.meta.url), "utf8")) as Record<string, unknown>;
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
@@ -151,9 +152,9 @@ export function findTarget(comments: readonly PullComment[], login: string): Tar
   return { kind: "none" };
 }
 
-/** UTC ISO-8601 to the second. */
-export function timestamp(now: Date = new Date()): string {
-  return now.toISOString().replace(/\.\d{3}Z$/, "Z");
+/** UTC ISO-8601 to the second, as the clock reads now. */
+export function timestamp(clock: ClockPort): string {
+  return new Date(clock.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 /** GitHub's own short form of a commit id. */
@@ -178,10 +179,16 @@ function gh(bin: string, cwd: string, args: readonly string[], input?: string): 
 const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
 const WRITTEN_JQ = "{id, html_url} | @json";
 
+/** What the comment command reads from the host: the report file, and the time for its Changelog row. */
+export interface CommentSystem {
+  readonly files: FilesPort;
+  readonly clock: ClockPort;
+}
+
 /** The `comment` command. */
-export async function commentCommand(run: Run, args: readonly string[]): Promise<void> {
+export async function commentCommand(run: Run, args: readonly string[], system: CommentSystem): Promise<void> {
   try {
-    await post(run, args);
+    await post(run, args, system);
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     run.error({ code: e.code, problem: e.problem, remedy: e.remedy, ...(e.target === undefined ? {} : { remedy_target: e.target }) });
@@ -190,7 +197,7 @@ export async function commentCommand(run: Run, args: readonly string[]): Promise
 
 const USAGE = "footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]";
 
-async function post(run: Run, argv: readonly string[]): Promise<void> {
+async function post(run: Run, argv: readonly string[], system: CommentSystem): Promise<void> {
   const parsed = parseArgs(argv, ["--report", "--change", "--reason", "--remarks"]);
   if (!parsed.ok) throw new Refused("args.invalid", parsed.problem, `usage: ${USAGE}`);
   const { positionals, flags } = parsed;
@@ -202,11 +209,9 @@ async function post(run: Run, argv: readonly string[]): Promise<void> {
     if (flags[f] === undefined) throw new Refused("args.invalid", `${f} is required`, `usage: ${USAGE}`);
   }
   const reportPath = resolve(run.cwd, flags["--report"]!);
-  let report: string;
-  try {
-    report = readFileSync(reportPath, "utf8");
-  } catch (e) {
-    throw new Refused("report.unreadable", `the report ${reportPath} could not be read: ${e instanceof Error ? e.message : String(e)}`, "write the report with `footprint <range> --human > <file>` first", reportPath);
+  const report = await system.files.readText(reportPath);
+  if (typeof report !== "string") {
+    throw new Refused("report.unreadable", `the report ${reportPath} could not be read: ${report.reason}`, "write the report with `footprint <range> --human > <file>` first", reportPath);
   }
   if (report.trim() === "") throw new Refused("report.unreadable", `the report ${reportPath} is empty`, "write the report with `footprint <range> --human > <file>` first", reportPath);
 
@@ -244,7 +249,7 @@ async function post(run: Run, argv: readonly string[]): Promise<void> {
 
   const carried = target.kind === "marked" ? parseChangelog(target.comment.body) : { rows: [], dropped: 0 };
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
-  const row: ChangelogRow = { timestamp: timestamp(), sha: head.slice(0, SHORT_SHA), change: flags["--change"]!, reason: flags["--reason"]!, remarks };
+  const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change: flags["--change"]!, reason: flags["--reason"]!, remarks };
   let built: Built;
   try {
     built = buildComment(report, carried, rowLine(row));

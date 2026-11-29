@@ -21,14 +21,17 @@ import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVE
 import { parseArgs } from "./args.ts";
 import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./impact.ts";
 import { COMMENT_SCHEMA, COMMENT_TYPE, commentCommand, commentProse } from "./comment.ts";
-import { readFileSync } from "node:fs";
 import { noMentions } from "./cell.ts";
 import { join, resolve as resolvePath } from "node:path";
+import { systemClock, systemEnvironment, systemFiles } from "./adapters/system.ts";
 
 let markdown = "";
 let landingMarkdown = "";
 let blastMarkdown = "";
 let overlapMarkdown = "";
+
+/** The host's files, clock and environment: the one place footprint builds these adapters. */
+const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: systemEnvironment() };
 
 const tool = defineTool({
   name: "footprint",
@@ -102,11 +105,9 @@ async function footprint(run: Run, args: string[]): Promise<void> {
   const impactPath = parsed.flags["--impact"];
   if (impactPath !== undefined) {
     const at = resolvePath(run.cwd, impactPath);
-    let text: string;
-    try {
-      text = readFileSync(at, "utf8");
-    } catch (e) {
-      run.error({ code: "impact.invalid", problem: `the impact file ${at} could not be read: ${e instanceof Error ? e.message : String(e)}`, remedy: "write one JSON object per line, {symbol, system, file?, impact, dataFlow}; an empty file is allowed", remedy_target: at });
+    const text = await SYSTEM.files.readText(at);
+    if (typeof text !== "string") {
+      run.error({ code: "impact.invalid", problem: `the impact file ${at} could not be read: ${text.reason}`, remedy: "write one JSON object per line, {symbol, system, file?, impact, dataFlow}; an empty file is allowed", remedy_target: at });
       return;
     }
     const entries = parseImpact(text);
@@ -159,7 +160,7 @@ async function footprint(run: Run, args: string[]): Promise<void> {
   const head = headId ?? ends.head;
   const baseRef = await rangeBase(run.cwd, pinned);
 
-  const graft = await resolveGraft(process.env.FOOTPRINT_GRAFT);
+  const graft = await resolveGraft(SYSTEM.environment.get("FOOTPRINT_GRAFT"));
   run.step(graft === null ? "structural analysis unavailable" : `structural analysis via ${graft}`, graft === null ? "graft could not be resolved through the package or PATH; the report states the limitation rather than omitting the section" : "graft resolved through the package dependency, PATH or FOOTPRINT_GRAFT");
   const reviewed = graft === null || changes.length === 0 || !baseRef.ok ? null : await structuralReview(graft, run.cwd, baseRef.ref, head);
   const review = reviewed === null || "failed" in reviewed ? null : reviewed;
@@ -175,7 +176,7 @@ async function footprint(run: Run, args: string[]): Promise<void> {
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
-  const landing = landingPlan(changes.map((c) => c.path), readLandingDocs(run.cwd));
+  const landing = landingPlan(changes.map((c) => c.path), await readLandingDocs(SYSTEM.files, run.cwd));
   run.step(
     `landing plan: ${landing.after_merge.statement}`,
     `after-merge steps are read from ${LANDING_DOCUMENTS.join(" and ")} under the working directory, never invented; ` +
@@ -397,7 +398,7 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const ends = range === null ? [null, null] : range.split(/\.{2,3}/);
   const rev = async (ref: string | null) => (ref === null ? null : (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow()).text().trim() || null);
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends[0] ?? null), head_commit: await rev(ends[1] || "HEAD"), graft: process.env.FOOTPRINT_GRAFT ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends[0] ?? null), head_commit: await rev(ends[1] || "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
@@ -417,5 +418,5 @@ function inputs(args: string[], command: string): { path: string }[] {
 // the first positional argument is `comment` (flyingrobots/footprint#59).
 const argv = process.argv.slice(2);
 const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
-const status = await main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => (named === "comment" ? commentCommand(run, args) : footprint(run, args)), { resolved, inputs });
+const status = await main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => (named === "comment" ? commentCommand(run, args, SYSTEM) : footprint(run, args)), { resolved, inputs });
 process.exit(status);
