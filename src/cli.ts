@@ -8,9 +8,11 @@ import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./render.ts";
 import { resolveGraft, structuralReview } from "./graft.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
-import { computeOverlap, underReview, unavailableOverlap, type Overlap, type RangeHead } from "./overlap.ts";
+import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
+import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, resolveGh } from "./pulls.ts";
-import { analyseSymbols, graftOutliner, type Symbols } from "./symbols.ts";
+import { analyseSymbols, edgeKey, graftOutliner, type Symbols } from "./symbols.ts";
 import { ghRemote } from "./remote.ts";
 import { COMPOSITION_SCHEMA, COMPOSITION_TYPE, compositionRecord, LANDING_SCHEMA, LANDING_TYPE, landingRecord, OVERLAP_SCHEMA, OVERLAP_TYPE, overlapRecord } from "./report.ts";
 import { BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE, attachCallSites, exportSurface, rangeBase, rangeEnds, exportsRecord, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -21,7 +23,7 @@ import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./
 import { COMMENT_SCHEMA, COMMENT_TYPE, commentCommand, commentProse } from "./comment.ts";
 import { readFileSync } from "node:fs";
 import { noMentions } from "./cell.ts";
-import { resolve as resolvePath } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 
 let markdown = "";
 let landingMarkdown = "";
@@ -34,9 +36,16 @@ const tool = defineTool({
   commands: {
     footprint: {
       intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
-      // The network is read-only and optional: `gh` for the open pull requests, nothing else.
+      // The network is read-only and optional: `gh` for the open pull requests and the repository
+      // they belong to, and a `git fetch` of a pull request head the clone lacks, into footprint's
+      // scratch repository (flyingrobots/footprint#80).
       // The working tree itself is read for the call sites of the changed symbols (#10).
-      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: [], network: true, idempotent: true },
+      // git merge-tree runs in a scratch repository footprint owns, where a pull request head the
+      // clone lacks is fetched (flyingrobots/footprint#80, docs/adr/0001); the clone is never written.
+      // In a partial clone, git itself fetches the blobs the composition's diff and the call-site
+      // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
+      // partial clone is a stated limitation for merges and the symbol level).
+      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
       // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
       secrets: [],
       emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
@@ -72,10 +81,10 @@ async function defaultBase(): Promise<string | null> {
   return null;
 }
 
-const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>]";
+const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--no-fetch]";
 
 async function footprint(run: Run, args: string[]): Promise<void> {
-  const parsed = parseArgs(args, ["--max-chars", "--impact"]);
+  const parsed = parseArgs(args, ["--max-chars", "--impact"], ["--no-fetch"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     run.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
     return;
@@ -219,7 +228,8 @@ async function footprint(run: Run, args: string[]): Promise<void> {
   run.result(exportsRecord(range, surface, unanalysed), BLAST_RADIUS_TYPE, { markdown: blastMarkdown });
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
-  const overlap = await crossPullRequest(run, changes.map((c) => c.path), { ref: ends.head, commit: headId }, baseRef, graft);
+  const fetchHeads = parsed.flags["--no-fetch"] === undefined;
+  const overlap = await crossPullRequest(run, changes.map((c) => c.path), { ref: ends.head, commit: headId }, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
   overlapMarkdown = renderOverlap(overlap, OVERLAP_BUDGET);
   run.result(overlapRecord(range, overlap), OVERLAP_TYPE, { markdown: overlapMarkdown });
 }
@@ -235,6 +245,7 @@ async function crossPullRequest(
   headRef: { readonly ref: string; readonly commit: string | null },
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: string | null,
+  mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
 ): Promise<Overlap> {
   const gh = resolveGh();
   if (gh === null) {
@@ -249,6 +260,28 @@ async function crossPullRequest(
   }
   const self = underReview(pulls.pullRequests, await rangeHead(headRef.ref, headRef.commit));
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit });
+  // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
+  // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
+  // level below borrows its objects, so the clone is never written.
+  // Asked whether or not fetching is on: under --no-fetch the source still names the command to run.
+  const fetchFrom = await pullSource(gh, run.cwd);
+  if (fetchFrom === undefined) run.step("pull request heads would be fetched from origin", "gh repo view did not name the repository gh lists pull requests from, so origin stands in for it; in a fork, origin may be the wrong repository");
+  const runner = mergeRunner({ repo: run.cwd, fetch: mergeOpts.fetch, ...(fetchFrom === undefined ? {} : { fetchFrom }) });
+  // Refs of pull requests no longer open go; only from a complete list, or an open pull request
+  // past the list's limit would lose its ref.
+  if (!(pulls.pullRequests.length >= pulls.limit)) {
+    const { pruned } = await runner.prune(pulls.pullRequests.map((p) => p.number));
+    if (pruned.length > 0) run.step(`pruned ${pruned.length} fetched head${pruned.length === 1 ? "" : "s"} of pull requests no longer open`, `refs/footprint/pull/<n> deleted from the scratch repository ${runner.scratchDir} for ${pruned.map((n) => `#${n}`).join(", ")}, which gh no longer lists as open`);
+  }
+  const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
+  // A head that moved between gh's two listings is never merged at its first commit (bot review of #98).
+  const sideOf = (n: number): Side | MergeResult => pullSide(byNumber.get(n) ?? { number: n });
+  const isSide = (s: Side | MergeResult): s is Side => "commit" in s;
+  const involved = new Set([...fileLevel.conflicts.flatMap((c) => [c.a, c.b]), ...fileLevel.overlapping.map((o) => o.number)]);
+  for (const n of [...involved].sort((x, y) => x - y)) {
+    const side = sideOf(n);
+    if (isSide(side)) await runner.ensure(side);
+  }
   // The symbol level of every shared file (flyingrobots/footprint#33), bounded: only the shared
   // files of pairs that share one, an outline budget per run and a timeout per graft call.
   const outliner = graft === null ? null : graftOutliner(graft);
@@ -262,6 +295,10 @@ async function crossPullRequest(
       range: baseRef.ok ? { base: baseRef.ref, head: headRef.commit ?? headRef.ref } : { code: "git.merge_base", reason: `${baseRef.detail}, so this change has no merge base to compare symbols from` },
       outliner,
       remote: ghRemote(gh, run.cwd),
+      ...(runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
+      // A partial clone is never read for blobs: a git older than 2.45 ignores GIT_NO_LAZY_FETCH
+      // and would fetch them into the clone (bot review of #98).
+      partialClone: isPartialClone(run.cwd, process.env),
     });
   } catch (e) {
     // The symbol level is enrichment: a fault in it leaves every edge undetermined (file-level),
@@ -273,11 +310,27 @@ async function crossPullRequest(
     const cleanup = outliner?.dispose() ?? null;
     if (cleanup !== null) run.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the overlap result is unaffected" });
   }
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit, symbols });
+  const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>
+    !isSide(a) ? a : !isSide(b) ? b : runner.merge(a, b);
+  const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
+  const edges = new Map<string, MergeResult>();
+  for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), sideOf(c.b)));
+  const overlapping = new Map<number, MergeResult>();
+  for (const o of fileLevel.overlapping) {
+    overlapping.set(o.number, mine === null ? notRun("this change's head is not a commit") : await mergeOf(mine, sideOf(o.number)));
+  }
+  const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
+  const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit, symbols, merges });
+  const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
+  run.step(
+    `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
+    `git merge-tree --write-tree on each pair of heads and on this change's head and its base's tip; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} merges, each stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
+  );
   const counted = (lv: string) => overlap.conflicts.filter((c) => c.symbolLevel.level === lv).length;
   if (symbols !== undefined) run.step(
     `symbol level of ${overlap.conflicts.length} edge${overlap.conflicts.length === 1 ? "" : "s"}: ${counted("symbol-disjoint")} disjoint, ${counted("symbol-overlapping")} overlapping, ${counted("undetermined")} undetermined`,
-    `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are not in the clone is read over read-only gh api calls by commit id, never fetched (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
+    `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are in neither the clone nor footprint's scratch repository is read over read-only gh api calls by commit id (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
   );
   if (self !== null) run.step(`#${self} is the pull request under review`, "its head commit is the range's head commit (or, failing a commit match, its same-repository head branch is the range's head branch), so it is excluded from the overlap rather than listed against itself");
   run.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
@@ -295,6 +348,25 @@ async function crossPullRequest(
  * run, and the branch name when the head is a branch (HEAD resolves to the checked-out branch;
  * `origin/x` is branch `x`; a commit id or a tag has no branch name).
  */
+/**
+ * Where pull request heads are fetched from: the repository gh lists them from (`gh repo view`
+ * resolves the same default repository `gh pr list` does), reached through the clone's own remote
+ * for it when there is one. Undefined when gh cannot say, and the runner falls back to origin. In a
+ * fork with an upstream remote, origin is the wrong repository (review of #98).
+ */
+async function pullSource(gh: string, cwd: string): Promise<string | undefined> {
+  const view = await runBounded([gh, "repo", "view", "--json", "nameWithOwner,url"], cwd, 20_000, "gh repo view");
+  if (!view.ok || view.code !== 0) return undefined;
+  let repo: { nameWithOwner?: unknown; url?: unknown };
+  try { repo = JSON.parse(view.out) as typeof repo; } catch { return undefined; }
+  if (typeof repo.nameWithOwner !== "string" || typeof repo.url !== "string") return undefined;
+  const remotes = await runBounded(["git", "remote", "-v"], cwd, 20_000, "git remote -v");
+  const list = remotes.ok && remotes.code === 0
+    ? remotes.out.split("\n").flatMap((l) => { const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(l); return m === null ? [] : [{ name: m[1]!, url: m[2]! }]; })
+    : [];
+  return fetchSourceFor(list, repo.nameWithOwner, repo.url);
+}
+
 async function rangeHead(ref: string, commit: string | null): Promise<RangeHead> {
   const text = async (...cmd: string[]) => (await $`${cmd}`.quiet().nothrow()).text().trim() || null;
   let branch: string | null = null;
@@ -314,7 +386,7 @@ async function rangeHead(ref: string, commit: string | null): Promise<RangeHead>
 async function resolved(args: string[], command: string): Promise<Record<string, unknown>> {
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
     return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null };
@@ -329,12 +401,13 @@ async function resolved(args: string[], command: string): Promise<Record<string,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
+    ...(flags["--no-fetch"] === undefined ? {} : { no_fetch: true }),
   };
 }
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
   return path === undefined ? [] : [{ path }];

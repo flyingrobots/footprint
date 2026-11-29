@@ -207,7 +207,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     const failed = await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], g.gh);
     expect(file0(failed)).toMatchObject({ level: "undetermined", code: "gh.remote_failed" });
     expect(file0(failed).reason).toContain("404");
-    expect(file0(failed).reason).toContain("git fetch origin pull/1/head");
+    expect(file0(failed).reason).toContain("git fetch <the repository gh lists> pull/1/head");
   }, runs(2));
 
   test("a rate limit is gh.rate_limited, and once hit no further call is made", async () => {
@@ -341,7 +341,7 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(status).toBe(0);
     const lines = `${stdout}${stderr}`.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
     const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as Record<string, unknown> & { _schema: { version: string }; overlap: ReturnType<typeof computeOverlap> };
-    expect(result._schema.version).toBe("2.2.0");
+    expect(result._schema.version).toBe("2.3.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
     expect(validate(result)).toBe(true);
@@ -349,9 +349,9 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(result.overlap.symbolAnalysis.remoteCalls).toBe(3);
   }, 60_000);
 
-  test("the schema accepts github and every code the remote reader can produce, and 2.2.0 is declared", () => {
+  test("the schema accepts github and every code the remote reader can produce, and the current version, 2.3.0, is declared", () => {
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as { $defs: { fileLevel: { properties: { code: { enum: string[] }; github: unknown } } }; properties: { _schema: { properties: { version: { const: string } } } } };
-    expect(schema.properties._schema.properties.version.const).toBe("2.2.0");
+    expect(schema.properties._schema.properties.version.const).toBe("2.3.0");
     expect(schema.$defs.fileLevel.properties.github).toBeDefined();
     const source = readFileSync(join(ROOT, "src/remote.ts"), "utf8");
     const produced = [...new Set([...source.matchAll(/"(gh\.[a-z_]+)"/g)].map((m) => m[1]!))].sort();

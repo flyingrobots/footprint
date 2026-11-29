@@ -12,6 +12,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   matters. `bunx @flyingrobots/footprint` still runs `footprint` (checked against a packed
   tarball). For help, run `git-footprint --help`: git turns `git footprint --help` into a man-page
   lookup. The skill uses `git footprint` when `command -v git-footprint` answers.
+- **git merge-tree results on overlap edges** (flyingrobots/footprint#80). Every edge, every
+  overlapping pull request and this change against its base carry a `merge`: `clean`,
+  `conflicted` with the paths git stops on, or `unavailable` with a code and a reason, from
+  `git merge-tree --write-tree`, which merges without a checkout or the index. A conflicted edge
+  separates waves and a clean one does not; without a result the symbol level decides as before.
+  A clean merge is textual evidence, not a claim that the changes work together. Merges are
+  bounded (300 a run, 10 s each) and recorded in `mergeAnalysis`. A git without
+  `merge-tree --write-tree` or `--attr-source` is a stated limitation
+  (`git.merge_tree_unsupported`). `footprint.overlap` moves to 2.3.0.
+- **Merges run in a scratch repository footprint owns**, never in the clone (ADR 0001). It
+  borrows the clone's objects, runs with no user configuration, and reads the repository's
+  committed `.gitattributes` from the merge base, so neither a user's settings nor their checkout
+  changes which paths conflict. It lives at `$XDG_CACHE_HOME/footprint/scratch/` (default
+  `~/.cache/footprint/scratch/`); the effects declaration names that write.
+- **A pull request head the clone lacks is fetched into the scratch repository** (at most 100 a
+  run, 30 s each), so the merge and the symbol level read it locally while the clone stays
+  unwritten, even when git has set `GIT_DIR` (a hook, an alias, a linked worktree). The source is
+  the repository `gh` lists pull requests from, through the clone's matching remote, so a fork with
+  an upstream fetches from upstream; the clone's `http.*`, `credential.*` and `url.*` settings come
+  along. After a fetch times out or cannot reach the remote, the rest are not attempted that run.
+  Refs of pull requests no longer open are pruned each run, and scratch repositories of clones
+  that no longer exist are removed. A shallow clone (`git.shallow_clone`) and a partial clone
+  (`git.partial_clone`) are stated limitations, and no read the overlap makes into the clone
+  fetches lazily (in a partial clone, the composition's diff still lets git fetch the blobs it
+  needs, as any `git diff` there does; the effects declaration says so);
+  SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
+  `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
+  before.
 
 ### Fixed
 

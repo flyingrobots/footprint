@@ -13,19 +13,19 @@ export const GRAFT_TIMEOUT_MS = 60_000;
 
 export type Bounded =
   | { readonly ok: true; readonly code: number; readonly out: string; readonly err: string }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: false; readonly kind: "start" | "timeout" | "signal"; readonly reason: string };
 
-export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string): Promise<Bounded> {
+export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // Its own process group, so the deadline can stop the grandchildren too.
-    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
+    proc = Bun.spawn([...cmd], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true, ...(env === undefined ? {} : { env }) });
   } catch (e) {
-    return { ok: false, reason: `${label} could not start: ${e instanceof Error ? e.message : String(e)}` };
+    return { ok: false, kind: "start", reason: `${label} could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
   const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
   const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-  const timedOut: Bounded = { ok: false, reason: `${label} did not answer within ${timeoutMs} ms and was stopped` };
+  const timedOut: Bounded = { ok: false, kind: "timeout", reason: `${label} did not answer within ${timeoutMs} ms and was stopped` };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
   const done = Promise.all([proc.exited, drain(outReader), drain(errReader)]);
@@ -38,7 +38,7 @@ export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs:
     return timedOut;
   }
   const [code, out, err] = settled;
-  if (proc.signalCode !== null && proc.signalCode !== undefined) return { ok: false, reason: killedBy(label, proc.signalCode, err) };
+  if (proc.signalCode !== null && proc.signalCode !== undefined) return { ok: false, kind: "signal", reason: killedBy(label, proc.signalCode, err) };
   return { ok: true, code, out, err };
 }
 

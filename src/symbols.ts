@@ -335,10 +335,29 @@ export interface AnalyseInput {
    * base commit is not in the local clone. Null or absent: such a side stays undetermined.
    */
   readonly remote?: Remote | null;
+  /**
+   * An object directory to read as well as the clone's: the scratch repository's, where the merge
+   * runner fetched the heads the clone lacks (ADR 0001). Read through
+   * GIT_ALTERNATE_OBJECT_DIRECTORIES, so the clone itself is never written.
+   */
+  readonly borrowObjects?: string;
+  /**
+   * The clone is a partial clone: no blob is read from it, since a git older than 2.45 ignores
+   * GIT_NO_LAZY_FETCH and would fetch the blob into the clone. Every file is undetermined.
+   */
+  readonly partialClone?: boolean;
 }
 
+const PARTIAL = { ok: false as const, code: "git.partial_clone" as const, reason: "the clone is a partial clone, and reading a blob it lacks would fetch it into the clone; a fresh full clone, made without --filter, makes the symbol level available" };
+
+/** Object directories lent to a repository for the length of one analyseSymbols call. */
+const borrowed = new Map<string, string>();
+
 async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text: string; err: string }> {
-  const r = await $`git -C ${repo} ${args}`.quiet().nothrow();
+  const lent = borrowed.get(repo);
+  // GIT_NO_LAZY_FETCH: in a partial clone a read must not fetch the object it lacks into the clone;
+  // the file is then undetermined with git's message.
+  const r = await $`git -C ${repo} ${args}`.quiet().nothrow().env({ ...process.env, GIT_NO_LAZY_FETCH: "1", ...(lent === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: lent }) });
   return { ok: r.exitCode === 0, text: r.text(), err: r.stderr.toString().trim() };
 }
 
@@ -349,6 +368,16 @@ async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text
  * analysed first, since they are what the report is about, then the edges in number order.
  */
 export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
+  if (input.borrowObjects === undefined) return analyse(input);
+  borrowed.set(input.repo, input.borrowObjects);
+  try {
+    return await analyse(input);
+  } finally {
+    borrowed.delete(input.repo);
+  }
+}
+
+async function analyse(input: AnalyseInput): Promise<Symbols> {
   const budget = input.outlineBudget ?? OUTLINE_BUDGET;
   const remote = input.remote ?? null;
   const timeoutMs = (input.outliner as { timeoutMs?: number } | null)?.timeoutMs ?? OUTLINE_TIMEOUT_MS;
@@ -362,13 +391,14 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
     const key = `#${n}`;
     let s = sides.get(key);
     if (s === undefined) {
-      s = resolvePullSide(input.repo, byNumber.get(n), remote);
+      s = input.partialClone === true ? Promise.resolve(PARTIAL) : resolvePullSide(input.repo, byNumber.get(n), remote);
       sides.set(key, s);
     }
     return s;
   };
   const rangeSide: Side | null = input.range === null
     ? null
+    : input.partialClone === true ? PARTIAL
     : isFailure(input.range) ? { ok: false, ...input.range } : { ok: true, base: input.range.base, head: input.range.head, label: "this change" };
 
   /** The outline of a file at a commit the clone lacks, read over the API by commit id; cached by commit and path. */
@@ -518,9 +548,10 @@ async function resolvePullSide(repo: string, p: PullRequest | undefined, remote:
   }
   const head = p.headCommit;
   const base = p.baseCommit;
-  // A commit the clone lacks is read over the GitHub API when there is a way to, never fetched:
-  // `git fetch` writes to `.git`. The API answer is pinned to the same commit ids, so the rule is
-  // the same: no exact comparison, no level (flyingrobots/footprint#55).
+  // A commit the clone still lacks (the overlap fetches missing heads first unless --no-fetch,
+  // flyingrobots/footprint#80) is read over the GitHub API when there is a way to. The API answer
+  // is pinned to the same commit ids, so the rule is the same: no exact comparison, no level
+  // (flyingrobots/footprint#55).
   const viaGitHub = async (local: Failure): Promise<Side> => {
     if (remote === null || base === undefined) return { ok: false, ...local };
     const c = await remote.compare(base, head);
@@ -528,7 +559,7 @@ async function resolvePullSide(repo: string, p: PullRequest | undefined, remote:
     return { ok: true, base: c.mergeBase, head, label: `#${p.number}`, compare: c };
   };
   if (!(await git(repo, "cat-file", "-e", `${head}^{commit}`)).ok) {
-    return viaGitHub({ code: "git.head_missing", reason: `the head commit ${head.slice(0, 12)} of #${p.number} is not in the local repository; git fetch origin pull/${p.number}/head makes it available` });
+    return viaGitHub({ code: "git.head_missing", reason: `the head commit ${head.slice(0, 12)} of #${p.number} is not in the local repository; git fetch <the repository gh lists> pull/${p.number}/head makes it available` });
   }
   if (base === undefined) {
     return { ok: false, code: "gh.base_unknown", reason: `gh did not report the base commit (baseRefOid) of #${p.number}, and a local branch tip is not a substitute for it` };

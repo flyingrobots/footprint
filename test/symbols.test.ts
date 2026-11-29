@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
-import { analyseSymbols, attribute, changedLines, classifyFile, graftOutliner, parseOutline, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
+import { analyseSymbols, attribute, changedLines, classifyFile, edgeKey, graftOutliner, parseOutline, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
 import { isFailure, listOpenPullRequests } from "../src/pulls.ts";
 import { resolveGraft } from "../src/graft.ts";
 import { renderOverlap } from "../src/render.ts";
@@ -268,11 +268,22 @@ describe("symbol-level overlap, computed", () => {
   });
 });
 
-describe("the overlap schema 2.2.0", () => {
+describe("the overlap schema 2.3.0", () => {
   const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
   const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
-  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.2.0" } });
+  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.3.0" } });
   const prs = [{ number: 1, title: "1", isDraft: false, files: ["x.ts"] }, { number: 2, title: "2", isDraft: false, files: ["x.ts"] }];
+
+  // Bot review of #98: git can exit 1 naming no file (a directory-rename split).
+  test("a conflicted merge with no named file validates, keeps the edge apart, and says no file was named", () => {
+    const conflicted = { result: "conflicted" as const, paths: [] as string[] };
+    const merges = { edges: new Map([[edgeKey(1, 2), conflicted]]), overlapping: new Map(), base: { result: "clean" as const }, analysis: { fetch: true, mergesRun: 1, mergeBudget: 300, mergeTimeoutMs: 10_000, fetched: 0, fetchBudget: 100, fetchTimeoutMs: 30_000 } };
+    const overlap = computeOverlap([], prs, { merges });
+    expect(validate(record(overlap))).toBe(true);
+    expect(overlap.waves.length).toBe(2);
+    expect(overlap.conflicts[0]!.reason).toContain("names no single file");
+    expect(renderOverlap(overlap, 10)).not.toMatch(/conflicts in ,|conflicts in \s*$/m);
+  });
 
   test("every undetermined code src/symbols.ts can produce is one the schema accepts", () => {
     const source = readFileSync(join(ROOT, "src/symbols.ts"), "utf8");
@@ -280,6 +291,26 @@ describe("the overlap schema 2.2.0", () => {
     const defs = (schema as { $defs: { fileLevel: { properties: { code: { enum: string[] } } } } }).$defs;
     expect(produced.length).toBeGreaterThan(10);
     for (const code of produced) expect(defs.fileLevel.properties.code.enum).toContain(code);
+  });
+
+  test("a result whose edges, overlaps and base carry a merge result validates; one without does not (flyingrobots/footprint#80)", () => {
+    const o = computeOverlap(["x.ts"], prs);
+    expect(validate(record(o))).toBe(true);
+    expect(validate(record({ ...o, conflicts: o.conflicts.map(({ merge: _, ...rest }) => rest) }))).toBe(false);
+    expect(validate(record({ ...o, overlapping: o.overlapping.map(({ merge: _, ...rest }) => rest) }))).toBe(false);
+    const { baseMerge: _b, ...noBase } = o;
+    expect(validate(record(noBase))).toBe(false);
+    expect(validate(record({ ...o, baseMerge: { result: "conflicted", paths: ["x.ts"] } }))).toBe(true);
+    expect(validate(record({ ...o, baseMerge: { result: "unavailable", code: "git.merge_tree_unsupported", reason: "old git" } }))).toBe(true);
+  });
+
+  test("every unavailable code src/mergetree.ts can produce is one the schema accepts", () => {
+    const source = readFileSync(join(ROOT, "src/mergetree.ts"), "utf8");
+    const declared = [...source.matchAll(/\| "((?:merge|git)\.[a-z_]+)"/g)].map((m) => m[1]!);
+    const defs = (schema as { $defs: { merge: { oneOf: Array<{ properties: { code?: { enum: string[] } } }> } } }).$defs;
+    const codes = defs.merge.oneOf.flatMap((o) => o.properties.code?.enum ?? []);
+    expect(declared.length).toBeGreaterThanOrEqual(8);
+    expect([...declared].sort()).toEqual([...codes].sort());
   });
 
   test("a result whose edges carry symbolLevel validates; an edge without it does not", () => {
@@ -343,7 +374,7 @@ describe("symbol-level overlap through the CLI", () => {
     return bin;
   }
 
-  withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.2.0", async () => {
+  withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.3.0", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });
     const bin = await fakeGh(dir, main, [{ number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] }, { number: 2, head: heads.b!, branch: "b", files: ["lib.ts"] }]);
     const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
@@ -355,7 +386,7 @@ describe("symbol-level overlap through the CLI", () => {
     };
     const lines = (await run(["main...a"])).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
     const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as Record<string, unknown> & { overlap: ReturnType<typeof computeOverlap> };
-    expect(result._schema.version).toBe("2.2.0");
+    expect(result._schema.version).toBe("2.3.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
     expect(validate(result)).toBe(true);
@@ -414,9 +445,9 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     return { number, title: `pull request ${number}`, isDraft: false, files, headCommit: head, baseBranch: "main", ...(baseCommit === undefined ? {} : { baseCommit }), ...extra } as PullRequest;
   }
 
-  async function levels(repoDir: string, prs: PullRequest[], opts: { outliner?: Outliner; budget?: number } = {}) {
+  async function levels(repoDir: string, prs: PullRequest[], opts: { outliner?: Outliner; budget?: number; borrowObjects?: string } = {}) {
     const fileLevel = computeOverlap([], prs);
-    const symbols = await analyseSymbols({ repo: repoDir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }) });
+    const symbols = await analyseSymbols({ repo: repoDir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }), ...(opts.borrowObjects === undefined ? {} : { borrowObjects: opts.borrowObjects }) });
     return { overlap: computeOverlap([], prs, { symbols }), symbols };
   }
 
@@ -431,6 +462,23 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     expect(inside.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "symbol-overlapping", shared: ["alpha"] });
     const outside = await levels(r.dir, [pr(3, r.heads.c!, ["lib.ts"], r.main), pr(4, r.heads.d!, ["lib.ts"], r.main)]);
     expect(outside.overlap.conflicts[0]!.symbolLevel.files[0]).toEqual({ path: "lib.ts", level: "symbol-disjoint", a: { symbols: [], outside: 0 }, b: { symbols: [], outside: 2 } });
+  });
+
+  // ADR 0001: heads are fetched into footprint's scratch repository, not the clone; the symbol
+  // level reads them through borrowed objects, and the clone is left as it was.
+  test("a head only in the scratch repository is read through borrowed objects, and the clone is not written", async () => {
+    const r = await repo({ "lib.ts": LIB }, { a: { files: { "lib.ts": alphaBody(LIB) } }, c: { files: { "lib.ts": LIB.replace("// header comment", "// header comment, edited") } } });
+    const clone = scratch("thin-clone-");
+    await git(clone, "init", "-q", "-b", "main");
+    await git(clone, "fetch", "-q", `file://${r.dir}`, "main:refs/remotes/origin/main");
+    const prs = [pr(1, r.heads.a!, ["lib.ts"], r.main), pr(2, r.heads.c!, ["lib.ts"], r.main)];
+    const without = await levels(clone, prs);
+    expect(without.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "git.head_missing" });
+    const objectsBefore = await git(clone, "count-objects", "-v");
+    const lent = await levels(clone, prs, { borrowObjects: join(r.dir, ".git", "objects") });
+    expect(lent.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "symbol-disjoint" });
+    expect(await git(clone, "count-objects", "-v")).toBe(objectsBefore);
+    expect(Bun.spawnSync(["git", "cat-file", "-e", `${r.heads.a!}^{commit}`], { cwd: clone }).exitCode).not.toBe(0);
   });
 
   test("an outline that is valid JSON of the wrong shape is unreadable, not a throw", () => {
