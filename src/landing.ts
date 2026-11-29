@@ -9,10 +9,10 @@
 // Everything here is a pure function of a changed-file list and the text of those documents, so
 // the derivation is testable without git and without a network.
 
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "./classify.ts";
 import { codeSpan } from "./cell.ts";
+import type { FilesPort } from "./ports/index.ts";
 
 /** The documents footprint reads, in the order it reads them. */
 export const LANDING_DOCUMENTS = ["RELEASE.md", "AGENTS.md"] as const;
@@ -193,15 +193,12 @@ export function landingHeadings(text: string): string[] {
   return headings;
 }
 
-/** Read the landing documents from a directory. A document that is not there reads as absent. */
-export function readLandingDocs(dir: string): LandingDoc[] {
-  return LANDING_DOCUMENTS.map((file) => {
-    try {
-      return { file, text: readFileSync(join(dir, file), "utf8") };
-    } catch {
-      return { file, text: null };
-    }
-  });
+/** Read the landing documents from a directory. A document that is not there, or cannot be read, reads as absent. */
+export async function readLandingDocs(files: FilesPort, dir: string): Promise<LandingDoc[]> {
+  return Promise.all(LANDING_DOCUMENTS.map(async (file) => {
+    const text = await files.readText(join(dir, file));
+    return { file, text: typeof text === "string" ? text : null };
+  }));
 }
 
 function list(paths: readonly string[]): string {
