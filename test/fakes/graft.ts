@@ -5,10 +5,11 @@
 import type { Exports } from "../../src/exports.ts";
 import type { StructuralReview } from "../../src/graft.ts";
 import type { CommitId, GraftPort } from "../../src/ports/index.ts";
-import type { Failure, Span } from "../../src/symbols.ts";
+import { OUTLINE_TIMEOUT_MS, type Failure, type Span } from "../../src/symbols.ts";
 
 export interface GraftAnswers {
   readonly location?: string;
+  readonly outlineTimeoutMs?: number;
   /** Keyed `"<base>..<head>"`. */
   readonly reviews?: Readonly<Record<string, StructuralReview | Failure>>;
   /** Keyed `"<base>..<head>"`. */
@@ -32,6 +33,7 @@ export function memoryGraft(answers: GraftAnswers = {}): GraftPort {
       return answers.outlines?.[path]?.[content]
         ?? { code: "graft.outline_failed", reason: "graft read outline: Unsupported file type: no parser-backed outline available" };
     },
+    outlineTimeoutMs: answers.outlineTimeoutMs ?? OUTLINE_TIMEOUT_MS,
     dispose: () => null,
   };
 }

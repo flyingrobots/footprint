@@ -1,0 +1,55 @@
+{
+  "_schema": {
+    "id": "graft.cli.struct_review",
+    "version": "2.0.0"
+  },
+  "base": "8b08f1f8ec921ee528b78084257571a38a39b473",
+  "breakingChanges": [
+    {
+      "changeType": "signature_changed",
+      "filePath": "src/render.ts",
+      "impactedFilePaths": [
+        "lib/report.ts",
+        "src/cli.ts",
+        "src/format.ts",
+        "test/render.test.ts"
+      ],
+      "impactedFiles": 4,
+      "kind": "function",
+      "newSignature": "render(title: string, level = 1): string",
+      "previousSignature": "render(title: string): string",
+      "referenceConfidence": "complete",
+      "referenceWarnings": [],
+      "symbol": "render"
+    }
+  ],
+  "categories": {
+    "config": 0,
+    "docs": 0,
+    "formatting": 2,
+    "structural": 1,
+    "test": 0
+  },
+  "files": [
+    {
+      "category": "formatting",
+      "path": "lib/report.ts"
+    },
+    {
+      "category": "formatting",
+      "path": "src/cli.ts"
+    },
+    {
+      "category": "structural",
+      "path": "src/render.ts",
+      "structuralChanges": {
+        "added": 0,
+        "changed": 1,
+        "removed": 0
+      }
+    }
+  ],
+  "head": "0a1b409d9d2bc3eeb578573a6bfa45c2c1e78990",
+  "summary": "PR Review: 8b08f1f8ec921ee528b78084257571a38a39b473..0a1b409d9d2bc3eeb578573a6bfa45c2c1e78990 \u2014 3 files changed\n\n  Structural: 1 files (1 sig changes)\n  Formatting: 2 files\n\n  \u26a0 BREAKING: render \u2014 signature changed\n    Was: render(title: string): string\n    Now: render(title: string, level = 1): string\n    Impact: referenced by 4 files",
+  "totalFiles": 3
+}

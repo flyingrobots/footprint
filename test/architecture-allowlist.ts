@@ -10,7 +10,7 @@ import type { Rule } from "./architecture-scan.ts";
 
 export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, number>>>>> = {
   "src/bound.ts": { cast: 1 }, // #109
-  "src/bounded.ts": { cast: 2, clock: 1, host: 1, process: 1 }, // #104, #106: the bounded runner becomes adapter code
+  "src/bounded.ts": { cast: 2, clock: 1, host: 1, process: 1 }, // #104: the bounded process runner, which the git and graft adapters both use, moves into src/adapters/
   "src/callsites.ts": { fs: 1, process: 2 }, // #104 (tracked files), #108 (reads)
   "src/cli.ts": { cast: 2, decode: 3, emit: 3, env: 2, host: 1, process: 7, record: 1, unknown: 3 }, // #104 and #105 (the environment git starts from), #107, #109
   "src/comment.ts": { cast: 5, decode: 6, fs: 2, process: 1, record: 2, unknown: 2 }, // #107, #109 (fs: the schema file)
@@ -20,5 +20,5 @@ export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, numb
   "src/pulls.ts": { cast: 4, decode: 1, process: 4, unknown: 10 }, // #107
   "src/remote.ts": { cast: 6, clock: 1, decode: 1, process: 1, unknown: 8 }, // #107
   "src/report.ts": { cast: 3, decode: 3, emit: 7, fs: 4, record: 3, unknown: 3 }, // #109
-  "src/symbols.ts": { cast: 1, env: 1, process: 2, unknown: 1 }, // #104
+  "src/symbols.ts": { cast: 1, env: 1, process: 2, unknown: 1 }, // #104 (git), and isFailure(x: unknown), which can be typed over the domain union
 };

@@ -289,7 +289,7 @@ async function crossPullRequest(
   }
   // The symbol level of every shared file (flyingrobots/footprint#33), bounded: only the shared
   // files of pairs that share one, an outline budget per run and a timeout per graft call.
-  const outliner = graft === null ? null : (content: string, path: string) => graft.outline(content, path);
+  const outliner = graft === null ? null : Object.assign((content: string, path: string) => graft.outline(content, path), { timeoutMs: graft.outlineTimeoutMs });
   let symbols: Symbols | undefined;
   try {
     symbols = await analyseSymbols({

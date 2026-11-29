@@ -66,10 +66,12 @@ const RENDER_CHANGE = { symbol: "render", file: "src/render.ts", kind: "function
 const RENDER_SPANS: readonly Span[] = [{ symbol: "render", start: 2, end: 4 }];
 const NOT_RUN = { available: false, reason: { code: "scan.not_run", detail: "the export surface was parsed without a call-site scan, so no tree was read; this is not an empty call-site list" } } as const;
 
-const FAKE_REVIEW: StructuralReview = {
-  files: REVIEW_FILES,
-  breakingChanges: [JSON.stringify({ changeType: "signature_changed", filePath: "src/render.ts", symbol: "render" })],
-};
+// Real graft's struct review of the signature range, captured with its run receipt (timing and ids)
+// removed. The fake serves this answer decoded by the adapter's own decoder, so both ports must
+// return exactly the same review, every field of every breaking change included.
+const CAPTURED_REVIEW = decodeStructuralReview(readFileSync(join(import.meta.dir, "fixtures/graft.struct_review.history_signature.json"), "utf8"), "the captured review");
+if ("code" in CAPTURED_REVIEW) throw new Error(`the captured review does not decode: ${CAPTURED_REVIEW.reason}`);
+const FAKE_REVIEW: StructuralReview = CAPTURED_REVIEW;
 const FAKE_EXPORTS: Exports = {
   available: true,
   surface: { base: BASE, head: HEAD, added: [], removed: [], signatureChanged: [RENDER_CHANGE], semverImpact: "minor", callSiteScan: NOT_RUN },
@@ -109,7 +111,7 @@ for (const [name, port, location] of ports) {
       const r = await use().structuralReview(BASE, HEAD);
       if ("code" in r) throw new Error(`expected a review, got ${r.code}: ${r.reason}`);
       expect(r.files).toEqual(REVIEW_FILES);
-      expect(r.breakingChanges).toHaveLength(1);
+      expect(r).toEqual(CAPTURED_REVIEW);
       expect(JSON.parse(r.breakingChanges[0]!)).toMatchObject({ changeType: "signature_changed", filePath: "src/render.ts", symbol: "render" });
     });
 

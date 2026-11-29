@@ -18,6 +18,8 @@ export interface GraftPort {
   exportSurface(base: string, head: string): Promise<Exports>;
   /** The top-level symbols of one file's content, with their line spans. */
   outline(content: string, path: string): Promise<readonly Span[] | Failure>;
+  /** The deadline each outline call is stopped at, so the run reports the deadline actually in force. */
+  readonly outlineTimeoutMs: number;
   /** Release whatever the adapter holds for outlines; a Failure when it could not. */
   dispose(): Failure | null;
 }

@@ -58,6 +58,7 @@ export function graftCli(location: string, repo: string, opts: GraftCliOptions =
       return parseExportSurfaceText(run.out);
     },
     outline: (content, path) => outliner(content, path),
+    outlineTimeoutMs: outliner.timeoutMs,
     dispose: () => outliner.dispose(),
   };
 }
