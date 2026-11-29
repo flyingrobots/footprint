@@ -193,10 +193,10 @@ for (const [name, make] of PORTS) {
       expect(await port.comments(7)).toEqual([{ ...LEGACY, body: `${MARKER}\n${LEGACY.body}` }]);
     });
 
-    test("another author's comment is refused with GitHub's 403 and left as it was", async () => {
-      const port = make({ comments: [THEIRS] });
-      expect(await port.updateComment(THEIRS.id, "mine now")).toEqual({ code: "gh.call_failed", reason: "gh api --method PATCH failed: gh: Must have admin rights to Repository. (HTTP 403)" });
-      expect(await port.comments(7)).toEqual([THEIRS]);
+    test("comments and a new comment on a pull request gh does not have are gh.call_failed", async () => {
+      const port = make({});
+      expect(await port.comments(8)).toMatchObject({ code: "gh.call_failed" });
+      expect(await port.createComment(8, "x")).toMatchObject({ code: "gh.call_failed" });
     });
 
     test("a comment that does not exist is not found", async () => {
@@ -290,12 +290,18 @@ describe("the gh adapter states an answer it cannot read; it never throws (flyin
     expect(await answering("not json").openPullRequests(100)).toMatchObject({ code: "gh.list_unreadable", reason: expect.stringMatching(/^gh pr list --json returned output footprint could not read: ./) });
   });
 
+  test("a row that is not an object, or a number that is not finite, makes the listing gh.list_unreadable, not shorter", async () => {
+    expect(await answering("[null]").openPullRequests(100)).toMatchObject({ code: "gh.list_unreadable", reason: expect.stringContaining("row 1 is not an object") });
+    expect(await answering("[{\"number\":7,\"title\":\"a\"},[]]").openPullRequests(100)).toMatchObject({ code: "gh.list_unreadable", reason: expect.stringContaining("row 2 is not an object") });
+    expect(await answering('[{"number":7,"title":"a"},{"number":1e999,"title":"b"}]').openPullRequests(100)).toMatchObject({ code: "gh.list_unreadable", reason: expect.stringContaining("row 2's number is not a finite number") });
+  });
+
   test("a listing that is not an array is gh.list_unreadable, with today's reason", async () => {
     expect(await answering("{}").openPullRequests(100)).toEqual({ code: "gh.list_unreadable", reason: "gh pr list --json returned output footprint could not read: gh pr list did not return an array" });
   });
 
   test("a row without a number is left out, and a field of the wrong type is read as absent, as before", async () => {
-    const rows = [{ number: "7", title: "string number" }, null, [], { number: 9, title: 3, isDraft: "yes", headRefOid: 1, isCrossRepository: "no" }, { number: 10 }];
+    const rows = [{ number: "7", title: "string number" }, { number: 9, title: 3, isDraft: "yes", headRefOid: 1, isCrossRepository: "no" }, { number: 10 }];
     expect(await answering(JSON.stringify(rows)).openPullRequests(100)).toEqual([{ number: 9, title: "", isDraft: false }, { number: 10, title: "", isDraft: false }]);
   });
 

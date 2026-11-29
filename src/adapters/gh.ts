@@ -192,6 +192,13 @@ export function decodePullList(text: string): readonly ListedPullRequest[] | Pul
   if (!json.ok) return unreadable(json.message);
   const rows = ListedRows.safeParse(json.value);
   if (!rows.success) return unreadable("gh pr list did not return an array");
+  // A row that is not an object (which used to throw), or a number that is not finite (which used to
+  // be listed as null), means gh answered something footprint does not understand: the whole listing
+  // is unreadable, never a shorter one. A row with no numeric number is skipped, as it always was.
+  for (const [i, value] of rows.data.entries()) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return unreadable(`row ${i + 1} is not an object`);
+    if ("number" in value && typeof value.number === "number" && !Number.isFinite(value.number)) return unreadable(`row ${i + 1}'s number is not a finite number`);
+  }
   return rows.data.flatMap((value) => {
     const row = ListedRow.safeParse(value);
     if (!row.success) return [];

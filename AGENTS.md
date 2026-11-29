@@ -93,7 +93,8 @@ comments, strings and regular expressions are never read as code. That is why `t
 dev dependency. The modules that still break a rule are listed in `test/architecture-allowlist.ts`
 with how many times they break it, and the task that removes each entry. The counts must match the
 source exactly: a new offence fails, and a fixed one fails until its count is lowered. So the list
-only shrinks, and a new module never joins it. Tests of the logic use in-memory fakes at the ports.
+only shrinks, and a new module never joins it. Tests of the logic move onto the in-memory fakes at
+the ports as flyingrobots/footprint#111 lands; until then some still drive stand-in tools.
 Real git, graft and `gh` run only in the adapters' own tests and in the contract suites that hold
 each fake to the real tool.
 
