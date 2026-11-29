@@ -303,8 +303,8 @@ describe("the overlap schema 2.3.0", () => {
     expect(validate(record({ ...o, baseMerge: { result: "unavailable", code: "git.merge_tree_unsupported", reason: "old git" } }))).toBe(true);
   });
 
-  test("every unavailable code src/mergetree.ts can produce is one the schema accepts", () => {
-    const source = readFileSync(join(ROOT, "src/mergetree.ts"), "utf8");
+  test("every unavailable code a merge can produce (src/merge.ts) is one the schema accepts", () => {
+    const source = readFileSync(join(ROOT, "src/merge.ts"), "utf8");
     const declared = [...source.matchAll(/\| "((?:merge|git)\.[a-z_]+)"/g)].map((m) => m[1]!);
     const defs = (schema as { $defs: { merge: { oneOf: Array<{ properties: { code?: { enum: string[] } } }> } } }).$defs;
     const codes = defs.merge.oneOf.flatMap((o) => o.properties.code?.enum ?? []);

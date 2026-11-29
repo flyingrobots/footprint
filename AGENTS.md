@@ -8,7 +8,7 @@ General rules live in `~/.agents/AGENTS.md`. This records what is specific to `f
 bun test
 ```
 
-No build step. One runtime dependency, `@flyingrobots/parley-emit`; Bun runs the TypeScript directly.
+No build step. Two runtime dependencies, `@flyingrobots/parley-emit` and `zod`; Bun runs the TypeScript directly.
 
 ## The rule that matters
 
@@ -37,7 +37,9 @@ others under `schemas/` (one per result type, `footprint.comment` included), one
 result type per message and each versioned on its own; `test/cli.test.ts` runs the CLI against
 the fixed history of `test/history.ts` (plus one smoke test against this repository) and validates
 every stream line by line. Do not write to stdout or stderr directly;
-go through the run (`run.result`, `run.step`, `run.warning`, `run.error`). Prose is `--human`
+go through the run (`run.result`, `run.step`, `run.warning`, `run.error`). Once
+flyingrobots/footprint#109 lands, that means the output port (`src/ports/output.ts`), and only the
+output adapter touches the run. Prose is `--human`
 only. A new field on the result is a schema version bump.
 
 `scripts/` is repository tooling, not the CLI and not shipped: `scripts/manifest-check.ts`, the
@@ -63,6 +65,35 @@ and its own version, declared in the command's `emits`, not a field bolted onto 
 The package is versioned on its own and the schemas shipped inside it are the parley drafts at a
 pinned commit; `bun install` needs the package on npm, or a `bun link` to a local checkout of
 `flyingrobots/parley` while it is not.
+
+## Architecture
+
+All IO and every external tool sit behind a port, as `~/.agents/TYPESCRIPT.md` requires
+(flyingrobots/footprint#112). The ports in `src/ports/` cover git, merges, fetch, graft, `gh`,
+files, the clock, the environment, randomness and output. They are written in footprint's own
+types, and they hold no code.
+
+Adapters in `src/adapters/` implement the ports, and they are the only code that:
+
+- starts a process, opens a network connection, or controls the host process;
+- touches the filesystem;
+- reads the clock, the environment, the command line or randomness, or sets a timer;
+- writes to stdout or stderr, or imports `@flyingrobots/parley-emit`;
+- parses or encodes JSON.
+
+Encoding and decoding happen there too. An adapter turns argv, JSON or `-z` text into footprint's
+domain values, validated with `zod`, and back. Application logic never holds a JSON shape, an
+`unknown` outside a `catch`, an `any`, a `Record<string, unknown>`, or a cast other than
+`as const`.
+
+`test/architecture.test.ts` enforces this. It walks each module's TypeScript syntax tree, so
+comments, strings and regular expressions are never read as code. That is why `typescript` is a
+dev dependency. The modules that still break a rule are listed in `test/architecture-allowlist.ts`
+with how many times they break it, and the task that removes each entry. The counts must match the
+source exactly: a new offence fails, and a fixed one fails until its count is lowered. So the list
+only shrinks, and a new module never joins it. Tests of the logic use in-memory fakes at the ports.
+Real git, graft and `gh` run only in the adapters' own tests and in the contract suites that hold
+each fake to the real tool.
 
 ## Classification
 

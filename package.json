@@ -23,7 +23,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@flyingrobots/parley-emit": "^0.4.0"
+    "@flyingrobots/parley-emit": "^0.4.0",
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "@flyingrobots/graft": "^0.14.0"
@@ -45,6 +46,7 @@
   "author": "James Ross",
   "devDependencies": {
     "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1"
+    "ajv-formats": "^3.0.1",
+    "typescript": "5.9.3"
   }
 }
