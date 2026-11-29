@@ -111,6 +111,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   reaches footprint's logic. This starts moving all IO behind ports (flyingrobots/footprint#112):
   `src/ports/` declares them, and `test/architecture.test.ts` keeps new IO out of the logic. No
   output changes.
+- **graft runs, and its JSON is read, only in its adapter** (flyingrobots/footprint#106),
+  `src/adapters/graft.ts`, which checks each answer with `zod` against its `_schema` contract. The
+  output does not change for any answer graft 0.14.0 gives. A `graft struct review` answer under
+  another `_schema` id or version, or without its `files` or `breakingChanges`, is now a stated
+  limitation (`graft.review_failed`), where it used to be read as it came.
 
 ## [0.7.1] — 2026-11-24
 

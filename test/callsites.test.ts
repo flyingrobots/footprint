@@ -29,11 +29,11 @@ import {
   BLAST_RADIUS_SCHEMA,
   BLAST_RADIUS_TYPE,
   exportsRecord,
-  parseExportSurfaceText,
   withCallSites,
   type ExportSurface,
   type Exports,
 } from "../src/exports.ts";
+import { parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { blastRadius } from "../src/render.ts";
 import type { UnsupportedLanguage } from "../src/languages.ts";
 

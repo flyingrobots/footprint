@@ -17,11 +17,10 @@ import {
   BLAST_RADIUS_TYPE,
   GRAFT_EXPORTS_CONTRACT,
   exportsRecord,
-  parseExportSurface,
-  parseExportSurfaceText,
   unavailableExports,
   type Exports,
 } from "../src/exports.ts";
+import { parseExportSurface, parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { blastRadius } from "../src/render.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
 

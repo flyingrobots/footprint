@@ -6,7 +6,8 @@ import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
 import { blastRadius, gutCheck, render, renderLanding } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
-import { parseStructuralReview, structuralSummary } from "../src/graft.ts";
+import { structuralSummary } from "../src/graft.ts";
+import { parseStructuralReview } from "../src/adapters/graft.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.

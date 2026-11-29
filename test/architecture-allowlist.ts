@@ -14,12 +14,11 @@ export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, numb
   "src/callsites.ts": { fs: 1, process: 2 }, // #104 (tracked files), #108 (reads)
   "src/cli.ts": { cast: 2, decode: 3, emit: 3, env: 2, host: 1, process: 7, record: 1, unknown: 3 }, // #104 and #105 (the environment git starts from), #107, #109
   "src/comment.ts": { cast: 5, decode: 6, fs: 2, process: 1, record: 2, unknown: 2 }, // #107, #109 (fs: the schema file)
-  "src/exports.ts": { cast: 8, decode: 2, emit: 3, fs: 2, process: 2, record: 12, unknown: 17 }, // #104, #106, #109
-  "src/graft.ts": { cast: 1, decode: 2, fs: 2, process: 2, unknown: 1 }, // #106
+  "src/exports.ts": { cast: 1, decode: 1, emit: 3, fs: 2, process: 2, record: 6, unknown: 6 }, // #104 (the merge base), #109
   "src/impact.ts": { cast: 4, decode: 2, record: 1, unknown: 3 }, // #108: the impact file is decoded in its adapter
   "src/mergetree.ts": { clock: 1, env: 4, fs: 25, host: 2, process: 3, random: 2 }, // #105, #108
   "src/pulls.ts": { cast: 4, decode: 1, process: 4, unknown: 10 }, // #107
   "src/remote.ts": { cast: 6, clock: 1, decode: 1, process: 1, unknown: 8 }, // #107
   "src/report.ts": { cast: 3, decode: 3, emit: 7, fs: 4, record: 3, unknown: 3 }, // #109
-  "src/symbols.ts": { cast: 7, clock: 1, decode: 1, env: 3, fs: 5, process: 3, record: 1, unknown: 14 }, // #104, #106, #108
+  "src/symbols.ts": { cast: 1, env: 1, process: 2, unknown: 1 }, // #104
 };

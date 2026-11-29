@@ -9,11 +9,11 @@ import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { notRun } from "../src/mergetree.ts";
 import {
   GRAFT_EXPORTS_CONTRACT,
-  parseExportSurface,
   surfaceCallSiteRows,
   withCallSites,
   type Exports,
 } from "../src/exports.ts";
+import { parseExportSurface } from "../src/adapters/graft.ts";
 import type { CallSite, CallSiteScan } from "../src/callsites.ts";
 import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
 import { BLAST_LIMITS, LANDING_BUDGET, REPORT_LIMIT, UNBOUNDED_BLAST, blastBudget, clamp } from "../src/bound.ts";

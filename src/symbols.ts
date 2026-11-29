@@ -27,15 +27,11 @@
 // files were listed, or a listed file the side's own diff does not change, is undetermined
 // (flyingrobots/footprint#56).
 //
-// One-shot graft subcommands only, each under a timeout, and only as many as the outline budget
-// allows; `graft read outline` reads a working-tree path, so each revision's content is written to
-// a private temporary directory, outlined there, and the directory removed at the end.
+// Outlines come through an Outliner, which in a run is the GraftPort's (src/adapters/graft.ts,
+// flyingrobots/footprint#106): one-shot graft calls, each under a timeout, and only as many as the
+// outline budget here allows.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
 import { $ } from "bun";
-import { drain, killedBy, killGroup } from "./bounded.ts";
 import { codeSpan } from "./cell.ts";
 import { extensionOf, parsableByGraft } from "./languages.ts";
 import type { ConflictEdge, PullRequest, SharedWith } from "./overlap.ts";
@@ -107,8 +103,12 @@ export interface Span {
   readonly end: number;
 }
 
-/** Turn graft content into spans, or say why not. */
-export type Outliner = (content: string, path: string) => Promise<readonly Span[] | Failure>;
+/**
+ * Turn graft content into spans, or say why not. `timeoutMs`, when the outliner states it, is the
+ * deadline each call runs under; one that does not state it runs under OUTLINE_TIMEOUT_MS, the
+ * graft adapter's default.
+ */
+export type Outliner = ((content: string, path: string) => Promise<readonly Span[] | Failure>) & { readonly timeoutMs?: number };
 
 /** At most this many graft outline calls per run. Each is a process; graft is slow on big files. */
 export const OUTLINE_BUDGET = 24;
@@ -182,38 +182,6 @@ export function attribute(lines: readonly number[], spans: readonly Span[], blan
   return { symbols: [...names].sort(), outside };
 }
 
-/** `graft read outline --json` (`graft.cli.read_outline` 3.x) as spans, or why not. Pure. */
-export function parseOutline(text: string): readonly Span[] | Failure {
-  let v: unknown;
-  try {
-    v = JSON.parse(text);
-  } catch {
-    return { code: "graft.outline_unreadable", reason: "graft read outline --json returned output that is not JSON" };
-  }
-  // Valid JSON of the wrong shape (`null`, a number, an entry that is not an object) is unreadable,
-  // never a throw: a throw here would cost every other edge its symbol level (flyingrobots/footprint#56).
-  const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
-  if (!isObject(v)) return { code: "graft.outline_unreadable", reason: "graft read outline --json returned JSON that is not an object" };
-  const o = v as { _schema?: { id?: unknown; version?: unknown }; jumpTable?: unknown; partial?: unknown; projection?: unknown; reason?: unknown; error?: unknown };
-  const schema = isObject(o._schema) ? (o._schema as { id?: unknown; version?: unknown }) : undefined;
-  const version = typeof schema?.version === "string" ? schema.version : "";
-  if (schema?.id !== "graft.cli.read_outline" || !version.startsWith("3.")) {
-    return { code: "graft.outline_unreadable", reason: `graft read outline answered ${String(schema?.id)}@${version || "?"}, not graft.cli.read_outline 3.x` };
-  }
-  if (o.projection === "refused") return { code: "graft.outline_refused", reason: `graft refused to outline the file: ${String(o.reason ?? "no reason given")}` };
-  if (o.partial === true) return { code: "graft.outline_partial", reason: `graft's outline of the file is partial${typeof o.reason === "string" ? ` (${o.reason})` : ""}, so a line outside it may still be in a symbol` };
-  if (typeof o.error === "string") return { code: "graft.outline_failed", reason: `graft read outline: ${o.error}` };
-  if (!Array.isArray(o.jumpTable)) return { code: "graft.outline_unreadable", reason: "graft read outline carried no jump table" };
-  const spans: Span[] = [];
-  for (const e of o.jumpTable as unknown[]) {
-    if (!isObject(e) || typeof e.symbol !== "string" || typeof e.start !== "number" || typeof e.end !== "number") {
-      return { code: "graft.outline_unreadable", reason: "graft read outline carried a jump-table entry without a symbol and a line span" };
-    }
-    spans.push({ symbol: e.symbol, start: e.start, end: e.end });
-  }
-  return spans;
-}
-
 /** Two sides of one shared file, classified. Overlap is decided first: it is certain whatever else is unknown. Pure. */
 export function classifyFile(path: string, a: SideResult, b: SideResult): FileSymbols {
   if (!a.ok) return { path, level: "undetermined", code: a.code, reason: a.reason };
@@ -249,71 +217,6 @@ export function edgeLevel(files: readonly FileSymbols[]): SymbolLevel {
 export function undeterminedLevel(files: readonly string[], code: string, reason: string): SymbolLevel {
   return { level: "undetermined", files: files.map((path) => ({ path, level: "undetermined", code, reason })) };
 }
-
-/**
- * The real outliner: write the content under a private temporary directory with the file's own
- * basename (graft picks the grammar by extension) and run `graft read outline` there. One deadline,
- * `timeoutMs` from the start, bounds the process and the reading of both its pipes: a child that
- * exits while a grandchild still holds a pipe open is stopped at the same deadline
- * (flyingrobots/footprint#56). `dispose` removes the directory; the caller calls it once at the end
- * of a run, and a removal that fails is returned as a failure rather than thrown, so it cannot cost
- * the run the result already computed.
- */
-export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}): Outliner & { dispose(): Failure | null; timeoutMs: number } {
-  const timeoutMs = opts.timeoutMs ?? OUTLINE_TIMEOUT_MS;
-  let root: string | null = null;
-  let n = 0;
-  const outline = async (content: string, path: string): Promise<readonly Span[] | Failure> => {
-    root ??= mkdtempSync(join(tmpdir(), "footprint-outline-"));
-    n += 1;
-    const dir = join(root, String(n));
-    mkdirSync(dir);
-    const name = basename(path);
-    writeFileSync(join(dir, name), content);
-    let proc: ReturnType<typeof Bun.spawn>;
-    try {
-      proc = Bun.spawn([graft, "--cwd", dir, "read", "outline", name, "--json"], { cwd: dir, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });
-    } catch (e) {
-      return { code: "graft.outline_failed", reason: `graft read outline could not start: ${e instanceof Error ? e.message : String(e)}` };
-    }
-    // Read both streams while waiting, so a large outline cannot fill the pipe and stall. The exit
-    // and both reads race one deadline; past it the reads are cancelled, since a grandchild may
-    // hold a pipe open long after the child itself has gone.
-    const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
-    const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-    const timedOut: Failure = { code: "graft.outline_timeout", reason: `graft read outline ${codeSpan(path)} did not answer within ${timeoutMs} ms and was stopped` };
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
-    const done = Promise.all([proc.exited, drain(outReader), drain(errReader)]);
-    const settled = await Promise.race([done, deadline]);
-    clearTimeout(timer);
-    if (settled === "timeout") {
-      killGroup(proc);
-      outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
-      done.catch(() => {});
-      return timedOut;
-    }
-    const [code, out, err] = settled;
-    if (proc.signalCode !== null && proc.signalCode !== undefined) return { code: "graft.outline_failed", reason: killedBy(`graft read outline ${codeSpan(path)}`, proc.signalCode, err) };
-    if (code !== 0) return { code: "graft.outline_failed", reason: `graft read outline ${codeSpan(path)} exited ${code}: ${err.trim().split("\n")[0] || "(no message)"}` };
-    return parseOutline(out);
-  };
-  return Object.assign(outline, {
-    timeoutMs,
-    dispose(): Failure | null {
-      if (root === null) return null;
-      const dir = root;
-      root = null;
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        return null;
-      } catch (e) {
-        return { code: "symbols.cleanup_failed", reason: `the outline directory ${dir} could not be removed: ${e instanceof Error ? e.message : String(e)}` };
-      }
-    },
-  });
-}
-
 
 /** One side of a comparison: a revision range, or why it has none. */
 type Side = { readonly ok: true; readonly base: string; readonly head: string; readonly label: string; readonly compare?: RemoteCompare } | ({ readonly ok: false } & Failure);
@@ -380,7 +283,7 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
 async function analyse(input: AnalyseInput): Promise<Symbols> {
   const budget = input.outlineBudget ?? OUTLINE_BUDGET;
   const remote = input.remote ?? null;
-  const timeoutMs = (input.outliner as { timeoutMs?: number } | null)?.timeoutMs ?? OUTLINE_TIMEOUT_MS;
+  const timeoutMs = input.outliner?.timeoutMs ?? OUTLINE_TIMEOUT_MS;
   let outlinesRun = 0;
   const outlines = new Map<string, Promise<readonly Span[] | Failure>>();
   const sides = new Map<string, Promise<Side>>();

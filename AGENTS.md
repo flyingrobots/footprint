@@ -113,6 +113,11 @@ a dev dependency. No global install is needed: `resolveGraft()` finds the binary
 `import.meta.resolve("@flyingrobots/graft/package.json")`, falls back to `PATH`, and returns
 `null` rather than throwing.
 
+graft runs only in `src/adapters/graft.ts`, the GraftPort's adapter, which decodes each answer
+with `zod` against its `_schema` contract. The logic modules (`src/graft.ts`, `src/exports.ts`,
+`src/symbols.ts`) take a `GraftPort`, and `test/graft-adapter.test.ts` holds the adapter and
+the fake in `test/fakes/graft.ts` to one contract.
+
 **Depend on the CLI's JSON contract, never on graft's internals.** Every `--json` subcommand
 carries a `_schema` with an id and version; treat that as the interface. Do not import graft
 modules, and do not reach into `node_modules/@flyingrobots/graft/dist`. This is enforceable, not
@@ -132,7 +137,7 @@ through its barrel. Decided: **the CLI contract that exists today**, named here 
 
 | Subcommand | `_schema.id` | version | Used for |
 | --- | --- | --- | --- |
-| `graft struct review --base <ref> --head <ref> --json` | `graft.cli.struct_review` | `2.0.0` | PR-level structural/formatting classification (already wired in `src/graft.ts`) |
+| `graft struct review --base <ref> --head <ref> --json` | `graft.cli.struct_review` | `2.0.0` | PR-level structural/formatting classification (wired in `src/adapters/graft.ts`) |
 | `graft struct exports <base-ref> <head-ref> --json` | `graft.cli.struct_exports` | `1.0.0` | Export-surface diff — added/removed/signature-changed public symbols |
 | `graft struct diff --base <ref> --head <ref> --json` | `graft.cli.struct_diff` | `2.0.0` | Per-file structural diff |
 | `graft symbol blame <name> --json` | `graft.cli.symbol_blame` | `1.0.0` | Symbol-level reference *count* across history — see the correction below |

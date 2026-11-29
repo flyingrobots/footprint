@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { structuralReview } from "../src/graft.ts";
+import { graftCli } from "../src/adapters/graft.ts";
 import { exportSurface } from "../src/exports.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -28,12 +29,12 @@ const STALLS = { sleeps: standIn(`exec ${NEVER}`), "leaves a grandchild holding 
 describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => {
   for (const [how, graft] of Object.entries(STALLS)) {
     test(`struct review: a graft that ${how} is stopped, and the reason says so`, async () => {
-      const r = await structuralReview(graft, repo, "HEAD~1", "HEAD", { timeoutMs: 300 });
+      const r = await structuralReview(graftCli(graft, repo, { timeoutMs: 300 }), "HEAD~1", "HEAD");
       expect(r).toMatchObject({ failed: expect.stringContaining("did not answer within 300 ms") });
     });
 
     test(`struct exports: a graft that ${how} is stopped, and the section is unavailable with the reason`, async () => {
-      const e = await exportSurface(graft, repo, "HEAD~1...HEAD", { timeoutMs: 300 });
+      const e = await exportSurface(graftCli(graft, repo, { timeoutMs: 300 }), repo, "HEAD~1...HEAD");
       expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("did not answer within 300 ms") } });
     });
   }
@@ -44,10 +45,10 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
   const CRASH_DEADLINE_MS = 3_600_000;
   test("a graft killed by a signal before the deadline is reported as killed, not as timed out", async () => {
     const crashes = standIn("kill -SEGV $$");
-    const r = await structuralReview(crashes, repo, "HEAD~1", "HEAD", { timeoutMs: CRASH_DEADLINE_MS });
+    const r = await structuralReview(graftCli(crashes, repo, { timeoutMs: CRASH_DEADLINE_MS }), "HEAD~1", "HEAD");
     expect(r).toMatchObject({ failed: expect.stringContaining("was killed by SIGSEGV") });
     expect(JSON.stringify(r)).not.toContain("did not answer");
-    const e = await exportSurface(crashes, repo, "HEAD~1...HEAD", { timeoutMs: CRASH_DEADLINE_MS });
+    const e = await exportSurface(graftCli(crashes, repo, { timeoutMs: CRASH_DEADLINE_MS }), repo, "HEAD~1...HEAD");
     expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("SIGSEGV") } });
   });
 
@@ -55,8 +56,8 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
   // outlives the whole test unless the process group is killed.
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (const [call, run] of [
-    ["struct review", (g: string) => structuralReview(g, repo, "HEAD~1", "HEAD", { timeoutMs: 300 })],
-    ["struct exports", (g: string) => exportSurface(g, repo, "HEAD~1...HEAD", { timeoutMs: 300 })],
+    ["struct review", (g: string) => structuralReview(graftCli(g, repo, { timeoutMs: 300 }), "HEAD~1", "HEAD")],
+    ["struct exports", (g: string) => exportSurface(graftCli(g, repo, { timeoutMs: 300 }), repo, "HEAD~1...HEAD")],
   ] as const) {
     test(`${call}: past the deadline the grandchild holding the pipe is stopped too`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "footprint-graft-pid-"));

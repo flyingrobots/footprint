@@ -6,15 +6,14 @@
 // with a stated reason, never a crash and never a silent omission. Nothing here imports a graft
 // module, and nothing reaches into its dist.
 //
-// Reading graft's answer is `parseExportSurface`, a pure function over the parsed JSON, so the
-// test suite needs no graft at all; `exportSurface` is the only part that runs a process.
+// graft is run, and its answer decoded, by src/adapters/graft.ts behind the GraftPort
+// (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { $ } from "bun";
-import { GRAFT_TIMEOUT_MS, runBounded } from "./bounded.ts";
 import { canonical, sha256 } from "@flyingrobots/parley-emit";
-import { SCAN_METHOD, notRunScan, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
+import { SCAN_METHOD, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
 import {
   MITIGATION_RULE,
   SYSTEM_RULE,
@@ -26,6 +25,7 @@ import {
   type SystemRow,
 } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
+import type { GraftPort } from "./ports/index.ts";
 
 export const BLAST_RADIUS_SCHEMA = JSON.parse(
   readFileSync(join(import.meta.dir, "../schemas/footprint.blast_radius.schema.json"), "utf8"),
@@ -78,115 +78,22 @@ export function unavailableExports(code: UnavailableCode, detail: string): Expor
 }
 
 /**
- * Read graft's answer. Pure: the same JSON always gives the same surface, in the same order.
- *
- * Entries are sorted by file then symbol so the result's digest follows the surface rather than
- * graft's internal ordering. An entry without a symbol or a file makes the whole section
- * unavailable with a reason: dropping it would be a silent omission, which is worse.
- */
-export function parseExportSurface(value: unknown): Exports {
-  if (value === null || typeof value !== "object") {
-    return unavailableExports("graft.output_unreadable", `graft struct exports --json answered with ${value === null ? "null" : typeof value} rather than an object`);
-  }
-  const o = value as Record<string, unknown>;
-  const schema = o._schema as { id?: unknown; version?: unknown } | undefined;
-  const id = typeof schema?.id === "string" ? schema.id : null;
-  const version = typeof schema?.version === "string" ? schema.version : null;
-  if (id !== GRAFT_EXPORTS_CONTRACT.id || version !== GRAFT_EXPORTS_CONTRACT.version) {
-    return unavailableExports(
-      "graft.schema_mismatch",
-      `graft answered under ${id ?? "no _schema id"}@${version ?? "no version"}; footprint reads ${GRAFT_EXPORTS_CONTRACT.id}@${GRAFT_EXPORTS_CONTRACT.version} and will not guess at another`,
-    );
-  }
-
-  const lists: Array<[keyof ExportSurface & ("added" | "removed" | "signatureChanged"), string]> = [
-    ["added", "added"],
-    ["removed", "removed"],
-    ["signatureChanged", "changed"],
-  ];
-  const parsed: Partial<Record<"added" | "removed" | "signatureChanged", ExportedSymbol[]>> = {};
-  for (const [field, key] of lists) {
-    const raw = o[key];
-    if (!Array.isArray(raw)) {
-      return unavailableExports("graft.output_unreadable", `graft's answer carries no ${key} array; footprint reads added, removed and changed`);
-    }
-    const out: ExportedSymbol[] = [];
-    for (const [i, entry] of raw.entries()) {
-      const symbol = str((entry as Record<string, unknown> | null)?.symbol);
-      const file = str((entry as Record<string, unknown> | null)?.filePath);
-      if (symbol === null || file === null) {
-        return unavailableExports("graft.output_unreadable", `graft's ${key}[${i}] carries no symbol or no filePath; a symbol footprint cannot name is not reported as if it were absent`);
-      }
-      const kind = str((entry as Record<string, unknown>).kind);
-      const signature = str((entry as Record<string, unknown>).signature);
-      const previous = str((entry as Record<string, unknown>).previousSignature);
-      out.push({
-        symbol,
-        file,
-        ...(kind === null ? {} : { kind }),
-        ...(signature === null ? {} : { signature }),
-        ...(previous === null ? {} : { previousSignature: previous }),
-      });
-    }
-    parsed[field] = out.sort((a, b) => a.file.localeCompare(b.file) || a.symbol.localeCompare(b.symbol));
-  }
-
-  const base = str(o.base);
-  const head = str(o.head);
-  if (base === null || head === null) {
-    return unavailableExports("graft.output_unreadable", "graft's answer names no base or no head; the result would not say what was compared");
-  }
-  return {
-    available: true,
-    surface: {
-      base,
-      head,
-      added: parsed.added!,
-      removed: parsed.removed!,
-      signatureChanged: parsed.signatureChanged!,
-      semverImpact: str(o.semverImpact),
-      callSiteScan: notRunScan(),
-    },
-  };
-}
-
-/** The same, from the raw stdout of the command; text that is not JSON is stated, never thrown. */
-export function parseExportSurfaceText(text: string): Exports {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return unavailableExports("graft.output_unreadable", `graft struct exports --json did not answer with JSON: ${msg}`);
-  }
-  return parseExportSurface(value);
-}
-
-/**
- * Run the contract. `graft` is null when it could not be resolved, which is a stated limitation
+ * Ask graft over the contract. `graft` is null when it could not be resolved, which is a stated limitation
  * rather than an error: enrichment is optional and the section is never omitted.
  *
  * A three-dot range is compared from the merge base, matching the composition's own semantics, so
  * exported symbols the default branch moved elsewhere are not reported as this change's doing.
  */
-export async function exportSurface(graft: string | null, repo: string, range: string, opts: { readonly timeoutMs?: number } = {}): Promise<Exports> {
+export async function exportSurface(graft: GraftPort | null, repo: string, range: string): Promise<Exports> {
   if (graft === null) {
     return unavailableExports("graft.not_resolved", "graft could not be resolved through the package dependency, PATH or FOOTPRINT_GRAFT");
   }
   const { head } = rangeEnds(range);
   const resolved = await rangeBase(repo, range);
   if (!resolved.ok) return unavailableExports("range.unresolved", `${resolved.detail}, so there is no merge base to compare the export surface from`);
-  const baseRef = resolved.ref;
   // Under a deadline (flyingrobots/footprint#100): a graft that stalls is stopped, and the section
   // is unavailable with the reason rather than holding the run.
-  const label = `graft struct exports ${baseRef} ${head} --json`;
-  const run = await runBounded([graft, "--cwd", repo, "struct", "exports", baseRef, head, "--json"], repo, opts.timeoutMs ?? GRAFT_TIMEOUT_MS, label);
-  if (!run.ok) return unavailableExports("graft.exports_failed", run.reason);
-  if (run.code !== 0) {
-    const why = run.err.trim().split("\n")[0] || "(no message)";
-    return unavailableExports("graft.exports_failed", `${label} exited ${run.code}: ${why}`);
-  }
-  return parseExportSurfaceText(run.out);
+  return graft.exportSurface(resolved.ref, head);
 }
 
 /**
@@ -354,8 +261,4 @@ function wire(s: ExportedSymbol): Record<string, unknown> {
           })),
         }),
   };
-}
-
-function str(v: unknown): string | null {
-  return typeof v === "string" && v !== "" ? v : null;
 }

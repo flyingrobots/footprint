@@ -156,9 +156,10 @@ describe("the adapter states an answer it cannot read; it never throws (flyingro
   const futureOutline = JSON.stringify({ ...JSON.parse(fixture("graft.read_outline.render.json")), _schema: { id: "graft.cli.read_outline", version: "4.0.0" } });
 
   test("struct review answering an unknown _schema version is graft.response_invalid, naming both versions", async () => {
-    const r = await graftCli(answering(futureReview), CLONE).structuralReview(BASE, HEAD);
-    expect(r).toMatchObject({ code: "graft.response_invalid", reason: expect.stringContaining("3.0.0") });
-    expect(r).toMatchObject({ reason: expect.stringContaining("2.0.0") });
+    expect(await graftCli(answering(futureReview), CLONE).structuralReview(BASE, HEAD)).toEqual({
+      code: "graft.response_invalid",
+      reason: `graft struct review --base ${BASE} --head ${HEAD} --json answered under graft.cli.struct_review@3.0.0; footprint reads graft.cli.struct_review@2.0.0 and will not guess at another`,
+    });
   });
 
   test("struct exports answering an unknown _schema version is graft.schema_mismatch", async () => {
@@ -221,9 +222,10 @@ describe("decoding graft.cli.struct_review 2.0.0", () => {
   });
 
   test("another _schema version is graft.response_invalid, naming both", () => {
-    const r = decodeStructuralReview(edit((a) => { a._schema = { id: "graft.cli.struct_review", version: "2.1.0" }; }), LABEL);
-    expect(r).toMatchObject({ code: "graft.response_invalid", reason: expect.stringContaining("2.1.0") });
-    expect(r).toMatchObject({ reason: expect.stringContaining("graft.cli.struct_review@2.0.0") });
+    expect(decodeStructuralReview(edit((a) => { a._schema = { id: "graft.cli.struct_review", version: "2.1.0" }; }), LABEL)).toEqual({
+      code: "graft.response_invalid",
+      reason: `${LABEL} answered under graft.cli.struct_review@2.1.0; footprint reads graft.cli.struct_review@2.0.0 and will not guess at another`,
+    });
   });
 
   test("an answer with no _schema at all is graft.response_invalid", () => {
@@ -261,8 +263,9 @@ describe("decoding graft.cli.struct_exports 1.0.0", () => {
   test("a captured answer decodes to its symbols, its ends and graft's semver reading", () => {
     const e = parseExportSurfaceText(captured);
     if (!e.available) throw new Error(`expected an available surface, got ${e.reason.code}: ${e.reason.detail}`);
-    // Oracle: the captured answer's own entries, file then symbol.
-    expect(e.surface.added.map((s) => `${s.file}:${s.symbol}`)).toEqual([
+    // Oracle: the captured answer's own entries. Their order is test/exports.test.ts's to check;
+    // here they are compared as a set, since localeCompare's order of case variants is the locale's.
+    expect(e.surface.added.map((s) => `${s.file}:${s.symbol}`).sort()).toEqual([
       "package.json:devDependencies",
       "src/graft.ts:StructuralFile",
       "src/graft.ts:StructuralReview",

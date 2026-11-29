@@ -17,7 +17,7 @@ triggers on every push to `main` and on every pull request. One job, `test`, on 
 
 `@flyingrobots/graft`, the optional structural-enrichment dependency some CLI tests exercise, is
 an `optionalDependency` resolved at runtime through
-`import.meta.resolve("@flyingrobots/graft/package.json")` (see `src/graft.ts` and the "Why it is
+`import.meta.resolve("@flyingrobots/graft/package.json")` (see `src/adapters/graft.ts` and the "Why it is
 optional *and* why `.npmrc` exists" section of [`AGENTS.md`](../../../AGENTS.md)). `bun install`
 installs it on its own; the workflow needs no separate install step, global package or PATH entry
 for it.
