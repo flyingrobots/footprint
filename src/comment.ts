@@ -3,14 +3,9 @@
 // `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`
 // finds the pull request's Footprint comment and updates it in place, or creates it, and appends
 // one row to the Changelog at its foot. The comment is identified by a hidden marker on its first
-// line. A comment someone else wrote is never edited. Every `gh` call is one of five, made through
-// `gh api` and `gh pr view`:
-//
-//   gh api user --jq .login
-//   gh pr view <pr> --json headRefOid --jq .headRefOid
-//   gh api repos/{owner}/{repo}/issues/<pr>/comments --paginate --jq <one JSON object per comment>
-//   gh api --method POST  repos/{owner}/{repo}/issues/<pr>/comments --input - --jq <id and url>
-//   gh api --method PATCH repos/{owner}/{repo}/issues/comments/<id> --input - --jq <id and url>
+// line. A comment someone else wrote is never edited. GitHub is read and written through the
+// GhPort: the login, the head commit, the comments, and one create or update. gh runs, and its
+// JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
 import { readFileSync } from "node:fs";
@@ -19,8 +14,7 @@ import type { Run } from "@flyingrobots/parley-emit";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
 import { cellText, noMentions } from "./cell.ts";
-import { classifyFailure, resolveGh } from "./pulls.ts";
-import type { ClockPort, FilesPort } from "./ports/index.ts";
+import type { ClockPort, FilesPort, GhFailure, GhPort, WrittenComment } from "./ports/index.ts";
 
 export const COMMENT_SCHEMA = JSON.parse(readFileSync(new URL("../schemas/footprint.comment.schema.json", import.meta.url), "utf8")) as Record<string, unknown>;
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
@@ -122,7 +116,8 @@ export function buildComment(report: string, changelog: Changelog, row: string, 
 
 export interface PullComment {
   readonly id: number;
-  readonly login: string;
+  /** Null for a comment by an account GitHub has deleted. */
+  readonly login: string | null;
   readonly body: string;
   readonly created_at: string;
 }
@@ -166,23 +161,20 @@ class Refused extends Error {
   }
 }
 
-function gh(bin: string, cwd: string, args: readonly string[], input?: string): string {
-  const r = Bun.spawnSync([bin, ...args], { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) {
-    const f = classifyFailure(r.stderr.toString(), r.exitCode ?? 1);
-    const code = f.code === "gh.list_failed" ? "gh.call_failed" : f.code;
-    throw new Refused(code, `gh ${args.slice(0, 3).join(" ")} failed: ${f.reason}`, "run the same gh command by hand to see why; nothing was written by this run unless its result line says so", bin);
+/** A gh answer, or the refusal it is when gh failed. */
+function answered<T extends object | string>(r: T | GhFailure, gh: GhPort): T {
+  if (typeof r === "object" && "code" in r && "reason" in r) {
+    throw new Refused(r.code, r.reason, r.remedy ?? "run the same gh command by hand to see why; nothing was written by this run unless its result line says so", gh.location);
   }
-  return r.stdout.toString();
+  return r;
 }
 
-const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
-const WRITTEN_JQ = "{id, html_url} | @json";
-
-/** What the comment command reads from the host: the report file, and the time for its Changelog row. */
+/** What the comment command reads from the host: the report file, the time for its Changelog row, and GitHub. */
 export interface CommentSystem {
   readonly files: FilesPort;
   readonly clock: ClockPort;
+  /** Null when gh is not installed. */
+  readonly gh: GhPort | null;
 }
 
 /** The `comment` command. */
@@ -215,13 +207,12 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
   }
   if (report.trim() === "") throw new Refused("report.unreadable", `the report ${reportPath} is empty`, "write the report with `footprint <range> --human > <file>` first", reportPath);
 
-  const bin = resolveGh();
-  if (bin === null) throw new Refused("gh.not_found", "gh is not installed or not on PATH; the comment cannot be read or written without it", "install gh and run gh auth login");
-  const login = gh(bin, run.cwd, ["api", "user", "--jq", ".login"]).trim();
-  const head = gh(bin, run.cwd, ["pr", "view", pr, "--json", "headRefOid", "--jq", ".headRefOid"]).trim();
-  if (!/^[0-9a-f]{40}$/.test(head)) throw new Refused("gh.call_failed", `gh pr view ${pr} answered ${JSON.stringify(head)} for the head commit, not a commit id`, "run gh pr view by hand to see why", bin);
-  const comments = gh(bin, run.cwd, ["api", `repos/{owner}/{repo}/issues/${pr}/comments`, "--paginate", "--jq", COMMENTS_JQ])
-    .split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as PullComment);
+  const gh = system.gh;
+  if (gh === null) throw new Refused("gh.not_found", "gh is not installed or not on PATH; the comment cannot be read or written without it", "install gh and run gh auth login");
+  const number = Number(pr);
+  const login = answered(await gh.login(), gh);
+  const head = answered(await gh.headCommit(number), gh);
+  const comments = answered(await gh.comments(number), gh);
 
   const target = findTarget(comments, login);
   if (target.kind === "foreign") {
@@ -262,23 +253,19 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
     `rows are append-only and carried verbatim, oldest first; the comment is held to GitHub's ${REPORT_LIMIT} characters, and the newest rows are kept when they do not all fit`,
   );
 
-  let written: { id: number; html_url: string } | null = null;
+  let written: WrittenComment | null = null;
   if (!run.dryRun) {
-    const payload = JSON.stringify({ body: built.body });
-    const answer = target.kind === "none"
-      ? gh(bin, run.cwd, ["api", "--method", "POST", `repos/{owner}/{repo}/issues/${pr}/comments`, "--input", "-", "--jq", WRITTEN_JQ], payload)
-      : gh(bin, run.cwd, ["api", "--method", "PATCH", `repos/{owner}/{repo}/issues/comments/${target.comment.id}`, "--input", "-", "--jq", WRITTEN_JQ], payload);
-    written = JSON.parse(answer.trim()) as { id: number; html_url: string };
+    written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
   }
   const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
   run.result(
     {
       event: "result",
-      pull_request: Number(pr),
+      pull_request: number,
       action: target.kind === "none" ? "created" : "updated",
       adopted: target.kind === "legacy",
       dry_run: run.dryRun,
-      comment: { id, url: written?.html_url ?? null },
+      comment: { id, url: written?.url ?? null },
       head_sha: row.sha,
       row,
       changelog: { rows: built.rows.length, carried: carried.rows.length, dropped: built.dropped },

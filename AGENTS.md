@@ -93,9 +93,20 @@ comments, strings and regular expressions are never read as code. That is why `t
 dev dependency. The modules that still break a rule are listed in `test/architecture-allowlist.ts`
 with how many times they break it, and the task that removes each entry. The counts must match the
 source exactly: a new offence fails, and a fixed one fails until its count is lowered. So the list
-only shrinks, and a new module never joins it. Tests of the logic use in-memory fakes at the ports.
+only shrinks, and a new module never joins it. Tests of the logic move onto the in-memory fakes at
+the ports as flyingrobots/footprint#111 lands; until then some still drive stand-in tools.
 Real git, graft and `gh` run only in the adapters' own tests and in the contract suites that hold
 each fake to the real tool.
+
+`gh` runs only in `src/adapters/gh.ts` and `src/adapters/gh-remote.ts`, the GhPort's adapter
+(flyingrobots/footprint#107). It decodes each answer with `zod` into footprint's own types (a
+listed pull request, a repository, a comment, a compare) and encodes the comment body on the way
+out; an answer it cannot decode is `gh.response_invalid`, unless a code already named that case.
+`src/pulls.ts`, `src/remote.ts` and `src/comment.ts` take a `GhPort` and keep the rules: the
+second listing that binds file lists to heads, the remote budget and its stop after a rate limit,
+and which comment to write. `test/gh-adapter.test.ts` holds the adapter, over the stand-in `gh`
+in `test/fixtures/fake-gh`, and the fake in `test/fakes/gh.ts` to one contract. No test calls
+GitHub.
 
 ## Classification
 

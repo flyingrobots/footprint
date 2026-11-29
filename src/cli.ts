@@ -8,14 +8,14 @@ import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
-import type { GraftPort } from "./ports/index.ts";
+import type { GhPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
 import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
-import { isFailure, listOpenPullRequests, resolveGh } from "./pulls.ts";
+import { isFailure, listOpenPullRequests } from "./pulls.ts";
+import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
-import { ghRemote } from "./remote.ts";
 import { COMPOSITION_SCHEMA, COMPOSITION_TYPE, compositionRecord, LANDING_SCHEMA, LANDING_TYPE, landingRecord, OVERLAP_SCHEMA, OVERLAP_TYPE, overlapRecord } from "./report.ts";
 import { BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE, attachCallSites, exportSurface, rangeBase, rangeEnds, exportsRecord, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
@@ -252,15 +252,17 @@ async function crossPullRequest(
   graft: GraftPort | null,
   mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
 ): Promise<Overlap> {
-  const gh = resolveGh();
-  if (gh === null) {
+  // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
+  const ghAt = resolveGh();
+  if (ghAt === null) {
     run.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
     return unavailableOverlap("gh.not_found", "gh is not installed or not on PATH");
   }
-  const pulls = await listOpenPullRequests(gh, run.cwd);
+  const gh = ghCli(ghAt, run.cwd);
+  const pulls = await listOpenPullRequests(gh);
   if (isFailure(pulls)) {
     run.step("cross-pull-request overlap unavailable", `gh resolved but could not list the open pull requests (${pulls.code}); the result states the limitation rather than omitting the section`);
-    run.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedy_target: gh });
+    run.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedy_target: gh.location });
     return unavailableOverlap(pulls.code, pulls.reason);
   }
   const self = underReview(pulls.pullRequests, await rangeHead(headRef.ref, headRef.commit));
@@ -299,7 +301,7 @@ async function crossPullRequest(
       overlapping: fileLevel.overlapping,
       range: baseRef.ok ? { base: baseRef.ref, head: headRef.commit ?? headRef.ref } : { code: "git.merge_base", reason: `${baseRef.detail}, so this change has no merge base to compare symbols from` },
       outliner,
-      remote: ghRemote(gh, run.cwd),
+      remote: gh.remote,
       ...(runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
       // A partial clone is never read for blobs: a git older than 2.45 ignores GIT_NO_LAZY_FETCH
       // and would fetch them into the clone (bot review of #98).
@@ -340,7 +342,7 @@ async function crossPullRequest(
   if (self !== null) run.step(`#${self} is the pull request under review`, "its head commit is the range's head commit (or, failing a commit match, its same-repository head branch is the range's head branch), so it is excluded from the overlap rather than listed against itself");
   run.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
   if (overlap.undetermined.length > 0) {
-    run.warning({ code: "gh.diff_failed", problem: `gh pr diff --name-only would not report the changed files of ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "run gh pr diff --name-only by hand to see why", remedy_target: gh });
+    run.warning({ code: "gh.diff_failed", problem: `gh pr diff --name-only would not report the changed files of ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "run gh pr diff --name-only by hand to see why", remedy_target: gh.location });
   }
   if (overlap.truncated) {
     run.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
@@ -359,12 +361,9 @@ async function crossPullRequest(
  * for it when there is one. Undefined when gh cannot say, and the runner falls back to origin. In a
  * fork with an upstream remote, origin is the wrong repository (review of #98).
  */
-async function pullSource(gh: string, cwd: string): Promise<string | undefined> {
-  const view = await runBounded([gh, "repo", "view", "--json", "nameWithOwner,url"], cwd, 20_000, "gh repo view");
-  if (!view.ok || view.code !== 0) return undefined;
-  let repo: { nameWithOwner?: unknown; url?: unknown };
-  try { repo = JSON.parse(view.out) as typeof repo; } catch { return undefined; }
-  if (typeof repo.nameWithOwner !== "string" || typeof repo.url !== "string") return undefined;
+async function pullSource(gh: GhPort, cwd: string): Promise<string | undefined> {
+  const repo = await gh.repository();
+  if ("code" in repo) return undefined;
   const remotes = await runBounded(["git", "remote", "-v"], cwd, 20_000, "git remote -v");
   const list = remotes.ok && remotes.code === 0
     ? remotes.out.split("\n").flatMap((l) => { const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(l); return m === null ? [] : [{ name: m[1]!, url: m[2]! }]; })
@@ -418,9 +417,15 @@ function inputs(args: string[], command: string): { path: string }[] {
   return path === undefined ? [] : [{ path }];
 }
 
+/** gh where it is installed, run in `cwd`; null when it is not on PATH. */
+function ghFor(cwd: string): GhPort | null {
+  const at = resolveGh();
+  return at === null ? null : ghCli(at, cwd);
+}
+
 // `footprint` is the default command: `footprint <range>` names none, so it is named here unless
 // the first positional argument is `comment` (flyingrobots/footprint#59).
 const argv = process.argv.slice(2);
 const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
-const status = await main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => (named === "comment" ? commentCommand(run, args, SYSTEM) : footprint(run, args)), { resolved, inputs });
+const status = await main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => (named === "comment" ? commentCommand(run, args, { ...SYSTEM, gh: ghFor(run.cwd) }) : footprint(run, args)), { resolved, inputs });
 process.exit(status);

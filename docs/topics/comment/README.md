@@ -107,6 +107,7 @@ One `footprint.comment` 1.0.0 line (`schemas/footprint.comment.schema.json`):
 | `report.unreadable` | The `--report` file cannot be read, or is empty | 2 |
 | `gh.not_found` | `gh` is not on `PATH` | 2 |
 | `gh.unauthenticated`, `gh.rate_limited`, `gh.no_remote`, `gh.call_failed` | A `gh` call failed; `problem` carries gh's own message | 2 |
+| `gh.response_invalid` | `gh` answered something footprint could not read: a comments line that is not a comment, or a write answer without its `id` or `html_url`. After a write, the remedy says the comment may have been written; a rerun finds and updates it | 2 |
 | `comment.other_author` | The Footprint comment was written by another user; nothing was written | 2 |
 | `comment.too_long` | The report leaves no room for one Changelog row under 65536 characters; nothing was written | 2 |
 | `comment.duplicates` (warning) | The current user has more than one Footprint comment; the most recent is written, the rest are named | 0 |

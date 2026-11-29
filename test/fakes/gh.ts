@@ -1,0 +1,103 @@
+// An in-memory GhPort (flyingrobots/footprint#107). It answers from the world it is given, in
+// footprint's own types, and anything it was not given the way the stand-in gh in
+// test/fixtures/fake-gh answers through the real adapter: a pull request it does not hold, a
+// comment another user wrote, a path the API does not have. test/gh-adapter.test.ts holds it to
+// the same contract as src/adapters/gh.ts, compared with toEqual, so the two cannot drift apart.
+//
+// Its comments are state: createComment and updateComment change what comments returns, as they
+// change the stand-in's state file. The remote reader is footprint's own bounded one
+// (src/remote.ts) over in-memory answers, so its budget, cache and rate-limit stop are the real ones.
+import type { PullComment } from "../../src/comment.ts";
+import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
+import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
+import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type RemoteCompare } from "../../src/remote.ts";
+import type { Failure } from "../../src/symbols.ts";
+
+export interface GhWorld {
+  readonly location?: string;
+  readonly login?: string | GhFailure;
+  /** The one pull request whose head and comments the world holds, as the stand-in's state does. */
+  readonly pr?: number;
+  readonly head?: CommitId | GhFailure;
+  readonly comments?: readonly PullComment[];
+  /** Each listing in turn; the last is repeated. */
+  readonly listings?: ReadonlyArray<readonly ListedPullRequest[] | PullsFailure>;
+  /** Keyed by pull request number. */
+  readonly files?: Readonly<Record<number, readonly string[]>>;
+  readonly repository?: GhRepository | Failure;
+  /** Keyed `"<base>...<head>"`. */
+  readonly compares?: Readonly<Record<string, RemoteCompare | Failure>>;
+  /** Keyed `"<sha>:<path>"`. */
+  readonly contents?: Readonly<Record<string, string | Failure>>;
+  readonly remoteBudget?: number;
+  readonly remoteTimeoutMs?: number;
+}
+
+/** The URL the stand-in gives a comment. */
+const commentUrl = (pr: number, id: number) => `https://github.com/o/r/pull/${pr}#issuecomment-${id}`;
+
+export function memoryGh(world: GhWorld = {}): GhPort {
+  const pr = world.pr ?? 7;
+  const comments: PullComment[] = [...(world.comments ?? [])];
+  let nextId: number | undefined;
+  let listed = 0;
+  const login = world.login ?? "me";
+  const notFound = (what: string): Failure => ({ code: "gh.remote_failed", reason: `gh api for ${what} failed: gh: Not Found (HTTP 404)` });
+
+  return {
+    location: world.location ?? "memory:gh",
+    async openPullRequests() {
+      const listings = world.listings ?? [[]];
+      const answer = listings[Math.min(listed, listings.length - 1)] ?? [];
+      listed += 1;
+      return answer;
+    },
+    async changedFiles(n) {
+      return world.files?.[n] ?? null;
+    },
+    async repository() {
+      return world.repository ?? { code: "gh.no_remote", reason: "no git remotes found" };
+    },
+    remote: boundedRemote({
+      timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
+      async compare(base, head) {
+        return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
+      },
+      async content(sha, path) {
+        const what = contentLabel(sha, path);
+        const c = world.contents?.[`${sha}:${path}`];
+        if (c === undefined) return notFound(what);
+        if (typeof c === "string" && Buffer.byteLength(c) > MAX_CONTENT_BYTES) return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
+        return c;
+      },
+    }, world.remoteBudget === undefined ? {} : { budget: world.remoteBudget }),
+    async login() {
+      return login;
+    },
+    async headCommit(n) {
+      if (n !== pr) return { code: "gh.call_failed", reason: `gh pr view ${n} failed: no pull requests found for ${n}` };
+      return world.head ?? "0123456789abcdef0123456789abcdef01234567";
+    },
+    async comments(n) {
+      if (n !== pr) return { code: "gh.call_failed", reason: `gh api repos/{owner}/{repo}/issues/${n}/comments --paginate failed: no pull requests found for ${n}` };
+      return [...comments];
+    },
+    async createComment(n, body): Promise<WrittenComment | GhFailure> {
+      if (n !== pr) return { code: "gh.call_failed", reason: `gh api --method POST failed: no pull requests found for ${n}` };
+      const id = nextId ?? 1000 + comments.length;
+      nextId = id + 1;
+      comments.push({ id, login: typeof login === "string" ? login : "", body, created_at: new Date(Date.UTC(2026, 10, 23, 12, 0, comments.length)).toISOString() });
+      return { id, url: commentUrl(n, id) };
+    },
+    async updateComment(id, body): Promise<WrittenComment | GhFailure> {
+      const at = comments.findIndex((c) => c.id === id);
+      const c = comments[at];
+      if (c === undefined) return { code: "gh.call_failed", reason: "gh api --method PATCH failed: gh: Not Found (HTTP 404)" };
+      // The stand-in gh refuses another author's comment with a 403. Real GitHub lets a writer edit
+      // it, so this is no safety net: footprint's own findTarget refuses before any write.
+      if (c.login !== login) return { code: "gh.call_failed", reason: "gh api --method PATCH failed: gh: Must have admin rights to Repository. (HTTP 403)" };
+      comments[at] = { ...c, body };
+      return { id, url: commentUrl(pr, id) };
+    },
+  };
+}

@@ -9,13 +9,29 @@
 //   gh api --method POST  repos/{owner}/{repo}/issues/<n>/comments --input - --jq <expr>
 //   gh api --method PATCH repos/{owner}/{repo}/issues/comments/<id> --input - --jq <expr>
 //
+// For the gh adapter's contract (test/gh-adapter.test.ts, flyingrobots/footprint#107) it also
+// answers, when the state carries them, the calls src/adapters/gh.ts makes for the overlap:
+//
+//   gh pr list --state open --json <fields> --limit <n>   from `pulls`, printed as given
+//   gh pr diff <n> --name-only                            from `files`; a number not in it fails
+//   gh repo view --json nameWithOwner,url                  from `repository`; without it, no remote
+//   gh api [-H <header>] <path>                            from `api`, keyed by path; else a 404
+//
+// and `fail`, keyed by the whole argument list joined with spaces, makes any call fail with the
+// given stderr and exit code before anything else is looked at. An `api` answer is printed as it
+// is, with no newline added; one with `sleep` waits that long first, so a deadline can be tested.
+//
 // It does not run jq: it prints what the real expression prints. A PATCH of a comment another
 // user wrote is refused with GitHub's 403, so a test can tell the command never attempted one
 // only from the call log, not from a success. Anything else exits 1, as an unexpected call should.
 import { readFileSync, writeFileSync } from "node:fs";
 
 interface Comment { id: number; login: string; body: string; created_at: string }
-interface State { login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number }
+interface Answer { out?: string; err?: string; code?: number; sleep?: number }
+interface State {
+  login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number;
+  pulls?: unknown; files?: Record<string, string[]>; repository?: unknown; api?: Record<string, Answer>; fail?: Record<string, { err: string; code?: number }>;
+}
 
 const path = process.env.FAKE_GH_STATE;
 if (!path) { process.stderr.write("FAKE_GH_STATE is not set\n"); process.exit(1); }
@@ -29,9 +45,29 @@ const out = (o: unknown) => process.stdout.write(`${typeof o === "string" ? o : 
 const url = (id: number) => `https://github.com/o/r/pull/${state.pr}#issuecomment-${id}`;
 
 const method = args.includes("--method") ? args[args.indexOf("--method") + 1] : "GET";
-const endpoint = args[0] === "api" ? args.find((a, i) => i > 0 && !a.startsWith("-") && args[i - 1] !== "--method" && args[i - 1] !== "--jq" && args[i - 1] !== "--input") : undefined;
+const endpoint = args[0] === "api" ? args.find((a, i) => i > 0 && !a.startsWith("-") && args[i - 1] !== "--method" && args[i - 1] !== "--jq" && args[i - 1] !== "--input" && args[i - 1] !== "-H") : undefined;
 
-if (args[0] === "pr" && args[1] === "view") {
+const failing = state.fail?.[args.join(" ")];
+if (failing !== undefined) fail(failing.err, failing.code ?? 1);
+
+if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
+  out(state.pulls);
+} else if (args[0] === "pr" && args[1] === "diff" && state.files !== undefined) {
+  const files = state.files[String(args[2])];
+  if (files === undefined) fail(`could not find pull request diff: HTTP 404: Not Found`);
+  out(files!.join("\n"));
+} else if (args[0] === "repo" && args[1] === "view") {
+  if (state.repository === undefined) fail("no git remotes found");
+  out(state.repository);
+} else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint.includes("/compare/") || endpoint.includes("/contents/"))) {
+  const hit = state.api[endpoint];
+  if (hit === undefined) fail("gh: Not Found (HTTP 404)");
+  if (hit!.sleep !== undefined) await Bun.sleep(hit!.sleep);
+  if (hit!.err !== undefined) process.stderr.write(`${hit!.err}\n`);
+  if (hit!.out !== undefined) await new Promise((r) => process.stdout.write(hit!.out!, r));
+  save();
+  process.exit(hit!.code ?? 0);
+} else if (args[0] === "pr" && args[1] === "view") {
   if (Number(args[2]) !== state.pr) fail(`no pull requests found for ${args[2]}`);
   out(state.head);
 } else if (args[0] === "api" && endpoint === "user") {
