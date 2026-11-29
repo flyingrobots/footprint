@@ -27,9 +27,11 @@ Measured with git 2.56.1 on a fixture (flyingrobots/footprint#80):
 
 - **Where.** One bare repository per clone, under footprint's cache directory, keyed by the
   clone's path. Its `objects/info/alternates` names the clone's object store, so nothing is copied.
-- **Fetch.** A missing pull request head is fetched into the scratch repository. The user's `.git`
-  is never written. The fetch keeps the user's configuration, because a credential helper may be
-  needed and a fetch cannot change a merge result.
+- **Fetch.** A missing pull request head is fetched into the scratch repository, from the
+  repository `gh` lists pull requests from. The user's `.git` is never written. The fetch keeps the
+  user's configuration and the clone's `http.*`, `credential.*` and `url.*` settings, because a
+  credential may be needed and a fetch cannot change a merge result. It drops the variables that
+  point git at a repository, such as `GIT_DIR`, which git sets in hooks, aliases and worktrees.
 - **Merge.** Every `merge-tree` runs in the scratch repository with `GIT_CONFIG_GLOBAL=/dev/null`
   and `GIT_CONFIG_NOSYSTEM=1`, the scratch repository's own configuration, and no working tree.
   It passes `--attr-source=<merge base of the two commits>`: the repository's committed

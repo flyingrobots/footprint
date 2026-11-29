@@ -9,7 +9,8 @@ import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./r
 import { resolveGraft, structuralReview } from "./graft.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
-import { mergeRunner, notRun, type MergeResult, type Side } from "./mergetree.ts";
+import { fetchSourceFor, mergeRunner, notRun, type MergeResult, type Side } from "./mergetree.ts";
+import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, resolveGh } from "./pulls.ts";
 import { analyseSymbols, edgeKey, graftOutliner, type Symbols } from "./symbols.ts";
 import { ghRemote } from "./remote.ts";
@@ -257,7 +258,8 @@ async function crossPullRequest(
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
   // level below borrows its objects, so the clone is never written.
-  const runner = mergeRunner({ repo: run.cwd, fetch: mergeOpts.fetch });
+  const fetchFrom = mergeOpts.fetch ? await pullSource(gh, run.cwd) : undefined;
+  const runner = mergeRunner({ repo: run.cwd, fetch: mergeOpts.fetch, ...(fetchFrom === undefined ? {} : { fetchFrom }) });
   // Refs of pull requests no longer open go; only from a complete list, or an open pull request
   // past the list's limit would lose its ref.
   if (!(pulls.pullRequests.length >= pulls.limit)) {
@@ -338,6 +340,25 @@ async function crossPullRequest(
  * run, and the branch name when the head is a branch (HEAD resolves to the checked-out branch;
  * `origin/x` is branch `x`; a commit id or a tag has no branch name).
  */
+/**
+ * Where pull request heads are fetched from: the repository gh lists them from (`gh repo view`
+ * resolves the same default repository `gh pr list` does), reached through the clone's own remote
+ * for it when there is one. Undefined when gh cannot say, and the runner falls back to origin. In a
+ * fork with an upstream remote, origin is the wrong repository (review of #98).
+ */
+async function pullSource(gh: string, cwd: string): Promise<string | undefined> {
+  const view = await runBounded([gh, "repo", "view", "--json", "nameWithOwner,url"], cwd, 20_000, "gh repo view");
+  if (!view.ok || view.code !== 0) return undefined;
+  let repo: { nameWithOwner?: unknown; url?: unknown };
+  try { repo = JSON.parse(view.out) as typeof repo; } catch { return undefined; }
+  if (typeof repo.nameWithOwner !== "string" || typeof repo.url !== "string") return undefined;
+  const remotes = await runBounded(["git", "remote", "-v"], cwd, 20_000, "git remote -v");
+  const list = remotes.ok && remotes.code === 0
+    ? remotes.out.split("\n").flatMap((l) => { const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(l); return m === null ? [] : [{ name: m[1]!, url: m[2]! }]; })
+    : [];
+  return fetchSourceFor(list, repo.nameWithOwner, repo.url);
+}
+
 async function rangeHead(ref: string, commit: string | null): Promise<RangeHead> {
   const text = async (...cmd: string[]) => (await $`${cmd}`.quiet().nothrow()).text().trim() || null;
   let branch: string | null = null;

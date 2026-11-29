@@ -28,9 +28,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   `~/.cache/footprint/scratch/`); the effects declaration names that write.
 - **A pull request head the clone lacks is fetched into the scratch repository** (at most 100 a
   run, 30 s each), so the merge and the symbol level read it locally while the clone stays
-  unwritten. Refs of pull requests no longer open are pruned each run. **`--no-fetch`** turns the
-  fetch off: such an edge is `unavailable` with the `git fetch` to run, and the symbol level falls
-  back to the GitHub API as before.
+  unwritten, even when git has set `GIT_DIR` (a hook, an alias, a linked worktree). The source is
+  the repository `gh` lists pull requests from, through the clone's matching remote, so a fork with
+  an upstream fetches from upstream; the clone's `http.*`, `credential.*` and `url.*` settings come
+  along. After a fetch times out or cannot reach the remote, the rest are not attempted that run.
+  Refs of pull requests no longer open are pruned each run, and scratch repositories of clones
+  that no longer exist are removed. A shallow clone is a stated limitation (`git.shallow_clone`);
+  SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
+  `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
+  before.
 
 ### Fixed
 

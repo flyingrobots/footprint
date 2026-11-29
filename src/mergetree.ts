@@ -17,9 +17,9 @@
 // and of fetches per run, and a timeout on each.
 
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runBounded } from "./bounded.ts";
 
 /** What one merge says. `unavailable` always carries why, so an absent answer never reads as clean. */
@@ -37,7 +37,8 @@ export type MergeUnavailableCode =
   | "git.head_missing"
   | "git.fetch_failed"
   | "git.head_moved"
-  | "merge.scratch_failed";
+  | "merge.scratch_failed"
+  | "git.shallow_clone";
 
 /** One side of a merge: the commit, and the pull request whose head it is, when it is one. */
 export interface Side {
@@ -70,6 +71,11 @@ export interface MergeOptions {
   readonly cacheDir?: string;
   /** The environment git starts from; tests pass one. Merges strip every GIT_* variable from it. */
   readonly env?: Record<string, string | undefined>;
+  /**
+   * Where pull request heads are fetched from: the repository gh lists them from, as a URL the
+   * clone can reach (fetchSourceFor). Absent, origin.
+   */
+  readonly fetchFrom?: string;
 }
 
 export interface MergeRunner {
@@ -104,6 +110,49 @@ function isolated(env: Record<string, string | undefined>): Record<string, strin
   return { ...out, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
 }
 const PINNED = ["-c", "core.attributesFile=/dev/null"];
+
+/**
+ * Variables that tell git which repository, objects or history to use. git sets GIT_DIR itself in
+ * hooks, `!` aliases and linked worktrees, and a fetch that inherited it would write into the clone
+ * (review of #98). The fetch keeps everything else of the user's environment, credentials included.
+ */
+const LOCATING = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_QUARANTINE_PATH"];
+function unlocated(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = { ...env };
+  for (const k of LOCATING) delete out[k];
+  return { ...out, GIT_TERMINAL_PROMPT: "0" };
+}
+
+/**
+ * The clone's own http.*, credential.* and url.* settings, as `-c` arguments for a fetch that runs
+ * in the scratch repository, where the clone's config does not apply. actions/checkout keeps its
+ * token there as http.<url>.extraheader. Nothing else of the clone's config is carried.
+ */
+export function fetchConfig(repo: string, env: Record<string, string | undefined>, git = "git"): string[] {
+  const r = Bun.spawnSync([git, "config", "--local", "--null", "--get-regexp", "^(http|credential|url)\\."], { cwd: repo, env, stdout: "pipe", stderr: "pipe" });
+  if (r.exitCode !== 0) return [];
+  return r.stdout.toString().split("\0").filter((e) => e !== "").flatMap((entry) => {
+    const nl = entry.indexOf("\n");
+    return nl < 0 ? [] : ["-c", `${entry.slice(0, nl)}=${entry.slice(nl + 1)}`];
+  });
+}
+
+/**
+ * Where to fetch a pull request head from: the clone's remote whose URL names `nameWithOwner`, the
+ * repository gh lists pull requests from, so the clone's own transport and credentials apply; else
+ * that repository's own URL. Matching is case-insensitive, on the last two path segments.
+ */
+export function fetchSourceFor(remotes: readonly { readonly name: string; readonly url: string }[], nameWithOwner: string, url: string): string {
+  const want = nameWithOwner.toLowerCase();
+  const names = (u: string) => u.replace(/\/+$/, "").replace(/\.git$/i, "").split(/[/:]/).slice(-2).join("/").toLowerCase();
+  return remotes.find((r) => names(r.url) === want)?.url ?? url;
+}
+
+/** A local path URL, relative to the clone, made absolute so it reads the same from the scratch repository. */
+function absoluteUrl(url: string, top: string): string {
+  const local = !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^[^/]*:/.test(url);
+  return local && !isAbsolute(url) ? resolve(top, url) : url;
+}
 
 /** The file footprint writes into a scratch repository it made, naming the clone it serves. */
 export const SCRATCH_MARKER = "footprint-scratch";
@@ -152,6 +201,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   const git = opts.git ?? "git";
   const env = opts.env ?? process.env;
   const iso = isolated(env);
+  const userEnv = unlocated(env);
   const mergeBudget = opts.mergeBudget ?? MERGE_BUDGET;
   const mergeTimeoutMs = opts.mergeTimeoutMs ?? MERGE_TIMEOUT_MS;
   const fetchBudget = opts.fetchBudget ?? FETCH_BUDGET;
@@ -159,29 +209,51 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   let mergesRun = 0;
   let fetched = 0;
   let unsupported: MergeResult | null = null;
+  /** Set by a fetch that timed out or could not reach the remote: the rest are not attempted. */
+  let fetchDown: string | null = null;
   const merges = new Map<string, Promise<MergeResult>>();
   const ensured = new Map<string, Promise<MergeResult | null>>();
 
-  // The clone's object store, and the scratch repository keyed by it (ADR 0001).
-  const common = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: opts.repo, env, stdout: "pipe", stderr: "pipe" });
-  const commonDir = common.exitCode === 0 ? common.stdout.toString().trim() : "";
+  // The clone, asked once: its object store (the scratch repository's key), its object format, and
+  // whether it is shallow. The caller's environment finds it, GIT_DIR included.
+  const ask = (...args: string[]) => {
+    const r = Bun.spawnSync([git, ...args], { cwd: opts.repo, env, stdout: "pipe", stderr: "pipe" });
+    return r.exitCode === 0 ? r.stdout.toString().trim() : "";
+  };
+  const commonDir = ask("rev-parse", "--path-format=absolute", "--git-common-dir");
+  const objectFormat = ask("rev-parse", "--show-object-format") || "sha1";
+  const shallow = ask("rev-parse", "--is-shallow-repository") === "true";
+  const top = ask("rev-parse", "--show-toplevel") || commonDir;
   const cacheRoot = opts.cacheDir ?? defaultCacheDir(env);
-  const scratchDir = commonDir === "" ? "" : join(cacheRoot, "scratch", createHash("sha256").update(commonDir).digest("hex").slice(0, 16));
+  const scratchRoot = join(cacheRoot, "scratch");
+  const scratchDir = commonDir === "" ? "" : join(scratchRoot, createHash("sha256").update(commonDir).digest("hex").slice(0, 16));
   const owned = () => ownedScratch(scratchDir, cacheRoot, commonDir);
   let ready: Promise<MergeResult | null> | null = null;
   const prepare = (): Promise<MergeResult | null> => (ready ??= (async () => {
     if (scratchDir === "") return unavailable("merge.scratch_failed", `${opts.repo} is not a git repository footprint could read`);
+    // A shallow clone lacks the history a merge base needs; a fetch into a scratch repository that
+    // is not shallow would leave half a history behind (review of #98).
+    if (shallow) return unavailable("git.shallow_clone", "the clone is shallow, so the history a merge needs is not there; git fetch --unshallow makes it available (in actions/checkout, fetch-depth: 0)");
     try {
+      mkdirSync(scratchRoot, { recursive: true });
+      sweep();
       if (!existsSync(scratchDir)) {
-        mkdirSync(dirname(scratchDir), { recursive: true });
-        mkdirSync(scratchDir); // not recursive: fails if another run made it first, which owned() then judges
-        const init = await spawn([git, "init", "--quiet", "--bare", scratchDir], scratchDir, fetchTimeoutMs, iso);
-        if (init.code !== 0) return unavailable("merge.scratch_failed", `git init --bare ${scratchDir} failed: ${init.err.trim().split("\n")[0] || "(no message)"}`);
-        writeFileSync(join(scratchDir, SCRATCH_MARKER), `${commonDir}\n`, { flag: "wx" });
+        // Made aside and renamed into place, marker and all, so a racing run sees either nothing or
+        // a finished scratch repository, never one without its marker.
+        const aside = join(scratchRoot, `.new-${basename(scratchDir)}-${process.pid}-${Math.random().toString(16).slice(2)}`);
+        mkdirSync(aside);
+        const init = await spawn([git, "init", "--quiet", "--bare", `--object-format=${objectFormat}`, aside], aside, fetchTimeoutMs, iso);
+        if (init.code !== 0) {
+          rmSync(aside, { recursive: true, force: true });
+          return unavailable("merge.scratch_failed", `git init --bare ${aside} failed: ${init.err.trim().split("\n")[0] || "(no message)"}`);
+        }
+        writeFileSync(join(aside, SCRATCH_MARKER), `${commonDir}\n`, { flag: "wx" });
+        try { renameSync(aside, scratchDir); } catch { rmSync(aside, { recursive: true, force: true }); }
       }
       // Never write into, or later delete, a directory footprint cannot show it made for this clone.
       if (!owned()) return unavailable("merge.scratch_failed", `${scratchDir} exists, but it is not a scratch repository footprint made for this clone (no ${SCRATCH_MARKER} marker naming ${commonDir}); footprint will not write to or delete it. Move it aside to let footprint make its own`);
-      // Rewritten every run, so a clone that moved keeps its scratch repository pointed at it.
+      // Rewritten every run, so a damaged or missing alternates file is repaired.
+      mkdirSync(join(scratchDir, "objects", "info"), { recursive: true });
       writeFileSync(join(scratchDir, "objects", "info", "alternates"), `${join(commonDir, "objects")}\n`);
       return null;
     } catch (e) {
@@ -189,29 +261,64 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     }
   })());
 
+  /** Remove footprint's scratch repositories whose clone is gone; only ones footprint can show it made. */
+  const sweep = () => {
+    for (const name of readdirSync(scratchRoot)) {
+      const dir = join(scratchRoot, name);
+      if (dir === scratchDir || !/^[0-9a-f]{16}$/.test(name)) continue;
+      let served = "";
+      try { served = readFileSync(join(dir, SCRATCH_MARKER), "utf8").trim(); } catch { continue; }
+      if (served !== "" && !existsSync(served) && ownedScratch(dir, cacheRoot, served)) {
+        try { rmSync(dir, { recursive: true }); } catch { /* the next run tries again */ }
+      }
+    }
+  };
+
   const inScratch = (args: readonly string[], timeoutMs: number, withEnv = iso) => spawn([git, ...args], scratchDir, timeoutMs, withEnv);
-  const present = async (commit: string) => (await inScratch(["cat-file", "-e", `${commit}^{commit}`], fetchTimeoutMs)).code === 0;
+  const scratchRef = (pr: number) => `refs/footprint/pull/${pr}`;
+  /**
+   * Whether a commit can be merged: in the clone, or a pull request head whose fetch finished (its
+   * ref names it). Objects alone are not enough: a fetch that failed can leave a commit without its
+   * history in the scratch repository.
+   */
+  const present = async (side: Side) => {
+    if ((await spawn([git, "cat-file", "-e", `${side.commit}^{commit}`], opts.repo, fetchTimeoutMs, userEnv)).code === 0) return true;
+    if (side.pr === undefined) return false;
+    return (await inScratch(["rev-parse", "--verify", "--quiet", scratchRef(side.pr)], fetchTimeoutMs)).out.trim() === side.commit;
+  };
 
   const ensureOnce = async (side: Side): Promise<MergeResult | null> => {
     const broken = await prepare();
     if (broken !== null) return broken;
-    if (await present(side.commit)) return null;
+    if (await present(side)) return null;
     if (side.pr === undefined) return unavailable("git.head_missing", `the commit ${short(side.commit)} is not in the local repository`);
-    const fetchCmd = `git fetch origin pull/${side.pr}/head`;
+    const named = opts.fetchFrom ?? "origin";
+    const fetchCmd = `git fetch ${named} pull/${side.pr}/head`;
     if (!opts.fetch) return unavailable("git.head_missing", `the head commit ${short(side.commit)} of #${side.pr} is not in the local repository, and --no-fetch was given; ${fetchCmd} makes it available`);
+    if (fetchDown !== null) return unavailable("git.fetch_failed", `${fetchCmd} not attempted: an earlier fetch this run failed (${fetchDown})`);
     if (fetched >= fetchBudget) return unavailable("git.head_missing", `the head commit ${short(side.commit)} of #${side.pr} is not in the local repository, and this run's ${fetchBudget} fetches are spent; ${fetchCmd} makes it available`);
     fetched += 1;
-    // origin's URL as the clone resolves it (insteadOf included); the fetch keeps the user's
-    // configuration, since a credential helper may be needed and a fetch cannot change a merge.
-    const url = (await spawn([git, "ls-remote", "--get-url", "origin"], opts.repo, fetchTimeoutMs, env)).out.trim();
-    if (url === "" || url === "origin") return unavailable("git.fetch_failed", `the clone has no origin remote to fetch #${side.pr} from`);
-    const ref = `refs/footprint/pull/${side.pr}`;
-    const r = await inScratch(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, `+refs/pull/${side.pr}/head:${ref}`], fetchTimeoutMs, env);
-    if (r.code === "timeout") return unavailable("git.timeout", `${fetchCmd} did not answer within ${fetchTimeoutMs} ms and was stopped`);
-    if (r.code !== 0) return unavailable("git.fetch_failed", `${fetchCmd} failed: ${r.err.trim().split("\n")[0] || "(no message)"}`);
-    if (await present(side.commit)) return null;
+    // The URL as the clone resolves it (insteadOf included), a relative path made absolute. The
+    // fetch keeps the user's configuration and the clone's http, credential and url settings: a
+    // credential may be needed, and a fetch cannot change a merge.
+    const resolved = opts.fetchFrom ?? (await spawn([git, "ls-remote", "--get-url", "origin"], opts.repo, fetchTimeoutMs, userEnv)).out.trim();
+    if (resolved === "" || (opts.fetchFrom === undefined && resolved === "origin")) return unavailable("git.fetch_failed", `the clone has no origin remote to fetch #${side.pr} from`);
+    const url = absoluteUrl(resolved, top);
+    const ref = scratchRef(side.pr);
+    const r = await inScratch([...fetchConfig(opts.repo, userEnv, git), "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, `+refs/pull/${side.pr}/head:${ref}`], fetchTimeoutMs, userEnv);
+    if (r.code === "timeout") {
+      fetchDown = `${fetchCmd} did not answer within ${fetchTimeoutMs} ms`;
+      return unavailable("git.timeout", `${fetchCmd} did not answer within ${fetchTimeoutMs} ms and was stopped`);
+    }
+    if (r.code !== 0) {
+      const why = r.err.trim().split("\n")[0] || "(no message)";
+      if (/unable to access|could not resolve|could not read from remote|connection|timed out|authentication|permission denied/i.test(r.err)) fetchDown = `${fetchCmd}: ${why}`;
+      return unavailable("git.fetch_failed", `${fetchCmd} failed: ${why}`);
+    }
+    if (await present(side)) return null;
     const now = (await inScratch(["rev-parse", "--verify", "--quiet", ref], fetchTimeoutMs)).out.trim();
-    return unavailable("git.head_moved", `#${side.pr}'s head is now ${short(now) || "unknown"}, not the ${short(side.commit)} gh listed; it is not merged at a head the rest of this run did not see`);
+    await inScratch(["update-ref", "-d", ref], fetchTimeoutMs);
+    return unavailable("git.head_moved", `refs/pull/${side.pr}/head at ${named} is ${short(now) || "unknown"}, not the ${short(side.commit)} gh listed; it is not merged at a head the rest of this run did not see`);
   };
 
   const ensure = (side: Side): Promise<MergeResult | null> => {
@@ -233,7 +340,10 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     const mb = await inScratch(["merge-base", a.commit, b.commit], mergeTimeoutMs);
     if (mb.code === "timeout") return unavailable("git.timeout", `git merge-base ${pair} did not answer within ${mergeTimeoutMs} ms and was stopped`);
     const base = mb.code === 0 ? mb.out.trim() : "";
-    if (base === "") return unavailable("git.merge_tree_failed", `${pair} have no common commit to merge from`);
+    // Exit 1 with no output is git saying there is no common commit; anything else is a failure,
+    // and its message is the reason, never a guess (review of #98).
+    if (mb.code === 1 && mb.out.trim() === "") return unavailable("git.merge_tree_failed", `${pair} have no common commit to merge from`);
+    if (base === "") return unavailable("git.merge_tree_failed", `git merge-base ${pair} ${mb.code === "failed" ? "failed" : `exited ${mb.code}`}: ${mb.err.trim().split("\n")[0] || "(no message)"}`);
     mergesRun += 1;
     const r = await inScratch([`--attr-source=${base}`, ...PINNED, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a.commit, b.commit], mergeTimeoutMs);
     if (r.code === "timeout") return unavailable("git.timeout", `git merge-tree ${pair} did not answer within ${mergeTimeoutMs} ms and was stopped`);

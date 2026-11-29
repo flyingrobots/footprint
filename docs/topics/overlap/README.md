@@ -213,17 +213,32 @@ The `unavailable` codes:
 | `merge.budget_spent` | this run's merges are spent (300, `MERGE_BUDGET` in `src/mergetree.ts`) |
 | `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree`, or no `--attr-source` |
 | `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1, or the two commits have no common commit; the reason carries git's message. A missing object also removes the scratch repository, which the next run rebuilds |
-| `merge.scratch_failed` | the scratch repository could not be created or pointed at the clone; the reason says why |
+| `merge.scratch_failed` | the scratch repository could not be created or pointed at the clone, or something footprint did not make sits at its path; the reason says why |
+| `git.shallow_clone` | the clone is shallow, so the history a merge base needs is missing; `git fetch --unshallow` (in actions/checkout, `fetch-depth: 0`) makes it available |
 | `git.timeout` | a merge (10 s) or a fetch (30 s) did not answer and was stopped |
 | `git.head_missing` | a head is not in the clone and was not fetched: `--no-fetch`, the fetch budget (100) spent, or gh reported no head; the reason names `git fetch origin pull/<n>/head` |
 | `git.fetch_failed` | `git fetch` failed; the reason carries git's first line |
-| `git.head_moved` | the fetched head is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see |
+| `git.head_moved` | the fetched `refs/pull/<n>/head` is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see. The fetched ref is deleted |
 
 **Fetching.** A head the clone lacks is fetched by default, the maintainer's decision on
 flyingrobots/footprint#80, into the scratch repository:
-`git fetch --quiet --no-tags --no-write-fetch-head <origin's URL> +refs/pull/<n>/head:refs/footprint/pull/<n>`,
-with origin's URL as the clone resolves it (`git ls-remote --get-url origin`). The clone is not
-written. `--no-fetch` turns it off, and such an edge is `unavailable` with the command to run.
+`git fetch --quiet --no-tags --no-write-fetch-head <source> +refs/pull/<n>/head:refs/footprint/pull/<n>`.
+
+- **The source** is the repository `gh` lists pull requests from (`gh repo view`), reached through
+  the clone's own remote for it when one matches, so its transport and credentials apply; else
+  that repository's URL. When `gh` cannot say, it is origin, as the clone resolves it. A relative
+  path is made absolute against the clone.
+- **The environment** is the user's, so credential helpers work, without the variables that point
+  git at a repository (`GIT_DIR` and its kin, which git itself sets in hooks, aliases and linked
+  worktrees). The clone's own `http.*`, `credential.*` and `url.*` settings are passed along,
+  since its configuration does not apply in the scratch repository; nothing else of it is.
+- **A head counts as fetched** only when its ref names it. A failed fetch can leave objects
+  without their history, and those are never merged.
+- **After a fetch times out or cannot reach the remote**, the rest are not attempted that run, and
+  their edges say so.
+
+The clone is not written. `--no-fetch` turns fetching off, and such an edge is `unavailable` with
+the command to run.
 `mergeAnalysis` on the result records `fetch`, `mergesRun`, `mergeBudget`, `mergeTimeoutMs`,
 `fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each pair is merged once
 per run, however often it is asked for.
@@ -242,7 +257,13 @@ repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
 - **Ownership.** footprint writes to or deletes only a directory it can show it made for this
   clone: a real directory (not a symlink) directly inside `scratch/`, holding a
   `footprint-scratch` marker that names the clone. Anything else already at that path is left
-  untouched, and the edge is `merge.scratch_failed` with the path to move aside.
+  untouched, and the edge is `merge.scratch_failed` with the path to move aside. A new scratch
+  repository is made beside its final path, marker and all, and renamed into place, so runs racing
+  on one clone all find a finished one. A scratch repository whose clone no longer exists is
+  removed, under the same ownership test.
+- **Object format.** It is made with the clone's object format, so a SHA-256 repository merges.
+- **A shallow clone** is a stated limitation (`git.shallow_clone`): the history a merge base needs
+  is not there.
 - **Objects.** Its `objects/info/alternates` names the clone's object store, so nothing is copied.
   Fetched heads, and the trees `merge-tree` writes, are its own objects.
 - **No user configuration.** Every merge runs with no `GIT_*` variable from the caller,
