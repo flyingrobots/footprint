@@ -4,7 +4,7 @@
 // cloned refs reach, as a network clone does; a plain path clone hard-links the whole store). The oracle for clean and conflicted is git itself on a
 // throwaway merge: the fixture's branches are built to conflict, or not, on purpose.
 import { beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fetchConfig, fetchSourceFor, mergeRunner, ownedScratch, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
@@ -272,7 +272,7 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     expect(await r.merge(pr(1), pr(2))).toMatchObject({ result: "unavailable", code: "git.timeout" });
     expect(await r.merge(pr(3), pr(4))).toMatchObject({ result: "unavailable", code: "git.fetch_failed", reason: expect.stringContaining("not attempted") });
     expect(Date.now() - started).toBeLessThan(3_000);
-    expect(r.analysis().fetched).toBe(1);
+    expect(r.analysis().fetched).toBe(0);
   });
 
   test("first runs racing on one clone all get the scratch repository", async () => {
@@ -309,5 +309,77 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     await sweeper.merge(pr(1), pr(2));
     expect(existsSync(old.scratchDir)).toBe(false);
     expect(existsSync(kept.scratchDir)).toBe(true);
+  });
+
+  // Review of #98, round 2 (blind pass at 2b4f5fbc).
+  const partialClone = () => {
+    const dir = mkdtempSync(join(tmpdir(), "footprint-mt-partial-"));
+    git(origin, "config", "uploadpack.allowFilter", "true");
+    git(dir, "clone", "-q", "--filter=blob:none", `file://${origin}`, ".");
+    return dir;
+  };
+  const packs = (dir: string) => readdirSync(join(dir, ".git", "objects", "pack")).sort().join(",");
+
+  for (const fetch of [true, false]) {
+    test(`a partial clone is a stated limitation and is never written (fetch ${fetch})`, async () => {
+      const dir = partialClone();
+      const before = packs(dir);
+      const refsBefore = git(dir, "for-each-ref");
+      const r = mergeRunner({ repo: dir, fetch, cacheDir: cache() });
+      for (let i = 0; i < 2; i += 1) {
+        expect(await r.merge(pr(3), pr(4))).toMatchObject({ result: "unavailable", code: "git.partial_clone" });
+      }
+      expect(packs(dir)).toBe(before);
+      expect(git(dir, "for-each-ref")).toBe(refsBefore);
+    });
+  }
+
+  test("a scratch repository removed during a run is reported as that, never as git missing", async () => {
+    const r = run();
+    expect((await r.merge(pr(3), pr(4))).result).toBe("clean");
+    rmSync(r.scratchDir, { recursive: true, force: true });
+    const m = await r.merge(pr(1), pr(2));
+    expect(m).toMatchObject({ result: "unavailable", code: "merge.scratch_failed" });
+    expect(JSON.stringify(m)).not.toMatch(/ENOENT|could not start/);
+  });
+
+  test("fetchConfig reads settings from included files too", () => {
+    const cfg = mkdtempSync(join(tmpdir(), "footprint-mt-inc-"));
+    git(cfg, "init", "-q");
+    const extra = join(cfg, "creds.config");
+    writeFileSync(extra, "[http \"https://github.com/\"]\n\textraheader = AUTHORIZATION: basic xyz\n");
+    // gitdir: matches the real path (macOS's /var is a symlink to /private/var).
+    git(cfg, "config", `includeIf.gitdir:${realpathSync(join(cfg, ".git"))}.path`, extra);
+    expect(fetchConfig(cfg, process.env)).toContain("http.https://github.com/.extraheader=AUTHORIZATION: basic xyz");
+  });
+
+  test("with --no-fetch the suggested command names the repository gh lists", async () => {
+    const bare = mkdtempSync(join(tmpdir(), "footprint-mt-nofetch-src-"));
+    git(bare, "clone", "-q", `file://${origin}`, ".");
+    const m = await mergeRunner({ repo: bare, fetch: false, cacheDir: cache(), fetchFrom: "https://example.invalid/upstream/repo" }).merge(pr(1), pr(2));
+    expect(m.result === "unavailable" && m.reason).toContain("git fetch https://example.invalid/upstream/repo pull/1/head");
+  });
+
+  test("fetched counts fetches that finished, not attempts", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-failfetch-"));
+    const real = Bun.which("git")!;
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "fetch" ] && { echo "fatal: couldn't find remote ref" >&2; exit 128; }; done\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const r = mergeRunner({ repo: clone, fetch: true, git: join(bin, "git"), cacheDir: cache() });
+    expect(await r.merge(pr(1), pr(2))).toMatchObject({ result: "unavailable", code: "git.fetch_failed" });
+    expect(r.analysis().fetched).toBe(0);
+  });
+
+  test("a stale half-made scratch directory is swept; a fresh one is left alone", async () => {
+    const root = cache();
+    mkdirSync(join(root, "scratch"), { recursive: true });
+    const stale = join(root, "scratch", ".new-0123456789abcdef-1-abc");
+    const fresh = join(root, "scratch", ".new-0123456789abcdef-2-def");
+    mkdirSync(stale); mkdirSync(fresh);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(stale, old, old);
+    await mergeRunner({ repo: clone, fetch: true, cacheDir: root }).merge(pr(3), pr(4));
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(fresh)).toBe(true);
   });
 });
