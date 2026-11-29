@@ -2,7 +2,8 @@
 // shells out, and everything it returns is a plain `{number, title, isDraft, files}` record for
 // `src/overlap.ts` to compute over.
 //
-// Three `gh` calls per run plus one per pull request, all read-only:
+// Three `gh` calls per run plus one per pull request, all read-only (and, since
+// flyingrobots/footprint#80, a `gh repo view` in src/cli.ts naming the repository to fetch from):
 //
 //   gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit <n>
 //   gh pr diff <number> --name-only

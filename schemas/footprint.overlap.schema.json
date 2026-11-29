@@ -603,7 +603,8 @@
                 "git.fetch_failed",
                 "git.head_moved",
                 "merge.scratch_failed",
-                "git.shallow_clone"
+                "git.shallow_clone",
+                "git.partial_clone"
               ]
             },
             "reason": {

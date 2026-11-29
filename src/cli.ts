@@ -36,7 +36,9 @@ const tool = defineTool({
   commands: {
     footprint: {
       intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
-      // The network is read-only and optional: `gh` for the open pull requests, nothing else.
+      // The network is read-only and optional: `gh` for the open pull requests and the repository
+      // they belong to, and a `git fetch` of a pull request head the clone lacks, into footprint's
+      // scratch repository (flyingrobots/footprint#80).
       // The working tree itself is read for the call sites of the changed symbols (#10).
       // git merge-tree runs in a scratch repository footprint owns, where a pull request head the
       // clone lacks is fetched (flyingrobots/footprint#80, docs/adr/0001); the clone is never written.
@@ -258,7 +260,9 @@ async function crossPullRequest(
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
   // level below borrows its objects, so the clone is never written.
-  const fetchFrom = mergeOpts.fetch ? await pullSource(gh, run.cwd) : undefined;
+  // Asked whether or not fetching is on: under --no-fetch the source still names the command to run.
+  const fetchFrom = await pullSource(gh, run.cwd);
+  if (fetchFrom === undefined) run.step("pull request heads would be fetched from origin", "gh repo view did not name the repository gh lists pull requests from, so origin stands in for it; in a fork, origin may be the wrong repository");
   const runner = mergeRunner({ repo: run.cwd, fetch: mergeOpts.fetch, ...(fetchFrom === undefined ? {} : { fetchFrom }) });
   // Refs of pull requests no longer open go; only from a complete list, or an open pull request
   // past the list's limit would lose its ref.
@@ -322,7 +326,7 @@ async function crossPullRequest(
   const counted = (lv: string) => overlap.conflicts.filter((c) => c.symbolLevel.level === lv).length;
   if (symbols !== undefined) run.step(
     `symbol level of ${overlap.conflicts.length} edge${overlap.conflicts.length === 1 ? "" : "s"}: ${counted("symbol-disjoint")} disjoint, ${counted("symbol-overlapping")} overlapping, ${counted("undetermined")} undetermined`,
-    `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are not in the clone is read over read-only gh api calls by commit id, never fetched (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
+    `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are in neither the clone nor footprint's scratch repository is read over read-only gh api calls by commit id (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
   );
   if (self !== null) run.step(`#${self} is the pull request under review`, "its head commit is the range's head commit (or, failing a commit match, its same-repository head branch is the range's head branch), so it is excluded from the overlap rather than listed against itself");
   run.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");

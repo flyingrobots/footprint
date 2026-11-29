@@ -348,8 +348,9 @@ const borrowed = new Map<string, string>();
 
 async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text: string; err: string }> {
   const lent = borrowed.get(repo);
-  const cmd = $`git -C ${repo} ${args}`.quiet().nothrow();
-  const r = await (lent === undefined ? cmd : cmd.env({ ...process.env, GIT_ALTERNATE_OBJECT_DIRECTORIES: lent }));
+  // GIT_NO_LAZY_FETCH: in a partial clone a read must not fetch the object it lacks into the clone;
+  // the file is then undetermined with git's message.
+  const r = await $`git -C ${repo} ${args}`.quiet().nothrow().env({ ...process.env, GIT_NO_LAZY_FETCH: "1", ...(lent === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: lent }) });
   return { ok: r.exitCode === 0, text: r.text(), err: r.stderr.toString().trim() };
 }
 

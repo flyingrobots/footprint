@@ -33,7 +33,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   an upstream fetches from upstream; the clone's `http.*`, `credential.*` and `url.*` settings come
   along. After a fetch times out or cannot reach the remote, the rest are not attempted that run.
   Refs of pull requests no longer open are pruned each run, and scratch repositories of clones
-  that no longer exist are removed. A shallow clone is a stated limitation (`git.shallow_clone`);
+  that no longer exist are removed. A shallow clone (`git.shallow_clone`) and a partial clone
+  (`git.partial_clone`) are stated limitations, and no read into the clone fetches lazily;
   SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
   `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
   before.
