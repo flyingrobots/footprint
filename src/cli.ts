@@ -9,7 +9,7 @@ import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./r
 import { resolveGraft, structuralReview } from "./graft.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
-import { fetchSourceFor, mergeRunner, notRun, type MergeResult, type Side } from "./mergetree.ts";
+import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, resolveGh } from "./pulls.ts";
 import { analyseSymbols, edgeKey, graftOutliner, type Symbols } from "./symbols.ts";
@@ -42,7 +42,10 @@ const tool = defineTool({
       // The working tree itself is read for the call sites of the changed symbols (#10).
       // git merge-tree runs in a scratch repository footprint owns, where a pull request head the
       // clone lacks is fetched (flyingrobots/footprint#80, docs/adr/0001); the clone is never written.
-      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes"], network: true, idempotent: true },
+      // In a partial clone, git itself fetches the blobs the composition's diff and the call-site
+      // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
+      // partial clone is a stated limitation for merges and the symbol level).
+      effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
       // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
       secrets: [],
       emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
@@ -271,14 +274,13 @@ async function crossPullRequest(
     if (pruned.length > 0) run.step(`pruned ${pruned.length} fetched head${pruned.length === 1 ? "" : "s"} of pull requests no longer open`, `refs/footprint/pull/<n> deleted from the scratch repository ${runner.scratchDir} for ${pruned.map((n) => `#${n}`).join(", ")}, which gh no longer lists as open`);
   }
   const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
-  const sideOf = (n: number): Side | null => {
-    const commit = byNumber.get(n)?.headCommit;
-    return commit === undefined ? null : { commit, pr: n };
-  };
+  // A head that moved between gh's two listings is never merged at its first commit (bot review of #98).
+  const sideOf = (n: number): Side | MergeResult => pullSide(byNumber.get(n) ?? { number: n });
+  const isSide = (s: Side | MergeResult): s is Side => "commit" in s;
   const involved = new Set([...fileLevel.conflicts.flatMap((c) => [c.a, c.b]), ...fileLevel.overlapping.map((o) => o.number)]);
   for (const n of [...involved].sort((x, y) => x - y)) {
     const side = sideOf(n);
-    if (side !== null) await runner.ensure(side);
+    if (isSide(side)) await runner.ensure(side);
   }
   // The symbol level of every shared file (flyingrobots/footprint#33), bounded: only the shared
   // files of pairs that share one, an outline budget per run and a timeout per graft call.
@@ -294,6 +296,9 @@ async function crossPullRequest(
       outliner,
       remote: ghRemote(gh, run.cwd),
       ...(runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
+      // A partial clone is never read for blobs: a git older than 2.45 ignores GIT_NO_LAZY_FETCH
+      // and would fetch them into the clone (bot review of #98).
+      partialClone: isPartialClone(run.cwd, process.env),
     });
   } catch (e) {
     // The symbol level is enrichment: a fault in it leaves every edge undetermined (file-level),
@@ -305,15 +310,14 @@ async function crossPullRequest(
     const cleanup = outliner?.dispose() ?? null;
     if (cleanup !== null) run.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the overlap result is unaffected" });
   }
-  const noHead = (n: number): MergeResult => ({ result: "unavailable", code: "git.head_missing", reason: `gh did not report the head commit of #${n}` });
-  const mergeOf = async (a: Side | null, an: number, b: Side | null, bn: number): Promise<MergeResult> =>
-    a === null ? noHead(an) : b === null ? noHead(bn) : runner.merge(a, b);
+  const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>
+    !isSide(a) ? a : !isSide(b) ? b : runner.merge(a, b);
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const edges = new Map<string, MergeResult>();
-  for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), c.a, sideOf(c.b), c.b));
+  for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), sideOf(c.b)));
   const overlapping = new Map<number, MergeResult>();
   for (const o of fileLevel.overlapping) {
-    overlapping.set(o.number, mine === null ? notRun("this change's head is not a commit") : await mergeOf(mine, 0, sideOf(o.number), o.number));
+    overlapping.set(o.number, mine === null ? notRun("this change's head is not a commit") : await mergeOf(mine, sideOf(o.number)));
   }
   const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };

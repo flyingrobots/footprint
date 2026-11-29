@@ -236,8 +236,14 @@ flyingrobots/footprint#80, into the scratch repository:
 - **A head counts as fetched** only when its ref names it. A failed fetch can leave objects
   without their history, and those are never merged. `mergeAnalysis.fetched` counts finished
   fetches; the budget counts attempts.
-- **Reads in the clone never fetch.** Every git call footprint makes into the clone for the
-  overlap sets `GIT_NO_LAZY_FETCH=1`, so a partial clone is not filled in behind the user's back.
+- **The overlap's reads in the clone never fetch.** Every git call the overlap makes into the
+  clone sets `GIT_NO_LAZY_FETCH=1` (honoured by git 2.45 and later), and a partial clone is a
+  stated limitation for the merges and the symbol level, which read no blob from it. The
+  composition's diff and the call-site scan are another matter: in a partial clone, git fetches
+  the blobs they read, as any `git diff` there does, and the effects declaration says so.
+- **Credentials stay off the command line.** The clone's `http.*`, `credential.*` and `url.*`
+  settings reach the fetch as `GIT_CONFIG_COUNT`/`KEY`/`VALUE` environment variables, never as
+  `-c` arguments. The user's hooks do not run in the scratch repository.
 - **After a fetch times out or cannot reach the remote**, the rest are not attempted that run, and
   their edges say so.
 

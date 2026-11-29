@@ -496,7 +496,8 @@
             "gh.compare_unpinned",
             "gh.compare_incomplete",
             "gh.patch_unavailable",
-            "gh.content_too_large"
+            "gh.content_too_large",
+            "git.partial_clone"
           ],
           "description": "Why the symbol level could not be decided; present only when undetermined"
         },
@@ -571,12 +572,12 @@
               "const": "conflicted"
             },
             "paths": {
+              "description": "The conflicted paths, sorted, each once. Empty when git conflicts without naming a file, as a directory-rename split does.",
               "type": "array",
               "items": {
                 "type": "string",
                 "minLength": 1
-              },
-              "minItems": 1
+              }
             }
           }
         },

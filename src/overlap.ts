@@ -223,7 +223,7 @@ function notAnalysed(files: readonly string[]): SymbolLevel {
 function edgeReason(a: number, b: number, shared: readonly string[], level: SymbolLevel, merge: MergeResult): string {
   const base = `#${a} and #${b} both change ${list(shared.map(codeSpan))}`;
   // A merge result decides the waves (flyingrobots/footprint#80); the symbol level only describes.
-  if (merge.result === "conflicted") return `${base}, and git merge-tree conflicts in ${list(merge.paths.map(codeSpan))}, so the edge separates waves`;
+  if (merge.result === "conflicted") return `${base}, and git merge-tree conflicts ${merge.paths.length === 0 ? "but names no single file (a directory-rename split, for one)" : `in ${list(merge.paths.map(codeSpan))}`}, so the edge separates waves`;
   if (merge.result === "clean") return `${base}, and git merge-tree merges them cleanly (textually: not a guarantee they work together), so the edge does not separate waves`;
   if (level.level === "symbol-disjoint") return `${base}, but different symbols in ${shared.length === 1 ? "it" : "each"}, so the edge does not separate waves`;
   if (level.level === "symbol-overlapping") {

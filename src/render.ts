@@ -570,6 +570,7 @@ function mergeText(m: MergeResult, limit: number): string {
   if (m.result === "conflicted") {
     const shown = m.paths.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = m.paths.length - shown.length;
+    if (m.paths.length === 0) return "git merge-tree conflicts but names no single file (a directory-rename split, for one)";
     return `git merge-tree conflicts in ${shown.map((f) => codeSpan(f)).join(", ")}${left > 0 ? ` and ${left} more file${left === 1 ? "" : "s"}` : ""}`;
   }
   return `merge result unavailable (\`${m.code}\`): ${noMentions(m.reason)}`;
@@ -626,7 +627,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   if (o.truncated) out.push(`<sub>The pull-request list came back at the ${o.limit}-request limit; there may be more.</sub>`, "");
   out.push("<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched read-only into \`refs/footprint/\`` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`);
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`);
   const text = out.join("\n");
   return { text, sizes: { pulls: text.length } };
 }

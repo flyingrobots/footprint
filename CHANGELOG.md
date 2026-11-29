@@ -34,7 +34,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   along. After a fetch times out or cannot reach the remote, the rest are not attempted that run.
   Refs of pull requests no longer open are pruned each run, and scratch repositories of clones
   that no longer exist are removed. A shallow clone (`git.shallow_clone`) and a partial clone
-  (`git.partial_clone`) are stated limitations, and no read into the clone fetches lazily;
+  (`git.partial_clone`) are stated limitations, and no read the overlap makes into the clone
+  fetches lazily (in a partial clone, the composition's diff still lets git fetch the blobs it
+  needs, as any `git diff` there does; the effects declaration says so);
   SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
   `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
   before.

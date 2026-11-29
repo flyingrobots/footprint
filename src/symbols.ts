@@ -341,7 +341,14 @@ export interface AnalyseInput {
    * GIT_ALTERNATE_OBJECT_DIRECTORIES, so the clone itself is never written.
    */
   readonly borrowObjects?: string;
+  /**
+   * The clone is a partial clone: no blob is read from it, since a git older than 2.45 ignores
+   * GIT_NO_LAZY_FETCH and would fetch the blob into the clone. Every file is undetermined.
+   */
+  readonly partialClone?: boolean;
 }
+
+const PARTIAL = { ok: false as const, code: "git.partial_clone" as const, reason: "the clone is a partial clone, and reading a blob it lacks would fetch it into the clone; a fresh full clone, made without --filter, makes the symbol level available" };
 
 /** Object directories lent to a repository for the length of one analyseSymbols call. */
 const borrowed = new Map<string, string>();
@@ -384,13 +391,14 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
     const key = `#${n}`;
     let s = sides.get(key);
     if (s === undefined) {
-      s = resolvePullSide(input.repo, byNumber.get(n), remote);
+      s = input.partialClone === true ? Promise.resolve(PARTIAL) : resolvePullSide(input.repo, byNumber.get(n), remote);
       sides.set(key, s);
     }
     return s;
   };
   const rangeSide: Side | null = input.range === null
     ? null
+    : input.partialClone === true ? PARTIAL
     : isFailure(input.range) ? { ok: false, ...input.range } : { ok: true, base: input.range.base, head: input.range.head, label: "this change" };
 
   /** The outline of a file at a commit the clone lacks, read over the API by commit id; cached by commit and path. */
@@ -551,7 +559,7 @@ async function resolvePullSide(repo: string, p: PullRequest | undefined, remote:
     return { ok: true, base: c.mergeBase, head, label: `#${p.number}`, compare: c };
   };
   if (!(await git(repo, "cat-file", "-e", `${head}^{commit}`)).ok) {
-    return viaGitHub({ code: "git.head_missing", reason: `the head commit ${head.slice(0, 12)} of #${p.number} is not in the local repository; git fetch origin pull/${p.number}/head makes it available` });
+    return viaGitHub({ code: "git.head_missing", reason: `the head commit ${head.slice(0, 12)} of #${p.number} is not in the local repository; git fetch <the repository gh lists> pull/${p.number}/head makes it available` });
   }
   if (base === undefined) {
     return { ok: false, code: "gh.base_unknown", reason: `gh did not report the base commit (baseRefOid) of #${p.number}, and a local branch tip is not a substitute for it` };
