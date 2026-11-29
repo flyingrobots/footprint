@@ -23,6 +23,7 @@
 // rate limit, a timeout, a call past the budget, contents over 1 MiB.
 
 import type { Failure } from "./symbols.ts";
+import type { ByteReader } from "./bounded.ts";
 import { classifyFailure } from "./pulls.ts";
 
 /** At most this many `gh api` calls per run: a compare per pull request and a contents read per end of each shared file. */
@@ -93,7 +94,7 @@ async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number,
   const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
   const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
   let tooLarge = false;
-  const drain = async (reader: ReadableStreamDefaultReader<Uint8Array>, cap: number, isOut: boolean): Promise<string> => {
+  const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
     const decoder = new TextDecoder();
     let text = "";
     let bytes = 0;

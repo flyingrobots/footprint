@@ -384,7 +384,7 @@ describe("symbol-level overlap through the CLI", () => {
       return stdout;
     };
     const lines = (await run(["main...a"])).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
-    const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as Record<string, unknown> & { overlap: ReturnType<typeof computeOverlap> };
+    const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as unknown as Record<string, unknown> & { _schema: { id: string; version: string }; overlap: ReturnType<typeof computeOverlap> };
     expect(result._schema.version).toBe("2.3.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);

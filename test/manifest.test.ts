@@ -26,7 +26,7 @@ describe("the published manifest", () => {
     expect(readJson(join(dir, "package.json"))).toEqual(original);
     const bin = original.bin as Record<string, string>;
     expect(typeof bin.footprint).toBe("string");
-    expect(existsSync(join(ROOT, bin.footprint))).toBe(true);
+    expect(existsSync(join(ROOT, bin.footprint!))).toBe(true);
   });
 
   test("a dry run that corrected the manifest yields each correction", () => {

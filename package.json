@@ -20,7 +20,8 @@
     "bun": ">=1.4"
   },
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "@flyingrobots/parley-emit": "^0.4.0",
@@ -45,6 +46,7 @@
   },
   "author": "James Ross",
   "devDependencies": {
+    "@types/bun": "^1.4.5",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "typescript": "5.9.3"

@@ -162,7 +162,7 @@ describe("the export surface is a pure function of graft's JSON", () => {
       const line = enveloped(exportsRecord("HEAD~1..HEAD", e, []));
       expect(validate(line), ajv.errorsText(validate.errors)).toBe(true);
     }
-    const line = enveloped(exportsRecord("HEAD~1..HEAD", parseExportSurfaceText(RENAME), [])) as { digest: string; exports: { contract: unknown } };
+    const line = enveloped(exportsRecord("HEAD~1..HEAD", parseExportSurfaceText(RENAME), [])) as unknown as { digest: string; exports: { contract: unknown } };
     expect(line.digest).toMatch(/^[0-9a-f]{64}$/);
     expect(line.exports.contract).toEqual({ id: "graft.cli.struct_exports", version: "1.0.0" });
   });

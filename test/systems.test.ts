@@ -22,6 +22,7 @@ import {
   mitigationFor,
   systemCounts,
   systemOf,
+  type MitigationBasis,
 } from "../src/systems.ts";
 import {
   BLAST_RADIUS_SCHEMA,
@@ -141,7 +142,7 @@ describe("a mitigation is derived from two reported facts and nothing else", () 
   // OUT-14d: the whole derivation, over both facts it reads.
   test("the four bases are the declaring file, a test file, another system, and no system", () => {
     const declared = "src/render.ts";
-    const cases: Array<[string, string, string]> = [
+    const cases: Array<[string, MitigationBasis, string]> = [
       [declared, "declaring_file", NONE_NEEDED],
       ["test/cli.test.ts", "test_file", NONE_NEEDED],
       ["src/cli.ts", "other_system", "Call site in src, outside the changed file."],
@@ -241,9 +242,9 @@ describe("call sites are grouped by system, one group per system", () => {
       { system: "test", call_sites: 1 },
       { system: UNASSIGNED_SYSTEM, call_sites: 1 },
     ]);
-    const line = enveloped(exportsRecord("r", e, [])) as { exports: { counts: Record<string, number> } };
+    const line = enveloped(exportsRecord("r", e, [])) as unknown as { exports: { counts: Record<string, number> } };
     const total = (g.systems as Array<{ call_sites: number }>).reduce((n, s) => n + s.call_sites, 0);
-    expect(total).toBe(line.exports.counts.call_sites);
+    expect(total).toBe(line.exports.counts.call_sites!);
 
     // The same sites in another arrival order group identically: the order is the rule's, not the scan's.
     const reversed = systemCounts(
