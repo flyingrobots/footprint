@@ -54,7 +54,7 @@ function footprintSupportedExtensions(): string[] {
         "this drift test reads it from source rather than importing it, and that parse broke.",
     );
   }
-  const extensions = [...setLiteral[1].matchAll(/"(\.[a-zA-Z0-9]+)"/g)].map((m) => m[1]);
+  const extensions = [...setLiteral[1]!.matchAll(/"(\.[a-zA-Z0-9]+)"/g)].map((m) => m[1]!);
   if (extensions.length === 0) {
     throw new Error(
       `parsed zero extensions out of ${LANGUAGES_SOURCE_PATH}'s SUPPORTED_EXTENSIONS set literal.`,

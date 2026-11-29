@@ -243,7 +243,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(grouping.unassigned).toBe("(unassigned)");
     expect(grouping.systems.length).toBeGreaterThan(1);
     // The per-system counts account for every call site: none grouped twice, none lost.
-    expect(grouping.systems.reduce((n, g) => n + g.call_sites, 0)).toBe(ex.counts!.call_sites);
+    expect(grouping.systems.reduce((n, g) => n + g.call_sites, 0)).toBe(ex.counts!.call_sites!);
     for (const s of [...ex.added!, ...ex.removed!, ...ex.signature_changed!]) {
       for (const site of s.call_sites as Array<Record<string, unknown>>) {
         expect(grouping.systems.some((g) => g.system === site.system)).toBe(true);

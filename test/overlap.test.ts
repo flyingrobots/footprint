@@ -4,14 +4,16 @@
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { computeOverlap, mergeWaves, sharedFiles, unavailableOverlap, type PullRequest } from "../src/overlap.ts";
 import { classifyFailure } from "../src/pulls.ts";
+import type { MergeResult } from "../src/merge.ts";
+import type { SymbolLevel } from "../src/symbols.ts";
 
 /** What an overlap or an edge carries when no symbol analysis was passed in (footprint.overlap 2.x). */
-function notAnalysed(files: string[]) {
+function notAnalysed(files: string[]): SymbolLevel {
   return { level: "undetermined", files: files.map((path) => ({ path, level: "undetermined", code: "symbols.not_analysed", reason: "symbol-level analysis was not run" })) };
 }
 
 /** What an overlap or an edge carries when no merge results were passed in (footprint.overlap 2.3.0). */
-const NOT_RUN = { result: "unavailable", code: "merge.not_run", reason: "the merge was not attempted" };
+const NOT_RUN: MergeResult = { result: "unavailable", code: "merge.not_run", reason: "the merge was not attempted" };
 
 function pr(number: number, files: readonly string[] | null, extra: Partial<PullRequest> = {}): PullRequest {
   return { number, title: `pull request ${number}`, isDraft: false, files, ...extra };
@@ -280,7 +282,7 @@ describe("merge results on the overlap (flyingrobots/footprint#80)", () => {
   });
 
   test("this change against its base, and against each overlapping pull request, carry a result", () => {
-    const o = computeOverlap(["g.ts"], two, { merges: merges(clean, { base: conflicted, overlapping: new Map([[3, clean], [4, conflicted]]) }) });
+    const o = computeOverlap(["g.ts"], two, { merges: merges(clean, { base: conflicted, overlapping: new Map<number, MergeResult>([[3, clean], [4, conflicted]]) }) });
     expect(o.baseMerge).toEqual(conflicted);
     expect(o.overlapping.map((p) => [p.number, p.merge])).toEqual([[3, clean], [4, conflicted]]);
     expect(o.mergeAnalysis).toMatchObject({ fetch: true, mergesRun: 1 });

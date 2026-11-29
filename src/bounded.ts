@@ -43,7 +43,7 @@ export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs:
 }
 
 /** A child that died of a signal footprint did not send: which signal, and graft's first line. */
-export function killedBy(label: string, signal: string, err: string): string {
+export function killedBy(label: string, signal: NodeJS.Signals | number, err: string): string {
   const first = err.trim().split("\n")[0];
   return `${label} was killed by ${signal}${first ? `: ${first}` : ""}`;
 }
@@ -57,8 +57,18 @@ export function killGroup(proc: { readonly pid: number; kill(signal?: number | N
   }
 }
 
+/**
+ * What draining needs of a stream reader. Bun's process pipes return `node:stream/web` readers,
+ * which are not the DOM's `ReadableStreamDefaultReader` to the type checker, so this names only the
+ * part that is used.
+ */
+export interface ByteReader {
+  read(): Promise<{ readonly done: false; readonly value: Uint8Array } | { readonly done: true; readonly value?: Uint8Array | undefined }>;
+  cancel(): Promise<void>;
+}
+
 /** A stream read to its end as text; cancelling the reader ends it early. */
-export async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+export async function drain(reader: ByteReader): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
   for (;;) {
