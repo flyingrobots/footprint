@@ -30,7 +30,7 @@ describe("the history fixture", () => {
    * range is a tag of the fixture.
    */
   test("no CLI test reads HEAD~N of this repository, except the smoke test", () => {
-    for (const file of ["test/cli.test.ts", "test/impact.test.ts"]) {
+    for (const file of ["test/cli.test.ts", "test/impact.test.ts", "test/require-graft.test.ts"]) {
       let title = "";
       const strays: string[] = [];
       readFileSync(join(ROOT, file), "utf8").split("\n").forEach((line, i) => {

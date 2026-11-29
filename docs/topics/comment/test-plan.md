@@ -7,7 +7,8 @@ keeps a pull request's comments in a JSON file, answers the `gh api` and `gh pr 
 write, as GitHub does. The shape of the Changelog and the escaping are pure functions in
 `src/comment.ts` and are tested without `gh`. The impact cases render the blast radius from a
 surface built in memory, as `test/bound.test.ts` does, so they need neither git nor graft, except
-the CLI cases, which run against this repository.
+the CLI cases, which run against the history fixture of `test/history.ts`
+(flyingrobots/footprint#70).
 
 | ID | Requirement |
 | --- | --- |
@@ -42,10 +43,10 @@ the CLI cases, which run against this repository.
 | IM-1d | The same surface with and without an index | with: the column headers come from `IMPACT_COLUMNS` and the note names them as the agent's reading; without: the rendering is byte-identical to the one before this change | `the impact columns (flyingrobots/footprint#59) > the columns are labelled as the agent's reading, and absent without an index` | implemented |
 | IM-1e | Impact text with `\|` and a newline | escaped as in CM-2a | `the impact columns (flyingrobots/footprint#59) > cells escape pipes and newlines` | implemented |
 | IM-1f | The oversized surface of `test/bound.test.ts` with a long entry for every symbol in every system | at most the budget, and each system's shown plus omitted rows still equal its total | `the impact columns (flyingrobots/footprint#59) > the columns stay within the budget, and the omission counts still add up` | implemented |
-| IM-1g | The CLI on this repository with `--impact` and `--human`, and the same run's JSON Lines | `--human` carries the headers; every JSON line validates and no result carries `impact` or `dataFlow` | `the impact columns through the CLI > --impact adds the columns to --human only, and an unmatched entry is a warning` | implemented |
+| IM-1g | The CLI on the history fixture's `signature~1..signature` with `--impact` and `--human`, and the same run's JSON Lines | `--human` carries the headers; every JSON line validates and no result carries `impact` or `dataFlow` | `the impact columns through the CLI > --impact adds the columns to --human only, and an unmatched entry is a warning` | implemented |
 | IM-2a | Lines that are not JSON, miss `dataFlow`, carry an unknown key, an empty `impact`, or repeat a key | each rejected with its 1-based line number | `the impact columns (flyingrobots/footprint#59) > an invalid line is rejected with its line number` | implemented |
 | IM-2b | `--impact` naming a missing file, and one with a bad line, through the CLI | error `impact.invalid`, exit 2 | `the impact columns through the CLI > an unreadable or invalid impact file is an error` | implemented |
-| MC-1a | The oversized repository of OUT-21p with `--max-chars 40960` | the report is at most 40960 characters | `the impact columns through the CLI > --max-chars bounds the whole report` | implemented |
+| MC-1a | The history fixture's whole history, `base..docs`, past 40960 characters unbounded, with `--max-chars 40960` | the report is at most 40960 characters and keeps the blast radius and the overlap section | `the impact columns through the CLI > --max-chars bounds the whole report` | implemented |
 | MC-1b | `--max-chars 100`, `--max-chars 70000`, `--max-chars x` | error `args.invalid`, exit 2 | `the impact columns through the CLI > --max-chars outside 40960..65536 is an error` | implemented |
 | MC-1c | The skill's report command | passes `--max-chars` equal to `COMMENT_REPORT_LIMIT` | `the skill's commands > the report is bounded to leave the Changelog its room` (`test/skill.test.ts`) | implemented |
 

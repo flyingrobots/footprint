@@ -35,7 +35,8 @@ footprint emits through `@flyingrobots/parley-emit`. The results' contracts are
 `schemas/footprint.composition.schema.json`, `schemas/footprint.overlap.schema.json` and the
 others under `schemas/` (one per result type, `footprint.comment` included), one
 result type per message and each versioned on its own; `test/cli.test.ts` runs the CLI against
-this repository and validates every stream line by line. Do not write to stdout or stderr directly;
+the fixed history of `test/history.ts` (plus one smoke test against this repository) and validates
+every stream line by line. Do not write to stdout or stderr directly;
 go through the run (`run.result`, `run.step`, `run.warning`, `run.error`). Prose is `--human`
 only. A new field on the result is a schema version bump.
 
