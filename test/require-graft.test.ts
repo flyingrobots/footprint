@@ -12,14 +12,16 @@
 // installed rather than that it answered." Checking `exports.available` on the blast-radius
 // result is what tells the two apart -- `graft.not_resolved` and `graft.exports_failed` both read
 // as "did not answer" here, exactly as they should.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { historyClone } from "./history.ts";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
-const CLI_TIMEOUT = 60_000;
 const REQUIRE_GRAFT = process.env.FOOTPRINT_REQUIRE_GRAFT === "1";
 
 type BlastRadiusResult = {
@@ -106,6 +108,5 @@ describe("graft answered, proven rather than assumed (flyingrobots/footprint#25)
       }
       expect(exportsSection.available).toBe(true);
     },
-    CLI_TIMEOUT,
   );
 });

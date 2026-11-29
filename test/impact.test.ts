@@ -3,7 +3,7 @@
 // supplied with --impact; footprint renders them and measures nothing. The rendering cases build
 // their surface in memory, as test/bound.test.ts does; the CLI cases run against the fixed history
 // of test/history.ts (flyingrobots/footprint#70).
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,6 +16,9 @@ import { blastRadius } from "../src/render.ts";
 import { BLAST_LIMITS, REPORT_LIMIT } from "../src/bound.ts";
 import { IMPACT_COLUMNS, NOT_ASSESSED, impactIndex, parseImpact, unmatchedEntries, type ImpactEntry } from "../src/impact.ts";
 import { historyClone } from "./history.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -193,7 +196,7 @@ describe("the impact columns through the CLI", () => {
     expect(human.status).toBe(0);
     if (human.stdout.includes("Call sites by system")) expect(human.stdout).toContain(`| ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
     expect(human.stdout).toContain("## Blast radius");
-  }, 120_000);
+  });
 
   // IM-2b
   test("an unreadable or invalid impact file is an error", async () => {
@@ -202,7 +205,7 @@ describe("the impact columns through the CLI", () => {
       expect(r.status).toBe(2);
       expect(validateAll(r.stderr).find((l) => l.event === "error")!.code).toBe("impact.invalid");
     }
-  }, 120_000);
+  });
 
   // MC-1b
   test("--max-chars outside 40960..65536 is an error", async () => {
@@ -211,7 +214,7 @@ describe("the impact columns through the CLI", () => {
       expect(r.status).toBe(2);
       expect(validateAll(r.stderr).find((l) => l.event === "error")!.code).toBe("args.invalid");
     }
-  }, 120_000);
+  });
 
   // MC-1a. The fixture's whole history moves enough exported symbols, called from enough systems,
   // that its report is past 40960 characters unbounded (graft is required for that: CI sets
@@ -225,7 +228,7 @@ describe("the impact columns through the CLI", () => {
     expect(bounded.stdout.length).toBeLessThanOrEqual(40960);
     expect(bounded.stdout).toContain("## Blast radius");
     expect(bounded.stdout).toContain("### Open pull requests");
-  }, 240_000);
+  });
 });
 
 describe("a system name cannot inject Markdown (flyingrobots/footprint#66, review round 3)", () => {

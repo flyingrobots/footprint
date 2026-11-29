@@ -1,12 +1,14 @@
 // flyingrobots/footprint#39: the structural section of a three-dot range compares from the merge
 // base, as the composition and exports sections do, not from the base ref's tip.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
-const CLI_TIMEOUT = 60_000;
 
 // A PATH of git and node only, as in cli.test.ts: no gh, and graft's `#!/usr/bin/env node` works.
 const BIN = mkdtempSync(join(tmpdir(), "footprint-mb-bin-"));
@@ -58,12 +60,12 @@ describe("the structural section of a three-dot range", () => {
     expect(result.structural.breakingChanges).toEqual([]);
     expect(result.structural.symbolsRemoved).toBe(0);
     expect(result.structural.symbolsAdded).toBe(1);
-  }, CLI_TIMEOUT);
+  });
 
   test("compares a two-dot range end to end, as written", async () => {
     const dir = await fixture();
     const result = await composition(dir, "main..feature");
     expect(result.structural.available).toBe(true);
     expect(result.structural.breakingChanges!.some((b) => b.includes('"filePath":"later.ts"'))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 });

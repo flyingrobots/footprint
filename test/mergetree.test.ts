@@ -3,12 +3,15 @@
 // any plain clone, does not have them (cloned over file://, so git copies only the objects the
 // cloned refs reach, as a network clone does; a plain path clone hard-links the whole store). The oracle for clean and conflicted is git itself on a
 // throwaway merge: the fixture's branches are built to conflict, or not, on purpose.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { defaultCacheDir, fetchConfigEnv, fetchSourceFor, isPartialClone, mergeRunner, ownedScratch, pullSide, redactUrl, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 // No inherited GIT_DIR or kin (bot review of #98): git init would initialize the caller's repository.
 const INHERITED = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES)$/.test(k)));
@@ -269,13 +272,12 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
   test("after a fetch times out, the rest are not attempted this run", async () => {
     const bin = mkdtempSync(join(tmpdir(), "footprint-mt-slowfetch-"));
     const real = Bun.which("git")!;
-    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "fetch" ] && exec sleep 5; done\nexec "${real}" "$@"\n`);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "fetch" ] && exec sleep 100000; done\nexec "${real}" "$@"\n`);
     chmodSync(join(bin, "git"), 0o755);
     const r = mergeRunner({ repo: clone, fetch: true, git: join(bin, "git"), cacheDir: cache(), fetchTimeoutMs: 300 });
-    const started = Date.now();
+    // The stand-in fetch never answers: a second fetch attempted would hang here, not pass.
     expect(await r.merge(pr(1), pr(2))).toMatchObject({ result: "unavailable", code: "git.timeout" });
     expect(await r.merge(pr(3), pr(4))).toMatchObject({ result: "unavailable", code: "git.fetch_failed", reason: expect.stringContaining("not attempted") });
-    expect(Date.now() - started).toBeLessThan(3_000);
     expect(r.analysis().fetched).toBe(0);
   });
 

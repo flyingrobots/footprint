@@ -1,11 +1,14 @@
 // The fixed history the CLI tests run against (flyingrobots/footprint#70).
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { HISTORY_BUNDLE, HISTORY_TAGS, ISOLATED_GIT_ENV, historyClone } from "./history.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const sha256 = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -16,7 +19,7 @@ describe("the history fixture", () => {
     const out = join(mkdtempSync(join(tmpdir(), "footprint-history-build-")), "history.bundle");
     execFileSync(process.execPath, [join(ROOT, "scripts/make-history-fixture.ts"), "--out", out], { stdio: "ignore" });
     expect(sha256(out)).toBe(sha256(HISTORY_BUNDLE));
-  }, 30_000);
+  });
 
   test("a clone carries every tag, and its HEAD is a commit that touches only the README", () => {
     expect(git("tag", "--sort=creatordate").split("\n")).toEqual([...HISTORY_TAGS]);

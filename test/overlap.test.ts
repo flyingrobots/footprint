@@ -1,7 +1,7 @@
 // Cross-pull-request overlap, computed. The input is a list of `{number, title, isDraft, files}`
 // records, so nothing here touches the network or needs this repository to have open pull
 // requests.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { computeOverlap, mergeWaves, sharedFiles, unavailableOverlap, type PullRequest } from "../src/overlap.ts";
 import { classifyFailure } from "../src/pulls.ts";
 
@@ -167,6 +167,9 @@ describe("why gh could not answer", () => {
 
 import { underReview } from "../src/overlap.ts";
 import { OVERLAP_SCHEMA } from "../src/report.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);

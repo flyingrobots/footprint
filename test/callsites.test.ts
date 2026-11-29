@@ -8,7 +8,7 @@
 //   test/fixtures/graft.struct_exports.signature_change.json
 //     `graft struct exports 543477a~1 543477a --json` on this repository, the commit where the
 //     exported `render` in src/render.ts gained `review?: StructuralReview | null`.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -36,6 +36,9 @@ import {
 } from "../src/exports.ts";
 import { blastRadius } from "../src/render.ts";
 import type { UnsupportedLanguage } from "../src/languages.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const SIGNATURE_CHANGE = readFileSync(join(ROOT, "test/fixtures/graft.struct_exports.signature_change.json"), "utf8");
@@ -190,14 +193,14 @@ describe("call sites are checked against an independent grep oracle", () => {
       expect([...mine].sort()).toEqual([...grepOracle(s.symbol)].sort());
       expect(mine.size).toBeGreaterThan(0);
     }
-  }, 120_000);
+  });
 
   test("sites are ordered by file then line, so the digest does not follow the filesystem", async () => {
     const scan = scanned(await scanCallSites(ROOT, ["render"]));
     const sites = sitesFor(scan, "render") ?? [];
     const sorted = [...sites].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
     expect(sites).toEqual(sorted);
-  }, 120_000);
+  });
 
   test("a symbol nothing references is listed with an empty list, not dropped", async () => {
     // Built at runtime: spelled out, the name would occur in this very file and be found.
@@ -206,7 +209,7 @@ describe("call sites are checked against an independent grep oracle", () => {
     expect(sitesFor(scan, absent)).toEqual([]);
     expect((sitesFor(scan, "render") ?? []).length).toBeGreaterThan(0);
     expect(grepOracle(absent).size).toBe(0);
-  }, 120_000);
+  });
 });
 
 describe("the scan over a real git repository", () => {

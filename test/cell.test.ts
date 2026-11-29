@@ -1,7 +1,7 @@
 // A bare @handle in a GitHub comment notifies that user or team, and footprint edits its one
 // comment on every run (flyingrobots/footprint#78). Text footprint did not write goes through
 // noMentions, which puts a zero width space straight after every spelling of `@`.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { cellText, noMentions } from "../src/cell.ts";
 import { buildComment, rowLine } from "../src/comment.ts";
 import { mkdtempSync, symlinkSync } from "node:fs";
@@ -12,6 +12,9 @@ import { computeOverlap, unavailableOverlap, type PullRequest } from "../src/ove
 import { blastRadius, renderLanding, renderOverlap } from "../src/render.ts";
 import { GRAFT_EXPORTS_CONTRACT, parseExportSurface, withCallSites, type Exports } from "../src/exports.ts";
 import { BLAST_LIMITS, REPORT_LIMIT, clamp } from "../src/bound.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ZWSP = "​";
 
@@ -151,7 +154,7 @@ describe("the whole report and the whole comment are escaped (flyingrobots/footp
     expect(status).toBe(0);
     expect(out).toContain("octocat"); // the branch name is in the report
     expect(mentions(out)).toEqual([]);
-  }, 60_000);
+  });
 });
 
 // Review round 5: the escape adds a character per @, so every size bound must measure the escaped

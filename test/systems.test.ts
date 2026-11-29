@@ -5,7 +5,7 @@
 // live case is OUT-14e: it scans this repository for the symbols of the real signature change at
 // 543477a and holds every mitigation it produces to an allowlist of forms this file declares for
 // itself, so a padded mitigation written into `src/` cannot pass by agreeing with `src/`.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -35,6 +35,9 @@ import {
 } from "../src/exports.ts";
 import { scanCallSites, type CallSite, type CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const SIGNATURE_CHANGE = readFileSync(join(ROOT, "test/fixtures/graft.struct_exports.signature_change.json"), "utf8");
@@ -326,7 +329,7 @@ describe("no row carries a mitigation that was not derived", () => {
     // Not all one form either: the DoD run reaches more than the declaring file.
     expect(seen.size).toBeGreaterThan(2);
     expect(seen.has(NONE_NEEDED)).toBe(true);
-  }, 180_000);
+  });
 
   test("the derivation produces nothing but those forms, over every basis and any system name", () => {
     for (const basis of ["declaring_file", "test_file", "other_system", "unassigned"] as const) {

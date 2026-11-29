@@ -1,7 +1,10 @@
 // The arguments a command's handler sees. Valued flags take `--flag value` or `--flag=value`; a
 // boolean flag, `--no-fetch` (flyingrobots/footprint#80), takes none and refuses one.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { parseArgs } from "../src/args.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 describe("parseArgs", () => {
   test("a boolean flag takes no value, and the next argument stays a positional", () => {

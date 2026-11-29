@@ -1,7 +1,7 @@
 // The CLI against a real git history: every stream of a real run validates line by line. The
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -11,21 +11,13 @@ import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone } from "./history.ts";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
 const REPO = historyClone();
 /** The fixture's signature change: `render` gains an optional parameter, called in four systems. */
 const RANGE = "signature~1..signature";
-/**
- * Every test here spawns the CLI, and one run costs seconds: Bun's default five-second timeout is
- * shorter than three of them on a loaded machine. This raises the clock, never an assertion.
- */
-const CLI_TIMEOUT = 60_000;
-/**
- * The clock for a test that spawns the CLI more than once: one CLI_TIMEOUT per run. A single run
- * with graft answering is ~10s on an idle machine and several times that under load, so a fixed
- * 60s for three runs timed out at load average 17 while passing in 27s alone.
- */
-const runs = (n: number) => n * CLI_TIMEOUT;
 const COMPOSITION = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.composition.schema.json"), "utf8")) as Record<string, unknown>;
 const LANDING = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.landing.schema.json"), "utf8")) as Record<string, unknown>;
 const BLAST_RADIUS = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.blast_radius.schema.json"), "utf8")) as Record<string, unknown>;
@@ -145,7 +137,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt.at(-1)).toMatchObject({ event: "end", status: 0 });
     expect(receipt.some((o) => o.event === "receipt.step" && /compare/.test(String(o.decision)))).toBe(true);
     expect(receipt.some((o) => o.event === "result" && Array.isArray(o.files))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   test("the blast-radius result follows the composition result in the same run", async () => {
     const r = await shared([RANGE]);
@@ -175,7 +167,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
     expect(human.stdout).toContain("## Footprint");
-  }, CLI_TIMEOUT);
+  });
 
   /**
    * RANGE is the fixture's commit where the exported `render` gained an optional parameter: a range
@@ -221,7 +213,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(ex.counts!.call_sites).toBe(total);
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "receipt.step" && /call site/i.test(String(o.decision)))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   /**
    * The Definition of Done of flyingrobots/footprint#11: the same range, grouped. The grouping is
@@ -263,7 +255,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(human.status).toBe(0);
     for (const g of grouping.systems) expect(human.stdout).toContain(`**\`${g.system}\`**`);
     expect(human.stdout).toContain("| Symbol | Call site | Mitigation |");
-  }, runs(2));
+  });
 
   test("the head carries the resolved range with both commit ids, and inv moves with them", async () => {
     const a = await shared([RANGE]);
@@ -278,7 +270,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(ha.inv).not.toBe(hb.inv);
     const again = headOf(await cli([RANGE]));
     expect(again.inv).toBe(ha.inv);
-  }, runs(3));
+  });
 
   test("a range with no changes is a result with zero files, not prose", async () => {
     const r = await cli(["HEAD..HEAD"]);
@@ -287,7 +279,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const result = out.find((o) => o.event === "result") as Line & { composition: { files: number }; gut_check: { flags: string[] } };
     expect(result.composition.files).toBe(0);
     expect(result.gut_check.flags).toEqual([]);
-  }, CLI_TIMEOUT);
+  });
 
   test("a base that does not exist is a structured error and exit 2", async () => {
     const r = await cli(["no-such-ref-9f8e7d..HEAD"]);
@@ -297,14 +289,14 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 2 });
     expect(out.some((o) => o.event === "result")).toBe(false);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human prints the Markdown comment", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("## Footprint");
     expect(r.stdout).toContain("Figures computed from `git diff --numstat`");
-  }, CLI_TIMEOUT);
+  });
 
 
   test("the landing result follows the composition result in the same run", async () => {
@@ -325,7 +317,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
     expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(4);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human prints Before merge and After merge after the composition comment", async () => {
     const r = await shared([RANGE, "--human"]);
@@ -335,7 +327,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.stdout).toContain("## After merge");
     expect(r.stdout.indexOf("## Footprint")).toBeLessThan(r.stdout.indexOf("## Before merge"));
     expect(r.stdout.indexOf("## Before merge")).toBeLessThan(r.stdout.indexOf("## After merge"));
-  }, CLI_TIMEOUT);
+  });
 
   test("--help and --schema are runs that describe the tool", async () => {
     const help = await cli(["--help"]);
@@ -348,7 +340,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
     receiptOf(s);
-  }, CLI_TIMEOUT);
+  });
 
   test("overlap is the fourth result, after the blast radius, and states its limitation when gh is unavailable", async () => {
     const r = await shared([RANGE]);
@@ -365,21 +357,21 @@ describe("the CLI speaks the Parley output protocol", () => {
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "result" && o._schema.id === "footprint.overlap")).toBe(true);
     expect(receipt.some((o) => o.event === "receipt.step" && /overlap/.test(String(o.decision)))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human carries the overlap section, including the stated limitation", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("### Open pull requests");
     expect(r.stdout).toContain("Cross-pull-request overlap unavailable");
-  }, CLI_TIMEOUT);
+  });
 
   test("a renamed file is reported under its new path", async () => {
     const r = await shared(["rename~1..rename"]);
     expect(r.status).toBe(0);
     const files = receiptOf(validateAll(r.stdout, "stdout")).find((o) => o.event === "result" && Array.isArray(o.files))!.files as Array<{ path: string }>;
     expect(files.map((f) => f.path).sort()).toEqual(["src/cli.ts", "src/helpers.ts"]);
-  }, CLI_TIMEOUT);
+  });
 
   test("a README-only range is a docs result with no symbol to look up", async () => {
     const r = await shared(["docs~1..docs"]);
@@ -390,7 +382,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(composition.composition.byCategory.map((c) => c.category)).toEqual(["docs"]);
     const ex = (results[2] as Line & { exports: { available: boolean; counts?: Record<string, number> } }).exports;
     if (ex.available) expect(ex.counts).toMatchObject({ added: 0, removed: 0, signature_changed: 0, call_sites: 0 });
-  }, CLI_TIMEOUT);
+  });
 
   /**
    * The one test that runs against this repository's own history, so the real-world path (a large
@@ -403,5 +395,5 @@ describe("the CLI speaks the Parley output protocol", () => {
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
-  }, CLI_TIMEOUT);
+  });
 });
