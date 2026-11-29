@@ -6,9 +6,11 @@ General rules live in `~/.agents/AGENTS.md`. This records what is specific to `f
 
 ```bash
 bun test
+bun run typecheck
 ```
 
-No build step. Two runtime dependencies, `@flyingrobots/parley-emit` and `zod`; Bun runs the TypeScript directly.
+No build step; `bun run typecheck` runs `tsc` over `src/`, `test/` and `scripts/` with `strict` and
+`noUncheckedIndexedAccess` (flyingrobots/footprint#114), since Bun runs TypeScript without checking it. Two runtime dependencies, `@flyingrobots/parley-emit` and `zod`; Bun runs the TypeScript directly.
 
 ## The rule that matters
 

@@ -52,3 +52,5 @@ jobs:
           GIT_COMMITTER_NAME: "footprint-ci"
           GIT_COMMITTER_EMAIL: "footprint-ci@example.invalid"
         run: bun test
+      - name: Typecheck
+        run: bun run typecheck
