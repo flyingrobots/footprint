@@ -28,12 +28,12 @@ import {
   BLAST_RADIUS_SCHEMA,
   BLAST_RADIUS_TYPE,
   exportsRecord,
-  parseExportSurfaceText,
   surfaceCallSiteRows,
   surfaceSymbols,
   withCallSites,
   type Exports,
 } from "../src/exports.ts";
+import { parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { scanCallSites, type CallSite, type CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
 

@@ -11,9 +11,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
-import { analyseSymbols, attribute, changedLines, classifyFile, edgeKey, graftOutliner, parseOutline, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
+import { analyseSymbols, attribute, changedLines, classifyFile, edgeKey, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
 import { isFailure, listOpenPullRequests } from "../src/pulls.ts";
-import { resolveGraft } from "../src/graft.ts";
+import { graftOutliner, parseOutline, resolveGraft } from "../src/adapters/graft.ts";
 import { renderOverlap } from "../src/render.ts";
 import { OVERLAP_BUDGET } from "../src/bound.ts";
 
@@ -284,9 +284,13 @@ describe("the overlap schema 2.3.0", () => {
     expect(renderOverlap(overlap, 10)).not.toMatch(/conflicts in ,|conflicts in \s*$/m);
   });
 
-  test("every undetermined code src/symbols.ts can produce is one the schema accepts", () => {
-    const source = readFileSync(join(ROOT, "src/symbols.ts"), "utf8");
-    const produced = [...new Set([...source.matchAll(/code: "([a-z]+\.[a-z_]+)"/g)].map((m) => m[1]!))].filter((c) => c !== "symbols.cleanup_failed").sort();
+  test("every undetermined code src/symbols.ts and the graft adapter can produce is one the schema accepts", () => {
+    // src/symbols.ts's codes, and the outline codes of the graft adapter, whose outlines symbols.ts
+    // reports per file. The adapter's struct review and struct exports codes belong to other results.
+    const codesIn = (f: string) => [...readFileSync(join(ROOT, f), "utf8").matchAll(/code: "([a-z]+\.[a-z_]+)"/g)].map((m) => m[1]!);
+    const all = [...codesIn("src/symbols.ts"), ...codesIn("src/adapters/graft.ts").filter((c) => c.startsWith("graft.outline_"))];
+    const produced = [...new Set(all)].filter((c) => c !== "symbols.cleanup_failed").sort();
+    expect(produced.filter((c) => c.startsWith("graft.outline_")).length).toBeGreaterThan(0);
     const defs = (schema as { $defs: { fileLevel: { properties: { code: { enum: string[] } } } } }).$defs;
     expect(produced.length).toBeGreaterThan(10);
     for (const code of produced) expect(defs.fileLevel.properties.code.enum).toContain(code);

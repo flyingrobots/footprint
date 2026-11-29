@@ -11,10 +11,15 @@ export interface GraftPort {
   readonly location: string;
   /** Which changed files are structural, formatting, test, docs or config. */
   structuralReview(base: CommitId, head: CommitId): Promise<StructuralReview | Failure>;
-  /** The exported symbols added, removed or re-signed over a range. */
-  exportSurface(range: string): Promise<Exports>;
+  /**
+   * The exported symbols added, removed or re-signed from `base` to `head`. The logic chooses the
+   * base (the merge base of a three-dot range), so the adapter runs graft and nothing else.
+   */
+  exportSurface(base: string, head: string): Promise<Exports>;
   /** The top-level symbols of one file's content, with their line spans. */
   outline(content: string, path: string): Promise<readonly Span[] | Failure>;
+  /** The deadline each outline call is stopped at, so the run reports the deadline actually in force. */
+  readonly outlineTimeoutMs: number;
   /** Release whatever the adapter holds for outlines; a Failure when it could not. */
   dispose(): Failure | null;
 }

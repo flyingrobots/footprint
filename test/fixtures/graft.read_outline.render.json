@@ -1,0 +1,73 @@
+{
+  "_receipt": {
+    "burden": {
+      "kind": "read",
+      "nonRead": false
+    },
+    "compressionRatio": null,
+    "cumulative": {
+      "burdenByKind": {
+        "diagnostic": {
+          "bytesReturned": 0,
+          "calls": 0
+        },
+        "read": {
+          "bytesReturned": 1093,
+          "calls": 1
+        },
+        "search": {
+          "bytesReturned": 0,
+          "calls": 0
+        },
+        "shell": {
+          "bytesReturned": 0,
+          "calls": 0
+        },
+        "state": {
+          "bytesReturned": 0,
+          "calls": 0
+        }
+      },
+      "bytesAvoided": 0,
+      "bytesReturned": 1093,
+      "cacheHits": 0,
+      "nonReadBytesReturned": 0,
+      "outlines": 1,
+      "reads": 0,
+      "refusals": 0
+    },
+    "fileBytes": null,
+    "latencyMs": 45,
+    "projection": "none",
+    "reason": "none",
+    "returnedBytes": 1093,
+    "seq": 1,
+    "sessionId": "3e010789-9336-4ed1-a670-9f00dde7d4ba",
+    "tool": "file_outline",
+    "traceId": "a3d1c86a-1504-4f1b-bdbe-9054a254d32e",
+    "ts": "2026-11-29T21:29:25.766Z"
+  },
+  "_schema": {
+    "id": "graft.cli.read_outline",
+    "version": "3.0.0"
+  },
+  "jumpTable": [
+    {
+      "_brand": "JumpEntry",
+      "end": 4,
+      "kind": "function",
+      "start": 2,
+      "symbol": "render"
+    }
+  ],
+  "outline": [
+    {
+      "_brand": "OutlineEntry",
+      "exported": true,
+      "kind": "function",
+      "name": "render",
+      "signature": "render(title: string, level = 1): string"
+    }
+  ],
+  "path": "render.ts"
+}

@@ -6,13 +6,15 @@ import { defineTool, main, type Run } from "@flyingrobots/parley-emit";
 import pkg from "../package.json" with { type: "json" };
 import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./render.ts";
-import { resolveGraft, structuralReview } from "./graft.ts";
+import { structuralReview } from "./graft.ts";
+import { graftCli, resolveGraft } from "./adapters/graft.ts";
+import type { GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
 import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, resolveGh } from "./pulls.ts";
-import { analyseSymbols, edgeKey, graftOutliner, type Symbols } from "./symbols.ts";
+import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { ghRemote } from "./remote.ts";
 import { COMPOSITION_SCHEMA, COMPOSITION_TYPE, compositionRecord, LANDING_SCHEMA, LANDING_TYPE, landingRecord, OVERLAP_SCHEMA, OVERLAP_TYPE, overlapRecord } from "./report.ts";
 import { BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE, attachCallSites, exportSurface, rangeBase, rangeEnds, exportsRecord, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -160,13 +162,15 @@ async function footprint(run: Run, args: string[]): Promise<void> {
   const head = headId ?? ends.head;
   const baseRef = await rangeBase(run.cwd, pinned);
 
-  const graft = await resolveGraft(SYSTEM.environment.get("FOOTPRINT_GRAFT"));
-  run.step(graft === null ? "structural analysis unavailable" : `structural analysis via ${graft}`, graft === null ? "graft could not be resolved through the package or PATH; the report states the limitation rather than omitting the section" : "graft resolved through the package dependency, PATH or FOOTPRINT_GRAFT");
-  const reviewed = graft === null || changes.length === 0 || !baseRef.ok ? null : await structuralReview(graft, run.cwd, baseRef.ref, head);
+  // graft runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#106).
+  const graftAt = await resolveGraft(SYSTEM.environment.get("FOOTPRINT_GRAFT"));
+  const graft = graftAt === null ? null : graftCli(graftAt, run.cwd);
+  run.step(graft === null ? "structural analysis unavailable" : `structural analysis via ${graft.location}`, graft === null ? "graft could not be resolved through the package or PATH; the report states the limitation rather than omitting the section" : "graft resolved through the package dependency, PATH or FOOTPRINT_GRAFT");
+  const reviewed = graft === null || changes.length === 0 || !baseRef.ok ? null : await structuralReview(graft, baseRef.ref, head);
   const review = reviewed === null || "failed" in reviewed ? null : reviewed;
   if (graft !== null && changes.length > 0 && review === null) {
     const why = reviewed !== null && "failed" in reviewed ? reviewed.failed : null;
-    run.warning({ code: "graft.review_failed", problem: baseRef.ok ? `${why ?? "graft struct review failed"}; structural analysis unavailable for this run` : `${baseRef.detail}; structural analysis unavailable for this run`, remedy: "run graft struct review --json by hand to see why", remedy_target: graft });
+    run.warning({ code: "graft.review_failed", problem: baseRef.ok ? `${why ?? "graft struct review failed"}; structural analysis unavailable for this run` : `${baseRef.detail}; structural analysis unavailable for this run`, remedy: "run graft struct review --json by hand to see why", remedy_target: graft.location });
   }
 
   const composition = compose(changes);
@@ -207,7 +211,7 @@ async function footprint(run: Run, args: string[]): Promise<void> {
     }
   }
   if (!surface.available && surface.reason.code !== "graft.not_resolved") {
-    run.warning({ code: "graft.exports_failed", problem: `the export-surface diff is unavailable (${surface.reason.code}): ${surface.reason.detail}`, remedy: "run graft struct exports <base> <head> --json by hand to see why", remedy_target: graft ?? range });
+    run.warning({ code: "graft.exports_failed", problem: `the export-surface diff is unavailable (${surface.reason.code}): ${surface.reason.detail}`, remedy: "run graft struct exports <base> <head> --json by hand to see why", remedy_target: graft?.location ?? range });
   }
   // Changed files in languages graft's grammars cannot parse at all -- independent of whether
   // graft ran or what it returned (flyingrobots/footprint#12).
@@ -245,7 +249,7 @@ async function crossPullRequest(
   changed: readonly string[],
   headRef: { readonly ref: string; readonly commit: string | null },
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
-  graft: string | null,
+  graft: GraftPort | null,
   mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
 ): Promise<Overlap> {
   const gh = resolveGh();
@@ -285,7 +289,7 @@ async function crossPullRequest(
   }
   // The symbol level of every shared file (flyingrobots/footprint#33), bounded: only the shared
   // files of pairs that share one, an outline budget per run and a timeout per graft call.
-  const outliner = graft === null ? null : graftOutliner(graft);
+  const outliner = graft === null ? null : Object.assign((content: string, path: string) => graft.outline(content, path), { timeoutMs: graft.outlineTimeoutMs });
   let symbols: Symbols | undefined;
   try {
     symbols = await analyseSymbols({
@@ -308,7 +312,7 @@ async function crossPullRequest(
   } finally {
     // A directory that will not go away is a warning: the levels are already computed, and a
     // throw here would cost the run its overlap section (flyingrobots/footprint#56).
-    const cleanup = outliner?.dispose() ?? null;
+    const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) run.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the overlap result is unaffected" });
   }
   const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>

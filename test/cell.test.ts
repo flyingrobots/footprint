@@ -10,7 +10,8 @@ import { join, resolve } from "node:path";
 import { landingPlan } from "../src/landing.ts";
 import { computeOverlap, unavailableOverlap, type PullRequest } from "../src/overlap.ts";
 import { blastRadius, renderLanding, renderOverlap } from "../src/render.ts";
-import { GRAFT_EXPORTS_CONTRACT, parseExportSurface, withCallSites, type Exports } from "../src/exports.ts";
+import { GRAFT_EXPORTS_CONTRACT, withCallSites, type Exports } from "../src/exports.ts";
+import { parseExportSurface } from "../src/adapters/graft.ts";
 import { BLAST_LIMITS, REPORT_LIMIT, clamp } from "../src/bound.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
