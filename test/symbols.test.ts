@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
-import { analyseSymbols, attribute, changedLines, classifyFile, graftOutliner, parseOutline, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
+import { analyseSymbols, attribute, changedLines, classifyFile, edgeKey, graftOutliner, parseOutline, type Outliner, type SideResult, type Span } from "../src/symbols.ts";
 import { isFailure, listOpenPullRequests } from "../src/pulls.ts";
 import { resolveGraft } from "../src/graft.ts";
 import { renderOverlap } from "../src/render.ts";
@@ -273,6 +273,17 @@ describe("the overlap schema 2.3.0", () => {
   const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
   const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.3.0" } });
   const prs = [{ number: 1, title: "1", isDraft: false, files: ["x.ts"] }, { number: 2, title: "2", isDraft: false, files: ["x.ts"] }];
+
+  // Bot review of #98: git can exit 1 naming no file (a directory-rename split).
+  test("a conflicted merge with no named file validates, keeps the edge apart, and says no file was named", () => {
+    const conflicted = { result: "conflicted" as const, paths: [] as string[] };
+    const merges = { edges: new Map([[edgeKey(1, 2), conflicted]]), overlapping: new Map(), base: { result: "clean" as const }, analysis: { fetch: true, mergesRun: 1, mergeBudget: 300, mergeTimeoutMs: 10_000, fetched: 0, fetchBudget: 100, fetchTimeoutMs: 30_000 } };
+    const overlap = computeOverlap([], prs, { merges });
+    expect(validate(record(overlap))).toBe(true);
+    expect(overlap.waves.length).toBe(2);
+    expect(overlap.conflicts[0]!.reason).toContain("names no single file");
+    expect(renderOverlap(overlap, 10)).not.toMatch(/conflicts in ,|conflicts in \s*$/m);
+  });
 
   test("every undetermined code src/symbols.ts can produce is one the schema accepts", () => {
     const source = readFileSync(join(ROOT, "src/symbols.ts"), "utf8");

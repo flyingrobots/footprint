@@ -6,10 +6,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fetchConfig, fetchSourceFor, mergeRunner, ownedScratch, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
+import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { defaultCacheDir, fetchConfigEnv, fetchSourceFor, isPartialClone, mergeRunner, ownedScratch, pullSide, redactUrl, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
 
-const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
+// No inherited GIT_DIR or kin (bot review of #98): git init would initialize the caller's repository.
+const INHERITED = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|COMMON_DIR|NAMESPACE|PREFIX|CEILING_DIRECTORIES)$/.test(k)));
+const ENV = { ...INHERITED, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
 let origin = "";
 let clone = "";
 let work = "";
@@ -255,11 +258,12 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     git(cfg, "config", "credential.helper", "store");
     git(cfg, "config", "url.git@github.com:.insteadOf", "gh:");
     git(cfg, "config", "core.hooksPath", "/somewhere");
-    const args = fetchConfig(cfg, process.env);
-    expect(args).toContain("http.https://github.com/.extraheader=AUTHORIZATION: basic abc");
-    expect(args).toContain("credential.helper=store");
-    expect(args).toContain("url.git@github.com:.insteadof=gh:");
-    expect(args.join(" ")).not.toContain("hooksPath");
+    const env = fetchConfigEnv(cfg, {});
+    const pairs = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]]));
+    expect(pairs["http.https://github.com/.extraheader"]).toBe("AUTHORIZATION: basic abc");
+    expect(pairs["credential.helper"]).toBe("store");
+    expect(pairs["url.git@github.com:.insteadof"]).toBe("gh:");
+    expect(JSON.stringify(pairs)).not.toContain("hookspath");
   });
 
   test("after a fetch times out, the rest are not attempted this run", async () => {
@@ -350,7 +354,7 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     writeFileSync(extra, "[http \"https://github.com/\"]\n\textraheader = AUTHORIZATION: basic xyz\n");
     // gitdir: matches the real path (macOS's /var is a symlink to /private/var).
     git(cfg, "config", `includeIf.gitdir:${realpathSync(join(cfg, ".git"))}.path`, extra);
-    expect(fetchConfig(cfg, process.env)).toContain("http.https://github.com/.extraheader=AUTHORIZATION: basic xyz");
+    expect(Object.values(fetchConfigEnv(cfg, {}))).toContain("AUTHORIZATION: basic xyz");
   });
 
   test("with --no-fetch the suggested command names the repository gh lists", async () => {
@@ -381,5 +385,116 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     await mergeRunner({ repo: clone, fetch: true, cacheDir: root }).merge(pr(3), pr(4));
     expect(existsSync(stale)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
+  });
+
+  // Bot review of #98 (Codex and CodeRabbit at 2b4f5fbc / 77351d90).
+  test("a pull request whose head moved between gh's listings is never merged at the stale head", () => {
+    expect(pullSide({ number: 7, headCommit: head[3]!, headMoved: true })).toMatchObject({ result: "unavailable", code: "git.head_moved" });
+    expect(pullSide({ number: 7 })).toMatchObject({ result: "unavailable", code: "git.head_missing" });
+    expect(pullSide({ number: 7, headCommit: head[3]! })).toEqual({ commit: head[3]!, pr: 7 });
+  });
+
+  test("a conflict git names no file for (a directory-rename split) is conflicted, with an empty path list", async () => {
+    const o = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-o-"));
+    const w = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-w-"));
+    git(o, "init", "-q", "--bare", "-b", "main");
+    git(w, "init", "-q", "-b", "main");
+    mkdirSync(join(w, "src"));
+    for (const f of ["a", "b", "c", "d"]) writeFileSync(join(w, "src", f), `${f}\n`);
+    git(w, "add", "-A"); git(w, "commit", "-q", "-m", "base"); git(w, "push", "-q", o, "main");
+    git(w, "checkout", "-q", "-b", "split");
+    mkdirSync(join(w, "one")); mkdirSync(join(w, "two"));
+    git(w, "mv", "src/a", "one/a"); git(w, "mv", "src/b", "one/b"); git(w, "mv", "src/c", "two/c"); git(w, "mv", "src/d", "two/d");
+    git(w, "commit", "-q", "-m", "split");
+    const s = git(w, "rev-parse", "HEAD");
+    git(w, "checkout", "-q", "-b", "add", "main");
+    writeFileSync(join(w, "src", "e"), "e\n");
+    git(w, "add", "-A"); git(w, "commit", "-q", "-m", "add");
+    const e = git(w, "rev-parse", "HEAD");
+    git(w, "push", "-q", o, `${s}:refs/pull/1/head`, `${e}:refs/pull/2/head`);
+    const c = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-c-"));
+    git(c, "clone", "-q", `file://${o}`, ".");
+    const m = await mergeRunner({ repo: c, fetch: true, cacheDir: cache() }).merge({ commit: s, pr: 1 }, { commit: e, pr: 2 });
+    expect(m.result).toBe("conflicted");
+    expect(m.result === "conflicted" && m.paths).toEqual([]);
+  });
+
+  test("a merge-base that fails on a missing object is not 'no common commit'", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-mbfail-"));
+    const real = Bun.which("git")!;
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "merge-base" ] && { echo "error: Could not read 0123" >&2; exit 1; }; done\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const m = await mergeRunner({ repo: clone, fetch: true, git: join(bin, "git"), cacheDir: cache() }).merge(pr(3), pr(4));
+    expect(m).toMatchObject({ result: "unavailable", code: "git.merge_tree_failed" });
+    expect(JSON.stringify(m)).not.toContain("no common commit");
+    expect(JSON.stringify(m)).toContain("Could not read");
+  });
+
+  test("a credential in a fetch URL never reaches a reason", async () => {
+    expect(redactUrl("https://x-access-token:s3cret@github.com/o/r.git")).toBe("https://***@github.com/o/r.git");
+    expect(redactUrl("git@github.com:o/r.git")).toBe("git@github.com:o/r.git");
+    const bare = mkdtempSync(join(tmpdir(), "footprint-mt-secret-"));
+    git(bare, "clone", "-q", `file://${origin}`, ".");
+    for (const fetch of [true, false]) {
+      const m = await mergeRunner({ repo: bare, fetch, cacheDir: cache(), fetchFrom: "https://x-access-token:s3cret@example.invalid/o/r.git", fetchTimeoutMs: 3_000 }).merge(pr(1), pr(2));
+      expect(m.result).toBe("unavailable");
+      expect(JSON.stringify(m)).not.toContain("s3cret");
+    }
+  });
+
+  test("any true spelling of remote.<name>.promisor marks a partial clone", () => {
+    const dir = mkdtempSync(join(tmpdir(), "footprint-mt-promisor-"));
+    git(dir, "init", "-q");
+    expect(isPartialClone(dir, ENV)).toBe(false);
+    for (const v of ["yes", "on", "1", "TRUE"]) {
+      git(dir, "config", "remote.origin.promisor", v);
+      expect(isPartialClone(dir, ENV)).toBe(true);
+    }
+    git(dir, "config", "remote.origin.promisor", "false");
+    expect(isPartialClone(dir, ENV)).toBe(false);
+  });
+
+  test("the partial-clone remedy is a full clone, not a refetch that keeps the filter", async () => {
+    const m = await mergeRunner({ repo: partialClone(), fetch: false, cacheDir: cache() }).merge(pr(3), pr(4));
+    expect(JSON.stringify(m)).toContain("full clone");
+    expect(JSON.stringify(m)).not.toContain("--refetch");
+  });
+
+  // Review of #98, round 3 (blind pass at 77351d90).
+  test("the clone's credentials reach the fetch through its environment, never its argv", async () => {
+    const tok = mkdtempSync(join(tmpdir(), "footprint-mt-token-"));
+    git(tok, "clone", "-q", `file://${origin}`, ".");
+    git(tok, "config", "http.https://example.invalid/.extraheader", "AUTHORIZATION: basic c2VjcmV0");
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-argv-"));
+    const log = join(bin, "argv.log");
+    const real = Bun.which("git")!;
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> "${log}"\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    expect(await mergeRunner({ repo: tok, fetch: true, git: join(bin, "git"), cacheDir: cache() }).merge(pr(3), pr(4))).toEqual({ result: "clean" });
+    const argv = readFileSync(log, "utf8");
+    expect(argv).toContain("fetch");
+    expect(argv).not.toContain("c2VjcmV0");
+  });
+
+  test("a git call that fails during the presence check is reported with git's message, never as a moved or missing head", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-killed-"));
+    const real = Bun.which("git")!;
+    // cat-file dies of a signal: footprint cannot tell whether the commit is there.
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "cat-file" ] && kill -KILL $$; done\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const m = await mergeRunner({ repo: clone, fetch: true, git: join(bin, "git"), cacheDir: cache() }).merge(pr(3), pr(4));
+    expect(m.result).toBe("unavailable");
+    expect(m).not.toMatchObject({ code: "git.head_moved" });
+    expect(m).not.toMatchObject({ code: "git.head_missing" });
+    expect(JSON.stringify(m)).toContain("SIGKILL");
+  });
+
+  test("a relative XDG_CACHE_HOME is ignored, as the XDG spec says", () => {
+    expect(defaultCacheDir({ XDG_CACHE_HOME: "relative/cache", HOME: "/home/u" })).toBe(join(homedir(), ".cache", "footprint"));
+    expect(defaultCacheDir({ XDG_CACHE_HOME: "/abs/cache" })).toBe("/abs/cache/footprint");
+  });
+
+  test("fetchSourceFor does not pick a same-named repository on another host", () => {
+    expect(fetchSourceFor([{ name: "mirror", url: "https://gitlab.example/flyingrobots/footprint.git" }], "flyingrobots/footprint", "https://github.com/flyingrobots/footprint")).toBe("https://github.com/flyingrobots/footprint");
   });
 });

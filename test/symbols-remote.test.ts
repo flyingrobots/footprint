@@ -207,7 +207,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     const failed = await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], g.gh);
     expect(file0(failed)).toMatchObject({ level: "undetermined", code: "gh.remote_failed" });
     expect(file0(failed).reason).toContain("404");
-    expect(file0(failed).reason).toContain("git fetch origin pull/1/head");
+    expect(file0(failed).reason).toContain("git fetch <the repository gh lists> pull/1/head");
   }, runs(2));
 
   test("a rate limit is gh.rate_limited, and once hit no further call is made", async () => {
