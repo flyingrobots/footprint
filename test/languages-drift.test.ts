@@ -20,10 +20,13 @@
 //
 // Fails loudly, never skips or passes quietly, when graft's module has moved or no longer exports
 // what this test depends on.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 

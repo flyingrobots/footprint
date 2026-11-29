@@ -7,7 +7,7 @@
 //     flyingrobots/footprint#9).
 //   test/fixtures/graft.struct_exports.unchanged.json
 //     the same command on `HEAD~1 HEAD` at e1e9ce6, where no exported symbol changed.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -24,6 +24,9 @@ import {
 } from "../src/exports.ts";
 import { blastRadius } from "../src/render.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const fixture = (name: string) => readFileSync(join(ROOT, "test/fixtures", name), "utf8");

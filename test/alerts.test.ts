@@ -1,11 +1,14 @@
 // GitHub renders `> [!NOTE]`, `> [!WARNING]` and the other alerts as alert boxes only outside HTML
 // blocks: inside `<details>` they are plain quotes, and nothing says so (flyingrobots/footprint#82).
 // These cases render whole --human reports and hold every alert line outside every collapsed block.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { compose, type FileChange } from "../src/footprint.ts";
 import { landingPlan } from "../src/landing.ts";
 import { unavailableOverlap } from "../src/overlap.ts";
 import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 /** A whole --human report, in the order the CLI writes its four sections. */
 function report(changes: readonly FileChange[]): string {

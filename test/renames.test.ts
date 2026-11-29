@@ -2,11 +2,14 @@
 // `git diff --numstat` writes a rename as `dir/{old => new}/file` and C-quotes a path holding a
 // tab or a non-ASCII byte; footprint used to keep that text as the path. The oracle here is git
 // itself: `git diff --name-only -z` names each changed file by its real post-change path.
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseNumstat } from "../src/footprint.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 let repo = "";
@@ -100,7 +103,7 @@ describe("changed paths from real git output (flyingrobots/footprint#66)", () =>
     expect(out).toContain("`src/auth/index.ts`");
     expect(out).toContain("`docs/café.md`");
     expect(out).not.toContain("=>");
-  }, 60_000);
+  });
 
   test("a user's diff.algorithm, diff.relative, diff.renameLimit and attributes file do not change the composition", async () => {
     // The oracle is the hermetic run from the repository root; the other run has a user config
@@ -146,7 +149,7 @@ describe("changed paths from real git output (flyingrobots/footprint#66)", () =>
     expect(await composition(join(repo, "src"), { GIT_CONFIG_GLOBAL: config })).toEqual(hermetic);
     expect(await composition(repo, command)).toEqual(hermetic);
     expect(await composition(repo, { XDG_CONFIG_HOME: xdg })).toEqual(hermetic);
-  }, 120_000);
+  });
 
   test("a repository owned by another user, trusted through safe.directory, still gets its figures", async () => {
     // git reads safe.directory only from global, system or command-line config, so footprint must
@@ -171,5 +174,5 @@ describe("changed paths from real git output (flyingrobots/footprint#66)", () =>
     const foreign = await run({ GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_GLOBAL: config });
     expect(foreign.status).toBe(0);
     expect(foreign.composition).toEqual(owned.composition);
-  }, 120_000);
+  });
 });

@@ -1,5 +1,7 @@
-// The CLI against this repository itself: every stream of a real run validates line by line.
-import { describe, expect, test } from "bun:test";
+// The CLI against a real git history: every stream of a real run validates line by line. The
+// history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
+// cover does not depend on this repository's last commit; one smoke test still runs here.
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -7,19 +9,15 @@ import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
+import { historyClone } from "./history.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
-/**
- * Every test here spawns the CLI, and one run costs seconds: Bun's default five-second timeout is
- * shorter than three of them on a loaded machine. This raises the clock, never an assertion.
- */
-const CLI_TIMEOUT = 60_000;
-/**
- * The clock for a test that spawns the CLI more than once: one CLI_TIMEOUT per run. A single run
- * with graft answering is ~10s on an idle machine and several times that under load, so a fixed
- * 60s for three runs timed out at load average 17 while passing in 27s alone.
- */
-const runs = (n: number) => n * CLI_TIMEOUT;
+const REPO = historyClone();
+/** The fixture's signature change: `render` gains an optional parameter, called in four systems. */
+const RANGE = "signature~1..signature";
 const COMPOSITION = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.composition.schema.json"), "utf8")) as Record<string, unknown>;
 const LANDING = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.landing.schema.json"), "utf8")) as Record<string, unknown>;
 const BLAST_RADIUS = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.blast_radius.schema.json"), "utf8")) as Record<string, unknown>;
@@ -66,11 +64,24 @@ function validateAll(text: string, stream: string): Line[] {
   });
 }
 
-async function cli(args: string[]) {
+type Run = { stdout: string; stderr: string; status: number };
+
+async function cli(args: string[], cwd = REPO): Promise<Run> {
   const env = { ...process.env, PATH: BIN, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")) };
-  const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { stdout, stderr, status };
+}
+
+const runsByArgs = new Map<string, Promise<Run>>();
+/**
+ * One run of the fixture per argument list, shared by every test that only reads its output. A
+ * test that needs a run of its own (to compare two runs, say) calls `cli`.
+ */
+function shared(args: string[]): Promise<Run> {
+  const key = JSON.stringify(args);
+  if (!runsByArgs.has(key)) runsByArgs.set(key, cli(args));
+  return runsByArgs.get(key)!;
 }
 
 function receiptPathOf(stdoutLines: Line[]): string {
@@ -111,7 +122,7 @@ function resultsInBundle(receipt: Line[], receiptPath: string): Line[] {
 
 describe("the CLI speaks the Parley output protocol", () => {
   test("a real range validates line by line and closes with end", async () => {
-    const r = await cli(["HEAD~1..HEAD"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
@@ -126,10 +137,10 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt.at(-1)).toMatchObject({ event: "end", status: 0 });
     expect(receipt.some((o) => o.event === "receipt.step" && /compare/.test(String(o.decision)))).toBe(true);
     expect(receipt.some((o) => o.event === "result" && Array.isArray(o.files))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   test("the blast-radius result follows the composition result in the same run", async () => {
-    const r = await cli(["HEAD~1..HEAD"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
@@ -137,7 +148,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
     expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.1.0" });
-    expect(blast.range).toBe("HEAD~1..HEAD");
+    expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
     if (ex.available) {
@@ -148,23 +159,23 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(typeof ex.reason!.code).toBe("string");
       expect(ex.reason!.detail.length).toBeGreaterThan(0);
     }
-    // footprint's own changed files, over this range, are TypeScript: a supported language.
+    // The fixture's changed files over this range are TypeScript: a supported language.
     expect(blast.unanalysed_languages).toEqual([]);
     const receipt = receiptOf(out);
     expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
-    const human = await cli(["HEAD~1..HEAD", "--human"]);
+    const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
     expect(human.stdout).toContain("## Footprint");
-  }, CLI_TIMEOUT);
+  });
 
   /**
-   * 543477a is the commit where this repository's exported `render` gained an optional parameter:
-   * a range whose export surface is genuinely non-empty, so the live run exercises the scan rather
-   * than the zero-symbol short circuit. The call sites are of the working tree as checked out.
+   * RANGE is the fixture's commit where the exported `render` gained an optional parameter: a range
+   * whose export surface is genuinely non-empty, so the live run exercises the scan rather than the
+   * zero-symbol short circuit. The call sites are of the working tree as checked out.
    */
   test("the blast-radius result carries the call sites of every symbol it lists", async () => {
-    const r = await cli(["543477a~1..543477a"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const blast = out.filter((o) => o.event === "result")[2] as Line & { exports: Record<string, unknown> };
@@ -202,7 +213,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(ex.counts!.call_sites).toBe(total);
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "receipt.step" && /call site/i.test(String(o.decision)))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   /**
    * The Definition of Done of flyingrobots/footprint#11: the same range, grouped. The grouping is
@@ -210,7 +221,7 @@ describe("the CLI speaks the Parley output protocol", () => {
    * `test/systems.test.ts` is that a real run emits it and a real `--human` renders it.
    */
   test("the blast-radius result groups the call sites by system, one --human table each", async () => {
-    const r = await cli(["543477a~1..543477a"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const blast = out.filter((o) => o.event === "result")[2] as Line & { exports: Record<string, unknown> };
@@ -240,26 +251,26 @@ describe("the CLI speaks the Parley output protocol", () => {
       }
     }
 
-    const human = await cli(["543477a~1..543477a", "--human"]);
+    const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     for (const g of grouping.systems) expect(human.stdout).toContain(`**\`${g.system}\`**`);
     expect(human.stdout).toContain("| Symbol | Call site | Mitigation |");
-  }, runs(2));
+  });
 
   test("the head carries the resolved range with both commit ids, and inv moves with them", async () => {
-    const a = await cli(["HEAD~1..HEAD"]);
-    const b = await cli(["HEAD~2..HEAD~1"]);
+    const a = await shared([RANGE]);
+    const b = await shared(["rename~1..rename"]);
     const headOf = (r: { stdout: string }) => receiptOf(validateAll(r.stdout, "stdout"))[0] as Line & { resolved: Record<string, unknown>; inv?: string };
     const ha = headOf(a), hb = headOf(b);
-    expect(ha.resolved.range).toBe("HEAD~1..HEAD");
+    expect(ha.resolved.range).toBe(RANGE);
     expect(ha.resolved.base_commit).toMatch(/^[0-9a-f]{40}$/);
     expect(ha.resolved.head_commit).toMatch(/^[0-9a-f]{40}$/);
     expect(ha.resolved.base_commit).not.toBe(ha.resolved.head_commit);
     expect(ha.inv).toMatch(/^[0-9a-f]{64}$/);
     expect(ha.inv).not.toBe(hb.inv);
-    const again = headOf(await cli(["HEAD~1..HEAD"]));
+    const again = headOf(await cli([RANGE]));
     expect(again.inv).toBe(ha.inv);
-  }, runs(3));
+  });
 
   test("a range with no changes is a result with zero files, not prose", async () => {
     const r = await cli(["HEAD..HEAD"]);
@@ -268,7 +279,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const result = out.find((o) => o.event === "result") as Line & { composition: { files: number }; gut_check: { flags: string[] } };
     expect(result.composition.files).toBe(0);
     expect(result.gut_check.flags).toEqual([]);
-  }, CLI_TIMEOUT);
+  });
 
   test("a base that does not exist is a structured error and exit 2", async () => {
     const r = await cli(["no-such-ref-9f8e7d..HEAD"]);
@@ -278,18 +289,18 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 2 });
     expect(out.some((o) => o.event === "result")).toBe(false);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human prints the Markdown comment", async () => {
-    const r = await cli(["HEAD~1..HEAD", "--human"]);
+    const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("## Footprint");
     expect(r.stdout).toContain("Figures computed from `git diff --numstat`");
-  }, CLI_TIMEOUT);
+  });
 
 
   test("the landing result follows the composition result in the same run", async () => {
-    const r = await cli(["HEAD~1..HEAD"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
@@ -306,17 +317,17 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
     expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(4);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human prints Before merge and After merge after the composition comment", async () => {
-    const r = await cli(["HEAD~1..HEAD", "--human"]);
+    const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("## Footprint");
     expect(r.stdout).toContain("## Before merge");
     expect(r.stdout).toContain("## After merge");
     expect(r.stdout.indexOf("## Footprint")).toBeLessThan(r.stdout.indexOf("## Before merge"));
     expect(r.stdout.indexOf("## Before merge")).toBeLessThan(r.stdout.indexOf("## After merge"));
-  }, CLI_TIMEOUT);
+  });
 
   test("--help and --schema are runs that describe the tool", async () => {
     const help = await cli(["--help"]);
@@ -329,10 +340,10 @@ describe("the CLI speaks the Parley output protocol", () => {
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
     receiptOf(s);
-  }, CLI_TIMEOUT);
+  });
 
   test("overlap is the fourth result, after the blast radius, and states its limitation when gh is unavailable", async () => {
-    const r = await cli(["HEAD~1..HEAD"]);
+    const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
@@ -346,12 +357,43 @@ describe("the CLI speaks the Parley output protocol", () => {
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "result" && o._schema.id === "footprint.overlap")).toBe(true);
     expect(receipt.some((o) => o.event === "receipt.step" && /overlap/.test(String(o.decision)))).toBe(true);
-  }, CLI_TIMEOUT);
+  });
 
   test("--human carries the overlap section, including the stated limitation", async () => {
-    const r = await cli(["HEAD~1..HEAD", "--human"]);
+    const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("### Open pull requests");
     expect(r.stdout).toContain("Cross-pull-request overlap unavailable");
-  }, CLI_TIMEOUT);
+  });
+
+  test("a renamed file is reported under its new path", async () => {
+    const r = await shared(["rename~1..rename"]);
+    expect(r.status).toBe(0);
+    const files = receiptOf(validateAll(r.stdout, "stdout")).find((o) => o.event === "result" && Array.isArray(o.files))!.files as Array<{ path: string }>;
+    expect(files.map((f) => f.path).sort()).toEqual(["src/cli.ts", "src/helpers.ts"]);
+  });
+
+  test("a README-only range is a docs result with no symbol to look up", async () => {
+    const r = await shared(["docs~1..docs"]);
+    expect(r.status).toBe(0);
+    const results = validateAll(r.stdout, "stdout").filter((o) => o.event === "result");
+    const composition = results[0] as Line & { composition: { files: number; byCategory: Array<{ category: string; files: number }> } };
+    expect(composition.composition.files).toBe(1);
+    expect(composition.composition.byCategory.map((c) => c.category)).toEqual(["docs"]);
+    const ex = (results[2] as Line & { exports: { available: boolean; counts?: Record<string, number> } }).exports;
+    if (ex.available) expect(ex.counts).toMatchObject({ added: 0, removed: 0, signature_changed: 0, call_sites: 0 });
+  });
+
+  /**
+   * The one test that runs against this repository's own history, so the real-world path (a large
+   * tree, real graft output on real source) still runs. It asserts only what holds of any commit.
+   */
+  test("smoke: this repository's last commit validates line by line and closes with end", async () => {
+    const r = await cli(["HEAD~1..HEAD"], ROOT);
+    expect(r.status).toBe(0);
+    const out = validateAll(r.stdout, "stdout");
+    validateAll(r.stderr, "stderr");
+    expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
+    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+  });
 });

@@ -2,7 +2,7 @@
 // docs/topics/comment/test-plan.md). The CLI cases run `footprint comment` against the stand-in
 // `gh` in test/fixtures/fake-gh, which keeps the pull request's comments in a JSON file and logs
 // every call; the Changelog's shape and its escaping are pure and tested without it.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,9 +12,11 @@ import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parseChangelog, rowLine } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
 const FAKE_GH = join(import.meta.dir, "fixtures", "fake-gh");
-const CLI_TIMEOUT = 60_000;
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const NEXT_HEAD = "fedcba9876543210fedcba9876543210fedcba98";
 
@@ -88,18 +90,23 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(writes(s).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST"]);
     const result = validateAll(r.stdout, "stdout").find((l) => l.event === "result")!;
     expect(result).toMatchObject({ pull_request: 7, action: "created", adopted: false, dry_run: false, head_sha: HEAD.slice(0, 7), comment: { id: s.comments[0]!.id } });
-  }, CLI_TIMEOUT);
+  });
 
   // CM-2c
   test("the row is a UTC timestamp to the second and the head's 7-character SHA", async () => {
     const w = world();
+    // The stamp is taken during the run: no earlier than the second it started, no later than it
+    // ended. Bounded by the run itself, not by a guess at how long a run takes.
+    const before = Math.floor(Date.now() / 1000) * 1000;
     expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+    const after = Date.now();
     const [row] = changelogRows(w.state().comments[0]!.body);
     const cells = row!.slice(2, -2).split(" | ");
     expect(cells[0]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
-    expect(Math.abs(Date.parse(cells[0]!) - Date.now())).toBeLessThan(5 * 60_000);
+    expect(Date.parse(cells[0]!)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(cells[0]!)).toBeLessThanOrEqual(after);
     expect(cells.slice(1)).toEqual([HEAD.slice(0, 7), "First report", "Pull request opened", "none"]);
-  }, CLI_TIMEOUT);
+  });
 
   // CM-1b, CM-4a
   test("a second run updates that comment in place: one comment, rows preserved in order, the new row last", async () => {
@@ -133,7 +140,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["comment"]);
     expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toContain("footprint.comment@1.0.0");
-  }, 3 * CLI_TIMEOUT);
+  });
 
   // CM-1c
   test("adopts the most recent unmarked Footprint comment by the current user, and says so in Remarks", async () => {
@@ -155,7 +162,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(writes(s)).toHaveLength(1);
     expect(writes(s)[0]!.args).toContain("repos/{owner}/{repo}/issues/comments/11");
     expect(validateAll(r.stdout, "stdout").find((l) => l.event === "result")).toMatchObject({ action: "updated", adopted: true });
-  }, CLI_TIMEOUT);
+  });
 
   // CM-1d
   test("never edits another user's comment: a marked comment by someone else is refused and nothing is written", async () => {
@@ -169,7 +176,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(writes(s)).toEqual([]);
     expect(s.comments).toHaveLength(1);
     expect(s.comments[0]!.body).toBe(`${MARKER}\n## Footprint\n\ntheirs`);
-  }, CLI_TIMEOUT);
+  });
 
   // CM-1e
   test("an unmarked Footprint comment by another user is left alone and a new one is created", async () => {
@@ -181,7 +188,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(s.comments[0]!.body).toBe("## Footprint\n\ntheirs");
     expect(s.comments[1]!.body.split("\n")[0]).toBe(MARKER);
     expect(writes(s).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST"]);
-  }, CLI_TIMEOUT);
+  });
 
   // CM-3c
   test("a report at the 57344 bound with a long Changelog posts at or under 65536", async () => {
@@ -196,7 +203,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(body.length).toBeLessThanOrEqual(REPORT_LIMIT);
     expect(body).toMatch(/\d+ older Changelog rows? dropped/);
     expect(changelogRows(body).at(-1)).toContain("| First report | Pull request opened | none |");
-  }, CLI_TIMEOUT);
+  });
 
   // CM-3d
   test("a report too long to leave room for one row is an error and nothing is written", async () => {
@@ -206,7 +213,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(r.status).toBe(2);
     expect(validateAll(r.stderr, "stderr").find((l) => l.event === "error")!.code).toBe("comment.too_long");
     expect(writes(w.state())).toEqual([]);
-  }, CLI_TIMEOUT);
+  });
 
   // CM-4b
   test("gh absent is an error line, and --dry-run writes nothing", async () => {
@@ -220,7 +227,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(validateAll(dry.stdout, "stdout").find((l) => l.event === "result")).toMatchObject({ action: "created", dry_run: true, comment: { id: null, url: null } });
     expect(writes(w.state())).toEqual([]);
     expect(w.state().comments).toEqual([]);
-  }, 2 * CLI_TIMEOUT);
+  });
 
   // CM-4c
   test("bad arguments are error lines and nothing is written", async () => {
@@ -237,7 +244,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
       expect(validateAll(r.stderr, "stderr").find((l) => l.event === "error")!.code).toBe(code);
     }
     expect(writes(w.state())).toEqual([]);
-  }, 4 * CLI_TIMEOUT);
+  });
 });
 
 describe("the Changelog", () => {

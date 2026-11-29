@@ -1,7 +1,7 @@
 // The landing plan: pure derivation over a changed-file list and the text of the documents a
 // repository already uses to declare how a change lands. No network, no git: the fixture
 // repositories under test/fixtures/landing/ carry the documents and a changed-file list.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -12,6 +12,9 @@ import {
   type Landing,
 } from "../src/landing.ts";
 import { renderLanding } from "../src/render.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const FIXTURES = resolve(import.meta.dir, "fixtures/landing");
 

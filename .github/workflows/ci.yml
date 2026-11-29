@@ -9,6 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # The one deadline on the suite: no test has its own (test/no-deadline.test.ts).
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4

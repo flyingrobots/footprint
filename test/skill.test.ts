@@ -1,12 +1,15 @@
 // The footprint agent skill's commands, run as written under real bash and real zsh
 // (flyingrobots/footprint#37). zsh does not word-split an unquoted parameter, so the 0.3.0 snippet
 // `FP="bun …/src/cli.ts"; $FP …` ran the whole string as one command name and exited 127.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MARKER } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT } from "../src/bound.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const SKILL = readFileSync(join(ROOT, "skills/footprint/SKILL.md"), "utf8");
@@ -104,7 +107,7 @@ describe("the skill's commands", () => {
       expect(gh.comments[0]!.body).toContain(report.trimEnd());
       expect(gh.comments[0]!.body).toContain("| First report | Pull request opened | none |");
       expect(gh.calls.filter((c) => c.args.includes("--method")).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST"]);
-    }, 120_000);
+    });
   }
 
   test("the 0.3.0 form fails under zsh and not bash, so the harness can tell", () => {
@@ -112,5 +115,5 @@ describe("the skill's commands", () => {
     const old = 'FP="bun $SCRATCH/footprint/src/cli.ts"\n$FP --help >/dev/null';
     expect(run("bash", old, s).code).toBe(0);
     expect(run("zsh", old, s).code).toBe(127);
-  }, 30_000);
+  });
 });

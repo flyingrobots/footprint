@@ -5,7 +5,7 @@
 // flyingrobots/taskalisk#71: many added exported "symbols" that are fields of data files, with
 // common names, each matched by thousands of whole-word call sites across several systems. Every
 // case builds its surface in memory, so none needs git or graft.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { notRun } from "../src/mergetree.ts";
 import {
   GRAFT_EXPORTS_CONTRACT,
@@ -27,6 +27,9 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const SYSTEMS = ["src", "test", "docs", "schemas", "scripts", "skills"];
 const COMMON = ["type", "id", "run", "description", "title", "name", "version", "kind"];
@@ -263,5 +266,5 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(out).toMatch(/\d+ more files? omitted/);
     expect(out).toMatch(/\d+ more steps? omitted/);
     expect(out).toContain("## Blast radius");
-  }, 120_000);
+  });
 });

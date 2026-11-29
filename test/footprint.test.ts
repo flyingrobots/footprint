@@ -1,4 +1,4 @@
-import { expect, test, describe } from "bun:test";
+import { expect, test, describe, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/classify.ts";
@@ -8,6 +8,9 @@ import { blastRadius, gutCheck, render, renderLanding } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
 import { parseStructuralReview, structuralSummary } from "../src/graft.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 describe("classify", () => {
   test("orders rules so a test fixture is a test, not a source file", () => {

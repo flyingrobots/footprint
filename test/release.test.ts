@@ -1,10 +1,13 @@
 // footprint's own landing steps (flyingrobots/footprint#30): this repository declares how a change
 // lands in its own RELEASE.md, in the form src/landing.ts reads, and the manifest version always
 // has a dated changelog heading for the release workflow to take its notes from.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { landingPlan, readLandingDocs } from "../src/landing.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 

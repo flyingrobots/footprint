@@ -4,7 +4,7 @@
 // fixed inputs. The impure half runs against throwaway git repositories under $TMPDIR and the
 // installed graft, so the golden case is a real `graft read outline` answer rather than a mock:
 // a fixture standing in for graft would pass while graft's jump table drifted underneath it.
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { $ } from "bun";
 import { tmpdir } from "node:os";
@@ -17,9 +17,10 @@ import { resolveGraft } from "../src/graft.ts";
 import { renderOverlap } from "../src/render.ts";
 import { OVERLAP_BUDGET } from "../src/bound.ts";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
-/** Each outline is a graft process; several of them on a loaded machine take longer than 5s. */
-const GRAFT_TIMEOUT = 120_000;
 /**
  * graft is an optional dependency, so the cases that need a real `graft read outline` answer run
  * only when graft resolves, or when `FOOTPRINT_REQUIRE_GRAFT=1` asks for them regardless, as CI
@@ -132,7 +133,7 @@ describe("symbol-level overlap through graft", () => {
     expect(level.level).toBe("symbol-disjoint");
     expect(level.files).toEqual([{ path: "lib.ts", level: "symbol-disjoint", a: { symbols: ["alpha"], outside: 0 }, b: { symbols: ["beta"], outside: 0 } }]);
     expect(o.conflicts[0]!.reason).toContain("different symbols");
-  }, GRAFT_TIMEOUT);
+  });
 
   withGraft("two pull requests changing the same function are symbol-overlapping, naming it", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: alphaBodyAgain } });
@@ -141,7 +142,7 @@ describe("symbol-level overlap through graft", () => {
     expect(file.level).toBe("symbol-overlapping");
     expect(file.shared).toEqual(["alpha"]);
     expect(o.conflicts[0]!.symbolLevel.level).toBe("symbol-overlapping");
-  }, GRAFT_TIMEOUT);
+  });
 
   withGraft("a rename read as a removal plus an addition is never reported disjoint from an edit to the old name", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: renameAlpha }, b: { lib: alphaBody } });
@@ -151,7 +152,7 @@ describe("symbol-level overlap through graft", () => {
     expect(file.level).toBe("symbol-overlapping");
     expect(file.a!.symbols).toEqual(["alpha", "gamma"]);
     expect(file.shared).toEqual(["alpha"]);
-  }, GRAFT_TIMEOUT);
+  });
 
   test("graft absent leaves every shared file undetermined, and the edge separates waves as file-level does", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });
@@ -160,7 +161,7 @@ describe("symbol-level overlap through graft", () => {
     expect(file).toMatchObject({ path: "lib.ts", level: "undetermined", code: "graft.not_resolved" });
     expect(file.reason).toContain("graft");
     expect(o.waves).toEqual([{ wave: 1, pullRequests: [1] }, { wave: 2, pullRequests: [2] }]);
-  }, GRAFT_TIMEOUT);
+  });
 
   test("a non-code shared file is undetermined without spending a graft call", async () => {
     const { dir, heads, main } = await fixture({ a: { readme: true }, b: { readme: true } });
@@ -169,7 +170,7 @@ describe("symbol-level overlap through graft", () => {
     const o = await analysed(dir, [pull(1, heads.a!, ["README.md"], main), pull(2, heads.b!, ["README.md"], main)], { outliner: counting });
     expect(o.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ path: "README.md", level: "undetermined", code: "language.unsupported" });
     expect(calls).toBe(0);
-  }, GRAFT_TIMEOUT);
+  });
 
   withGraft("both sides changing lines outside every symbol is undetermined; one side alone still decides by the symbols", async () => {
     const header: Edit = (s) => s.replace("// header comment", "// header comment, edited");
@@ -181,7 +182,7 @@ describe("symbol-level overlap through graft", () => {
     const one = await fixture({ a: { lib: (s) => alphaBody(header(s)) }, b: { lib: betaBody } });
     const p = await analysed(one.dir, [pull(1, one.heads.a!, ["lib.ts"], one.main), pull(2, one.heads.b!, ["lib.ts"], one.main)]);
     expect(p.conflicts[0]!.symbolLevel.files[0]).toEqual({ path: "lib.ts", level: "symbol-disjoint", a: { symbols: ["alpha"], outside: 2 }, b: { symbols: ["beta"], outside: 0 } });
-  }, GRAFT_TIMEOUT);
+  });
 
   withGraft("past the outline budget a file is undetermined, and so is a graft call that timed out", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });
@@ -193,14 +194,12 @@ describe("symbol-level overlap through graft", () => {
     // A graft that never answers: the call is killed at the timeout and the file degrades.
     const bin = scratch("slow-");
     const slow = join(bin, "graft");
-    writeFileSync(slow, "#!/bin/sh\nsleep 30\n");
+    writeFileSync(slow, "#!/bin/sh\nsleep 100000\n");
     chmodSync(slow, 0o755);
-    const started = Date.now();
     const slowOutliner = graftOutliner(slow, { timeoutMs: 300 });
     const t = await analysed(dir, [pull(1, heads.a!, ["lib.ts"], main), pull(2, heads.b!, ["lib.ts"], main)], { outliner: slowOutliner }).finally(() => slowOutliner.dispose());
     expect(t.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "graft.outline_timeout" });
-    expect(Date.now() - started).toBeLessThan(20_000);
-  }, GRAFT_TIMEOUT);
+  });
 
   withGraft("a pull request whose head commit is not in the local repository is undetermined, naming git fetch", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody } });
@@ -208,7 +207,7 @@ describe("symbol-level overlap through graft", () => {
     const file = o.conflicts[0]!.symbolLevel.files[0]!;
     expect(file).toMatchObject({ level: "undetermined", code: "git.head_missing" });
     expect(file.reason).toContain("git fetch");
-  }, GRAFT_TIMEOUT);
+  });
 });
 
 describe("symbol-level overlap, computed", () => {
@@ -399,7 +398,7 @@ describe("symbol-level overlap through the CLI", () => {
     const human = await run(["main...a", "--human"]);
     expect(human).toContain("`alpha`");
     expect(human).toContain("`beta`");
-  }, GRAFT_TIMEOUT);
+  });
 });
 
 // Review follow-ups on the symbol level (flyingrobots/footprint#56). Each case is a way the
@@ -490,19 +489,18 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
   test("the outline deadline covers reading the pipes, not only the process exit", async () => {
     const bin = scratch("pipe-");
     const held = join(bin, "graft");
-    // Exits at once, but a background child keeps stdout and stderr open for 20 seconds.
-    writeFileSync(held, "#!/bin/sh\n(sleep 20) &\necho '{}'\nexit 0\n");
+    // Exits at once, but a background child keeps stdout and stderr open and never exits: a
+    // deadline that waited only for the exit would hang here, not pass.
+    writeFileSync(held, "#!/bin/sh\n(sleep 100000) &\necho '{}'\nexit 0\n");
     chmodSync(held, 0o755);
     const outliner = graftOutliner(held, { timeoutMs: 500 });
-    const started = Date.now();
     try {
       const r = await outliner(LIB, "lib.ts");
       expect(r).toMatchObject({ code: "graft.outline_timeout" });
-      expect(Date.now() - started).toBeLessThan(10_000);
     } finally {
       outliner.dispose();
     }
-  }, 30_000);
+  });
 
   test("one blob at two paths is outlined once per path, never answered with the other path's outline", async () => {
     const r = await repo({ "a.ts": LIB, "a.tsx": LIB }, {
@@ -648,7 +646,7 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     expect(run.status).toBe(0);
     expect(run.overlap!.self).toBe(1);
     expect(run.overlap!.overlapping[0]!.symbolLevel.files[0]).toMatchObject({ level: "symbol-overlapping", shared: ["alpha"] });
-  }, GRAFT_TIMEOUT);
+  });
 
   test("a failure to remove the outline directory is a warning; the symbol levels survive it", async () => {
     const r = await repo({ "lib.ts": LIB }, { a: { files: { "lib.ts": alphaBody(LIB) } }, b: { files: { "lib.ts": betaBody(LIB) } } });
@@ -663,5 +661,5 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     } finally {
       await $`chmod -R u+rwx ${tmp}`.quiet().nothrow();
     }
-  }, GRAFT_TIMEOUT);
+  });
 });

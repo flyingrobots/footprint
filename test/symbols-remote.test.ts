@@ -13,6 +13,9 @@ import { computeOverlap, type PullRequest } from "../src/overlap.ts";
 import { analyseSymbols, type Outliner, type Span } from "../src/symbols.ts";
 import { ghRemote, parseCompare } from "../src/remote.ts";
 
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
 const ROOT = resolve(import.meta.dir, "..");
 const SCRATCH = mkdtempSync(join(tmpdir(), "footprint-remote-"));
 function scratch(prefix: string): string {
@@ -135,16 +138,6 @@ async function run(w: World, prs: PullRequest[], ghPath: string, opts: { budget?
 
 const file0 = (r: Awaited<ReturnType<typeof run>>) => r.overlap.conflicts[0]!.symbolLevel.files[0]!;
 
-/**
- * The clock (flyingrobots/footprint#90). Each test builds a git world and runs the analysis, which
- * spawns a fake gh: about a second idle, more than Bun's fixed 5 s default under load -- at load
- * average 6, four single-run tests and one four-run test timed out at 5000 ms. So every test here
- * gets one RUN_TIMEOUT, and a test that runs the analysis n times gets runs(n). This raises the
- * clock, never an assertion, as test/cli.test.ts does.
- */
-const RUN_TIMEOUT = 15_000;
-const runs = (n: number) => n * RUN_TIMEOUT;
-setDefaultTimeout(RUN_TIMEOUT);
 
 describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () => {
   test("golden: two heads absent from the clone are classified disjoint, reading compare and contents by exact commit id", async () => {
@@ -208,7 +201,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     expect(file0(failed)).toMatchObject({ level: "undetermined", code: "gh.remote_failed" });
     expect(file0(failed).reason).toContain("404");
     expect(file0(failed).reason).toContain("git fetch <the repository gh lists> pull/1/head");
-  }, runs(2));
+  });
 
   test("a rate limit is gh.rate_limited, and once hit no further call is made", async () => {
     const w = await world({ a: alphaBody, b: betaBody });
@@ -223,12 +216,11 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
   test("a call that does not answer in time is gh.timeout, and is stopped", async () => {
     const w = await world({ a: alphaBody, b: betaBody });
     const slow: Answers = {};
-    for (const [k, v] of Object.entries(w.answers)) slow[k] = { ...v, sleep: 10_000 };
+    // Never answers in any run's lifetime: a call the deadline did not stop hangs, not passes.
+    for (const [k, v] of Object.entries(w.answers)) slow[k] = { ...v, sleep: 2_000_000_000 };
     const g = fakeGh(slow);
-    const started = Date.now();
     const r = await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], g.gh, { timeoutMs: 400 });
     expect(file0(r)).toMatchObject({ level: "undetermined", code: "gh.timeout" });
-    expect(Date.now() - started).toBeLessThan(8_000);
   });
 
   test("past the remote call budget a file is undetermined, gh.budget_spent", async () => {
@@ -248,7 +240,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     const unknownBase = await run(w, [pr(1, w.heads.a!, undefined), pr(2, w.heads.b!, w.main)], g.gh);
     expect(file0(unknownBase)).toMatchObject({ level: "undetermined", code: "git.head_missing" });
     expect(g.calls().length).toBe(0);
-  }, runs(2));
+  });
 
   test("a merge base the compare does not state exactly leaves the file undetermined", async () => {
     const w = await world({ a: alphaBody, b: betaBody });
@@ -260,7 +252,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     }
     const garbled = fakeGh({ ...w.answers, [key]: { out: "not json" } });
     expect(file0(await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], garbled.gh))).toMatchObject({ code: "gh.compare_unpinned" });
-  }, runs(4));
+  });
 
   test("a file the compare lists without a patch, renamed, or not at all is undetermined, never an empty side", () => {
     const sha = "a".repeat(40);
@@ -347,7 +339,7 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(validate(result)).toBe(true);
     expect(result.overlap.overlapping[0]!.symbolLevel.files[0]).toEqual({ path: "lib.ts", level: "symbol-disjoint", a: { symbols: ["alpha"], outside: 0 }, b: { symbols: ["beta"], outside: 0 }, github: ["b"] });
     expect(result.overlap.symbolAnalysis.remoteCalls).toBe(3);
-  }, 60_000);
+  });
 
   test("the schema accepts github and every code the remote reader can produce, and the current version, 2.3.0, is declared", () => {
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as { $defs: { fileLevel: { properties: { code: { enum: string[] }; github: unknown } } }; properties: { _schema: { properties: { version: { const: string } } } } };

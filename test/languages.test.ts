@@ -3,10 +3,13 @@
 // lists under test/fixtures/languages/ follow the same convention as test/fixtures/landing/.
 //
 // flyingrobots/footprint#12.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { extensionOf, unsupportedLanguages } from "../src/languages.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const FIXTURES = resolve(import.meta.dir, "fixtures/languages");
 

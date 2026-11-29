@@ -3,11 +3,14 @@
 // it removed `bin.footprint` ("./src/cli.ts"), so `bunx @flyingrobots/footprint` would have found
 // no command. These cases hold the manifest to npm's own normalization, and hold the release
 // workflow's sanity check to failing on any correction npm reports.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { manifestChanges, publishCorrections } from "../scripts/manifest-check.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 const FIXTURES = join(import.meta.dir, "fixtures", "npm-publish");
@@ -67,13 +70,13 @@ describe("the published manifest", () => {
     expect(lines.filter((l) => l.kind === "manifest_rewrite").map((l) => l.field)).toEqual(["bin"]);
     expect(lines.filter((l) => l.kind === "publish_correction")).toHaveLength(1);
     expect(lines.at(-1)).toMatchObject({ kind: "manifest_check", ok: false });
-  }, 60_000);
+  });
 
   test("the sanity check passes on a manifest npm leaves alone", () => {
     const { code, lines } = check("a.ts");
     expect(lines).toEqual([expect.objectContaining({ kind: "manifest_check", ok: true })]);
     expect(code).toBe(0);
-  }, 60_000);
+  });
 });
 
 // flyingrobots/footprint#74: `footprint` collides with macOS's /usr/bin/footprint, so the package

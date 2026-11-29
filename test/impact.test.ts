@@ -1,9 +1,9 @@
 // The Impact and Data flow columns (flyingrobots/footprint#59, IM-1, IM-2 and MC-1 in
 // docs/topics/comment/test-plan.md). The columns are the posting agent's reading of the code,
 // supplied with --impact; footprint renders them and measures nothing. The rendering cases build
-// their surface in memory, as test/bound.test.ts does; the CLI cases run against this repository.
-import { describe, expect, test } from "bun:test";
-import { execFileSync } from "node:child_process";
+// their surface in memory, as test/bound.test.ts does; the CLI cases run against the fixed history
+// of test/history.ts (flyingrobots/footprint#70).
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +15,10 @@ import type { CallSite, CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
 import { BLAST_LIMITS, REPORT_LIMIT } from "../src/bound.ts";
 import { IMPACT_COLUMNS, NOT_ASSESSED, impactIndex, parseImpact, unmatchedEntries, type ImpactEntry } from "../src/impact.ts";
+import { historyClone } from "./history.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -161,7 +165,7 @@ for (const exe of ["git", "node"]) {
   const found = Bun.which(exe);
   if (found !== null) symlinkSync(found, join(BIN, exe));
 }
-async function cli(args: string[], cwd = ROOT) {
+async function cli(args: string[], cwd = historyClone()) {
   const env = { ...process.env, PATH: BIN, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")) };
   const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
@@ -174,8 +178,8 @@ const scratchFile = (name: string, text: string) => {
 };
 
 describe("the impact columns through the CLI", () => {
-  // The range that changed the call-site tables' renderer, so the blast radius has rows to annotate.
-  const RANGE = "HEAD~1..HEAD";
+  // The fixture's signature change (test/history.ts), so the blast radius has rows to annotate.
+  const RANGE = "signature~1..signature";
 
   // IM-1g
   test("--impact adds the columns to --human only, and an unmatched entry is a warning", async () => {
@@ -192,7 +196,7 @@ describe("the impact columns through the CLI", () => {
     expect(human.status).toBe(0);
     if (human.stdout.includes("Call sites by system")) expect(human.stdout).toContain(`| ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
     expect(human.stdout).toContain("## Blast radius");
-  }, 120_000);
+  });
 
   // IM-2b
   test("an unreadable or invalid impact file is an error", async () => {
@@ -201,7 +205,7 @@ describe("the impact columns through the CLI", () => {
       expect(r.status).toBe(2);
       expect(validateAll(r.stderr).find((l) => l.event === "error")!.code).toBe("impact.invalid");
     }
-  }, 120_000);
+  });
 
   // MC-1b
   test("--max-chars outside 40960..65536 is an error", async () => {
@@ -210,21 +214,21 @@ describe("the impact columns through the CLI", () => {
       expect(r.status).toBe(2);
       expect(validateAll(r.stderr).find((l) => l.event === "error")!.code).toBe("args.invalid");
     }
-  }, 120_000);
+  });
 
-  // MC-1a. The whole history of this repository moves enough exported symbols that its report is
-  // past 40960 characters unbounded (graft is required for that: CI sets FOOTPRINT_REQUIRE_GRAFT).
+  // MC-1a. The fixture's whole history moves enough exported symbols, called from enough systems,
+  // that its report is past 40960 characters unbounded (graft is required for that: CI sets
+  // FOOTPRINT_REQUIRE_GRAFT).
   test("--max-chars bounds the whole report", async () => {
-    const root = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim().split("\n").at(-1)!;
-    const full = await cli([`${root}..HEAD`, "--human"]);
+    const full = await cli(["base..docs", "--human"]);
     expect(full.status).toBe(0);
     expect(full.stdout.length).toBeGreaterThan(40960);
-    const bounded = await cli([`${root}..HEAD`, "--human", "--max-chars", "40960"]);
+    const bounded = await cli(["base..docs", "--human", "--max-chars", "40960"]);
     expect(bounded.status).toBe(0);
     expect(bounded.stdout.length).toBeLessThanOrEqual(40960);
     expect(bounded.stdout).toContain("## Blast radius");
     expect(bounded.stdout).toContain("### Open pull requests");
-  }, 240_000);
+  });
 });
 
 describe("a system name cannot inject Markdown (flyingrobots/footprint#66, review round 3)", () => {

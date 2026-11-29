@@ -30,8 +30,8 @@ assertions were quietly taking their "unavailable" branch, because `node` was of
 PATH those tests build for the spawned CLI. That particular cause is fixed, but the shape of the
 failure — a green suite that proves nothing about the subject it claims to cover — is not
 something one fix retires for good. `test/require-graft.test.ts` is the standing guard against it:
-set `FOOTPRINT_REQUIRE_GRAFT=1` and it runs the CLI over `HEAD~1..HEAD` of this repository and
-asserts `footprint.blast_radius`'s `exports.available` is `true`, failing with graft's own stated
+set `FOOTPRINT_REQUIRE_GRAFT=1` and it runs the CLI over the history fixture's signature change
+(`signature~1..signature`, `test/history.ts`) and asserts `footprint.blast_radius`'s `exports.available` is `true`, failing with graft's own stated
 reason when it is not. Unset, it is skipped, visibly, by name, so a local run is never forced to
 depend on graft just to pass. The workflow sets the variable; a local `bun test` does not.
 

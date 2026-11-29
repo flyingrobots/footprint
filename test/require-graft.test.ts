@@ -2,7 +2,8 @@
 // accident that `@flyingrobots/graft` can install on `ubuntu-latest` and still never answer, so
 // every graft-backed assertion in test/cli.test.ts quietly takes its "unavailable" branch while
 // the suite reads green. This file is the honest alternative: with `FOOTPRINT_REQUIRE_GRAFT=1`
-// set, it runs the CLI on a small real range of this repository and asserts the blast radius
+// set, it runs the CLI on the signature change of the fixed history (test/history.ts,
+// flyingrobots/footprint#70) and asserts the blast radius
 // reports graft as *available* -- answered, not merely installed. Without the variable it is
 // skipped, visibly, by name, so a local run with no graft (or no interest in asserting it) still
 // passes.
@@ -11,13 +12,16 @@
 // installed rather than that it answered." Checking `exports.available` on the blast-radius
 // result is what tells the two apart -- `graft.not_resolved` and `graft.exports_failed` both read
 // as "did not answer" here, exactly as they should.
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { historyClone } from "./history.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
-const CLI_TIMEOUT = 60_000;
 const REQUIRE_GRAFT = process.env.FOOTPRINT_REQUIRE_GRAFT === "1";
 
 type BlastRadiusResult = {
@@ -62,7 +66,7 @@ async function cli(args: string[]): Promise<{ stdout: string; status: number }> 
     GIT_COMMITTER_EMAIL: "footprint-ci@example.invalid",
   };
   const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], {
-    cwd: ROOT,
+    cwd: historyClone(),
     env,
     stdout: "pipe",
     stderr: "pipe",
@@ -74,10 +78,10 @@ async function cli(args: string[]): Promise<{ stdout: string; status: number }> 
 describe("graft answered, proven rather than assumed (flyingrobots/footprint#25)", () => {
   test.skipIf(!REQUIRE_GRAFT)(
     REQUIRE_GRAFT
-      ? "FOOTPRINT_REQUIRE_GRAFT=1: the blast radius over HEAD~1..HEAD reports graft as available"
+      ? "FOOTPRINT_REQUIRE_GRAFT=1: the blast radius over the fixture's signature change reports graft as available"
       : "skipped: FOOTPRINT_REQUIRE_GRAFT is not set in this environment, so nothing here asserts graft answered",
     async () => {
-      const r = await cli(["HEAD~1..HEAD"]);
+      const r = await cli(["signature~1..signature"]);
       expect(r.status).toBe(0);
 
       const lines = r.stdout
@@ -104,6 +108,5 @@ describe("graft answered, proven rather than assumed (flyingrobots/footprint#25)
       }
       expect(exportsSection.available).toBe(true);
     },
-    CLI_TIMEOUT,
   );
 });
