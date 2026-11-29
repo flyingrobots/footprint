@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeRunner, ownedScratch, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
+import { fetchConfig, fetchSourceFor, mergeRunner, ownedScratch, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
 let origin = "";
@@ -182,5 +182,132 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     const unmarked = join(root, "scratch", "fedcba9876543210");
     mkdirSync(unmarked);
     expect(ownedScratch(unmarked, root, marker.trim())).toBe(false);
+  });
+
+  // Review of #98, round 2.
+  test("an inherited GIT_DIR (a hook, an alias, a worktree) does not send the fetch into the clone", async () => {
+    const fresh = mkdtempSync(join(tmpdir(), "footprint-mt-gitdir-"));
+    git(fresh, "clone", "-q", `file://${origin}`, ".");
+    const refsBefore = git(fresh, "for-each-ref");
+    const objectsBefore = git(fresh, "count-objects", "-v");
+    const r = mergeRunner({ repo: fresh, fetch: true, cacheDir: cache(), env: { ...process.env, GIT_DIR: join(fresh, ".git") } });
+    expect(await r.merge(pr(3), pr(4))).toEqual({ result: "clean" });
+    expect(git(fresh, "for-each-ref")).toBe(refsBefore);
+    expect(git(fresh, "count-objects", "-v")).toBe(objectsBefore);
+  });
+
+  test("a shallow clone is a stated limitation, never a false 'no common commit'", async () => {
+    const shallow = mkdtempSync(join(tmpdir(), "footprint-mt-shallow-"));
+    git(shallow, "clone", "-q", "--depth", "1", `file://${origin}`, ".");
+    const r = mergeRunner({ repo: shallow, fetch: true, cacheDir: cache() });
+    for (let i = 0; i < 2; i += 1) {
+      const m = await r.merge(pr(3), pr(4));
+      expect(m).toMatchObject({ result: "unavailable", code: "git.shallow_clone" });
+      expect(JSON.stringify(m)).toContain("--unshallow");
+    }
+  });
+
+  test("a SHA-256 repository merges", async () => {
+    const o256 = mkdtempSync(join(tmpdir(), "footprint-mt-o256-"));
+    const w256 = mkdtempSync(join(tmpdir(), "footprint-mt-w256-"));
+    git(o256, "init", "-q", "--bare", "--object-format=sha256", "-b", "main");
+    git(w256, "init", "-q", "--object-format=sha256", "-b", "main");
+    writeFileSync(join(w256, "g.txt"), lines("", -1));
+    git(w256, "add", "-A"); git(w256, "commit", "-q", "-m", "base"); git(w256, "push", "-q", o256, "main");
+    const h: Record<number, string> = {};
+    for (const [n, at] of [[1, 0], [2, 9]] as const) {
+      git(w256, "checkout", "-q", "-B", `b${n}`, "main");
+      writeFileSync(join(w256, "g.txt"), lines(`s${n}`, at));
+      git(w256, "commit", "-q", "-am", `pr ${n}`);
+      h[n] = git(w256, "rev-parse", "HEAD");
+      git(w256, "push", "-q", o256, `HEAD:refs/pull/${n}/head`);
+    }
+    const c256 = mkdtempSync(join(tmpdir(), "footprint-mt-c256-"));
+    git(c256, "clone", "-q", `file://${o256}`, ".");
+    const r = mergeRunner({ repo: c256, fetch: true, cacheDir: cache() });
+    expect(await r.merge({ commit: h[1]!, pr: 1 }, { commit: h[2]!, pr: 2 })).toEqual({ result: "clean" });
+  });
+
+  test("the fetch goes to the repository gh lists, not to origin when origin is a fork", async () => {
+    // A fork whose refs/pull/1/head is an unrelated commit: fetching from it gave a false 'head moved'.
+    const fork = mkdtempSync(join(tmpdir(), "footprint-mt-fork-"));
+    git(fork, "clone", "-q", "--bare", `file://${origin}`, ".");
+    git(fork, "fetch", "-q", `file://${origin}`, "+refs/pull/2/head:refs/pull/1/head");
+    const tri = mkdtempSync(join(tmpdir(), "footprint-mt-tri-"));
+    git(tri, "clone", "-q", `file://${fork}`, ".");
+    git(tri, "remote", "add", "upstream", `file://${origin}`);
+    const r = mergeRunner({ repo: tri, fetch: true, cacheDir: cache(), fetchFrom: `file://${origin}` });
+    expect(await r.merge(pr(1), pr(2))).toEqual({ result: "conflicted", paths: ["f.txt"] });
+  });
+
+  test("fetchSourceFor picks the clone's remote for gh's repository, else gh's URL", () => {
+    const remotes = [{ name: "origin", url: "git@github.com:me/footprint.git" }, { name: "upstream", url: "https://github.com/flyingrobots/footprint" }];
+    expect(fetchSourceFor(remotes, "flyingrobots/footprint", "https://github.com/flyingrobots/footprint")).toBe("https://github.com/flyingrobots/footprint");
+    expect(fetchSourceFor([{ name: "origin", url: "git@github.com:Flyingrobots/Footprint.git" }], "flyingrobots/footprint", "https://github.com/flyingrobots/footprint")).toBe("git@github.com:Flyingrobots/Footprint.git");
+    expect(fetchSourceFor([{ name: "origin", url: "git@github.com:me/footprint.git" }], "flyingrobots/footprint", "https://github.com/flyingrobots/footprint")).toBe("https://github.com/flyingrobots/footprint");
+    expect(fetchSourceFor([{ name: "origin", url: "git@github.com:me/other-footprint.git" }], "me/footprint", "https://github.com/me/footprint")).toBe("https://github.com/me/footprint");
+  });
+
+  test("the clone's own http, credential and url settings reach the fetch, and nothing else of its config", () => {
+    const cfg = mkdtempSync(join(tmpdir(), "footprint-mt-cfg-"));
+    git(cfg, "init", "-q");
+    git(cfg, "config", "http.https://github.com/.extraheader", "AUTHORIZATION: basic abc");
+    git(cfg, "config", "credential.helper", "store");
+    git(cfg, "config", "url.git@github.com:.insteadOf", "gh:");
+    git(cfg, "config", "core.hooksPath", "/somewhere");
+    const args = fetchConfig(cfg, process.env);
+    expect(args).toContain("http.https://github.com/.extraheader=AUTHORIZATION: basic abc");
+    expect(args).toContain("credential.helper=store");
+    expect(args).toContain("url.git@github.com:.insteadof=gh:");
+    expect(args.join(" ")).not.toContain("hooksPath");
+  });
+
+  test("after a fetch times out, the rest are not attempted this run", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-slowfetch-"));
+    const real = Bun.which("git")!;
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nfor a in "$@"; do [ "$a" = "fetch" ] && exec sleep 5; done\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const r = mergeRunner({ repo: clone, fetch: true, git: join(bin, "git"), cacheDir: cache(), fetchTimeoutMs: 300 });
+    const started = Date.now();
+    expect(await r.merge(pr(1), pr(2))).toMatchObject({ result: "unavailable", code: "git.timeout" });
+    expect(await r.merge(pr(3), pr(4))).toMatchObject({ result: "unavailable", code: "git.fetch_failed", reason: expect.stringContaining("not attempted") });
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(r.analysis().fetched).toBe(1);
+  });
+
+  test("first runs racing on one clone all get the scratch repository", async () => {
+    const root = cache();
+    const results = await Promise.all(Array.from({ length: 4 }, () => mergeRunner({ repo: clone, fetch: true, cacheDir: root }).merge(pr(3), pr(4))));
+    for (const m of results) expect(m).toEqual({ result: "clean" });
+  });
+
+  test("a relative origin URL is resolved against the clone", async () => {
+    const parent = mkdtempSync(join(tmpdir(), "footprint-mt-rel-"));
+    git(parent, "clone", "-q", "--mirror", `file://${origin}`, "origin.git");
+    git(parent, "clone", "-q", "--no-local", "origin.git", "clone");
+    const rel = join(parent, "clone");
+    git(rel, "remote", "set-url", "origin", "../origin.git");
+    const r = mergeRunner({ repo: rel, fetch: true, cacheDir: cache() });
+    expect(await r.merge(pr(3), pr(4))).toEqual({ result: "clean" });
+  });
+
+  test("a scratch repository whose clone is gone is removed; one whose clone exists is kept", async () => {
+    const root = cache();
+    const gone = mkdtempSync(join(tmpdir(), "footprint-mt-gone-"));
+    git(gone, "clone", "-q", `file://${origin}`, ".");
+    const old = mergeRunner({ repo: gone, fetch: true, cacheDir: root });
+    expect((await old.merge(pr(3), pr(4))).result).toBe("clean");
+    const kept = mergeRunner({ repo: clone, fetch: true, cacheDir: root });
+    expect((await kept.merge(pr(3), pr(4))).result).toBe("clean");
+    Bun.spawnSync(["rm", "-rf", gone]);
+
+
+
+
+    // The next prepared runner under this root sweeps.
+    const sweeper = mergeRunner({ repo: clone, fetch: true, cacheDir: root });
+    await sweeper.merge(pr(1), pr(2));
+    expect(existsSync(old.scratchDir)).toBe(false);
+    expect(existsSync(kept.scratchDir)).toBe(true);
   });
 });
