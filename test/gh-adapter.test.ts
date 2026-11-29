@@ -1,0 +1,385 @@
+// The gh adapter and the fake that stands in for it (flyingrobots/footprint#107). One contract, run
+// against both, so the fake cannot drift from what the adapter decodes: the real adapter runs the
+// stand-in gh in test/fixtures/fake-gh, the fake answers from memory, and each case compares both
+// with toEqual against the same expected value. Then the adapter's own failure paths, which only a
+// process has: a deadline, an answer that is not JSON, a gh that is not there. No case calls GitHub.
+import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ghCli, resolveGh } from "../src/adapters/gh.ts";
+import { MARKER, type PullComment } from "../src/comment.ts";
+import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
+import type { GhPort } from "../src/ports/index.ts";
+import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
+import type { Failure } from "../src/symbols.ts";
+import { memoryGh, type GhWorld } from "./fakes/gh.ts";
+
+// No deadline on any test: test/no-deadline.test.ts says why.
+setDefaultTimeout(0);
+
+const FAKE_GH = join(import.meta.dir, "fixtures", "fake-gh", "gh");
+const SCRATCH = mkdtempSync(join(tmpdir(), "footprint-gh-adapter-"));
+afterAll(() => rmSync(SCRATCH, { recursive: true, force: true }));
+let made = 0;
+function scratch(): string {
+  made += 1;
+  const dir = join(SCRATCH, String(made));
+  mkdirSync(dir);
+  return dir;
+}
+
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
+const BASE = "b".repeat(40);
+const TIP = "c".repeat(40);
+const MERGE_BASE = "d".repeat(40);
+const PATCH = "@@ -1 +1 @@\n-export const a = 1;\n+export const a = 2;";
+
+// --- One scenario, in the stand-in's raw form and the fake's domain form ----------------------
+
+/** gh's own answers to `gh pr list --json`: what the stand-in prints. */
+const ROWS = [
+  { number: 7, title: "seven", isDraft: false, headRefOid: HEAD, headRefName: "feat/x", isCrossRepository: false, baseRefName: "main", baseRefOid: BASE },
+  { number: 8, title: "eight", isDraft: true, headRefOid: TIP, headRefName: "y", isCrossRepository: true, baseRefName: "main", baseRefOid: BASE },
+];
+/** The same rows in footprint's types (oracle: src/overlap.ts PullRequest, field by field from gh's names). */
+const LISTED: readonly ListedPullRequest[] = [
+  { number: 7, title: "seven", isDraft: false, headCommit: HEAD, headBranch: "feat/x", crossRepository: false, baseBranch: "main", baseCommit: BASE },
+  { number: 8, title: "eight", isDraft: true, headCommit: TIP, headBranch: "y", crossRepository: true, baseBranch: "main", baseCommit: BASE },
+];
+const FILES: Readonly<Record<number, readonly string[]>> = { 7: ["src/a.ts", "src/b.ts"], 8: ["src/a.ts"] };
+const REPOSITORY = { nameWithOwner: "o/r", url: "https://github.com/o/r" };
+
+const comparePath = (base: string, head: string) => `repos/{owner}/{repo}/compare/${base}...${head}`;
+const contentsPath = (sha: string, path: string) => `repos/{owner}/{repo}/contents/${path}?ref=${sha}`;
+/** GitHub's compare of BASE...TIP: a patch, a file it gives no patch for, and a rename. */
+const COMPARE_ANSWER = JSON.stringify({
+  status: "ahead",
+  merge_base_commit: { sha: MERGE_BASE },
+  files: [
+    { filename: "src/a.ts", status: "modified", patch: PATCH },
+    { filename: "logo.png", status: "modified" },
+    { filename: "src/new.ts", previous_filename: "src/old.ts", status: "renamed", patch: PATCH },
+  ],
+});
+/** The same compare as footprint reads it (oracle: the codes and reasons src/remote.ts has always stated). */
+const COMPARE: RemoteCompare = {
+  mergeBase: MERGE_BASE,
+  patches: new Map<string, string | Failure>([
+    ["src/a.ts", PATCH],
+    ["logo.png", { code: "gh.patch_unavailable", reason: "GitHub gave no patch for logo.png (it omits one for binary files and very large diffs)" }],
+    ["src/new.ts", { code: "gh.patch_unavailable", reason: "GitHub reports src/new.ts as renamed, and its patch is against another path; footprint reads renames as unknown rather than guess" }],
+  ]),
+};
+const CONTENT = "export const a = 2;\n";
+
+const MINE: PullComment = { id: 11, login: "me", body: `${MARKER}\n## Footprint\n\nold`, created_at: "2026-11-01T00:00:00Z" };
+const LEGACY: PullComment = { id: 12, login: "me", body: "## Footprint\n\nposted before the marker", created_at: "2026-11-02T00:00:00Z" };
+const THEIRS: PullComment = { id: 13, login: "someone-else", body: `${MARKER}\nnot mine`, created_at: "2026-11-03T00:00:00Z" };
+
+const RATE_LIMIT = "gh: API rate limit exceeded for user ID 1. (HTTP 403)";
+const NOT_LOGGED_IN = "To get started with GitHub CLI, please run:  gh auth login";
+
+/** What a case sets up, in both forms where they differ. */
+interface Scenario {
+  readonly comments?: readonly PullComment[];
+  readonly lists?: boolean;
+  readonly repository?: boolean;
+  /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
+  readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"] };
+  /** A call that fails: the stand-in's argument list and stderr, and the fake's answer for it. */
+  readonly fail?: { readonly args: string; readonly err: string; readonly code?: number; readonly world: GhWorld };
+  readonly remoteBudget?: number;
+}
+
+const GOLDEN_API: NonNullable<Scenario["api"]> = {
+  raw: { [comparePath(BASE, TIP)]: { out: COMPARE_ANSWER }, [contentsPath(TIP, "src/a.ts")]: { out: CONTENT } },
+  compares: { [`${BASE}...${TIP}`]: COMPARE },
+  contents: { [`${TIP}:src/a.ts`]: CONTENT },
+};
+
+/** The stand-in gh for a scenario: a script that runs test/fixtures/fake-gh over its own state file. */
+function standIn(s: Scenario): { gh: string; dir: string } {
+  const dir = scratch();
+  const state = join(dir, "state.json");
+  writeFileSync(state, JSON.stringify({
+    login: "me", head: HEAD, pr: 7, comments: s.comments ?? [], calls: [],
+    ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(FILES).map(([n, f]) => [n, [...f]])) } : {}),
+    ...(s.repository === true ? { repository: REPOSITORY } : {}),
+    ...(s.api === undefined ? {} : { api: s.api.raw }),
+    ...(s.fail === undefined ? {} : { fail: { [s.fail.args]: { err: s.fail.err, code: s.fail.code ?? 1 } } }),
+  }));
+  const gh = join(dir, "gh");
+  writeFileSync(gh, `#!/bin/sh\nFAKE_GH_STATE='${state}' exec '${process.execPath}' '${FAKE_GH}' "$@"\n`);
+  chmodSync(gh, 0o755);
+  return { gh, dir };
+}
+
+function real(s: Scenario): GhPort {
+  const { gh, dir } = standIn(s);
+  return ghCli(gh, dir, s.remoteBudget === undefined ? {} : { remoteBudget: s.remoteBudget });
+}
+
+function fake(s: Scenario): GhPort {
+  return memoryGh({
+    location: "memory:gh",
+    comments: s.comments ?? [],
+    ...(s.lists === true ? { listings: [LISTED], files: FILES } : {}),
+    ...(s.repository === true ? { repository: REPOSITORY } : {}),
+    ...(s.api === undefined ? {} : { compares: s.api.compares ?? {}, contents: s.api.contents ?? {} }),
+    ...(s.remoteBudget === undefined ? {} : { remoteBudget: s.remoteBudget }),
+    ...s.fail?.world,
+  });
+}
+
+const PORTS: Array<[string, (s: Scenario) => GhPort]> = [
+  ["the in-memory fake", fake],
+  ["the real adapter over the stand-in gh", real],
+];
+
+for (const [name, make] of PORTS) {
+  describe(`GhPort: ${name}`, () => {
+    test("names the gh that answers", () => {
+      const s: Scenario = {};
+      const port = make(s);
+      expect(port.location).toEqual(name === "the in-memory fake" ? "memory:gh" : expect.stringMatching(/\/gh$/));
+    });
+
+    test("golden: one listing of the open pull requests, in footprint's types", async () => {
+      expect(await make({ lists: true }).openPullRequests(100)).toEqual(LISTED);
+    });
+
+    test("the paths a pull request changes; null for one gh will not list", async () => {
+      const port = make({ lists: true });
+      expect(await port.changedFiles(7)).toEqual(["src/a.ts", "src/b.ts"]);
+      expect(await port.changedFiles(9)).toBeNull();
+    });
+
+    test("the repository gh lists pull requests from", async () => {
+      expect(await make({ repository: true }).repository()).toEqual(REPOSITORY);
+    });
+
+    test("a clone gh finds no remote in is gh.no_remote", async () => {
+      expect(await make({}).repository()).toEqual({ code: "gh.no_remote", reason: "no git remotes found" });
+    });
+
+    test("golden: the login, the head commit and the comments of the pull request", async () => {
+      const port = make({ comments: [MINE, LEGACY, THEIRS] });
+      expect(await port.login()).toBe("me");
+      expect(await port.headCommit(7)).toBe(HEAD);
+      expect(await port.comments(7)).toEqual([MINE, LEGACY, THEIRS]);
+    });
+
+    test("the head of a pull request gh does not have is gh.call_failed, with gh's message", async () => {
+      expect(await make({}).headCommit(8)).toEqual({ code: "gh.call_failed", reason: "gh pr view 8 failed: no pull requests found for 8" });
+    });
+
+    test("golden: create writes the body byte for byte, and the comment is then listed", async () => {
+      const port = make({ comments: [THEIRS] });
+      const body = `${MARKER}\n## Footprint\n\n"quoted" \\ back\\slash, \`code\`, tab\there, ünïcødé — and a | pipe\n`;
+      expect(await port.createComment(7, body)).toEqual({ id: 1001, url: "https://github.com/o/r/pull/7#issuecomment-1001" });
+      expect(await port.comments(7)).toEqual([THEIRS, { id: 1001, login: "me", body, created_at: "2026-11-23T12:00:01.000Z" }]);
+    });
+
+    test("golden: update rewrites the user's own comment in place", async () => {
+      const port = make({ comments: [MINE, THEIRS] });
+      expect(await port.updateComment(MINE.id, `${MARKER}\nnew`)).toEqual({ id: MINE.id, url: `https://github.com/o/r/pull/7#issuecomment-${MINE.id}` });
+      expect(await port.comments(7)).toEqual([{ ...MINE, body: `${MARKER}\nnew` }, THEIRS]);
+    });
+
+    test("golden: adopting rewrites the user's unmarked Footprint comment in place", async () => {
+      const port = make({ comments: [LEGACY] });
+      expect(await port.updateComment(LEGACY.id, `${MARKER}\n${LEGACY.body}`)).toEqual({ id: LEGACY.id, url: `https://github.com/o/r/pull/7#issuecomment-${LEGACY.id}` });
+      expect(await port.comments(7)).toEqual([{ ...LEGACY, body: `${MARKER}\n${LEGACY.body}` }]);
+    });
+
+    test("another author's comment is refused with GitHub's 403 and left as it was", async () => {
+      const port = make({ comments: [THEIRS] });
+      expect(await port.updateComment(THEIRS.id, "mine now")).toEqual({ code: "gh.call_failed", reason: "gh api --method PATCH failed: gh: Must have admin rights to Repository. (HTTP 403)" });
+      expect(await port.comments(7)).toEqual([THEIRS]);
+    });
+
+    test("a comment that does not exist is not found", async () => {
+      expect(await make({}).updateComment(999, "x")).toEqual({ code: "gh.call_failed", reason: "gh api --method PATCH failed: gh: Not Found (HTTP 404)" });
+    });
+
+    test("unauthenticated: the login is gh.unauthenticated, with gh's message", async () => {
+      const failure = { code: "gh.unauthenticated", reason: `gh api user --jq failed: ${NOT_LOGGED_IN}` };
+      expect(await make({ fail: { args: "api user --jq .login", err: NOT_LOGGED_IN, code: 4, world: { login: failure } } }).login()).toEqual(failure);
+    });
+
+    test("unauthenticated: the listing is gh.unauthenticated, with gh's message", async () => {
+      const failure = { code: "gh.unauthenticated", reason: NOT_LOGGED_IN };
+      const s: Scenario = { lists: true, fail: { args: "pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100", err: NOT_LOGGED_IN, code: 4, world: { listings: [failure] } } };
+      expect(await make(s).openPullRequests(100)).toEqual(failure);
+    });
+
+    test("a rate-limited listing is gh.rate_limited", async () => {
+      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const s: Scenario = { lists: true, fail: { args: "pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100", err: RATE_LIMIT, world: { listings: [failure] } } };
+      expect(await make(s).openPullRequests(100)).toEqual(failure);
+    });
+
+    test("golden: a compare by exact commit ids, as its merge base and each file's patch or why it has none", async () => {
+      expect(await make({ api: GOLDEN_API }).remote.compare(BASE, TIP)).toEqual(COMPARE);
+    });
+
+    test("golden: a file's contents at a commit, and one call per distinct read", async () => {
+      const port = make({ api: GOLDEN_API });
+      expect(await port.remote.content(TIP, "src/a.ts")).toBe(CONTENT);
+      expect(await port.remote.content(TIP, "src/a.ts")).toBe(CONTENT);
+      expect(port.remote.stats()).toEqual({ calls: 1, budget: 32, timeoutMs: 20_000 });
+    });
+
+    test("a compare GitHub does not have is gh.remote_failed, with its 404", async () => {
+      expect(await make({ api: { raw: {} } }).remote.compare(BASE, TIP)).toEqual({ code: "gh.remote_failed", reason: `gh api for the compare ${BASE.slice(0, 12)}...${TIP.slice(0, 12)} failed: gh: Not Found (HTTP 404)` });
+    });
+
+    test("contents over 1 MiB are gh.content_too_large", async () => {
+      const big = "x".repeat(MAX_CONTENT_BYTES + 1);
+      const api = { raw: { [contentsPath(TIP, "big.txt")]: { out: big } }, contents: { [`${TIP}:big.txt`]: big } };
+      expect(await make({ api }).remote.content(TIP, "big.txt")).toEqual({ code: "gh.content_too_large", reason: `big.txt at ${TIP.slice(0, 12)} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` });
+    });
+
+    test("a rate limit is gh.rate_limited, and no further call is made", async () => {
+      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const api = { raw: { [comparePath(BASE, TIP)]: { err: RATE_LIMIT, code: 1 }, [contentsPath(TIP, "src/a.ts")]: { out: CONTENT } }, compares: { [`${BASE}...${TIP}`]: failure }, contents: { [`${TIP}:src/a.ts`]: CONTENT } };
+      const port = make({ api });
+      expect(await port.remote.compare(BASE, TIP)).toEqual(failure);
+      expect(await port.remote.content(TIP, "src/a.ts")).toEqual(failure);
+      expect(port.remote.stats().calls).toBe(1);
+    });
+
+    test("past the budget a read is gh.budget_spent, and makes no call", async () => {
+      const port = make({ api: GOLDEN_API, remoteBudget: 1 });
+      expect(await port.remote.compare(BASE, TIP)).toEqual(COMPARE);
+      expect(await port.remote.content(TIP, "src/a.ts")).toEqual({ code: "gh.budget_spent", reason: `the run's budget of 1 gh api call was spent before src/a.ts at ${TIP.slice(0, 12)} was read` });
+      expect(port.remote.stats()).toEqual({ calls: 1, budget: 1, timeoutMs: 20_000 });
+    });
+
+    test("a revision that is not a full commit id is gh.compare_unpinned, and makes no call", async () => {
+      const port = make({ api: GOLDEN_API });
+      expect(await port.remote.compare("main", TIP)).toEqual({ code: "gh.compare_unpinned", reason: "the base or head is not a full commit id, so the compare is not pinned to exact commits" });
+      expect(await port.remote.content("main", "src/a.ts")).toEqual({ code: "gh.compare_unpinned", reason: "the revision is not a full commit id, so its content is not pinned" });
+      expect(port.remote.stats().calls).toBe(0);
+    });
+  });
+}
+
+// --- What only a process can do -------------------------------------------------------------
+
+/** A stand-in gh that prints `answer` to every call and exits 0, so the adapter must decode it. */
+function answering(answer: string): GhPort {
+  const dir = scratch();
+  writeFileSync(join(dir, "answer.txt"), answer);
+  const gh = join(dir, "gh");
+  writeFileSync(gh, `#!/bin/sh\n/bin/cat '${join(dir, "answer.txt")}'\n`);
+  chmodSync(gh, 0o755);
+  return ghCli(gh, dir);
+}
+
+describe("the gh adapter states an answer it cannot read; it never throws (flyingrobots/footprint#107)", () => {
+  test("a compare that never answers is stopped at the deadline, gh.timeout", async () => {
+    const { gh, dir } = standIn({ api: { raw: { [comparePath(BASE, TIP)]: { out: COMPARE_ANSWER, sleep: 2_000_000_000 } } } });
+    const port = ghCli(gh, dir, { remoteTimeoutMs: 300 });
+    expect(await port.remote.compare(BASE, TIP)).toEqual({ code: "gh.timeout", reason: `gh api for the compare ${BASE.slice(0, 12)}...${TIP.slice(0, 12)} did not answer within 300 ms and was stopped` });
+    expect(port.remote.stats()).toEqual({ calls: 1, budget: 32, timeoutMs: 300 });
+  });
+
+  test("a listing that is not JSON is gh.list_unreadable, naming the parse error", async () => {
+    expect(await answering("not json").openPullRequests(100)).toMatchObject({ code: "gh.list_unreadable", reason: expect.stringMatching(/^gh pr list --json returned output footprint could not read: ./) });
+  });
+
+  test("a listing that is not an array is gh.list_unreadable, with today's reason", async () => {
+    expect(await answering("{}").openPullRequests(100)).toEqual({ code: "gh.list_unreadable", reason: "gh pr list --json returned output footprint could not read: gh pr list did not return an array" });
+  });
+
+  test("a row without a number is left out, and a field of the wrong type is read as absent, as before", async () => {
+    const rows = [{ number: "7", title: "string number" }, null, [], { number: 9, title: 3, isDraft: "yes", headRefOid: 1, isCrossRepository: "no" }];
+    expect(await answering(JSON.stringify(rows)).openPullRequests(100)).toEqual([{ number: 9, title: "", isDraft: false }]);
+  });
+
+  test("a compare that is not JSON is gh.compare_unpinned, with today's reason", async () => {
+    expect(await answering("not json").remote.compare(BASE, TIP)).toEqual({ code: "gh.compare_unpinned", reason: "the GitHub compare answered output that is not JSON, so there is no exact merge base" });
+  });
+
+  test("a compare without a commit-id merge base, or without a file list, is gh.compare_unpinned", async () => {
+    expect(await answering(JSON.stringify({ merge_base_commit: { sha: "main" }, files: [] })).remote.compare(BASE, TIP)).toEqual({ code: "gh.compare_unpinned", reason: "the GitHub compare did not state its merge base as a commit id (merge_base_commit.sha), so the comparison is not pinned to exact commits" });
+    expect(await answering(JSON.stringify({ merge_base_commit: { sha: MERGE_BASE } })).remote.compare(BASE, TIP)).toEqual({ code: "gh.compare_unpinned", reason: "the GitHub compare carried no file list" });
+  });
+
+  test("a comment line that is not JSON is gh.response_invalid", async () => {
+    expect(await answering("{\"id\": 1,\n").comments(7)).toMatchObject({ code: "gh.response_invalid", reason: expect.stringContaining("issues/7/comments") });
+  });
+
+  test("a comment without a body is gh.response_invalid, naming the field", async () => {
+    expect(await answering(`${JSON.stringify({ id: 1, login: "me", created_at: "2026-11-01T00:00:00Z" })}\n`).comments(7)).toMatchObject({ code: "gh.response_invalid", reason: expect.stringContaining("body") });
+  });
+
+  test("a comment by a deleted account (login null) is read, not refused", async () => {
+    const ghost = { id: 1, login: null, body: "x", created_at: "2026-11-01T00:00:00Z" };
+    expect(await answering(`${JSON.stringify(ghost)}\n`).comments(7)).toEqual([ghost]);
+  });
+
+  test("a written comment GitHub answers for without an id and URL is gh.response_invalid, saying it may have been written", async () => {
+    const r = await answering("{}").createComment(7, "x");
+    expect(r).toMatchObject({ code: "gh.response_invalid", remedy: expect.stringContaining("may have been written") });
+  });
+
+  test("a head that is not a commit id is gh.call_failed, with today's reason and remedy", async () => {
+    expect(await answering("main\n").headCommit(7)).toEqual({ code: "gh.call_failed", reason: "gh pr view 7 answered \"main\" for the head commit, not a commit id", remedy: "run gh pr view by hand to see why" });
+  });
+
+  test("a repository answer without its name is gh.response_invalid", async () => {
+    expect(await answering(JSON.stringify({ url: "https://github.com/o/r" })).repository()).toMatchObject({ code: "gh.response_invalid" });
+  });
+
+  test("the comment body goes to gh as JSON on stdin, encoded in the adapter", async () => {
+    const { gh, dir } = standIn({});
+    const body = "line one\n\"two\"";
+    await ghCli(gh, dir).createComment(7, body);
+    const calls = (JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as { calls: { args: string[]; stdin?: string }[] }).calls;
+    expect(calls).toEqual([{ args: ["api", "--method", "POST", "repos/{owner}/{repo}/issues/7/comments", "--input", "-", "--jq", "{id, html_url} | @json"], stdin: JSON.stringify({ body }) }]);
+  });
+
+  test("a gh that is not there is a stated failure on every call", async () => {
+    const port = ghCli(join(SCRATCH, "no-such-gh", "gh"), SCRATCH);
+    expect(await port.login()).toMatchObject({ code: "gh.call_failed", reason: expect.stringContaining("could not start") });
+    expect(await port.openPullRequests(100)).toMatchObject({ code: "gh.list_failed" });
+    expect(await port.changedFiles(7)).toBeNull();
+    expect(await port.repository()).toMatchObject({ code: expect.stringMatching(/^gh\./) });
+    expect(await port.remote.content(TIP, "src/a.ts")).toMatchObject({ code: "gh.remote_failed", reason: expect.stringContaining("could not start") });
+  });
+});
+
+describe("finding gh", () => {
+  test("a PATH without gh resolves to null; one with it, to its path", () => {
+    const empty = scratch();
+    expect(resolveGh(empty)).toBeNull();
+    const { gh, dir } = standIn({});
+    expect(resolveGh(dir)).toBe(gh);
+  });
+});
+
+describe("the open pull requests over the fake (src/pulls.ts)", () => {
+  test("each listed pull request carries its changed files, or null when gh would not list them", async () => {
+    const r = await listOpenPullRequests(memoryGh({ listings: [LISTED], files: { 7: FILES[7]! } }), 100);
+    expect(r).toEqual({ pullRequests: [{ ...LISTED[0]!, files: FILES[7]! }, { ...LISTED[1]!, files: null }], limit: 100 });
+  });
+
+  test("a head that is another commit in the second listing is marked moved", async () => {
+    const moved = [LISTED[0]!, { ...LISTED[1]!, headCommit: HEAD }];
+    const r = await listOpenPullRequests(memoryGh({ listings: [LISTED, moved], files: FILES }), 100);
+    expect(r).toMatchObject({ pullRequests: [{ number: 7 }, { number: 8, headMoved: true }] });
+    expect("pullRequests" in r && "headMoved" in r.pullRequests[0]!).toBe(false);
+  });
+
+  test("a second listing that fails confirms no head, so every head counts as moved", async () => {
+    const r = await listOpenPullRequests(memoryGh({ listings: [LISTED, { code: "gh.rate_limited", reason: RATE_LIMIT }], files: FILES }), 100);
+    expect(r).toMatchObject({ pullRequests: [{ number: 7, headMoved: true }, { number: 8, headMoved: true }] });
+  });
+
+  test("a first listing that fails is the result", async () => {
+    expect(await listOpenPullRequests(memoryGh({ listings: [{ code: "gh.unauthenticated", reason: NOT_LOGGED_IN }] }), 100)).toEqual({ code: "gh.unauthenticated", reason: NOT_LOGGED_IN });
+  });
+});

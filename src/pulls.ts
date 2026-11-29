@@ -19,6 +19,7 @@
 
 import { $ } from "bun";
 import { LIST_LIMIT, type PullRequest } from "./overlap.ts";
+import type { GhPort } from "./ports/index.ts";
 
 export interface PullsFailure {
   readonly code: string;
@@ -31,6 +32,9 @@ export interface Pulls {
 }
 
 export type PullsResult = Pulls | PullsFailure;
+
+/** One pull request as one listing reports it: everything but its files and whether its head moved. */
+export type ListedPullRequest = Omit<PullRequest, "files" | "headMoved">;
 
 export function isFailure(r: PullsResult): r is PullsFailure {
   return (r as PullsFailure).code !== undefined;
@@ -86,7 +90,10 @@ async function list(gh: string, cwd: string, limit: number): Promise<Listed[] | 
  * List the open pull requests and their changed files. A file list that `gh` would not give is
  * `null`, which the computation reports as undetermined rather than treating as disjoint.
  */
-export async function listOpenPullRequests(gh: string, cwd: string, limit: number = LIST_LIMIT): Promise<PullsResult> {
+export async function listOpenPullRequests(gh: string | GhPort, cwdOrLimit?: string | number, limit: number = LIST_LIMIT): Promise<PullsResult> {
+  // Red (flyingrobots/footprint#107): over a GhPort it is not written yet.
+  if (typeof gh !== "string" || typeof cwdOrLimit !== "string") throw new Error("not implemented: listOpenPullRequests over a GhPort");
+  const cwd = cwdOrLimit;
   const rows = await list(gh, cwd, limit);
   if (!Array.isArray(rows)) return rows;
 

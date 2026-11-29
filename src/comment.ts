@@ -122,7 +122,8 @@ export function buildComment(report: string, changelog: Changelog, row: string, 
 
 export interface PullComment {
   readonly id: number;
-  readonly login: string;
+  /** Null for a comment by an account GitHub has deleted. */
+  readonly login: string | null;
   readonly body: string;
   readonly created_at: string;
 }

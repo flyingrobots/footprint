@@ -5,7 +5,7 @@ export type { ClockPort } from "./clock.ts";
 export type { EnvironmentPort } from "./environment.ts";
 export type { FetchPort } from "./fetch.ts";
 export type { FileFailure, FilesPort } from "./files.ts";
-export type { GhPort, WrittenComment } from "./gh.ts";
+export type { GhFailure, GhPort, GhRepository, WrittenComment } from "./gh.ts";
 export type { CommitId, GitPort, RemoteUrl } from "./git.ts";
 export type { GraftPort } from "./graft.ts";
 export type { MergesPort } from "./merges.ts";

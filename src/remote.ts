@@ -177,3 +177,25 @@ export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeo
     stats: () => ({ calls, budget, timeoutMs }),
   };
 }
+
+/** The two unbounded reads an adapter answers; `boundedRemote` adds the budget, the cache and the rate-limit stop. */
+export interface RemoteApi {
+  compare(base: string, head: string): Promise<RemoteCompare | Failure>;
+  content(sha: string, path: string): Promise<string | Failure>;
+  readonly timeoutMs: number;
+}
+
+/** How a compare is named in a reason. */
+export function compareLabel(base: string, head: string): string {
+  throw new Error(`not implemented: compareLabel(${base}, ${head})`);
+}
+
+/** How a contents read is named in a reason. */
+export function contentLabel(sha: string, path: string): string {
+  throw new Error(`not implemented: contentLabel(${sha}, ${path})`);
+}
+
+/** The remote reader over an adapter's reads, bounded per run (flyingrobots/footprint#107). */
+export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): Remote {
+  throw new Error(`not implemented: boundedRemote(${String(api.timeoutMs)}, ${String(opts.budget)})`);
+}
