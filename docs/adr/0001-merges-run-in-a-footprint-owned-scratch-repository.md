@@ -53,7 +53,8 @@ Measured with git 2.56.1 on a fixture (flyingrobots/footprint#80):
 ## Consequences
 
 - footprint writes only under its own cache directory. The effects declaration names that, not
-  `.git`.
+  `.git`. Inside it, footprint writes to or deletes only a scratch repository it can show it made:
+  a real directory, not a symlink, holding a marker that names the clone.
 - The scratch repository depends on objects in the clone. If the clone prunes an object the
   scratch repository needs, the merge fails with git's message (`git.merge_tree_failed`), and
   footprint removes the scratch repository so the next run rebuilds it.

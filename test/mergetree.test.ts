@@ -4,10 +4,10 @@
 // cloned refs reach, as a network clone does; a plain path clone hard-links the whole store). The oracle for clean and conflicted is git itself on a
 // throwaway merge: the fixture's branches are built to conflict, or not, on purpose.
 import { beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mergeRunner, type Side } from "../src/mergetree.ts";
+import { mergeRunner, ownedScratch, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
 
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
 let origin = "";
@@ -152,5 +152,35 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     await r.merge(pr(3), pr(4));
     await r.merge(pr(4), pr(3));
     expect(r.analysis().mergesRun).toBe(1);
+  });
+
+  // footprint deletes or writes a scratch directory only when it can show it made it: inside its
+  // own cache root, not a symlink, holding the marker that names this clone.
+  test("a directory footprint did not make is never written or deleted", async () => {
+    const root = cache();
+    const r = mergeRunner({ repo: clone, fetch: true, cacheDir: root });
+    // Someone else's repository already sits at the scratch path.
+    mkdirSync(r.scratchDir, { recursive: true });
+    git(r.scratchDir, "init", "-q", "--bare");
+    const alternates = join(r.scratchDir, "objects", "info", "alternates");
+    expect(await r.merge(pr(3), pr(4))).toMatchObject({ result: "unavailable", code: "merge.scratch_failed" });
+    expect(existsSync(alternates)).toBe(false);
+    expect(existsSync(join(r.scratchDir, "HEAD"))).toBe(true);
+  });
+
+  test("ownedScratch: only footprint's own directory, under its root, for this clone", async () => {
+    const root = cache();
+    const r = mergeRunner({ repo: clone, fetch: true, cacheDir: root });
+    expect((await r.merge(pr(3), pr(4))).result).toBe("clean");
+    const marker = readFileSync(join(r.scratchDir, SCRATCH_MARKER), "utf8");
+    expect(ownedScratch(r.scratchDir, root, marker.trim())).toBe(true);
+    expect(ownedScratch(r.scratchDir, root, "/some/other/clone/.git")).toBe(false);
+    expect(ownedScratch(r.scratchDir, cache(), marker.trim())).toBe(false);
+    const link = join(root, "scratch", "0123456789abcdef");
+    symlinkSync(r.scratchDir, link);
+    expect(ownedScratch(link, root, marker.trim())).toBe(false);
+    const unmarked = join(root, "scratch", "fedcba9876543210");
+    mkdirSync(unmarked);
+    expect(ownedScratch(unmarked, root, marker.trim())).toBe(false);
   });
 });

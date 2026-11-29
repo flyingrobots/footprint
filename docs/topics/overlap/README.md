@@ -239,6 +239,10 @@ every configuration file, so its answer would depend on the user. So it runs in 
 repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
 `~/.cache/footprint/scratch/`):
 
+- **Ownership.** footprint writes to or deletes only a directory it can show it made for this
+  clone: a real directory (not a symlink) directly inside `scratch/`, holding a
+  `footprint-scratch` marker that names the clone. Anything else already at that path is left
+  untouched, and the edge is `merge.scratch_failed` with the path to move aside.
 - **Objects.** Its `objects/info/alternates` names the clone's object store, so nothing is copied.
   Fetched heads, and the trees `merge-tree` writes, are its own objects.
 - **No user configuration.** Every merge runs with no `GIT_*` variable from the caller,

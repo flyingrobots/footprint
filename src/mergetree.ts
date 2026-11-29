@@ -17,9 +17,9 @@
 // and of fetches per run, and a timeout on each.
 
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { runBounded } from "./bounded.ts";
 
 /** What one merge says. `unavailable` always carries why, so an absent answer never reads as clean. */
@@ -105,6 +105,28 @@ function isolated(env: Record<string, string | undefined>): Record<string, strin
 }
 const PINNED = ["-c", "core.attributesFile=/dev/null"];
 
+/** The file footprint writes into a scratch repository it made, naming the clone it serves. */
+export const SCRATCH_MARKER = "footprint-scratch";
+
+/**
+ * Whether `dir` is a scratch repository footprint made for this clone, and so one it may write to
+ * or delete: a real directory (not a symlink) named by a 16-hex-digit key, directly inside
+ * `<root>/scratch/`, holding the marker that names `commonDir`. Anything else is left alone.
+ * Never throws.
+ */
+export function ownedScratch(dir: string, root: string, commonDir: string): boolean {
+  try {
+    if (!/^[0-9a-f]{16}$/.test(basename(dir))) return false;
+    if (!lstatSync(dir).isDirectory()) return false;
+    if (realpathSync(dirname(dir)) !== realpathSync(join(root, "scratch"))) return false;
+    const marker = join(dir, SCRATCH_MARKER);
+    if (!lstatSync(marker).isFile()) return false;
+    return readFileSync(marker, "utf8").trim() === commonDir;
+  } catch {
+    return false;
+  }
+}
+
 export function defaultCacheDir(env: Record<string, string | undefined> = process.env): string {
   return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "footprint");
 }
@@ -143,16 +165,22 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   // The clone's object store, and the scratch repository keyed by it (ADR 0001).
   const common = Bun.spawnSync(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: opts.repo, env, stdout: "pipe", stderr: "pipe" });
   const commonDir = common.exitCode === 0 ? common.stdout.toString().trim() : "";
-  const scratchDir = commonDir === "" ? "" : join(opts.cacheDir ?? defaultCacheDir(env), "scratch", createHash("sha256").update(commonDir).digest("hex").slice(0, 16));
+  const cacheRoot = opts.cacheDir ?? defaultCacheDir(env);
+  const scratchDir = commonDir === "" ? "" : join(cacheRoot, "scratch", createHash("sha256").update(commonDir).digest("hex").slice(0, 16));
+  const owned = () => ownedScratch(scratchDir, cacheRoot, commonDir);
   let ready: Promise<MergeResult | null> | null = null;
   const prepare = (): Promise<MergeResult | null> => (ready ??= (async () => {
     if (scratchDir === "") return unavailable("merge.scratch_failed", `${opts.repo} is not a git repository footprint could read`);
     try {
-      if (!existsSync(join(scratchDir, "HEAD"))) {
-        mkdirSync(scratchDir, { recursive: true });
+      if (!existsSync(scratchDir)) {
+        mkdirSync(dirname(scratchDir), { recursive: true });
+        mkdirSync(scratchDir); // not recursive: fails if another run made it first, which owned() then judges
         const init = await spawn([git, "init", "--quiet", "--bare", scratchDir], scratchDir, fetchTimeoutMs, iso);
         if (init.code !== 0) return unavailable("merge.scratch_failed", `git init --bare ${scratchDir} failed: ${init.err.trim().split("\n")[0] || "(no message)"}`);
+        writeFileSync(join(scratchDir, SCRATCH_MARKER), `${commonDir}\n`, { flag: "wx" });
       }
+      // Never write into, or later delete, a directory footprint cannot show it made for this clone.
+      if (!owned()) return unavailable("merge.scratch_failed", `${scratchDir} exists, but it is not a scratch repository footprint made for this clone (no ${SCRATCH_MARKER} marker naming ${commonDir}); footprint will not write to or delete it. Move it aside to let footprint make its own`);
       // Rewritten every run, so a clone that moved keeps its scratch repository pointed at it.
       writeFileSync(join(scratchDir, "objects", "info", "alternates"), `${join(commonDir, "objects")}\n`);
       return null;
@@ -222,8 +250,12 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     }
     // An object the scratch repository borrowed is gone from the clone: rebuild it on the next run.
     if (/missing|bad object|unable to read|could not read/i.test(r.err)) {
-      try { rmSync(scratchDir, { recursive: true, force: true }); } catch { /* the next run reports it */ }
-      return unavailable("git.merge_tree_failed", `git merge-tree ${pair}: ${message}; the scratch repository was removed and is rebuilt on the next run`);
+      // Only a directory footprint can show it made for this clone is ever deleted.
+      let removed = false;
+      if (owned()) {
+        try { rmSync(scratchDir, { recursive: true }); removed = true; } catch { /* reported below */ }
+      }
+      return unavailable("git.merge_tree_failed", `git merge-tree ${pair}: ${message}; ${removed ? "the scratch repository was removed and is rebuilt on the next run" : `the scratch repository ${scratchDir} was not removed; remove it by hand to rebuild it`}`);
     }
     return unavailable("git.merge_tree_failed", r.code === "failed" ? message : `git merge-tree ${pair} exited ${r.code}: ${message}`);
   };
@@ -238,7 +270,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
       return p;
     },
     async prune(open) {
-      if (scratchDir === "" || !existsSync(join(scratchDir, "HEAD"))) return { pruned: [] };
+      if (scratchDir === "" || !owned()) return { pruned: [] };
       const keep = new Set(open);
       const refs = await inScratch(["for-each-ref", "--format=%(refname)", "refs/footprint/pull/"], fetchTimeoutMs);
       if (refs.code !== 0) return { pruned: [] };
