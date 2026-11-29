@@ -119,12 +119,53 @@ describe("the scan itself", () => {
     expect(count("import type { X } from \"node:fs\";", "fs")).toBe(0);
   });
 
+  test("an alias, a bind or an argument is a use (second review of #113)", () => {
+    expect(count("import { readFileSync } from \"node:fs\";\nconst r2 = readFileSync;\nr2(\"x\");", "fs")).toBe(2);
+    expect(count("import { readFileSync } from \"node:fs\";\nxs.map(readFileSync.bind(null));", "fs")).toBe(2);
+    expect(count("import fs from \"node:fs\";\nfs.readFileSync(\"a\");\nfs.readFileSync(\"b\");", "fs")).toBe(3);
+    expect(count("import * as fs from \"node:fs\";\nuse(fs);", "fs")).toBe(2);
+    expect(rules("const p = process;")).toEqual(["host"]);
+    expect(rules("({ env } = process);")).toEqual(["env"]);
+    expect(rules("process[k];")).toEqual(["host"]);
+    expect(rules("eval(\"1\");")).toEqual(["dynamic-import"]);
+    expect(rules("new Function(\"return 1\");")).toEqual(["dynamic-import"]);
+  });
+
+  test("modules and members the first scan did not list (second review of #113)", () => {
+    expect(rules("import { randomBytes } from \"node:crypto\";\nrandomBytes(8);")).toEqual(["random"]);
+    expect(rules("import { randomInt } from \"node:crypto\";")).toEqual(["random"]);
+    expect(rules("import * as c from \"node:crypto\";\nc.randomUUID();")).toEqual(["random"]);
+    expect(rules("import { createHash } from \"node:crypto\";\ncreateHash(\"sha256\");")).toEqual([]);
+    expect(rules("import { env } from \"node:process\";\nenv.HOME;")).toEqual(["env"]);
+    expect(rules("import B from \"bun\";\nB.spawn([\"git\"]);")).toContain("process");
+    expect(rules("export * from \"bun\";")).toEqual(["host"]);
+    expect(rules("import { Database } from \"bun:sqlite\";")).toEqual(["fs"]);
+    expect(rules("import { dlopen } from \"bun:ffi\";")).toEqual(["host"]);
+    expect(rules("import * as rl from \"node:readline\";")).toEqual(["output"]);
+    expect(rules("globalThis.setTimeout(f, 1);")).toEqual(["clock"]);
+    expect(rules("globalThis.fetch(\"https://x\");")).toEqual(["network"]);
+    for (const [src, rule] of [["Bun.stdout;", "output"], ["Bun.argv;", "env"], ["Bun.randomUUIDv7();", "random"], ["new Bun.Glob(\"*\");", "fs"], ["process.abort();", "host"], ["process.emitWarning(\"x\");", "output"], ["process.memoryUsage();", "host"], ["process.arch;", "host"]] as const) expect(rules(src)).toEqual([rule]);
+  });
+
+  test("what does not run does not count (second review of #113)", () => {
+    expect(rules("import { type Stats } from \"node:fs\";")).toEqual([]);
+    expect(rules("export { type Stats } from \"node:fs\";")).toEqual([]);
+    expect(rules("const x = <const>[1];")).toEqual([]);
+    expect(rules("Bun.fileURLToPath(u);\nBun.inspect(x);")).toEqual([]);
+    expect(rules("type E = typeof process.env;\ntype R = ReturnType<typeof Bun.spawn>;")).toEqual([]);
+    expect(count("process.env.HOME;", "env")).toBe(1);
+    expect(count("Bun.env.HOME;", "env")).toBe(1);
+    expect(count("process.stdout.write(\"x\");", "output")).toBe(1);
+    expect(count("globalThis.process.env.X;", "env")).toBe(1);
+  });
+
   test("a port holds types and nothing that runs", () => {
     expect(notTypes("import type { A } from \"../a.ts\";\nexport type { A };\nexport interface P { f(): A }\nexport type Q = P;")).toEqual([]);
     for (const src of [
       "import { runMergeTree } from \"../mergetree.ts\";", "import \"../cli.ts\";", "export const X = 1;",
       "export function helper() {}", "export class GitAdapter {}", "export * from \"../mergetree.ts\";",
       "import { z } from \"zod\"; export const Shape = z.object({});",
+      "import {} from \"../cli.ts\";", "export {} from \"../cli.ts\";",
     ]) expect(notTypes(src).length).toBeGreaterThan(0);
   });
 });

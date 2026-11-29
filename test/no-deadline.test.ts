@@ -20,8 +20,9 @@ const files = readdirSync(import.meta.dir).filter((f) => f.endsWith(".test.ts"))
 const source = (f: string) => readFileSync(join(import.meta.dir, f), "utf8");
 
 
-const CLOCKS = new Set(["performance.now", "process.hrtime", "process.hrtime.bigint", "Bun.nanoseconds"]);
-const isDateNow = (n: ts.Node) => ts.isCallExpression(n) && n.expression.getText() === "Date.now";
+const CLOCKS = new Set(["performance.now", "process.hrtime", "Bun.nanoseconds"]);
+const isDateNow = (n: ts.Node) => ts.isCallExpression(n) && n.expression.getText().replace(/^globalThis\./, "") === "Date.now";
+const hasName = (n: ts.Node): boolean => ts.isIdentifier(n) || n.getChildren().some(hasName);
 
 /** Each place a source measures elapsed time: a monotonic clock read, or `Date.now() - start`. */
 function elapsed(text: string, name = "x.ts"): string[] {
@@ -29,9 +30,10 @@ function elapsed(text: string, name = "x.ts"): string[] {
   const hits: string[] = [];
   const visit = (n: ts.Node): void => {
     const at = () => `${name}:${file.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${n.getText().slice(0, 80)}`;
-    if (ts.isCallExpression(n) && CLOCKS.has(n.expression.getText().replace(/\s+/g, ""))) hits.push(at());
-    // `Date.now() - x` measures; `Date.now() - 2 * 60 * 1000` (a fixed offset) does not.
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusToken && isDateNow(n.left) && !ts.isNumericLiteral(n.right) && !ts.isBinaryExpression(n.right)) hits.push(at());
+    // A monotonic clock read, called or taken as a value (`.bind`, passed along).
+    if (ts.isPropertyAccessExpression(n) && CLOCKS.has(n.getText().replace(/\s+/g, "").replace(/^globalThis\./, ""))) hits.push(at());
+    // `Date.now() - start` measures; `Date.now() - 2 * 60 * 1000`, a fixed offset, does not.
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.MinusToken && isDateNow(n.left) && hasName(n.right)) hits.push(at());
     ts.forEachChild(n, visit);
   };
   visit(file);
@@ -60,6 +62,10 @@ describe("no test runs against a clock", () => {
     expect(elapsed("const d = Date.now() - started;")).toHaveLength(1);
     expect(elapsed("process.hrtime.bigint();")).toHaveLength(1);
     expect(elapsed("Bun.nanoseconds();")).toHaveLength(1);
+    expect(elapsed("globalThis.performance.now();")).toHaveLength(1);
+    expect(elapsed("const clock = performance.now.bind(performance);")).toHaveLength(1);
+    expect(elapsed("const read = Bun.nanoseconds;")).toHaveLength(1);
+    expect(elapsed("const d = Date.now() - start * 1;")).toHaveLength(1);
     expect(elapsed("const s = \"performance.now(); Date.now() - started\";")).toEqual([]);
     expect(elapsed("const old = new Date(Date.now() - 2 * 60 * 60 * 1000);")).toEqual([]);
   });

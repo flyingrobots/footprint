@@ -9,6 +9,6 @@ export type { GhPort, WrittenComment } from "./gh.ts";
 export type { CommitId, GitPort, RemoteUrl } from "./git.ts";
 export type { GraftPort } from "./graft.ts";
 export type { MergesPort } from "./merges.ts";
-export type { MergeAnalysis, MergeResult, MergeUnavailableCode, Side } from "../merge.ts";
+export type { FetchCounts, MergeAnalysis, MergeCounts, MergeResult, MergeUnavailableCode, Side } from "../merge.ts";
 export type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "./output.ts";
 export type { RandomPort } from "./random.ts";

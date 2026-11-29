@@ -26,13 +26,20 @@ export interface Side {
   readonly pr?: number;
 }
 
-/** How the merges were bounded this run, carried on the result so the bound is checkable. */
-export interface MergeAnalysis {
-  readonly fetch: boolean;
+/** How the merges were bounded this run. */
+export interface MergeCounts {
   readonly mergesRun: number;
   readonly mergeBudget: number;
   readonly mergeTimeoutMs: number;
+}
+
+/** How the fetches were bounded this run; `fetch` is false under --no-fetch. */
+export interface FetchCounts {
+  readonly fetch: boolean;
   readonly fetched: number;
   readonly fetchBudget: number;
   readonly fetchTimeoutMs: number;
 }
+
+/** Both, as the overlap result carries them, so the bound is checkable. */
+export type MergeAnalysis = MergeCounts & FetchCounts;
