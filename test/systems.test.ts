@@ -24,18 +24,11 @@ import {
   systemOf,
   type MitigationBasis,
 } from "../src/systems.ts";
-import {
-  BLAST_RADIUS_SCHEMA,
-  BLAST_RADIUS_TYPE,
-  exportsRecord,
-  surfaceCallSiteRows,
-  surfaceSymbols,
-  withCallSites,
-  type Exports,
-} from "../src/exports.ts";
+import { surfaceCallSiteRows, surfaceSymbols, withCallSites, type Exports } from "../src/exports.ts";
 import { parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { scanCallSites, type CallSite, type CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
+import { exportsRecord, BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE } from "../src/adapters/output.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);

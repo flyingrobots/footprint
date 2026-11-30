@@ -39,9 +39,10 @@ others under `schemas/` (one per result type, `footprint.comment` included), one
 result type per message and each versioned on its own; `test/cli.test.ts` runs the CLI against
 the fixed history of `test/history.ts` (plus one smoke test against this repository) and validates
 every stream line by line. Do not write to stdout or stderr directly;
-go through the run (`run.result`, `run.step`, `run.warning`, `run.error`). Once
-flyingrobots/footprint#109 lands, that means the output port (`src/ports/output.ts`), and only the
-output adapter touches the run. Prose is `--human`
+go through the output port (`src/ports/output.ts`): `result`, `step`, `warning`, `error`. Only the
+output adapter (`src/adapters/output.ts`) imports `@flyingrobots/parley-emit`. It encodes each
+result's domain values into its `footprint.*` wire shape and digest, defines the tool, and serves
+`--human` from the Markdown each result carries (flyingrobots/footprint#109). Prose is `--human`
 only. A new field on the result is a schema version bump.
 
 `scripts/` is repository tooling, not the CLI and not shipped: `scripts/manifest-check.ts`, the

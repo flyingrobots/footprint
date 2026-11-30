@@ -6,6 +6,7 @@ import { computeOverlap, mergeWaves, sharedFiles, unavailableOverlap, type PullR
 import { classifyFailure } from "../src/adapters/gh.ts";
 import type { MergeResult } from "../src/merge.ts";
 import type { SymbolLevel } from "../src/symbols.ts";
+import { OVERLAP_SCHEMA } from "../src/adapters/output.ts";
 
 /** What an overlap or an edge carries when no symbol analysis was passed in (footprint.overlap 2.x). */
 function notAnalysed(files: string[]): SymbolLevel {
@@ -168,7 +169,7 @@ describe("why gh could not answer", () => {
 // ---- the pull request under review (flyingrobots/footprint#29) -----------------------------------
 
 import { underReview } from "../src/overlap.ts";
-import { OVERLAP_SCHEMA } from "../src/report.ts";
+
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);

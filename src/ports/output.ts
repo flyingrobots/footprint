@@ -25,11 +25,15 @@ export interface CommentOutcome {
   readonly limit: number;
 }
 
+/**
+ * A result, as the logic computed it. `markdown` is its --human section, rendered by the pure
+ * renderers in src/render.ts; the adapter only prints it.
+ */
 export type FootprintResult =
-  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly files: readonly FileChange[] }
-  | { readonly kind: "landing"; readonly range: string; readonly landing: Landing }
-  | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[] }
-  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap }
+  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly files: readonly FileChange[]; readonly markdown: string }
+  | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
+  | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly markdown: string }
+  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */
@@ -42,6 +46,9 @@ export interface Problem {
   readonly code: string;
   readonly problem: string;
   readonly remedy: string;
+  /** What was measured against a limit, when the problem is a limit reached (parley's warning fields). */
+  readonly measured?: number;
+  readonly limit?: number;
   /** The file, command or binary the remedy names, when it names one. */
   readonly remedyTarget?: string;
 }

@@ -1,0 +1,319 @@
+// The output adapter (flyingrobots/footprint#109): the only code that imports
+// @flyingrobots/parley-emit. The logic hands domain values to the OutputPort; this encodes each one
+// into its footprint.* wire shape, computes its digest over the semantic content (spec §7.1), and
+// serves --human from the Markdown each result carries. It also defines the tool (its commands,
+// effects and the schemas it emits) and runs it, so the command handlers never see parley's Run.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/parley-emit";
+import pkg from "../../package.json" with { type: "json" };
+import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
+import { noMentions } from "../cell.ts";
+import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
+import type { Composition } from "../footprint.ts";
+import { structuralSummary, type StructuralReview } from "../graft.ts";
+import type { Landing } from "../landing.ts";
+import type { UnsupportedLanguage } from "../languages.ts";
+import type { Overlap } from "../overlap.ts";
+import type { GutCheck } from "../render.ts";
+import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
+import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
+
+const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
+
+export const COMPOSITION_SCHEMA = schema("footprint.composition");
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.0.0" } as const;
+export const LANDING_SCHEMA = schema("footprint.landing");
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
+export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.1.0" } as const;
+export const OVERLAP_SCHEMA = schema("footprint.overlap");
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.3.0" } as const;
+export const COMMENT_SCHEMA = schema("footprint.comment");
+export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
+
+// ---------------------------------------------------------------------------------------------
+// The wire shapes. Key order is the order the bytes come out in, so it is part of the contract.
+// ---------------------------------------------------------------------------------------------
+
+export interface Structural {
+  readonly available: boolean;
+  readonly structural?: number;
+  readonly formatting?: number;
+  readonly symbolsAdded?: number;
+  readonly symbolsRemoved?: number;
+  readonly symbolsChanged?: number;
+  readonly breakingChanges?: readonly string[];
+}
+
+export function structuralOf(review: StructuralReview | null): Structural {
+  if (review === null) return { available: false };
+  return { available: true, ...structuralSummary(review), breakingChanges: review.breakingChanges };
+}
+
+export function compositionRecord(range: string, composition: Composition, gut: GutCheck, review: StructuralReview | null) {
+  const semantic = { range, composition, gut_check: gut, structural: structuralOf(review) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+/** The landing plan's own result, emitted in the same run after the composition (spec §7.1). */
+export function landingRecord(range: string, landing: Landing) {
+  const semantic = { range, before_merge: landing.before_merge, after_merge: landing.after_merge };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+/**
+ * The overlap result, the last of the run's four, after the blast radius. Its digest covers the
+ * live state of the open pull requests, so — unlike the composition's — it moves when they move,
+ * under the same `inv`.
+ */
+export function overlapRecord(range: string, overlap: Overlap) {
+  const semantic = { range, overlap };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[]) {
+  const semantic = { range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+function exportsPayload(exports: Exports) {
+  if (!exports.available) return { available: false, reason: { ...exports.reason } };
+  const s = exports.surface;
+  const scan = s.callSiteScan;
+  const sites = scan.available ? surfaceSymbols(s).reduce((n, x) => n + (x.callSites?.length ?? 0), 0) : null;
+  return {
+    available: true,
+    base: s.base,
+    head: s.head,
+    added: s.added.map(wire),
+    removed: s.removed.map(wire),
+    signature_changed: s.signatureChanged.map(wire),
+    counts: {
+      added: s.added.length,
+      removed: s.removed.length,
+      signature_changed: s.signatureChanged.length,
+      // Present only when the scan ran: a count of call sites nobody looked for is not a figure.
+      ...(sites === null ? {} : { call_sites: sites }),
+    },
+    semver_impact: s.semverImpact,
+    call_site_scan: scanPayload(scan),
+    // Present only when the scan ran, for the same reason `counts.call_sites` is: a grouping of
+    // call sites nobody looked for is not a figure (flyingrobots/footprint#11).
+    ...(scan.available ? { call_site_systems: systemsPayload(s) } : {}),
+    contract: { ...GRAFT_EXPORTS_CONTRACT },
+  };
+}
+
+/**
+ * The grouping, with the rule named on it. The per-system counts are the grouping: every call site
+ * is in exactly one system, `(unassigned)` included, so they sum to `counts.call_sites`, and the
+ * system of each individual call site rides the call site itself rather than being listed twice.
+ */
+function systemsPayload(surface: ExportSurface) {
+  return {
+    rule: SYSTEM_RULE,
+    rule_detail: SYSTEM_RULE_DETAIL,
+    mitigation_rule: MITIGATION_RULE,
+    unassigned: UNASSIGNED_SYSTEM,
+    systems: systemCounts(surfaceCallSiteRows(surface).map((r) => r.site)).map((c) => ({ system: c.system, call_sites: c.callSites })),
+  };
+}
+
+/** How the call sites were found, or why they were not. Always stated, like every other section. */
+function scanPayload(scan: CallSiteScan) {
+  if (!scan.available) return { available: false, method: SCAN_METHOD, reason: { ...scan.reason } };
+  return {
+    available: true,
+    method: SCAN_METHOD,
+    files_scanned: scan.filesScanned,
+    files_skipped: { ...scan.skipped },
+  };
+}
+
+function wire(s: ExportedSymbol) {
+  return {
+    symbol: s.symbol,
+    file: s.file,
+    ...(s.kind === undefined ? {} : { kind: s.kind }),
+    ...(s.signature === undefined ? {} : { signature: s.signature }),
+    ...(s.previousSignature === undefined ? {} : { previous_signature: s.previousSignature }),
+    ...(s.callSites === undefined
+      ? {}
+      : {
+          call_sites: s.callSites.map((c) => ({
+            file: c.file,
+            line: c.line,
+            system: c.system,
+            mitigation: c.mitigation,
+            mitigation_basis: c.mitigationBasis,
+          })),
+        }),
+  };
+}
+
+/** The `footprint comment` result: footprint.comment 1.0.0. It carries no digest. */
+export function commentRecord(o: CommentOutcome) {
+  return {
+    event: "result",
+    pull_request: o.pullRequest,
+    action: o.action,
+    adopted: o.adopted,
+    dry_run: o.dryRun,
+    comment: { id: o.comment.id, url: o.comment.url },
+    head_sha: o.headSha,
+    row: o.row,
+    changelog: { rows: o.changelog.rows, carried: o.changelog.carried, dropped: o.changelog.dropped },
+    chars: o.chars,
+    limit: o.limit,
+  };
+}
+
+/** What `footprint comment --human` prints for its result. */
+export function commentProse(o: CommentOutcome): string {
+  const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
+  return `${verb} the Footprint comment on #${String(o.pullRequest)}${o.comment.url === null ? "" : `: ${o.comment.url}`}${o.adopted ? " (adopted an unmarked one)" : ""} — ${o.changelog.rows} Changelog row${o.changelog.rows === 1 ? "" : "s"}${o.changelog.dropped > 0 ? `, ${o.changelog.dropped} older dropped` : ""}.`;
+}
+
+export function stepDetail(d: StepDetail) {
+  if (d.kind === "landing") return { read: d.read, guards: d.guards };
+  return { files_scanned: d.filesScanned, files_skipped: { ...d.filesSkipped } };
+}
+
+export function problem(p: Problem) {
+  // In parley's own order: what went wrong, what was measured against what limit, then the remedy.
+  return {
+    code: p.code,
+    problem: p.problem,
+    ...(p.measured === undefined ? {} : { measured: p.measured }),
+    ...(p.limit === undefined ? {} : { limit: p.limit }),
+    remedy: p.remedy,
+    ...(p.remedyTarget === undefined ? {} : { remedy_target: p.remedyTarget }),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The tool, and the port the commands report through.
+// ---------------------------------------------------------------------------------------------
+
+/** What a command handler is given in place of parley's Run. */
+export interface CommandContext {
+  readonly out: OutputPort;
+  /** The directory the run reads, as parley resolved it. */
+  readonly cwd: string;
+  /** `--dry-run`: report what would be written, write nothing. */
+  readonly dryRun: boolean;
+}
+
+export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
+
+/** The --human text of each result type this run has emitted, and the comment's outcome. */
+interface Human {
+  composition: string;
+  landing: string;
+  blast: string;
+  overlap: string;
+  comment: CommentOutcome | null;
+}
+
+/** An OutputPort over a parley Run. */
+export function parleyOutput(run: Run, human: Human): OutputPort {
+  return {
+    result(r: FootprintResult) {
+      switch (r.kind) {
+        case "composition":
+          human.composition = r.markdown;
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review), COMPOSITION_TYPE, { files: r.files, markdown: r.markdown });
+          return;
+        case "landing":
+          human.landing = r.markdown;
+          run.result(landingRecord(r.range, r.landing), LANDING_TYPE, { markdown: r.markdown });
+          return;
+        case "blast_radius":
+          human.blast = r.markdown;
+          run.result(exportsRecord(r.range, r.exports, r.unanalysed), BLAST_RADIUS_TYPE, { markdown: r.markdown });
+          return;
+        case "overlap":
+          human.overlap = r.markdown;
+          run.result(overlapRecord(r.range, r.overlap), OVERLAP_TYPE, { markdown: r.markdown });
+          return;
+        case "comment":
+          human.comment = r.outcome;
+          run.result(commentRecord(r.outcome), COMMENT_TYPE);
+          return;
+      }
+    },
+    step(decision, why, detail) {
+      if (detail === undefined) run.step(decision, why);
+      else run.step(decision, why, stepDetail(detail));
+    },
+    warning(p) {
+      run.warning(problem(p));
+    },
+    error(p) {
+      run.error(problem(p));
+    },
+  };
+}
+
+export interface CliHooks {
+  /** The resolved form of a command's arguments, for the receipt's head. */
+  readonly resolved: (args: string[], command: string) => Promise<Record<string, unknown>>;
+  /** The files a run reads besides the repository. */
+  readonly inputs: (args: string[], command: string) => { path: string }[];
+}
+
+/**
+ * Run footprint's tool over `argv` with these handlers, and return the exit status. `footprint` is
+ * the default command: `footprint <range>` names none, so it is named here unless the first
+ * positional argument is `comment` (flyingrobots/footprint#59).
+ */
+export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
+  const human: Human = { composition: "", landing: "", blast: "", overlap: "", comment: null };
+  const tool = defineTool({
+    name: "footprint",
+    version: pkg.version,
+    commands: {
+      footprint: {
+        intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
+        // The network is read-only and optional: `gh` for the open pull requests and the repository
+        // they belong to, and a `git fetch` of a pull request head the clone lacks, into footprint's
+        // scratch repository (flyingrobots/footprint#80).
+        // The working tree itself is read for the call sites of the changed symbols (#10).
+        // git merge-tree runs in a scratch repository footprint owns, where a pull request head the
+        // clone lacks is fetched (flyingrobots/footprint#80, docs/adr/0001); the clone is never written.
+        // In a partial clone, git itself fetches the blobs the composition's diff and the call-site
+        // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
+        // partial clone is a stated limitation for merges and the symbol level).
+        effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
+        // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
+        secrets: [],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
+      },
+      // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
+      // place or created, with a Changelog row per run. Named first on the command line:
+      // `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`.
+      comment: {
+        intent: "Post a footprint --human report as the pull request's one Footprint comment: find the comment whose first line is <!-- footprint:report --> (or adopt the most recent unmarked '## Footprint' comment by the current gh user), carry its Changelog rows over verbatim, append one row (UTC timestamp, the head's short SHA, --change, --reason, --remarks), and update it in place or create it; never edits another user's comment; at most 65536 characters",
+        effects: { reads: ["<--report>"], writes: ["github:<pr> issue comment (one, created or edited in place)"], network: true, idempotent: false },
+        secrets: [],
+        emits: [{ ...COMMENT_TYPE, schema: COMMENT_SCHEMA }],
+      },
+    },
+    retention: { count: 50 },
+    // Every section of --human, once and whole: no render path can let a handle through, however
+    // the text reached it (flyingrobots/footprint#78).
+    human: (line) => {
+      if (line.event !== "result") return null;
+      const id = (line._schema as { id?: string } | undefined)?.id;
+      if (id === LANDING_TYPE.id) return noMentions(human.landing);
+      if (id === BLAST_RADIUS_TYPE.id) return noMentions(human.blast);
+      if (id === OVERLAP_TYPE.id) return noMentions(human.overlap);
+      if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
+      return noMentions(human.composition);
+    },
+  });
+  const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
+  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human), cwd: run.cwd, dryRun: run.dryRun });
+  return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
+}
