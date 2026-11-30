@@ -106,6 +106,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
+- **Output goes through an output port** (flyingrobots/footprint#109). `src/adapters/output.ts` is
+  the only code that imports `@flyingrobots/parley-emit`: it encodes every result, step, warning and
+  error, and defines the tool. `src/report.ts` is gone, and the logic hands domain values to the
+  port. Output is byte-identical on the history fixture across 12 ranges and error paths.
+
 - **`zod` is a runtime dependency** (flyingrobots/footprint#103), the second after
   `@flyingrobots/parley-emit`. Adapters use it to check what git, graft and `gh` answer before it
   reaches footprint's logic. This starts moving all IO behind ports (flyingrobots/footprint#112):

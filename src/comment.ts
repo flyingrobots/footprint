@@ -8,16 +8,12 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { Run } from "@flyingrobots/parley-emit";
+import type { CommandContext } from "./adapters/output.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
 import { cellText, noMentions } from "./cell.ts";
 import type { ClockPort, FilesPort, GhFailure, GhPort, WrittenComment } from "./ports/index.ts";
-
-export const COMMENT_SCHEMA = JSON.parse(readFileSync(new URL("../schemas/footprint.comment.schema.json", import.meta.url), "utf8")) as Record<string, unknown>;
-export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
 /** The first line of the Footprint comment, and the only thing that identifies it. */
 export const MARKER = "<!-- footprint:report -->";
@@ -178,18 +174,19 @@ export interface CommentSystem {
 }
 
 /** The `comment` command. */
-export async function commentCommand(run: Run, args: readonly string[], system: CommentSystem): Promise<void> {
+export async function commentCommand(ctx: CommandContext, args: readonly string[], system: CommentSystem): Promise<void> {
   try {
-    await post(run, args, system);
+    await post(ctx, args, system);
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
-    run.error({ code: e.code, problem: e.problem, remedy: e.remedy, ...(e.target === undefined ? {} : { remedy_target: e.target }) });
+    ctx.out.error({ code: e.code, problem: e.problem, remedy: e.remedy, ...(e.target === undefined ? {} : { remedyTarget: e.target }) });
   }
 }
 
 const USAGE = "footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]";
 
-async function post(run: Run, argv: readonly string[], system: CommentSystem): Promise<void> {
+async function post(ctx: CommandContext, argv: readonly string[], system: CommentSystem): Promise<void> {
+  const out = ctx.out;
   const parsed = parseArgs(argv, ["--report", "--change", "--reason", "--remarks"]);
   if (!parsed.ok) throw new Refused("args.invalid", parsed.problem, `usage: ${USAGE}`);
   const { positionals, flags } = parsed;
@@ -200,7 +197,7 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
   for (const f of ["--report", "--change", "--reason"]) {
     if (flags[f] === undefined) throw new Refused("args.invalid", `${f} is required`, `usage: ${USAGE}`);
   }
-  const reportPath = resolve(run.cwd, flags["--report"]!);
+  const reportPath = resolve(ctx.cwd, flags["--report"]!);
   const report = await system.files.readText(reportPath);
   if (typeof report !== "string") {
     throw new Refused("report.unreadable", `the report ${reportPath} could not be read: ${report.reason}`, "write the report with `footprint <range> --human > <file>` first", reportPath);
@@ -222,7 +219,7 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
       `run footprint comment as ${target.comment.login}, or ask them to remove the marker line from their comment`,
     );
   }
-  run.step(
+  out.step(
     target.kind === "none" ? `no Footprint comment on #${pr}: creating one` : `${target.kind === "legacy" ? "adopting" : "updating"} comment ${target.comment.id} on #${pr}`,
     target.kind === "marked"
       ? `its first line is ${MARKER} and ${login} wrote it`
@@ -231,7 +228,7 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
         : `no comment carries ${MARKER}, and none by ${login} opens with "${LEGACY_HEADING}"`,
   );
   if ((target.kind === "marked" || target.kind === "legacy") && target.others.length > 0) {
-    run.warning({
+    out.warning({
       code: "comment.duplicates",
       problem: `${target.others.length} more Footprint comment${target.others.length === 1 ? "" : "s"} by ${login} on #${pr} left as they are: ${target.others.map((c) => c.id).join(", ")}`,
       remedy: "delete them by hand if they are no longer wanted; footprint updates only the most recent",
@@ -248,38 +245,30 @@ async function post(run: Run, argv: readonly string[], system: CommentSystem): P
     throw new Refused("comment.too_long", e instanceof Error ? e.message : String(e), `write the report with --max-chars ${COMMENT_REPORT_LIMIT}`, reportPath);
   }
   const dropping = built.dropped - carried.dropped;
-  run.step(
+  out.step(
     `changelog: ${carried.rows.length} row${carried.rows.length === 1 ? "" : "s"} carried, one appended${dropping > 0 ? `, ${dropping} oldest dropped` : ""}`,
     `rows are append-only and carried verbatim, oldest first; the comment is held to GitHub's ${REPORT_LIMIT} characters, and the newest rows are kept when they do not all fit`,
   );
 
   let written: WrittenComment | null = null;
-  if (!run.dryRun) {
+  if (!ctx.dryRun) {
     written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
   }
   const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
-  run.result(
-    {
-      event: "result",
-      pull_request: number,
+  out.result({
+    kind: "comment",
+    outcome: {
+      pullRequest: number,
       action: target.kind === "none" ? "created" : "updated",
       adopted: target.kind === "legacy",
-      dry_run: run.dryRun,
+      dryRun: ctx.dryRun,
       comment: { id, url: written?.url ?? null },
-      head_sha: row.sha,
+      headSha: row.sha,
       row,
       changelog: { rows: built.rows.length, carried: carried.rows.length, dropped: built.dropped },
       chars: built.body.length,
       limit: REPORT_LIMIT,
     },
-    COMMENT_TYPE,
-  );
+  });
 }
 
-/** The one line `--human` prints for the result. */
-export function commentProse(line: Record<string, unknown>): string {
-  const c = line.comment as { id: number | null; url: string | null };
-  const log = line.changelog as { rows: number; dropped: number };
-  const verb = line.dry_run === true ? (line.action === "created" ? "Would create" : "Would update") : line.action === "created" ? "Created" : "Updated";
-  return `${verb} the Footprint comment on #${String(line.pull_request)}${c.url === null ? "" : `: ${c.url}`}${line.adopted === true ? " (adopted an unmarked one)" : ""} — ${log.rows} Changelog row${log.rows === 1 ? "" : "s"}${log.dropped > 0 ? `, ${log.dropped} older dropped` : ""}.`;
-}

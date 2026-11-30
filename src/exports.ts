@@ -9,10 +9,7 @@
 // graft is run, and its answer decoded, by src/adapters/graft.ts behind the GraftPort
 // (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { $ } from "bun";
-import { canonical, sha256 } from "@flyingrobots/parley-emit";
 import { SCAN_METHOD, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
 import {
   MITIGATION_RULE,
@@ -27,10 +24,6 @@ import {
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { GraftPort } from "./ports/index.ts";
 
-export const BLAST_RADIUS_SCHEMA = JSON.parse(
-  readFileSync(join(import.meta.dir, "../schemas/footprint.blast_radius.schema.json"), "utf8"),
-) as Record<string, unknown>;
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.1.0" } as const;
 
 /** The one graft contract this reads. A different version is stated as unavailable. */
 export const GRAFT_EXPORTS_CONTRACT = { id: "graft.cli.struct_exports", version: "1.0.0" } as const;
@@ -183,82 +176,3 @@ export async function attachCallSites(exports: Exports, repo: string): Promise<E
  * grammars cannot parse at all, regardless of whether graft ran or what it returned
  * (flyingrobots/footprint#12).
  */
-export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[]): Record<string, unknown> {
-  const semantic = { range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })) };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
-}
-
-function exportsPayload(exports: Exports): Record<string, unknown> {
-  if (!exports.available) return { available: false, reason: { ...exports.reason } };
-  const s = exports.surface;
-  const scan = s.callSiteScan;
-  const sites = scan.available ? surfaceSymbols(s).reduce((n, x) => n + (x.callSites?.length ?? 0), 0) : null;
-  return {
-    available: true,
-    base: s.base,
-    head: s.head,
-    added: s.added.map(wire),
-    removed: s.removed.map(wire),
-    signature_changed: s.signatureChanged.map(wire),
-    counts: {
-      added: s.added.length,
-      removed: s.removed.length,
-      signature_changed: s.signatureChanged.length,
-      // Present only when the scan ran: a count of call sites nobody looked for is not a figure.
-      ...(sites === null ? {} : { call_sites: sites }),
-    },
-    semver_impact: s.semverImpact,
-    call_site_scan: scanPayload(scan),
-    // Present only when the scan ran, for the same reason `counts.call_sites` is: a grouping of
-    // call sites nobody looked for is not a figure (flyingrobots/footprint#11).
-    ...(scan.available ? { call_site_systems: systemsPayload(s) } : {}),
-    contract: { ...GRAFT_EXPORTS_CONTRACT },
-  };
-}
-
-/**
- * The grouping, with the rule named on it. The per-system counts are the grouping: every call site
- * is in exactly one system, `(unassigned)` included, so they sum to `counts.call_sites`, and the
- * system of each individual call site rides the call site itself rather than being listed twice.
- */
-function systemsPayload(surface: ExportSurface): Record<string, unknown> {
-  return {
-    rule: SYSTEM_RULE,
-    rule_detail: SYSTEM_RULE_DETAIL,
-    mitigation_rule: MITIGATION_RULE,
-    unassigned: UNASSIGNED_SYSTEM,
-    systems: systemCounts(surfaceCallSiteRows(surface).map((r) => r.site)).map((c) => ({ system: c.system, call_sites: c.callSites })),
-  };
-}
-
-/** How the call sites were found, or why they were not. Always stated, like every other section. */
-function scanPayload(scan: CallSiteScan): Record<string, unknown> {
-  if (!scan.available) return { available: false, method: SCAN_METHOD, reason: { ...scan.reason } };
-  return {
-    available: true,
-    method: SCAN_METHOD,
-    files_scanned: scan.filesScanned,
-    files_skipped: { ...scan.skipped },
-  };
-}
-
-function wire(s: ExportedSymbol): Record<string, unknown> {
-  return {
-    symbol: s.symbol,
-    file: s.file,
-    ...(s.kind === undefined ? {} : { kind: s.kind }),
-    ...(s.signature === undefined ? {} : { signature: s.signature }),
-    ...(s.previousSignature === undefined ? {} : { previous_signature: s.previousSignature }),
-    ...(s.callSites === undefined
-      ? {}
-      : {
-          call_sites: s.callSites.map((c) => ({
-            file: c.file,
-            line: c.line,
-            system: c.system,
-            mitigation: c.mitigation,
-            mitigation_basis: c.mitigationBasis,
-          })),
-        }),
-  };
-}

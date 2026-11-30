@@ -12,17 +12,11 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import {
-  BLAST_RADIUS_SCHEMA,
-  BLAST_RADIUS_TYPE,
-  GRAFT_EXPORTS_CONTRACT,
-  exportsRecord,
-  unavailableExports,
-  type Exports,
-} from "../src/exports.ts";
+import { GRAFT_EXPORTS_CONTRACT, unavailableExports, type Exports } from "../src/exports.ts";
 import { parseExportSurface, parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { blastRadius } from "../src/render.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
+import { exportsRecord, BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE } from "../src/adapters/output.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
