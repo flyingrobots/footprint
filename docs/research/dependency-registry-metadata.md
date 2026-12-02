@@ -105,9 +105,9 @@ and one PyPI release request per package would spend 20 requests on these five p
 per registry. Adding the five npm full-document requests would raise that to 25, leaving
 seven in a run with all 32 requests free. Footprint currently uses its [32-call budget for
 GitHub reads](../../src/remote.ts). These costs compare with that ceiling and do not assume a
-separate registry allowance or an untouched budget. Cache duplicate requests by registry and
-endpoint and preserve unavailable results when the remaining count, expected response
-size or provider refusal prevents a read.
+separate registry allowance or an untouched budget. Cache duplicate requests by registry, endpoint and
+requested media type. Preserve unavailable results when the remaining count, expected
+response size or provider refusal prevents a read.
 
 - [npm package metadata](https://github.com/npm/registry/blob/main/docs/responses/package-metadata.md)
 - [Cargo owners API](https://doc.rust-lang.org/cargo/reference/registry-web-api.html#owners-list)
