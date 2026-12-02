@@ -42,10 +42,29 @@ export interface CommitPullRequest {
   readonly mergeCommit: string | null;
 }
 
+export interface IssueReference {
+  readonly repository: string;
+  readonly number: number;
+}
+
+export interface PullIssueLinks {
+  readonly body: string;
+  readonly closing: readonly IssueReference[];
+  readonly truncated?: boolean;
+}
+
+export interface LinkedIssueDetails {
+  readonly state: "open" | "closed";
+  readonly blockedBy?: readonly string[];
+  readonly dependencyFailure?: Failure;
+}
+
 export interface Remote {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
+  pullIssueLinks(number: number): Promise<PullIssueLinks | Failure>;
+  linkedIssue(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
   rateLimit(): Failure | null;
   recordRateLimit(failure: Failure): void;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
@@ -56,6 +75,8 @@ export interface RemoteApi {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
+  pullIssueLinks?(number: number): Promise<PullIssueLinks | Failure>;
+  linkedIssue?(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
   readonly timeoutMs: number;
 }
 
@@ -81,6 +102,8 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
   const compares = new Map<string, Promise<RemoteCompare | Failure>>();
   const contents = new Map<string, Promise<string | Failure>>();
   const pullRequests = new Map<string, Promise<readonly CommitPullRequest[] | Failure>>();
+  const issueLinks = new Map<number, Promise<PullIssueLinks | Failure>>();
+  const linkedIssues = new Map<string, Promise<LinkedIssueDetails | null | Failure>>();
 
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
   const refused = (what: string): Failure | null => {
@@ -141,6 +164,33 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
         })();
         pullRequests.set(commit, request);
       }
+      return request;
+    },
+    pullIssueLinks(number) {
+      const existing = issueLinks.get(number);
+      if (existing !== undefined) return existing;
+      const request = (async () => {
+        if (api.pullIssueLinks === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot read pull request links." };
+        const no = refused("linked issues on pull request #" + number);
+        if (no !== null) return no;
+        const result = await api.pullIssueLinks(number);
+        return "code" in result ? note(result) : result;
+      })();
+      issueLinks.set(number, request);
+      return request;
+    },
+    linkedIssue(repository, number) {
+      const key = repository.toLowerCase() + "#" + number;
+      const existing = linkedIssues.get(key);
+      if (existing !== undefined) return existing;
+      const request = (async () => {
+        if (api.linkedIssue === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot read linked issues." };
+        const no = refused("issue " + key);
+        if (no !== null) return no;
+        const result = await api.linkedIssue(repository, number);
+        return result !== null && "code" in result ? note(result) : result;
+      })();
+      linkedIssues.set(key, request);
       return request;
     },
     rateLimit: () => limited,

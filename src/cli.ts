@@ -26,6 +26,7 @@ import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
+import { readLinkedIssues, type LinkedIssues } from "./linked-issues.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -295,7 +296,19 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     },
     ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
   );
-  out.result({ kind: "overlap", range, overlap, merged, markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged) });
+  let linked: LinkedIssues | undefined;
+  if (gh !== null && overlap.available) {
+    const pullNumbers = overlap.overlapping.map(({ number }) => number);
+    if (overlap.self !== null) pullNumbers.unshift(overlap.self);
+    if (pullNumbers.length > 0) {
+      const repo = await gh.repository();
+      linked = "code" in repo
+        ? { status: "unavailable", issues: [], unavailablePullRequests: pullNumbers.map((number) => ({ number, reason: repo })) }
+        : await readLinkedIssues(gh, repo, pullNumbers);
+    }
+  }
+  out.result({ kind: "overlap", range, overlap, merged,
+    ...(linked === undefined ? {} : { linked }), markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked) });
 }
 
 /**
