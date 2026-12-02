@@ -378,6 +378,106 @@ describe("the CLI speaks the Parley output protocol", () => {
   });
 
 
+  describe("merged target overlap", () => {
+    let history: ReturnType<typeof mergedHistory> | undefined;
+
+    function mergedHistory() {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, "merged-target-"));
+      function git(...args: string[]): string {
+        const result = Bun.spawnSync(
+          ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
+          { env: ISOLATED_GIT_ENV },
+        );
+        if (!result.success) throw Error(result.stderr.toString());
+        return result.stdout.toString().trim();
+      }
+      function commit(message: string, files: Readonly<Record<string, string>>): string {
+        for (const [file, content] of Object.entries(files)) writeFileSync(join(dir, file), content);
+        git("add", "--", ...Object.keys(files));
+        git("commit", "-qm", message);
+        return git("rev-parse", "HEAD");
+      }
+      git("init", "-qb", "main");
+      git("remote", "add", "origin", "https://github.com/example/project.git");
+      const base = commit("initial", { "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n" });
+      git("switch", "-qc", "candidate");
+      const head = commit("candidate", { "a.txt": "candidate a\n", "b.txt": "candidate b\n" });
+      git("switch", "-qc", "ordinary", base);
+      commit("ordinary branch", { "a.txt": "main a\n" });
+      git("switch", "-q", "main");
+      git("merge", "--no-ff", "-qm", "merge ordinary", "ordinary");
+      const ordinary = git("rev-parse", "HEAD");
+      git("switch", "-qc", "irrelevant");
+      commit("unrelated branch", { "other.txt": "unrelated\n" });
+      git("switch", "-q", "main");
+      git("merge", "--no-ff", "-qm", "merge unrelated", "irrelevant");
+      const unrelated = git("rev-parse", "HEAD");
+      git("switch", "-qc", "squashed");
+      commit("squash source", { "b.txt": "main b\n" });
+      git("switch", "-q", "main");
+      git("merge", "-q", "--squash", "squashed");
+      git("commit", "-qm", "squash without a PR number in the subject");
+      const squash = git("rev-parse", "HEAD");
+      const direct = commit("direct push", { "b.txt": "direct push\n" });
+      return { dir, base, head, ordinary, unrelated, squash, direct };
+    }
+
+    function association(commit: string, number: number) {
+      return { number, merged_at: "2026-11-01T12:00:00Z", merge_commit_sha: commit,
+        base: { ref: "main", repo: { full_name: "example/project" } } };
+    }
+
+    async function measure(rateLimited = false) {
+      const repo = history ??= mergedHistory();
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      const endpoint = (commit: string) => `repos/{owner}/{repo}/commits/${commit}/pulls?per_page=100`;
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head: repo.head, pr: 100, comments: [], calls: [], pulls: [],
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+        api: {
+          [endpoint(repo.ordinary)]: { out: JSON.stringify([association(repo.ordinary, 41)]) },
+          [endpoint(repo.unrelated)]: { out: JSON.stringify([association(repo.unrelated, 42)]) },
+          [endpoint(repo.squash)]: rateLimited ? { err: "API rate limit exceeded", code: 1 } :
+            { out: JSON.stringify([association(repo.squash, 43)]) },
+          [endpoint(repo.direct)]: { out: "[]" },
+        },
+      }));
+      const run = await cli([`${repo.base}..${repo.head}`, "--target", "main", "--no-fetch"], repo.dir, { PATH: tools, FAKE_GH_STATE: state });
+      expect(run.status).toBe(0);
+      const lines = validateAll(run.stdout, "stdout");
+      const record = lines.find((line) => line._schema.id === "footprint.overlap");
+      const markdown = receiptOf(lines).find((line) => line._schema.id === "footprint.overlap")?.markdown;
+      const calls = (JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] }).calls
+        .flatMap(({ args }) => args.filter((arg) => arg.includes("/commits/")));
+      return { repo, record, markdown, calls, endpoint };
+    }
+
+    test("lists shared paths for merges and squash merges without including unrelated work or direct pushes", async () => {
+      const { repo, record, markdown, calls, endpoint } = await measure();
+      expect(record?.merged_since_base).toMatchObject({
+        status: "complete", merge_base: repo.base, target_commit: repo.direct,
+        pull_requests: [{ number: 43, shared_files: ["b.txt"] }, { number: 41, shared_files: ["a.txt"] }],
+      });
+      expect(calls).toEqual([endpoint(repo.direct), endpoint(repo.squash), endpoint(repo.ordinary)]);
+      expect(markdown).toContain("#43");
+      expect(markdown).toContain("#41");
+      expect(markdown).not.toContain("#42");
+    });
+
+    test("states a rate limit and makes no further commit lookups", async () => {
+      const { repo, record, markdown, calls, endpoint } = await measure(true);
+      expect(record?.merged_since_base).toMatchObject({
+        status: "partial", pull_requests: [], reason: { code: "gh.rate_limited" },
+      });
+      expect(calls).toEqual([endpoint(repo.direct), endpoint(repo.squash)]);
+      expect(markdown).toContain("rate limit");
+    });
+  });
+
   describe("target containment", () => {
     let fixture: ReturnType<typeof targetHistory> | undefined;
 
