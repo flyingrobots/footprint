@@ -1040,6 +1040,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     git("switch", "-q", "main");
     writeFileSync(decoder, obsolete + newLine);
     writeFileSync(join(dir, "src/recovery.ts"), 'import { decode } from "./decoder";\nexport const recovery = decode("from target");\n');
+    writeFileSync(join(dir, "src/target.dat"), "\0decode\n");
     const target = commit("add the signature and target-only recovery");
     git("update-ref", "refs/remotes/origin/main", target);
 
@@ -1072,6 +1073,21 @@ describe("the CLI speaks the Parley output protocol", () => {
     const partial = await cli([`${base}..${candidate}`, "--target", base, "--no-fetch"], dir);
     expect(partial.status).toBe(0);
     expect(validateAll(partial.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+
+    git("switch", "-qc", "many-target-matches", target);
+    writeFileSync(join(dir, "src/pre-recovery.ts"), "// decode\n".repeat(2_005));
+    const crowded = commit("add more candidate matches than the scan budget");
+    const bounded = await cli([`${base}..${candidate}`, "--target", crowded, "--no-fetch"], dir);
+    expect(bounded.status).toBe(0);
+    const boundedRecords = validateAll(bounded.stdout, "stdout");
+    const boundedBlast = boundedRecords.find((record) => record._schema.id === "footprint.blast_radius");
+    expect(boundedBlast?.target_identifier_matches).toMatchObject({
+      target_commit: crowded, status: "partial", reason: { code: "git.target_identifiers_match_budget" },
+      symbols: [{ symbol: "decode", matches: expect.any(Array) }],
+    });
+    expect(boundedBlast?.target_identifier_matches).toMatchObject({
+      symbols: [{ matches: expect.not.arrayContaining([{ file: "src/recovery.ts", line: 1 }]) }],
+    });
 
     git("switch", "-qc", "no-identifier", base);
     writeFileSync(decoder, "// replacement marker\n");
