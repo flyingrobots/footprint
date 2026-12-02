@@ -28,7 +28,7 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
-byPair.set("footprint.composition@1.4.0", ajv.compile(COMPOSITION));
+byPair.set("footprint.composition@1.5.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.2.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
@@ -241,6 +241,214 @@ describe("the human report section shape (#124)", () => {
   });
 });
 
+describe("declarations named by composition (#131)", () => {
+  type Evidence = {
+    readonly result: Line | undefined;
+    readonly markdown: unknown;
+    readonly bodyOnlyMarkdown: string;
+  };
+  let fixture: Promise<Evidence> | undefined;
+
+  function declarations(): Promise<Evidence> {
+    fixture ??= runFixture();
+    return fixture;
+  }
+
+  async function runFixture(): Promise<Evidence> {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "test-declarations-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+
+    git("init", "-q");
+    mkdirSync(join(dir, "tests"));
+    mkdirSync(join(dir, "src"));
+    const javascript = join(dir, "tests", "report.test.ts");
+    writeFileSync(javascript, [
+      "test('old name', () => {});",
+      "test('unchanged', () => {});",
+      "test('body only', () => { return 1; });",
+      "",
+    ].join("\n"));
+    const unicode = join(dir, "tests", "unicode.test.ts");
+    const unicodeBase = "const example = `one\u2028two`;\ntest('unchanged coordinate', () => {});\ntest('old coordinate', () => {});\n";
+    writeFileSync(unicode, unicodeBase);
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "base declarations");
+    const base = git("rev-parse", "HEAD");
+    const bodyOnly = readFileSync(javascript, "utf8").replace("return 1", "return 2");
+    writeFileSync(javascript, bodyOnly);
+    git("commit", "--no-gpg-sign", "-qam", "change a body on the declaration line");
+    const bodyHead = git("rev-parse", "HEAD");
+    writeFileSync(javascript, [
+      "test('new name', () => {});",
+      "test('unchanged', () => {});",
+      "describe('outer suite', () => {",
+      "  describe(`inner suite`, () => {",
+      String.raw`    it("a \"quoted\" name", () => {});`,
+      "  });",
+      "});",
+      "// it('line comment', () => {});",
+      "/*",
+      "test('block comment', () => {});",
+      "*/",
+      "const example = `",
+      "describe('string example', () => {});",
+      "`;",
+      "const description = \"test('prose', () => {})\";",
+      "test(`dynamic ${description}`, () => {});",
+      String.raw`const quote = /["']/;`,
+      "describe('inline suite', () => { it('inline case', () => {}); });",
+      "const nested = `${`",
+      "it('nested template prose', () => {});",
+      "`}`;",
+      "test(",
+      "  'multiline real test',",
+      "  () => {},",
+      ");",
+      "test('body only', () => { return 2; });",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "tests", "cases.rs"), [
+      "#[test] fn same_line() {}",
+      "#[test]",
+      "fn two_lines() {}",
+      "proptest! {",
+      "    fn generated(n in 0u8..=9) { prop_assert!(n <= 9); }",
+      "}",
+      "fn helper() {}",
+      "#[test] #[ignore] fn ignored_test() {}",
+      "proptest! { #[test] fn compact_property(x in 0u8..9) { prop_assert!(x <= 9); } }",
+      "#[test] fn test_café() {}",
+      "#[test] fn 测试() {}",
+      'const EXAMPLE: &std::ffi::CStr = cr#"',
+      '"',
+      "#[test] fn phantom() {}",
+      '"',
+      '"#;',
+      "#[test]",
+      "#[allow(",
+      "    dead_code,",
+      ")]",
+      "fn attributed() {}",
+      "#[",
+      "    test",
+      "]",
+      "fn multiline_test_attribute() {}",
+      "#[cfg(any(windows, unix))]",
+      "fn ordinary_item() {}",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "tests", "test_report.py"), [
+      "def test_receipt():",
+      "    pass",
+      "# def test_comment():",
+      "def helper():",
+      "    '''",
+      "def test_in_string():",
+      "    '''",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "tests", "syntax.test.tsx"), [
+      "const example = <pre>",
+      'test("JSX prose", () => {});',
+      "</pre>;",
+      "test(",
+      "  /* first argument",
+      "     with a documentation comment */",
+      "  'comment before literal',",
+      "  () => {},",
+      ");",
+      "",
+    ].join("\n"));
+    writeFileSync(unicode, unicodeBase.replace("old coordinate", "new coordinate"));
+    writeFileSync(join(dir, "src", "inline.ts"), "test('source file', () => {});\n");
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "change declarations");
+
+    const [run, bodyReport] = await Promise.all([
+      cli([`${base}..HEAD`, "--no-fetch"], dir),
+      cli([`${base}..${bodyHead}`, "--no-fetch", "--human"], dir),
+    ]);
+    expect(run.status).toBe(0);
+    expect(bodyReport.status).toBe(0);
+    const records = validateAll(run.stdout, "stdout");
+    return {
+      result: records.find((line) => line._schema.id === "footprint.composition"),
+      markdown: receiptOf(records).find((line) => line._schema.id === "footprint.blast_radius")?.markdown,
+      bodyOnlyMarkdown: bodyReport.stdout,
+    };
+  }
+
+  test("quotes literal declarations from changed lines of classified test files", async () => {
+    expect((await declarations()).result?.test_declarations).toMatchObject({
+      added: [
+        { path: "tests/cases.rs", name: "same_line", line: 1 },
+        { path: "tests/cases.rs", name: "two_lines", line: 3 },
+        { path: "tests/cases.rs", name: "generated", line: 5 },
+        { path: "tests/cases.rs", name: "ignored_test", line: 8 },
+        { path: "tests/cases.rs", name: "compact_property", line: 9 },
+        { path: "tests/cases.rs", name: "test_café", line: 10 },
+        { path: "tests/cases.rs", name: "测试", line: 11 },
+        { path: "tests/cases.rs", name: "attributed", line: 21 },
+        { path: "tests/cases.rs", name: "multiline_test_attribute", line: 25 },
+        { path: "tests/report.test.ts", name: "new name", line: 1 },
+        { path: "tests/report.test.ts", name: "outer suite", line: 3 },
+        { path: "tests/report.test.ts", name: "inner suite", line: 4 },
+        { path: "tests/report.test.ts", name: String.raw`a \"quoted\" name`, line: 5 },
+        { path: "tests/report.test.ts", name: "inline suite", line: 18 },
+        { path: "tests/report.test.ts", name: "inline case", line: 18 },
+        { path: "tests/report.test.ts", name: "multiline real test", line: 23 },
+        { path: "tests/report.test.ts", name: "body only", line: 26 },
+        { path: "tests/syntax.test.tsx", name: "comment before literal", line: 7 },
+        { path: "tests/test_report.py", name: "test_receipt", line: 1 },
+        { path: "tests/unicode.test.ts", name: "new coordinate", line: 3 },
+      ],
+    });
+  });
+
+  test("ignores statement-shaped text in a nested template literal", async () => {
+    const { result } = await declarations();
+    expect(result?.test_declarations).toMatchObject({
+      added: expect.not.arrayContaining([
+        { path: "tests/report.test.ts", name: "nested template prose", line: 20 },
+      ]),
+    });
+  });
+
+  test("a renamed declaration appears on the removed side", async () => {
+    expect((await declarations()).result?.test_declarations).toMatchObject({
+      removed: [
+        { path: "tests/report.test.ts", name: "old name", line: 1 },
+        { path: "tests/report.test.ts", name: "body only", line: 3 },
+        { path: "tests/unicode.test.ts", name: "old coordinate", line: 3 },
+      ],
+    });
+  });
+
+  test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
+    const { markdown } = await declarations();
+    expect(markdown).toContain("## What it adds");
+    expect(markdown).toContain("**Test declarations on changed lines** · 20 on added lines, 3 on removed lines.");
+    expect(markdown).toContain("A declaration can appear on both sides.");
+    expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
+    expect(markdown).toContain("The receipt lists 13 more declarations.");
+  });
+
+  test("a body-only edit describes both changed lines without an addition heading", async () => {
+    const { bodyOnlyMarkdown } = await declarations();
+    expect(bodyOnlyMarkdown).toContain("## Changed test declarations");
+    expect(bodyOnlyMarkdown).not.toContain("## What it adds");
+    expect(bodyOnlyMarkdown).toContain("Added line `tests/report.test.ts:3` names `body only`.");
+    expect(bodyOnlyMarkdown).toContain("Removed line `tests/report.test.ts:3` names `body only`.");
+  });
+});
+
 describe("Where it changed uses measured hunk placements (#132)", () => {
   function comparison() {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "placement-report-"));
@@ -364,7 +572,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(out[0]).toMatchObject({ event: "run", seq: 0, tool: "footprint" });
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
     const result = out.find((o) => o.event === "result") as Line & { composition: { files: number; byCategory: { added: number; removed: number }[]; added: number; removed: number }; structural: { available: boolean }; digest: string };
-    expect(result._schema).toEqual({ id: "footprint.composition", version: "1.4.0" });
+    expect(result._schema).toEqual({ id: "footprint.composition", version: "1.5.0" });
     expect(result.composition.byCategory.reduce((n, c) => n + c.added + c.removed, 0)).toBe(result.composition.added + result.composition.removed);
     expect(typeof result.structural.available).toBe("boolean");
     const hunk = { base: { start: 2, count: 2 }, head: { start: 2, count: 2 }, side: "base" };
@@ -1240,7 +1448,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1271,7 +1479,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

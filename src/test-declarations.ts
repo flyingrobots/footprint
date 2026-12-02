@@ -1,0 +1,238 @@
+import type { Node } from "typescript";
+import { classify } from "./classify.ts";
+import type { FileChange } from "./footprint.ts";
+import type { HunkRange } from "./hunks.ts";
+import type { CommitId, HunkGitPort } from "./ports/index.ts";
+import type { Failure } from "./symbols.ts";
+
+type Language = "javascript" | "rust" | "python";
+type Declaration = { readonly name: string; readonly line: number; readonly endLine?: number };
+type LocatedDeclaration = { readonly path: string; readonly name: string; readonly line: number };
+
+export interface TestDeclarations {
+  readonly added: readonly LocatedDeclaration[];
+  readonly removed: readonly LocatedDeclaration[];
+  readonly unavailable: readonly (Failure & { readonly path: string; readonly side: "base" | "head" | "both" })[];
+}
+
+function languageOf(path: string): Language | undefined {
+  if (classify(path) !== "test") return;
+  if (/\.[cm]?[jt]sx?$/i.test(path)) return "javascript";
+  if (/\.rs$/i.test(path)) return "rust";
+  if (/\.py$/i.test(path)) return "python";
+}
+
+async function javascriptDeclarations(text: string, path: string): Promise<readonly Declaration[]> {
+  const { default: ts } = await import("typescript");
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  const found: Declaration[] = [];
+  // Git counts LF. TypeScript also recognizes other Unicode line separators.
+  let nextLf = text.indexOf("\n");
+  let line = 1;
+  function gitLine(offset: number): number {
+    while (nextLf !== -1 && nextLf < offset) {
+      line += 1;
+      nextLf = text.indexOf("\n", nextLf + 1);
+    }
+    return line;
+  }
+
+  const testCalls = new Set(["it", "test", "describe"]);
+  function visit(node: Node): void {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && testCalls.has(node.expression.text)) {
+      const literal = node.arguments[0];
+      if (literal !== undefined && (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal))) {
+        const start = literal.getStart(source);
+        const end = literal.getEnd();
+        const delimiter = text[start];
+        if (end > start + 1 && text[end - 1] === delimiter) {
+          // Each visited literal precedes the literals in any later arguments and calls.
+          found.push({ name: text.slice(start + 1, end - 1), line: gitLine(start), endLine: gitLine(end - 1) });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+
+type Delimiter = { readonly end: string; readonly escaped: boolean; readonly block: boolean };
+const LEXICAL_START = {
+  rust: /\/\/|\/\*|\b[bc]?r(#*)"|"|'(?:\\.|[^'\\])'/g,
+  python: /#|"""|'''|"|'/g,
+} as const;
+
+/** Keep positions while blanking strings and comments before looking for declaration syntax. */
+function codeLines(text: string, language: Exclude<Language, "javascript">): string[] {
+  const start = new RegExp(LEXICAL_START[language]);
+  let delimiter: Delimiter | undefined;
+  let depth = 0;
+  return text.split("\n").map((line) => {
+    let code = "";
+    let offset = 0;
+    while (offset < line.length) {
+      if (delimiter !== undefined) {
+        if (delimiter.escaped && line[offset] === "\\") {
+          const length = Math.min(2, line.length - offset);
+          code += " ".repeat(length);
+          offset += length;
+          continue;
+        }
+        if (delimiter.block && line.startsWith("/*", offset)) {
+          depth += 1;
+          code += "  ";
+          offset += 2;
+          continue;
+        }
+        if (line.startsWith(delimiter.end, offset)) {
+          code += " ".repeat(delimiter.end.length);
+          offset += delimiter.end.length;
+          depth -= 1;
+          if (depth === 0) delimiter = undefined;
+          continue;
+        }
+        code += " ";
+        offset += 1;
+        continue;
+      }
+
+      start.lastIndex = offset;
+      const match = start.exec(line);
+      if (match === null) return code + line.slice(offset);
+      const token = match[0];
+      code += line.slice(offset, match.index);
+      if (token === "//" || token === "#") return code + " ".repeat(line.length - match.index);
+      offset = start.lastIndex;
+      code += " ".repeat(token.length);
+      if (language === "rust" && token.startsWith("'")) continue;
+      depth = 1;
+      delimiter = token === "/*"
+        ? { end: "*/", escaped: false, block: true }
+        : { end: match[1] === undefined ? token : `"${match[1]}`, escaped: match[1] === undefined, block: false };
+    }
+    return code;
+  });
+}
+
+const RUST_TEST_MARKERS = /^(?:#\[test\]\s*)+/;
+const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
+const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{XID_Start}_][\p{XID_Continue}]*)(?![\p{XID_Continue}])/u;
+const PYTHON_TEST = /^\s*(?:async\s+)?def\s+(test_[\p{ID_Continue}]*)\s*\(/u;
+
+/** Keep Git line numbers and collapse each Rust attribute to a test marker or whitespace. */
+function normalizeRustAttributes(lines: readonly string[]): string[] {
+  const code = lines.join("\n");
+  let normalized = "";
+  let copiedThrough = 0;
+  let attributeStart: number | undefined;
+  let depth = 0;
+  for (const { 0: token, index } of code.matchAll(/#\[|\[|\]/g)) {
+    if (attributeStart === undefined) {
+      if (token === "#[") {
+        attributeStart = index;
+        depth = 1;
+      }
+      continue;
+    }
+    depth += token === "]" ? -1 : 1;
+    if (depth !== 0) continue;
+
+    const content = code.slice(attributeStart + 2, index);
+    normalized += code.slice(copiedThrough, attributeStart);
+    normalized += content.replace(/[^\n]/g, "");
+    normalized += content.trim() === "test" ? "#[test] " : " ";
+    copiedThrough = index + 1;
+    attributeStart = undefined;
+  }
+  return (normalized + code.slice(copiedThrough, attributeStart)).split("\n");
+}
+
+function* declarations(text: string, language: Exclude<Language, "javascript">): Iterable<Declaration> {
+  let testAttribute = false;
+  let braces = 0;
+  let opensProptest = false;
+  let proptestDepth: number | undefined;
+  const lines = codeLines(text, language);
+  const declarationLines = language === "rust" ? normalizeRustAttributes(lines) : lines;
+  for (const [index, masked] of declarationLines.entries()) {
+    const line = index + 1;
+    if (language === "python") {
+      const name = PYTHON_TEST.exec(masked)?.[1];
+      if (name !== undefined) yield { name, line };
+      continue;
+    }
+    for (const part of masked.matchAll(/[^{};]+|[{};]/g)) {
+      const token = part[0].trim();
+      if (token === "") continue;
+      if (token === "{") {
+        braces += 1;
+        if (opensProptest && proptestDepth === undefined) proptestDepth = braces;
+      } else if (token === "}") {
+        braces -= 1;
+        if (proptestDepth !== undefined && braces < proptestDepth) proptestDepth = undefined;
+      }
+      opensProptest = RUST_PROPERTY_MACRO.test(token);
+      const markers = RUST_TEST_MARKERS.exec(token)?.[0] ?? "";
+      testAttribute ||= markers !== "";
+      const item = token.slice(markers.length);
+      const name = RUST_FUNCTION.exec(item)?.[1];
+      if (name !== undefined && (testAttribute || proptestDepth === braces)) yield { name, line };
+      if (item !== "") testAttribute = false;
+    }
+  }
+}
+
+function overlapsLines(ranges: readonly HunkRange[], line: number, end: number): boolean {
+  return ranges.some(({ start, count }) => end >= start && line < start + count);
+}
+
+export async function collectTestDeclarations(
+  changes: readonly FileChange[],
+  range: { readonly base: CommitId; readonly head: CommitId } | Failure,
+  git: HunkGitPort,
+  ambiguous: ReadonlySet<string>,
+): Promise<TestDeclarations> {
+  const added: LocatedDeclaration[] = [];
+  const removed: LocatedDeclaration[] = [];
+  const unavailable: TestDeclarations["unavailable"][number][] = [];
+
+  for (const change of changes) {
+    const { path } = change;
+    const previousPath = change.previousPath ?? path;
+    const baseLanguage = languageOf(previousPath);
+    const headLanguage = languageOf(path);
+    if (baseLanguage === undefined && headLanguage === undefined) continue;
+    if (change.binary || (change.added === 0 && change.removed === 0)) continue;
+    if (ambiguous.has(path)) {
+      unavailable.push({ path, side: "both", code: "git.hunk_path_ambiguous", reason: "The changed path cannot be read without losing pathname bytes." });
+      continue;
+    }
+    const hunks = "code" in range ? range : await git.diffHunks(range.base, range.head, change);
+    if ("code" in hunks) {
+      unavailable.push({ path, side: "both", ...hunks });
+      continue;
+    }
+    if ("code" in range) continue;
+    for (const side of ["base", "head"] as const) {
+      const language = side === "base" ? baseLanguage : headLanguage;
+      const ranges = hunks.map((hunk) => hunk[side]).filter(({ count }) => count > 0);
+      if (language === undefined || ranges.length === 0) continue;
+      const sidePath = side === "base" ? previousPath : path;
+      const text = await git.readFile(range[side], sidePath);
+      if (typeof text !== "string") {
+        unavailable.push({ path: sidePath, side, ...(text ?? { code: "git.hunk_content_missing", reason: "The selected commit does not contain the file." }) });
+        continue;
+      }
+      const output = side === "base" ? removed : added;
+      const candidates = language === "javascript" ? await javascriptDeclarations(text, sidePath) : declarations(text, language);
+      for (const { name, line, endLine = line } of candidates) {
+        if (overlapsLines(ranges, line, endLine)) {
+          output.push({ path: sidePath, name, line });
+        }
+      }
+    }
+  }
+
+  return { added, removed, unavailable };
+}

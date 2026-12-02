@@ -90,8 +90,8 @@ domain values, validated with `zod`, and back. Application logic never holds a J
 `as const`.
 
 `test/architecture.test.ts` enforces this. It walks each module's TypeScript syntax tree, so
-comments, strings and regular expressions are never read as code. That is why `typescript` is a
-dev dependency. The modules that still break a rule are listed in `test/architecture-allowlist.ts`
+comments, strings and regular expressions are never read as code. The modules that still break a
+rule are listed in `test/architecture-allowlist.ts`
 with how many times they break it, and the task that removes each entry. The counts must match the
 source exactly: a new offence fails, and a fixed one fails until its count is lowered. So the list
 only shrinks, and a new module never joins it. Tests of the logic move onto the in-memory fakes at
@@ -183,7 +183,7 @@ Options rejected:
 
 **`overrides` forces a patched `zod`.** graft pins `zod` at exactly `4.3.6`, which is below the
 `4.6.6` that fixes a high-severity memory-exhaustion advisory (oversized constrained collections).
-footprint overrides it to `^4.6.6`; verified graft still produces identical `struct review --json`
+footprint uses its direct `^4.6.7` range for the override as well. Graft produced identical `struct review --json`
 output under `4.6.7`. Remove the override once graft bumps its own pin.
 
 **Only one-shot subcommands.** Never `graft serve` and never `graft daemon`. footprint must not
