@@ -92,10 +92,9 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
     timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
   });
-  let listedRateLimit: Failure | null = null;
-  const rateLimit = () => listedRateLimit ?? remote.rateLimit();
+  const rateLimit = () => remote.rateLimit();
   const noteFailure = (failure: Failure): Failure => {
-    if (failure.code === "gh.rate_limited") listedRateLimit = failure;
+    remote.recordRateLimit(failure);
     return failure;
   };
   let repositoryRead: Promise<GhRepository | Failure> | undefined;

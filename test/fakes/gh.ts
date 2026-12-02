@@ -61,8 +61,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       return c;
     },
   }, world.remoteBudget === undefined ? {} : { budget: world.remoteBudget });
-  let listedRate: Failure | null = null;
-  const rateLimit = () => listedRate ?? remote.rateLimit();
+  const rateLimit = () => remote.rateLimit();
   return {
     location: world.location ?? "memory:gh",
     async openPullRequests() {
@@ -71,7 +70,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       const listings = world.listings ?? [[]];
       const answer = listings[Math.min(listed, listings.length - 1)] ?? [];
       listed += 1;
-      if ("code" in answer && answer.code === "gh.rate_limited") listedRate = answer;
+      if ("code" in answer) remote.recordRateLimit(answer);
       return answer;
     },
     async changedFiles(n) {
@@ -81,7 +80,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       const refusal = rateLimit();
       if (refusal !== null) return refusal;
       const answer = world.repository ?? { code: "gh.no_remote", reason: "no git remotes found" };
-      if ("code" in answer && answer.code === "gh.rate_limited") listedRate = answer;
+      if ("code" in answer) remote.recordRateLimit(answer);
       return answer;
     },
     remote,

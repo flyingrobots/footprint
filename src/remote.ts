@@ -47,6 +47,7 @@ export interface Remote {
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   rateLimit(): Failure | null;
+  recordRateLimit(failure: Failure): void;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
 }
 
@@ -88,9 +89,13 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
     calls += 1;
     return null;
   };
-  const note = (f: Failure): Failure => {
-    if (f.code === "gh.rate_limited") limited = f;
-    return f;
+  const recordRateLimit = (failure: Failure): void => {
+    if (failure.code === "gh.rate_limited") limited ??= failure;
+  };
+
+  const note = (failure: Failure): Failure => {
+    recordRateLimit(failure);
+    return failure;
   };
 
   return {
@@ -139,6 +144,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
       return request;
     },
     rateLimit: () => limited,
+    recordRateLimit,
     stats: () => ({ calls, budget, timeoutMs: api.timeoutMs }),
   };
 }
