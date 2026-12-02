@@ -1,6 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { searchIssueMentions, type IssueSearchPort } from "../src/open-issue-mentions.ts";
 import { decodeOpenIssueSearch, openIssueQuery } from "../src/adapters/gh-issue-search.ts";
+import { unavailableOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
 
 setDefaultTimeout(0);
 
@@ -11,9 +13,10 @@ test("verifies changed paths and reports a common symbol as a search candidate c
       calls.push(repository + ":" + term);
       if (term === "parse") return { candidates: 81, incomplete: false, issues: [{ number: 8, title: "parse this file", body: "" }] };
       return {
-        candidates: 2, incomplete: false, issues: [
+        candidates: 3, incomplete: false, issues: [
           { number: 12, title: "Repair decoder", body: "This affects src/decoder.ts." },
           { number: 14, title: "Benchmarks", body: "Only tests/src/decoder.ts is affected." },
+          { number: 15, title: "Decoder line", body: "See ./src/decoder.ts:14." },
         ],
       };
     },
@@ -23,7 +26,9 @@ test("verifies changed paths and reports a common symbol as a search candidate c
     status: "available",
     repository: "example/footprint",
     terms: [
-      { name: "src/decoder.ts", kind: "path", status: "available", candidates: 2, issues: [{ number: 12, title: "Repair decoder" }] },
+      { name: "src/decoder.ts", kind: "path", status: "available", candidates: 3, issues: [
+        { number: 12, title: "Repair decoder" }, { number: 15, title: "Decoder line" },
+      ] },
       { name: "parse", kind: "symbol", status: "common", candidates: 81, issues: [] },
     ],
   });
@@ -54,7 +59,7 @@ test("reports paths beyond the query limit without sending additional searches",
   const search: IssueSearchPort = {
     async searchOpenIssues(_repository, term) {
       queried.push(term);
-      return { candidates: 0, incomplete: false, issues: [] };
+      return { candidates: 0, incomplete: term === paths[0], issues: [] };
     },
   };
   const result = await searchIssueMentions(search, "example/footprint", paths, []);
@@ -63,6 +68,9 @@ test("reports paths beyond the query limit without sending additional searches",
   expect(result.terms.at(-1)).toMatchObject({
     name: paths.at(-1), status: "unavailable", reason: { code: "gh.issue_search_budget_spent" },
   });
+  const markdown = renderOverlap(unavailableOverlap("fixture", "No PR listing in this fixture."), 65_536, undefined, result);
+  expect(markdown).toContain("did not return every candidate");
+  expect(markdown).toContain("per-report query limit");
 });
 
 test("encodes a literal search and rejects results outside open issues", () => {
