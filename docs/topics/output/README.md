@@ -71,10 +71,12 @@ heading declaration. Nested paths omit the document title when its first heading
 The `new` field is true when the hunk includes added lines from the heading declaration,
 including a Setext underline. A deletion with no head lines uses Git's head anchor.
 
-The scanner recognizes document-level ATX and Setext headings and skips fenced code and HTML blocks. It retains the heading text as written in Markdown. A hunk
-can reach multiple heading paths. The part before any heading is `outside`. Unavailable
-head text leaves the Git ranges and an `unplaced` reason. If Git cannot provide a file's
-ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.
+The scanner recognizes document-level ATX and Setext headings. It skips fenced code, HTML
+blocks and leading YAML or TOML front matter with a recognizable field and closing delimiter.
+It retains the heading text as written in Markdown. A hunk can reach multiple heading paths.
+The part before any heading is `outside`. Unavailable head text leaves the Git ranges and an
+`unplaced` reason. A whole-file text deletion uses `git.hunk_file_deleted`. If Git cannot
+provide a file's ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.
 [Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
 
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and

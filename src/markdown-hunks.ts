@@ -201,6 +201,23 @@ function interruptsParagraph(line: string): boolean {
     openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, true) !== null;
 }
 
+/** Skip a closed leading YAML or TOML metadata block when its first field identifies the format. */
+function frontMatterEnd(lines: readonly string[]): number {
+  const opener = lines[0]?.trimEnd();
+  if (opener !== "---" && opener !== "+++") return 0;
+  const yaml = opener === "---";
+  const field = yaml ? /^[\w"'-][^:]*:(?:[ \t]|$)/ : /^(?:[\w"'-][^=]*=|\[\[?[^\]]+\]\]?)/;
+  let foundField = false;
+  for (let index = 1; index < lines.length; index += 1) {
+    const line = lines[index]?.trimEnd() ?? "";
+    if (line === opener || (yaml && line === "...")) return foundField ? index + 1 : 0;
+    if (foundField || BLANK.test(line) || line.trimStart().startsWith("#")) continue;
+    if (!field.test(line)) return 0;
+    foundField = true;
+  }
+  return 0;
+}
+
 /** Scan document headings, keeping the original Git line numbers. */
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
@@ -221,8 +238,8 @@ function headingsOf(text: string): readonly Heading[] {
     stack.push(heading);
   }
 
-  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
-  for (let index = 0; index < lines.length; index += 1) {
+  const lines = text.replace(/^\uFEFF/, "").split("\n").map((line) => line.replace(/\r$/, ""));
+  for (let index = frontMatterEnd(lines); index < lines.length; index += 1) {
     const line = lines[index] ?? "";
     const lineNo = index + 1;
     const blank = BLANK.test(line);
@@ -377,11 +394,17 @@ export async function markdownHunkPlacements(
     const text = files === null
       ? { code: "file.unreadable", reason: "The head document reader is unavailable." }
       : await files.readText(change.path);
+    const onlyHunk = hunks.length === 1 ? hunks[0] : undefined;
+    const missingAfterDeletion = typeof text !== "string" && text.code === "file.missing" &&
+      change.previousPath === undefined && onlyHunk?.base.start === 1 &&
+      onlyHunk.head.start === 0 && onlyHunk.head.count === 0;
     placements.push({
       ...file,
       hunks: typeof text === "string"
         ? locateHunks(hunks, headingsOf(text))
-        : hunks.map((hunk) => ({ ...hunk, locations: [{ kind: "unplaced", ...text }] })),
+        : unplacedHunks(hunks, missingAfterDeletion
+          ? { code: "git.hunk_file_deleted", reason: "The Markdown file was deleted in the evaluated range." }
+          : text),
     });
   }
   const commits = "code" in range
@@ -392,4 +415,8 @@ export async function markdownHunkPlacements(
 
 function locateHunks(hunks: readonly DiffHunk[], headings: readonly Heading[]): readonly MarkdownHunk[] {
   return hunks.map((hunk) => ({ ...hunk, locations: locate(headings, hunk.head) }));
+}
+
+function unplacedHunks(hunks: readonly DiffHunk[], failure: Failure): readonly MarkdownHunk[] {
+  return hunks.map((hunk) => ({ ...hunk, locations: [{ kind: "unplaced", ...failure }] }));
 }

@@ -15,7 +15,12 @@ function insertion(start: number, count = 1): DiffHunk {
 
 async function places(text: string | null, hunks: readonly DiffHunk[]) {
   return markdownHunkPlacements(
-    [{ path, added: hunks.reduce((sum, hunk) => sum + hunk.head.count, 0), removed: 0, binary: false }],
+    [{
+      path,
+      added: hunks.reduce((sum, hunk) => sum + hunk.head.count, 0),
+      removed: hunks.reduce((sum, hunk) => sum + hunk.base.count, 0),
+      binary: false,
+    }],
     range,
     memoryHunkGit({ ...range, hunks: new Map([[path, hunks]]), files: new Map() }),
     memoryFiles({ [path]: text }),
@@ -313,4 +318,59 @@ test("a reference destination can start with a hash when it is a fragment", asyn
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
     { kind: "heading", path: ["Old"], line: 1, newHeading: false },
   ]);
+});
+
+test("YAML front matter stays outside the document outline and preserves line numbers", async () => {
+  const text = ["\uFEFF---", "# Metadata comment", "title: Guide", "---", "", "# Guide", "", "## Setup", "Changed"].join("\r\n");
+  const result = await places(text, [insertion(2), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "outside" }],
+    [{ kind: "heading", path: ["Setup"], line: 8, newHeading: false }],
+  ]);
+});
+
+test("closed TOML front matter stays outside the document outline", async () => {
+  const text = ["+++", "# Metadata comment", 'title = "Guide"', "+++", "", "## Setup", "Changed"].join("\n");
+  const result = await places(text, [insertion(3), insertion(7)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "outside" }],
+    [{ kind: "heading", path: ["Setup"], line: 6, newHeading: false }],
+  ]);
+});
+
+test("an opening rule without recognizable closed front matter keeps ordinary headings", async () => {
+  for (const fixture of [
+    { lines: ["---", "Section title", "---", "Changed"], title: "Section title", line: 2 },
+    { lines: ["---", "name: Guide", "## Real", "Changed"], title: "Real", line: 3 },
+  ]) {
+    const result = await places(fixture.lines.join("\n"), [insertion(4)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: [fixture.title], line: fixture.line, newHeading: false },
+    ]);
+  }
+});
+
+test("a deletion hunk uses Git's head anchor and never marks a heading new", async () => {
+  const text = ["## Context", "Remaining body", "## Next", "Next body"].join("\n");
+  const beforeFirstLine: DiffHunk = { base: { start: 1, count: 1 }, head: { start: 0, count: 0 } };
+  const afterBody: DiffHunk = { base: { start: 4, count: 1 }, head: { start: 2, count: 0 } };
+  const result = await places(text, [beforeFirstLine, afterBody]);
+  expect(result.files[0]?.hunks).toEqual([
+    { ...beforeFirstLine, locations: [{ kind: "outside" }] },
+    { ...afterBody, locations: [{ kind: "heading", path: ["Context"], line: 1, newHeading: false }] },
+  ]);
+});
+
+test("a deleted Markdown file preserves its hunk and reports the deletion", async () => {
+  const hunk: DiffHunk = { base: { start: 1, count: 4 }, head: { start: 0, count: 0 } };
+  const result = await markdownHunkPlacements(
+    [{ path, added: 0, removed: 4, binary: false }],
+    range,
+    memoryHunkGit({ ...range, hunks: new Map([[path, [hunk]]]), files: new Map() }),
+    memoryFiles({}),
+  );
+  expect(result.files).toMatchObject([{
+    path,
+    hunks: [{ ...hunk, locations: [{ kind: "unplaced", code: "git.hunk_file_deleted", reason: "The Markdown file was deleted in the evaluated range." }] }],
+  }]);
 });
