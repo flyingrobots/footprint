@@ -1,12 +1,13 @@
 # Cross-pull-request overlap
 
 Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. footprint answers two questions in one run, as the fourth result beside the
+merge fails. footprint answers three questions in one run, as the fourth result beside the
 composition, the landing plan and the blast radius:
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
+3. **What is stacked above and below this pull request?** From the listed branch links.
 
 It reports. It does not change a branch, does not rebase anything, and is not a gate. It never
 writes to the clone: the merges it runs, and the pull request heads it fetches for them, live in a
@@ -16,7 +17,7 @@ scratch repository footprint owns ([where merges run](#where-merges-run)).
 
 | Fact | Command |
 | --- | --- |
-| The open pull requests, their head commits, base branches and base commits | `gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100` |
+| The open pull requests, their head and base branches and commits, and whether their heads come from forks | `gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100` |
 | What each one changes | `gh pr diff <number> --name-only` |
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
@@ -35,6 +36,24 @@ heads ([merge results](#merge-results)), and the edge is compared at the
 [symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to look; a
 symbol-level one is a sharper reason; a conflicted merge says git will stop on those paths. A
 clean merge is textual evidence only: it does not say the two changes work together.
+
+## Stacked pull requests
+
+When the range matches an open pull request, footprint follows the listed base
+and head names. It puts the nearest open prerequisite first among the pull
+requests below and retains each parent link for the pull requests above.
+A fork can target a branch in the repository. A similarly named branch in the
+fork does not supply a parent for other pull requests in the repository.
+
+The human report shows ⏳ Waits on #N when it finds a direct open prerequisite,
+and 🧱 Stacked when it observes a branch link above or below. If it detects a
+cycle, it reports the repeated pull request and leaves those headings out. The report names
+the base branch when the walk ends. A bounded or incomplete listing can leave
+that branch unconfirmed, and two candidate branches leave the parent ambiguous.
+
+Stack evidence comes from the pull request listing. The proposed waves report
+file and symbol overlap separately. Read the branch links before applying those
+waves to a stack.
 
 ## The conflict graph
 
@@ -312,7 +331,7 @@ append a different function at the end of one file are symbol-disjoint, and git 
 textual conflict between them. Predicting textual conflicts is out of scope.
 
 The waves invariant changed from "no two in a wave share a file" to "... unless the edge is
-symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed. 2.3.0 adds `merge` on every edge and every overlapping pull request, `baseMerge` and `mergeAnalysis` (flyingrobots/footprint#80); a merge result now decides an edge's waves, and the symbol level decides only without one.
+symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed. 2.3.0 adds `merge` on every edge and every overlapping pull request, `baseMerge` and `mergeAnalysis` (flyingrobots/footprint#80); a merge result now decides an edge's waves, and the symbol level decides only without one. 2.4.0 adds the branch-link stack around the evaluated pull request (flyingrobots/footprint#143).
 
 ### On a real pair
 
@@ -410,4 +429,4 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.3.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-230).
+The JSON Lines result is `footprint.overlap` 2.4.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-240).

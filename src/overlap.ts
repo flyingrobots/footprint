@@ -20,6 +20,7 @@
 
 import { codeSpan } from "./cell.ts";
 import { notRun, type MergeAnalysis, type MergeResult } from "./mergetree.ts";
+import { pullStack, type PullStack } from "./stack.ts";
 import { edgeKey, undeterminedLevel, type SymbolAnalysis, type SymbolLevel, type Symbols } from "./symbols.ts";
 
 /** A pull request as the overlap computation needs it. `files` is null when gh did not report them. */
@@ -34,7 +35,7 @@ export interface PullRequest {
   readonly headBranch?: string;
   /** True when the head branch lives in a fork, from `isCrossRepository`. */
   readonly crossRepository?: boolean;
-  /** The branch it merges into, from `baseRefName`; named in reasons only. */
+  /** The branch it merges into, from `baseRefName`. */
   readonly baseBranch?: string;
   /** The base branch's commit as `gh` reported it, from `baseRefOid`; the merge base is taken against this. */
   readonly baseCommit?: string;
@@ -123,6 +124,8 @@ export interface OverlapAvailable {
   readonly available: true;
   /** The pull request under review (its head is the range's head), excluded from `overlapping`; null when none matches. */
   readonly self: number | null;
+  /** Branch links around this pull request, or null when no open pull request matches the range. */
+  readonly stack: PullStack | null;
   readonly openPullRequests: number;
   /** The `gh pr list --limit` used, and whether the list came back at it. */
   readonly limit: number;
@@ -273,6 +276,7 @@ export function computeOverlap(
   return {
     available: true,
     self,
+    stack: pullStack(prs, self, prs.length >= limit),
     openPullRequests: prs.length,
     limit,
     truncated: prs.length >= limit,

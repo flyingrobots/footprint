@@ -104,9 +104,9 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.3.0
+### `footprint.overlap` 2.4.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.3.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.4.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -117,6 +117,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
 | `overlap.self` | This change's own pull request, excluded from `overlapping` and kept in `waves`; null when the branch has none |
+| `overlap.stack` | Open PR ancestors in `below`, nearest first, and descendants in `above` as `{number, parent}`. The terminal `base` gives the branch and whether its open PR match is `none`, `ambiguous`, or `unconfirmed`. `cycleAt` is the first repeated PR in a cycle. `stack` is null when no open PR matches the range |
 | `overlap.openPullRequests`, `limit`, `truncated` | How many open pull requests were listed, the `gh pr list --limit` used, and whether the list came back at it |
 | `overlap.overlapping` | Open pull requests changing a file this change changes: `number`, `title`, `isDraft`, `sharedFiles`, `symbolLevel` with this change as side `a`, and `merge`, git merge-tree on this change's head and that pull request's. Ascending by number |
 | `overlap.conflicts` | One edge per pair of open pull requests sharing a file: `a`, `b`, `sharedFiles`, a `reason` naming them, `symbolLevel`, and `merge`, git merge-tree on the two heads |
@@ -238,7 +239,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.0.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.3.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

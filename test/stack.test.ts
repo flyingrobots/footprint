@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020.js";
+import { overlapRecord, OVERLAP_SCHEMA, OVERLAP_TYPE } from "../src/adapters/output.ts";
 import { computeOverlap } from "../src/overlap.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import { renderOverlap } from "../src/render.ts";
@@ -38,6 +40,12 @@ test("a three-deep stack reports both directions and the unlisted base branch", 
     base: { branch: "main", match: "none" },
     cycleAt: null,
   });
+
+  const validate = new Ajv2020({ strict: false }).compile(OVERLAP_SCHEMA);
+  expect(validate({
+    t: 1, seq: 2, run: "r", _schema: OVERLAP_TYPE,
+    ...overlapRecord("base...head", overlap),
+  })).toBe(true);
 
   const opening = renderOverlap(overlap).split("<details>", 1)[0];
   expect(opening).toContain("⏳ Waits on #7");
@@ -116,4 +124,12 @@ test("seeded branch graphs terminate without repeating pull requests", async () 
     expect(related).not.toContain(self);
     expect(new Set(related).size).toBe(related.length);
   }
+});
+
+test("a matching head with no repository identity leaves the base unconfirmed", async () => {
+  const { crossRepository: _unknown, ...legacy } = listed(7, "possible-parent", "main");
+  const overlap = await overlapFor(8, [legacy, listed(8, "child", "possible-parent")]);
+  expect(overlap.stack?.below).toEqual([]);
+  expect(overlap.stack?.base).toEqual({ branch: "possible-parent", match: "unconfirmed" });
+  expect(renderOverlap(overlap)).not.toContain("⏳ Waits on");
 });

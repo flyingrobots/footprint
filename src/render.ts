@@ -10,6 +10,7 @@ import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { Overlap } from "./overlap.ts";
+import type { PullStack } from "./stack.ts";
 import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
@@ -649,6 +650,32 @@ function mergeText(m: MergeResult, limit: number): string {
   return `merge result unavailable (\`${m.code}\`): ${noMentions(m.reason)}`;
 }
 
+function stackLines(stack: PullStack | null, limit: number): readonly string[] {
+  if (stack === null) return [];
+  const related = stack.below.length + stack.above.length;
+  const parent = stack.below[0];
+  const tags: string[] = [];
+  if (stack.cycleAt === null && parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
+  if (stack.cycleAt === null && related > 0) tags.push("🧱 Stacked");
+
+  const lines = tags.length === 0 ? [] : [`**${tags.join(" · ")}**`];
+  const below = stack.below.slice(0, limit).map((number) => `#${number}`);
+  const above = stack.above.slice(0, limit).map(({ number, parent }) => `#${number} (based on #${parent})`);
+  if (below.length > 0) lines.push(`${below.join(", ")} below this pull request, nearest first.`);
+  if (above.length > 0) lines.push(`${above.join(", ")} above this pull request.`);
+  const omitted = related - below.length - above.length;
+  if (omitted > 0) lines.push(`The overlap result carries ${omitted} more stack entries.`);
+
+  if (stack.cycleAt !== null) lines.push(`The listed base branches form a cycle at #${stack.cycleAt}.`);
+  if (stack.base !== null) {
+    const branch = codeSpan(stack.base.branch);
+    if (stack.base.match === "none") lines.push(`${branch} has no open pull request in the listing.`);
+    if (stack.base.match === "ambiguous") lines.push(`Several listed pull requests use ${branch} as their head.`);
+    if (stack.base.match === "unconfirmed") lines.push(`The incomplete listing does not confirm a pull request for ${branch}.`);
+  }
+  return lines;
+}
+
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
@@ -686,7 +713,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
       .join("\n\n");
     const edges = o.conflicts.length === 0
-      ? "No two open pull requests change the same file, so they can land in any order."
+      ? "No two open pull requests change the same file."
       : o.conflicts.slice(0, limit).map((c) => [`- ${noMentions(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
@@ -708,6 +735,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
+    ...stackLines(o.stack, limit),
     `**${o.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.3.0",
-  "title": "footprint.overlap 2.3.0",
-  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, and a proposed merge order as waves. Every figure comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.4.0",
+  "title": "footprint.overlap 2.4.0",
+  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one. Every figure comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
   "type": "object",
   "required": [
     "event",
@@ -50,6 +50,7 @@
           },
           "required": [
             "self",
+            "stack",
             "openPullRequests",
             "limit",
             "truncated",
@@ -106,6 +107,17 @@
             "null"
           ],
           "description": "The pull request under review: the open pull request whose head commit is the range's head commit, or, when no head commit matches, the same-repository pull request whose head branch is the range's head branch. Excluded from overlapping and kept in the waves; always present, null when none matches."
+        },
+        "stack": {
+          "description": "Open PR base/head links around the evaluated pull request. Null when no open pull request matches the range.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/stack"
+            }
+          ]
         },
         "openPullRequests": {
           "type": "integer",
@@ -366,7 +378,7 @@
           "const": "footprint.overlap"
         },
         "version": {
-          "const": "2.3.0"
+          "const": "2.4.0"
         }
       }
     }
@@ -615,6 +627,90 @@
           }
         }
       ]
+    },
+    "stack": {
+      "type": "object",
+      "required": [
+        "below",
+        "above",
+        "base",
+        "cycleAt"
+      ],
+      "properties": {
+        "below": {
+          "type": "array",
+          "description": "Ancestor pull request numbers, nearest first.",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "uniqueItems": true
+        },
+        "above": {
+          "type": "array",
+          "description": "Descendants by distance and parent, nearest first.",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "parent"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "parent": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        },
+        "base": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "branch",
+                "match"
+              ],
+              "properties": {
+                "branch": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "match": {
+                  "enum": [
+                    "none",
+                    "ambiguous",
+                    "unconfirmed"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "cycleAt": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ],
+          "description": "The first repeated PR while following base branches."
+        }
+      },
+      "additionalProperties": false
     }
   }
 }
