@@ -14,6 +14,7 @@ import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, withCallSites, type Export
 import { parseExportSurface } from "../src/adapters/graft.ts";
 import type { CallSite, CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
+import { cellText } from "../src/cell.ts";
 import { BLAST_LIMITS, REPORT_LIMIT } from "../src/bound.ts";
 import { IMPACT_COLUMNS, NOT_ASSESSED, impactIndex, unmatchedEntries, type ImpactEntry } from "../src/impact.ts";
 import { parseImpact } from "../src/adapters/impact.ts";
@@ -74,6 +75,12 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
         expect(row).not.toContain("@reviewer");
       }
     }
+  });
+
+  test("runs of literal backslashes survive with and without a following pipe", () => {
+    const run = "\\".repeat(40_000);
+    expect(cellText("prefix " + run + " suffix")).toBe("prefix " + run + " suffix");
+    expect(cellText(run + "|")).toBe(run + run + "\\|");
   });
 
   // IM-1a
