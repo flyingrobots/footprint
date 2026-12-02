@@ -1197,6 +1197,28 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(out.some((o) => o.event === "result")).toBe(false);
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("an async generator change reports what the signature comparison measured", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "generator-"));
+    function git(...args: string[]): void {
+      const result = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { env: ISOLATED_GIT_ENV });
+      if (!result.success) throw Error(result.stderr.toString());
+    }
+    git("init", "-qb", "main");
+    const source = join(dir, "service.ts");
+    writeFileSync(source, "export class Service { private async m(x: number) { return x; } }\n");
+    git("add", "service.ts"); git("commit", "-qm", "ordinary method");
+    writeFileSync(source, "export class Service { private async *m(x: number) { yield x; } }\n");
+    git("add", "service.ts"); git("commit", "-qm", "async generator");
+    const r = await cli(["HEAD^..HEAD", "--human", "--no-fetch"], dir);
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("0 added, 0 removed, 0 changed symbols");
+    expect(r.stdout).toContain("Graft compares method names and parameters.");
+    expect(r.stdout).toContain("Bodies and modifiers are outside that signature comparison.");
+    expect(r.stdout).toContain("1 labelled `formatting`");
+    expect(r.stdout).not.toContain("Nothing's public shape moved");
+    expect(r.stdout).toContain("0 added, 0 removed, 0 signature-changed exported symbols");
+  });
+
   test("--human prints the Markdown comment", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
