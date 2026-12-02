@@ -66,7 +66,7 @@ export function mergedHistoryGit(cwd: string): MergedHistoryGit {
       const result = await run([
         "log", "--first-parent", "--full-history", "--no-show-signature", "--no-notes", "--format=tformat:%x00%H%x00",
         "--diff-merges=first-parent", "--name-only", "--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv",
-        "-z", `--max-count=${FIRST_PARENT_LIMIT + 1}`, `${base}..${target}`, "--",
+        "--ignore-submodules=none", "-z", `--max-count=${FIRST_PARENT_LIMIT + 1}`, `${base}..${target}`, "--",
         ...paths.map((path) => `:(top,literal)${path}`),
       ], true);
       return typeof result === "string" ? parseHistory(result, paths) : result;
