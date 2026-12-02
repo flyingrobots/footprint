@@ -324,6 +324,8 @@ describe("declarations named by composition (#131)", () => {
       "fn helper() {}",
       "#[test] #[ignore] fn ignored_test() {}",
       "proptest! { #[test] fn compact_property(x in 0u8..9) { prop_assert!(x <= 9); } }",
+      "#[test] fn test_café() {}",
+      "#[test] fn 测试() {}",
       "",
     ].join("\n"));
     writeFileSync(join(dir, "tests", "test_report.py"), [
@@ -375,6 +377,8 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/cases.rs", name: "generated", line: 5 },
         { path: "tests/cases.rs", name: "ignored_test", line: 8 },
         { path: "tests/cases.rs", name: "compact_property", line: 9 },
+        { path: "tests/cases.rs", name: "test_café", line: 10 },
+        { path: "tests/cases.rs", name: "测试", line: 11 },
         { path: "tests/report.test.ts", name: "new name", line: 1 },
         { path: "tests/report.test.ts", name: "outer suite", line: 3 },
         { path: "tests/report.test.ts", name: "inner suite", line: 4 },
@@ -412,10 +416,10 @@ describe("declarations named by composition (#131)", () => {
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
     expect(markdown).toContain("## What it adds");
-    expect(markdown).toContain("**Test declarations on changed lines** · 16 on added lines, 3 on removed lines.");
+    expect(markdown).toContain("**Test declarations on changed lines** · 18 on added lines, 3 on removed lines.");
     expect(markdown).toContain("A declaration can appear on both sides.");
     expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
-    expect(markdown).toContain("The receipt lists 9 more declarations.");
+    expect(markdown).toContain("The receipt lists 11 more declarations.");
   });
 
   test("a body-only edit describes both changed lines without an addition heading", async () => {
