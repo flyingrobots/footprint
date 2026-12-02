@@ -1302,6 +1302,9 @@ describe("the CLI speaks the Parley output protocol", () => {
     git("init", "-qb", "main");
     for (const folder of ["src", "apps", ".github"]) mkdirSync(join(dir, folder));
     const view = join(dir, "apps/view.ts");
+    const oldPath = join(dir, "apps/rename.ts");
+    const movedPath = join(dir, "apps/moved.ts");
+    const hiddenPath = join(dir, "apps/hidden.ts");
     const renderer = join(dir, "src/render.ts");
     const importLine = 'import { render } from "../src/render";';
     function writeView(argument: string, prefix = ""): void {
@@ -1310,8 +1313,11 @@ describe("the CLI speaks the Parley output protocol", () => {
     writeFileSync(renderer, "export function render(text: string): string { return text; }\n");
     writeFileSync(join(dir, ".github/CODEOWNERS"), "apps/ @declared-owner\n");
     writeView("original");
+    writeFileSync(oldPath, importLine + '\nexport const relocated = render("original");\n');
+    writeFileSync(hiddenPath, importLine + '\nexport const hidden = render("committed");\n');
     commit("File Author <author@example.invalid>", "introduce view");
     writeView("human edit");
+    writeFileSync(oldPath, importLine + '\nexport const relocated = render("edited");\n');
     commit("Line Contributor @observer <human@example.invalid>", "change the view");
     writeView("automation edit");
     commit("automation[bot] <automation[bot]@users.noreply.github.com>", "automate the view edit");
@@ -1322,6 +1328,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const mergeBase = git("rev-parse", "HEAD");
 
     git("switch", "-qc", "candidate");
+    git("mv", "apps/rename.ts", "apps/moved.ts");
     writeFileSync(renderer, "export function render(text: string, width?: number): string { return text.slice(0, width); }\n");
     writeFileSync(join(dir, "apps/new.ts"), `${importLine}\nexport const newer = render("new file");\n`);
     commit("Patch Author <patch@example.invalid>", "change the signature and add a file");
@@ -1329,6 +1336,9 @@ describe("the CLI speaks the Parley output protocol", () => {
     writeView("target edit");
     commit("Target Author <target@example.invalid>", "edit target after the fork");
     git("switch", "-q", "candidate");
+    writeFileSync(movedPath, "// Local line offset\n" + readFileSync(movedPath, "utf8"));
+    git("update-index", "--assume-unchanged", "apps/hidden.ts");
+    writeFileSync(hiddenPath, importLine + '\nexport const hidden = render("untracked edit");\n');
     const candidateView = readFileSync(view, "utf8");
     writeFileSync(view, `// Local line offset\n${candidateView}export const local = render("worktree only");\n`);
 
@@ -1343,6 +1353,10 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(blast?.contributions).toMatchObject({
       base_commit: mergeBase,
       files: expect.arrayContaining([
+        { path: "apps/hidden.ts", file_author: "File Author", lines: [], unavailable: { code: "git.contribution_index_hidden" } },
+        { path: "apps/moved.ts", file_author: "File Author", lines: expect.arrayContaining([
+          { line: 3, base_line: 2, contributor: "Line Contributor @\u200bobserver" },
+        ]) },
         { path: "apps/new.ts", file_author: null, lines: expect.arrayContaining([{ line: 2, base_line: null, contributor: null }]) },
         { path: "apps/view.ts", file_author: "File Author", lines: expect.arrayContaining([
           { line: 2, base_line: 1, contributor: "File Author" },
