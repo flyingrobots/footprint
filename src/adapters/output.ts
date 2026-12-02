@@ -11,6 +11,7 @@ import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
 import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
+import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
 import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
@@ -24,7 +25,7 @@ import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail }
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
 
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
-export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.2.0" } as const;
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.3.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
@@ -93,6 +94,24 @@ function markdownPlacementsPayload(placements: MarkdownHunkPlacements) {
   };
 }
 
+function configPlacementsPayload(placements: ConfigHunkPlacements) {
+  return {
+    base_commit: placements.baseCommit,
+    head_commit: placements.headCommit,
+    files: placements.files.map((file) => {
+      const base = { path: file.path, format: file.format, status: file.status,
+        ...(file.previousPath === undefined ? {} : { previous_path: file.previousPath }) };
+      if (file.status === "unavailable") return { ...base, hunks: null, reason: file.reason };
+      if (file.status === "unparsed") return { ...base, hunks: file.hunks, issues: file.issues };
+      const hunks = file.hunks.map(({ base, head, edits }) => ({
+        base, head,
+        edits: edits.map(({ path, before, after, dependencyBump }) => ({ path, before, after, dependency_bump: dependencyBump })),
+      }));
+      return { ...base, hunks };
+    }),
+  };
+}
+
 export function compositionRecord(
   range: string,
   composition: Composition,
@@ -100,11 +119,13 @@ export function compositionRecord(
   review: StructuralReview | null,
   hunkPlacements: HunkPlacements,
   markdownPlacements: MarkdownHunkPlacements,
+  configPlacements: ConfigHunkPlacements,
 ) {
   const semantic = {
     range, composition, gut_check: gut, structural: structuralOf(review),
     hunk_placements: hunkPlacementsPayload(hunkPlacements),
     markdown_placements: markdownPlacementsPayload(markdownPlacements),
+    config_placements: configPlacementsPayload(configPlacements),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -276,7 +297,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements), COMPOSITION_TYPE, {
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });

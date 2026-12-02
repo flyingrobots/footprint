@@ -10,7 +10,7 @@ bun run typecheck
 ```
 
 No build step; `bun run typecheck` runs `tsc` over `src/`, `test/` and `scripts/` with `strict` and
-`noUncheckedIndexedAccess` (flyingrobots/footprint#114), since Bun runs TypeScript without checking it. Two runtime dependencies, `@flyingrobots/parley-emit` and `zod`; Bun runs the TypeScript directly.
+`noUncheckedIndexedAccess` (flyingrobots/footprint#114), since Bun runs TypeScript without checking it. Bun runs the TypeScript directly. The runtime dependencies are listed in `package.json` and explained in the README.
 
 ## The rule that matters
 

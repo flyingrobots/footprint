@@ -25,7 +25,7 @@ export interface GutCheck {
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-export function gutCheck(c: Composition, largeFileCount = 40): GutCheck {
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -50,6 +50,7 @@ export function gutCheck(c: Composition, largeFileCount = 40): GutCheck {
   if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs") {
     flags.push("Documentation only. No executable surface touched.");
   }
+  if (dependencyBump) flags.push("⬆️ Dependency bump");
   return { headline, flags };
 }
 
@@ -114,8 +115,8 @@ export function compositionSections(
   range: string,
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
+  gut: GutCheck = gutCheck(c),
 ): CompositionSections {
-  const gut = gutCheck(c);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}`;

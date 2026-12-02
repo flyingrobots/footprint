@@ -82,13 +82,13 @@ export function gitHunks(cwd: string): HunkGitPort {
   };
 }
 
-/** A text reader fixed to a commit instead of the mutable working tree. */
+/** Read text at a fixed commit through the FilesPort. */
 export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: CommitId): Pick<FilesPort, "readText"> {
   return {
     async readText(path) {
       const text = await git.readFile(commit, path);
       if (typeof text === "string") return text;
-      if (text === null) return { code: "file.missing", reason: "The evaluated head does not contain the file." };
+      if (text === null) return { code: "file.missing", reason: "The selected commit does not contain the file." };
       return { code: "file.unreadable", reason: text.reason };
     },
   };
