@@ -15,7 +15,8 @@
 
 import { LIST_LIMIT, rangeMatches, underReview, type PullRequest, type RangeHead } from "./overlap.ts";
 import { pullStack, type PullStack } from "./stack.ts";
-import type { GhPort } from "./ports/index.ts";
+import type { GhPort, GitIdentityPort, GitRef } from "./ports/index.ts";
+import { fetchSourceFor } from "./mergetree.ts";
 
 export interface PullsFailure {
   readonly code: string;
@@ -89,4 +90,44 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
     ? pullStack(latest, self, latest.length >= pulls.limit)
     : null;
   return { self, stack };
+}
+
+
+export interface PullSource {
+  readonly fetchFrom: string;
+  readonly remotes: readonly string[];
+  readonly repositoryRemotes: readonly string[];
+}
+
+/** The repository gh lists pull requests from and the clone's remotes for it. */
+export async function pullSource(gh: GhPort, git: GitIdentityPort): Promise<PullSource | undefined> {
+  const repo = await gh.repository();
+  if ("code" in repo) return undefined;
+  const remotes = await git.remotes();
+  const repositoryRemotes = remotes.filter((remote) => {
+    const network = /^(?:https?|ssh|git):\/\/|^[^/:\s]+:(?!\/)/i.test(remote.url);
+    return network && fetchSourceFor([remote], repo.nameWithOwner, repo.url) === remote.url;
+  });
+  return {
+    fetchFrom: fetchSourceFor(remotes, repo.nameWithOwner, repo.url),
+    remotes: remotes.map((remote) => remote.name),
+    repositoryRemotes: repositoryRemotes.map((remote) => remote.name),
+  };
+}
+
+/** A pinned branch name identifies a pull request only for the repository gh listed. */
+export async function rangeBranch(symbolic: GitRef | null, source: PullSource | undefined, git: GitIdentityPort): Promise<Pick<RangeHead, "branch" | "upstreamBranch">> {
+  if (source === undefined || symbolic === null || symbolic.kind === "other") return { branch: null };
+
+  if (symbolic.kind === "tracking") {
+    const tracking = symbolic.tracking;
+    const remote = [...source.remotes].sort((a, b) => b.length - a.length).find((name) => tracking.startsWith(`${name}/`));
+    return { branch: remote !== undefined && source.repositoryRemotes.includes(remote) ? tracking.slice(remote.length + 1) : null };
+  }
+
+  const branch = symbolic.branch;
+  const configured = await git.branchTracking(branch);
+  if (configured.kind === "unavailable") return { branch: null };
+  if (configured.kind === "unconfigured") return { branch: source.repositoryRemotes.includes("origin") ? branch : null };
+  return source.repositoryRemotes.includes(configured.remote) ? { branch, upstreamBranch: configured.upstreamBranch } : { branch: null };
 }

@@ -2,9 +2,10 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { overlapRecord, OVERLAP_SCHEMA, OVERLAP_TYPE } from "../src/adapters/output.ts";
 import { computeOverlap, type RangeHead } from "../src/overlap.ts";
-import { listOpenPullRequests, pullContext, type ListedPullRequest } from "../src/pulls.ts";
+import { listOpenPullRequests, pullContext, pullSource, rangeBranch, type ListedPullRequest } from "../src/pulls.ts";
 import { renderOverlap } from "../src/render.ts";
 import { memoryGh } from "./fakes/gh.ts";
+import { memoryGitIdentity } from "./fakes/git-identity.ts";
 
 setDefaultTimeout(0);
 
@@ -260,4 +261,35 @@ test("a pull request targeting a shared head is visible as an unconfirmed descen
   expect(overlap.stack?.above).toEqual([]);
   expect(overlap.stack?.aboveUnconfirmed).toBe(true);
   expect(renderOverlap(overlap)).toContain("Listed pull requests target this head branch, with their stack parent unconfirmed.");
+});
+
+test("the typed Git identity port supplies local and tracked names to stack matching", async () => {
+  const current = listed(8, "feature", "main");
+  const commit = current.headCommit;
+  if (commit === undefined) throw Error("fixture must have a head commit");
+  const git = memoryGitIdentity({
+    refs: {
+      HEAD: { kind: "local", ref: "refs/heads/local-feature", branch: "local-feature" },
+      fork: { kind: "tracking", ref: "refs/remotes/origin/feature", tracking: "origin/feature" },
+    },
+    commits: { "refs/heads/local-feature": commit },
+    tracking: { "local-feature": { kind: "configured", remote: "upstream", upstreamBranch: "feature" } },
+    remotes: [
+      { name: "origin", url: "https://github.com/fork/project" },
+      { name: "upstream", url: "git@github.com:upstream/project.git" },
+    ],
+  });
+  const gh = memoryGh({
+    repository: { nameWithOwner: "upstream/project", url: "https://github.com/upstream/project" },
+    listings: [[{ ...listed(7, "other", "main"), headCommit: commit }, current]],
+  });
+  const source = await pullSource(gh, git);
+  const ref = await git.symbolicRef("HEAD");
+  const head = { commit: await git.resolve(ref?.ref ?? "HEAD"), ...await rangeBranch(ref, source, git) };
+  expect(head).toEqual({ commit, branch: "local-feature", upstreamBranch: "feature" });
+
+  const pulls = await listOpenPullRequests(gh);
+  if ("code" in pulls) throw Error(pulls.reason);
+  expect(pullContext(pulls, head)).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+  expect(await rangeBranch(await git.symbolicRef("fork"), source, git)).toEqual({ branch: null });
 });
