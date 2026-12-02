@@ -132,10 +132,11 @@ export async function pullSource(gh: GhPort, git: GitIdentityPort): Promise<Pull
 export async function rangeBranch(symbolic: GitRef | null, source: PullSource | undefined, git: GitIdentityPort): Promise<Pick<RangeHead, "branch" | "upstreamBranch">> {
   if (source === undefined || symbolic === null) return { branch: null };
 
-  if (symbolic.kind !== "local") {
-    const remote = await git.trackingBranch(symbolic.ref);
-    return { branch: remote !== null && source.repositoryRemotes.includes(remote.remote) ? remote.branch : null };
+  const mapped = await git.trackingBranch(symbolic.ref);
+  if (mapped.kind === "mapped") {
+    return { branch: source.repositoryRemotes.includes(mapped.remote) ? mapped.branch : null };
   }
+  if (mapped.kind === "unconfirmed" || symbolic.kind !== "local") return { branch: null };
 
   const branch = symbolic.branch;
   const configured = await git.branchTracking(branch);

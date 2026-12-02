@@ -1,10 +1,10 @@
-import type { BranchTracking, CommitId, GitIdentityPort, GitRef, RemoteBranch, RemoteUrl } from "../../src/ports/git.ts";
+import type { BranchTracking, CommitId, GitIdentityPort, GitRef, RemoteUrl, TrackingBranch } from "../../src/ports/git.ts";
 
 interface GitIdentityWorld {
   readonly commits?: Readonly<Record<string, CommitId>>;
   readonly refs?: Readonly<Record<string, GitRef>>;
   readonly tracking?: Readonly<Record<string, BranchTracking>>;
-  readonly trackingBranches?: Readonly<Record<string, RemoteBranch>>;
+  readonly trackingBranches?: Readonly<Record<string, TrackingBranch>>;
   readonly remotes?: readonly RemoteUrl[];
 }
 
@@ -25,7 +25,7 @@ export function memoryGitIdentity(world: GitIdentityWorld): GitIdentityPort {
       return tracking.get(branch) ?? { kind: "unconfigured" };
     },
     async trackingBranch(ref) {
-      return trackingBranches.get(ref) ?? null;
+      return trackingBranches.get(ref) ?? { kind: "unmapped" };
     },
     async remotes() {
       return world.remotes ?? [];

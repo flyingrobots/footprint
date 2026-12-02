@@ -44,14 +44,17 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
     memoryGitIdentity({
       refs,
       commits: { ...Object.fromEntries(Object.keys(refs).map((ref) => [ref, commit])), [commit]: commit, constructor: commit },
-      tracking: { current: configured, multiple: { kind: "unavailable" } },
-      trackingBranches: { [tracking.ref]: { remote: "upstream", branch: "current" } },
+      tracking: { current: configured, multiple: { kind: "unavailable" }, invalid: { kind: "unavailable" } },
+      trackingBranches: { [tracking.ref]: { kind: "mapped", remote: "upstream", branch: "current" } },
       remotes: [remote],
     }),
   ];
   git("config", "--add", "branch.multiple.remote", "upstream");
   git("config", "--add", "branch.multiple.merge", "refs/heads/first");
   git("config", "--add", "branch.multiple.merge", "refs/heads/second");
+
+  git("config", "branch.invalid.remote", "upstream");
+  git("config", "branch.invalid.merge", "refs/heads/has space");
 
   for (const port of ports) {
     for (const [revision, ref] of Object.entries(refs)) {
@@ -67,8 +70,9 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
     expect(await port.branchTracking("current")).toEqual(configured);
     expect(await port.branchTracking("constructor")).toEqual({ kind: "unconfigured" });
     expect(await port.branchTracking("multiple")).toEqual({ kind: "unavailable" });
-    expect(await port.trackingBranch(tracking.ref)).toEqual({ remote: "upstream", branch: "current" });
-    expect(await port.trackingBranch("refs/remotes/other/missing")).toBeNull();
+    expect(await port.branchTracking("invalid")).toEqual({ kind: "unavailable" });
+    expect(await port.trackingBranch(tracking.ref)).toEqual({ kind: "mapped", remote: "upstream", branch: "current" });
+    expect(await port.trackingBranch("refs/remotes/other/missing")).toEqual({ kind: "unmapped" });
     expect(await port.remotes()).toEqual([remote]);
   }
 });
@@ -81,6 +85,7 @@ test("a tracking ref maps back through the configured fetch refspec", async () =
   git("remote", "add", "upstream", upstream.dir);
   git("config", "--replace-all", "remote.upstream.fetch", "+refs/heads/*:refs/review/upstream/*");
   git("config", "--add", "remote.upstream.fetch", "+refs/heads/release:remotes/cache/stable");
+  git("config", "--add", "remote.upstream.fetch", "+refs/heads/release:cached");
   git("config", "--add", "remote.upstream.fetch", "^refs/heads/private/*");
   git("fetch", "--quiet", "--no-tags", "upstream");
   const custom = "refs/review/upstream/current";
@@ -88,13 +93,15 @@ test("a tracking ref maps back through the configured fetch refspec", async () =
   expect(await port.symbolicRef(custom)).toEqual({ kind: "other", ref: custom });
   expect(await port.resolve(custom)).toBe(upstream.git("rev-parse", "current"));
   expect(await port.resolve(stable)).toBe(upstream.git("rev-parse", "release"));
-  expect(await port.trackingBranch(custom)).toEqual({ remote: "upstream", branch: "current" });
-  expect(await port.trackingBranch(stable)).toEqual({ remote: "upstream", branch: "release" });
-  expect(await port.trackingBranch("refs/review/upstream/private/a")).toBeNull();
-  expect(await port.trackingBranch("refs/remotes/upstream/current")).toBeNull();
+  expect(await port.resolve("refs/heads/cached")).toBe(upstream.git("rev-parse", "release"));
+  expect(await port.trackingBranch("refs/heads/cached")).toEqual({ kind: "mapped", remote: "upstream", branch: "release" });
+  expect(await port.trackingBranch(custom)).toEqual({ kind: "mapped", remote: "upstream", branch: "current" });
+  expect(await port.trackingBranch(stable)).toEqual({ kind: "mapped", remote: "upstream", branch: "release" });
+  expect(await port.trackingBranch("refs/review/upstream/private/a")).toEqual({ kind: "unmapped" });
+  expect(await port.trackingBranch("refs/remotes/upstream/current")).toEqual({ kind: "unmapped" });
   git("config", "--add", "remote.upstream.fetch", "+refs/tags/*:refs/remotes/tags/*");
-  expect(await port.trackingBranch("refs/remotes/tags/release")).toBeNull();
+  expect(await port.trackingBranch("refs/remotes/tags/release")).toEqual({ kind: "unconfirmed" });
 
   git("config", "--add", "remote.origin.fetch", "+refs/heads/unrelated:refs/remotes/cache/stable");
-  expect(await port.trackingBranch(stable)).toBeNull();
+  expect(await port.trackingBranch(stable)).toEqual({ kind: "unconfirmed" });
 });

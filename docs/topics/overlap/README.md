@@ -42,9 +42,9 @@ clean merge is textual evidence only: it does not say the two changes work toget
 Footprint reads the base and head names from the second GitHub listing. It
 uses a unique branch from the repository that GitHub listed to distinguish
 pull requests at a shared commit. It pins the symbolic ref with the range
-commit before listing pull requests. For a remote-tracking ref it reads the
-configured fetch mapping and checks that the remote belongs to the listed
-repository. A local branch can be published under its own name or can track
+commit before listing pull requests. It reads the configured fetch mapping
+for a named ref, including a fetch destination under local heads, and
+checks that the mapped remote belongs to the listed repository. A local branch can be published under its own name or can track
 a different branch. An exact commit match can corroborate either name. When
 Git cannot confirm the mapping or read the upstream, only the commit can
 identify the pull request. The later listing must identify one pull request before the

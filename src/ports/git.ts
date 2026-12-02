@@ -18,10 +18,10 @@ export type GitRef =
   | { readonly kind: "tracking"; readonly ref: string }
   | { readonly kind: "other"; readonly ref: string };
 
-export interface RemoteBranch {
-  readonly remote: string;
-  readonly branch: string;
-}
+export type TrackingBranch =
+  | { readonly kind: "mapped"; readonly remote: string; readonly branch: string }
+  | { readonly kind: "unmapped" }
+  | { readonly kind: "unconfirmed" };
 
 export type BranchTracking =
   | { readonly kind: "unconfigured" }
@@ -36,7 +36,7 @@ export interface GitPort {
   /** Read a local branch's remote and configured upstream name. */
   branchTracking(branch: string): Promise<BranchTracking>;
   /** The unique remote and source branch mapped to a tracking ref by fetch configuration. */
-  trackingBranch(ref: string): Promise<RemoteBranch | null>;
+  trackingBranch(ref: string): Promise<TrackingBranch>;
   /** Whether a revision names a commit at all, without resolving it to one. */
   exists(revision: string): Promise<boolean>;
   /** The best common ancestor of two commits, or null when they share none. */

@@ -306,7 +306,7 @@ test("qualified local and tracking refs disambiguate equal heads in the listed r
   const git = memoryGitIdentity({
     refs: { current: local, [local.ref]: local, "origin/current": remote, [remote.ref]: remote },
     commits: { [local.ref]: commit, [remote.ref]: commit },
-    trackingBranches: { [remote.ref]: { remote: "origin", branch: "current" } },
+    trackingBranches: { [remote.ref]: { kind: "mapped", remote: "origin", branch: "current" } },
     remotes: [sameRepoOrigin],
   });
   for (const ref of ["current", local.ref, "origin/current", remote.ref]) {
@@ -324,7 +324,7 @@ test("a fork remote cannot identify a same-repository pull request by branch nam
   const git = memoryGitIdentity({
     refs: { [fork.ref]: fork, [canonical.ref]: canonical },
     commits: { [fork.ref]: "f".repeat(40), [canonical.ref]: commit },
-    trackingBranches: { [fork.ref]: { remote: "origin", branch: "current" }, [canonical.ref]: { remote: "upstream", branch: "current" } },
+    trackingBranches: { [fork.ref]: { kind: "mapped", remote: "origin", branch: "current" }, [canonical.ref]: { kind: "mapped", remote: "upstream", branch: "current" } },
     remotes: [forkOrigin, upstream],
   });
   expect(await pullContextFor(fork.ref, git, [other, current])).toEqual({ self: null, stack: null });
@@ -337,7 +337,7 @@ test("the stack is withheld when a pinned commit contradicts its tracking branch
   if (commit === undefined) throw Error("fixture must have a head commit");
   const remote = { kind: "tracking", ref: "refs/remotes/upstream/current" } as const;
   const git = memoryGitIdentity({ refs: { [remote.ref]: remote }, commits: { [remote.ref]: commit },
-    trackingBranches: { [remote.ref]: { remote: "upstream", branch: "current" } }, remotes: [upstream] });
+    trackingBranches: { [remote.ref]: { kind: "mapped", remote: "upstream", branch: "current" } }, remotes: [upstream] });
   expect(await pullContextFor(remote.ref, git, [stale, listed(8, "current", "main")])).toEqual({ self: 7, stack: null });
 });
 
@@ -405,4 +405,18 @@ test("an unavailable upstream read leaves only commit evidence to identify a pul
   });
   expect(await pullContextFor("HEAD", git, [{ ...feature, headCommit: "f".repeat(40) }])).toEqual({ self: null, stack: null });
   expect(await pullContextFor("HEAD", git, [feature])).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+});
+
+test("a fetch destination under local heads identifies its mapped branch", async () => {
+  const name = { kind: "local", ref: "refs/heads/cached", branch: "cached" } as const;
+  const git = memoryGitIdentity({
+    refs: { cached: name },
+    commits: { [name.ref]: "f".repeat(40) },
+    remotes: [sameRepoOrigin],
+    trackingBranches: { [name.ref]: { kind: "mapped", remote: "origin", branch: "release" } },
+  });
+  const rows = [listed(7, "cached", "other"), listed(8, "release", "main")];
+  expect(await pullContextFor("cached", git, rows)).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+  const ambiguous = { ...git, trackingBranch: async () => ({ kind: "unconfirmed" } as const) };
+  expect(await pullContextFor("cached", ambiguous, rows)).toEqual({ self: null, stack: null });
 });
