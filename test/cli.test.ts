@@ -1046,6 +1046,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     git("switch", "-q", "candidate");
     writeFileSync(join(dir, "src/worktree.ts"), 'import { decode } from "./decoder";\nexport const worktree = decode("from checkout");\n');
     commit("add a checkout-only use");
+    writeFileSync(join(dir, ".gitattributes"), "src/recovery.ts -diff\n");
 
     const run = await cli([`${base}..${candidate}`, "--target", "main", "--no-fetch"], dir);
     expect(run.status).toBe(0);
