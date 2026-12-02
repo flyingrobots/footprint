@@ -465,6 +465,9 @@ describe("the CLI speaks the Parley output protocol", () => {
       const invalid = Buffer.from([0x78, 0x80, 0x2e, 0x74, 0x78, 0x74]);
       rawCommit("raw-head", [valid, invalid]);
       rawCommit("raw-target", [valid]);
+      const distinct = Buffer.from("distinct\uFFFD.txt");
+      rawCommit("raw-distinct-head", [distinct, invalid]);
+      rawCommit("raw-distinct-target", [distinct]);
 
       // Compare committed content even when a third version is checked out or modified locally.
       writeFileSync(join(dir, "b.txt"), "working tree only\n");
@@ -531,6 +534,13 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { result } = await fromRange("raw-target...raw-head");
       expect(result?.target_containment).toMatchObject({
         status: "unavailable", contained_files: [], unavailable_files: ["x\uFFFD.txt"],
+      });
+    });
+
+    test("keeps contained valid paths whose decoded name does not collide", async () => {
+      const { result } = await fromRange("raw-distinct-target...raw-distinct-head");
+      expect(result?.target_containment).toMatchObject({
+        status: "unavailable", contained_files: ["distinct\uFFFD.txt"], unavailable_files: ["x\uFFFD.txt"],
       });
     });
 
