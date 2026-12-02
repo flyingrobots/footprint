@@ -986,8 +986,8 @@ describe("the CLI speaks the Parley output protocol", () => {
     const r = await cli(["HEAD^..HEAD", "--human", "--no-fetch"], dir);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("0 added, 0 removed, 0 changed symbols");
-    expect(r.stdout).toContain("method names and parameters");
-    expect(r.stdout).toContain("bodies and modifiers");
+    expect(r.stdout).toContain("Graft compares method names and parameters.");
+    expect(r.stdout).toContain("Bodies and modifiers are outside that signature comparison.");
     expect(r.stdout).toContain("1 labelled `formatting`");
     expect(r.stdout).not.toContain("Nothing's public shape moved");
     expect(r.stdout).toContain("0 added, 0 removed, 0 signature-changed exported symbols");

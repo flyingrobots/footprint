@@ -109,19 +109,14 @@ written. A three-dot range with no merge base leaves the section unavailable, wi
 When graft resolves, the report adds a line path-based classification cannot produce:
 
 ```text
-**Structural**, as `graft struct review` reads it: 1 file changed shape (+2/-0/~0 symbols), 1 labelled `formatting`.
+**Structural**, from `graft struct review`: 1 file labelled `structural` (2 added, 0 removed, 0 changed symbols), 1 labelled `formatting`. Graft compares method names and parameters. Bodies and modifiers are outside that signature comparison.
 ```
 
-Graft classifies a changed file by what happened to its **symbols**, so a source file whose diff
-adds, removes and changes nothing is labelled `formatting` **by graft**, and the line says so: it
-names `graft struct review` as the reader, and lists each file so labelled beneath it as graft's
-label, not footprint's claim. The label is not a finding of "no behavior change": on
-flyingrobots/footprint#43 graft's own JSON labelled `src/classify.ts` `formatting` for a change
-whose only edit was a new entry in the `RULES` array, a changed value inside an existing symbol
-(flyingrobots/footprint#44). Breaking changes are surfaced in the gut check.
-
-The two views are complementary and both are shown: composition answers "what kind of files", the
-structural signal answers "did anything's shape actually move".
+The report lists each file graft labelled `formatting`. Edits to a body, modifier or
+initializer can carry that label. For example, graft labelled `src/classify.ts` as
+`formatting` when a new entry changed the `RULES` array in flyingrobots/footprint#43.
+The structural counts describe Graft's comparison. The composition counts describe
+changed lines and file kinds.
 
 When graft is unavailable the report says so explicitly. It never omits the section silently.
 

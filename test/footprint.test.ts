@@ -239,8 +239,8 @@ describe("render with and without graft", () => {
       files: [{ path: "src/a.ts", category: "structural", added: 2, removed: 0, changed: 0 }],
       breakingChanges: [],
     });
-    expect(out).toContain("1 file changed shape");
-    expect(out).toContain("+2/-0/~0 symbols");
+    expect(out).toContain("1 file labelled `structural`");
+    expect(out).toContain("2 added, 0 removed, 0 changed symbols");
     expect(out).not.toContain("unavailable");
   });
 
