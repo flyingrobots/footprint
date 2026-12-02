@@ -120,6 +120,76 @@ function resultsInBundle(receipt: Line[], receiptPath: string): Line[] {
   return out;
 }
 
+function captions(markdown: string): Map<string, number[]> {
+  const found = new Map<string, number[]>();
+  const lines = markdown.split("\n");
+  let fence = false;
+  for (const [index, line] of lines.entries()) {
+    let item: string | undefined;
+    if (line.startsWith("```")) {
+      if (fence) item = "Figure";
+      fence = !fence;
+    } else if (!fence && line.startsWith("|") && !lines[index + 1]?.startsWith("|")) {
+      item = "Table";
+    }
+    if (item === undefined) continue;
+    const caption = lines.slice(index + 1).find((next) => next.trim() !== "");
+    expect(caption).toMatch(new RegExp(`^_${item} [1-9][0-9]*\\. .+_$`));
+    const number = Number(caption?.match(/ [1-9][0-9]*\./)?.[0].slice(1, -1));
+    found.set(item, [...(found.get(item) ?? []), number]);
+  }
+  return found;
+}
+
+describe("the human report section shape (#124)", () => {
+  test("the history fixture opens with one title and puts each section in reading order", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    expect(stdout.match(/^# .+$/gm)).toEqual(["# Footprint"]);
+    expect(stdout).not.toMatch(/^#{5,} /m);
+    const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
+    expect(sections.map((section) => section[1])).toEqual([
+      "Status and facts", "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing",
+    ]);
+    for (const section of sections) {
+      expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
+      const closing = section[3]?.trim().split("\n").at(-1) ?? "";
+      expect(closing).toMatch(/[.!?]$/);
+      expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
+    }
+  });
+
+  test("numbered captions follow the displayed evidence even when optional bodies disappear", async () => {
+    for (const range of [RANGE, "docs~1..docs", "base..base"]) {
+      const { status, stdout } = await shared([range, "--human"]);
+      expect(status).toBe(0);
+      const found = captions(stdout);
+      expect(found.get("Table")?.length ?? 0).toBeGreaterThan(0);
+      for (const numbers of found.values()) expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+    }
+  });
+
+  test("folds have a Markdown body and a guard alert stays outside them", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    const openings = stdout.match(/^<details>$/gm) ?? [];
+    const folds = [...stdout.matchAll(/^<details>\n<summary>[^\n]+<\/summary>\n\n([\s\S]*?)\n\n<\/details>$/gm)];
+    expect(openings.length).toBeGreaterThan(0);
+    expect(folds).toHaveLength(openings.length);
+    expect(folds.every((fold) => !/^> \[!/m.test(fold[1] ?? ""))).toBe(true);
+    expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0]).toContain("> [!WARNING]");
+  });
+
+  test("an empty file breakdown leaves a statement with no empty fold", async () => {
+    const { status, stdout } = await shared(["base..base", "--human"]);
+    expect(status).toBe(0);
+    const section = stdout.match(/^## Where it changed\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1];
+    expect(section).toBeDefined();
+    expect(section).toContain("No files changed.");
+    expect(section).not.toContain("<details>");
+  });
+});
+
 describe("the CLI speaks the Parley output protocol", () => {
   test("a real range validates line by line and closes with end", async () => {
     const r = await shared([RANGE]);
