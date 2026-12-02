@@ -271,7 +271,7 @@ describe("symbol-level overlap, computed", () => {
 describe("the overlap schema 2.5.0", () => {
   const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
   const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
-  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, merged_since_base: { status: "unavailable", merge_base: null, target_commit: null, pull_requests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.5.0" } });
+  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, merged_since_base: { status: "unavailable", merge_base: null, target_commit: null, target_ref: "base", target_branch: null, repository: null, pull_requests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.5.0" } });
   const prs = [{ number: 1, title: "1", isDraft: false, files: ["x.ts"] }, { number: 2, title: "2", isDraft: false, files: ["x.ts"] }];
 
   // Bot review of #98: git can exit 1 naming no file (a directory-rename split).

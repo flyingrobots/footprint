@@ -1,10 +1,11 @@
-import type { CommitId, GhPort, MergedHistoryGit } from "./ports/index.ts";
+import type { CommitId, GhPort, GhRepository, MergedHistoryGit } from "./ports/index.ts";
 import type { Failure } from "./symbols.ts";
 
 export const MERGED_HISTORY_LIMIT = 64;
 
 interface MergedPull {
   readonly number: number;
+  readonly baseBranch: string;
   readonly integrationCommit: CommitId;
   readonly sharedFiles: readonly string[];
 }
@@ -13,6 +14,9 @@ export interface MergedTarget {
   readonly status: "complete" | "partial" | "unavailable";
   readonly mergeBase: CommitId | null;
   readonly targetCommit: CommitId | null;
+  readonly targetRef: string;
+  readonly targetBranch: string | null;
+  readonly repository: string | null;
   readonly pullRequests: readonly MergedPull[];
   readonly reason?: Failure;
 }
@@ -20,10 +24,10 @@ export interface MergedTarget {
 /** Join the paths changed on the target with their verified GitHub pull requests. */
 export async function mergedTarget(
   git: MergedHistoryGit, gh: GhPort | null, base: CommitId | null, target: CommitId | null,
-  paths: readonly string[], targetBranch: () => Promise<string | null>,
-  inputLimitation?: Failure, remoteRefusal?: Failure,
+  targetRef: string, paths: readonly string[], targetBranch: (repo: GhRepository) => Promise<string | null | Failure>,
+  inputLimitation?: Failure,
 ): Promise<MergedTarget> {
-  const fixed = { mergeBase: base, targetCommit: target, pullRequests: [] };
+  const fixed = { mergeBase: base, targetCommit: target, targetRef, targetBranch: null, repository: null, pullRequests: [] };
   if (base === null || target === null) {
     return { ...fixed, status: "unavailable", reason: { code: "git.target_merge_base", reason: "The target and its merge base with the head could not both be resolved." } };
   }
@@ -31,51 +35,60 @@ export async function mergedTarget(
     return inputLimitation === undefined ? { ...fixed, status: "complete" } :
       { ...fixed, status: "partial", reason: inputLimitation };
   }
-  if (remoteRefusal !== undefined) return { ...fixed, status: "unavailable", reason: remoteRefusal };
-  if (gh === null) return { ...fixed, status: "unavailable", reason: { code: "gh.not_found", reason: "gh is not installed or not on PATH." } };
-  const history = await git.relevantCommits(base, target, paths, MERGED_HISTORY_LIMIT + 1);
+
+  const history = await git.history(base, target, paths);
   if ("code" in history) return { ...fixed, status: "unavailable", reason: history };
-  if (history.length === 0) {
-    return inputLimitation === undefined ? { ...fixed, status: "complete" } :
-      { ...fixed, status: "partial", reason: inputLimitation };
+  let reason = inputLimitation;
+  if (history.scanLimited) {
+    reason ??= { code: "git.target_scan_limit", reason: "Git reached its limit for path-matched history before exact pathname filtering was complete." };
   }
+  if (history.entries.length > MERGED_HISTORY_LIMIT) {
+    reason ??= { code: "git.target_history_limit", reason: `Only the newest ${MERGED_HISTORY_LIMIT} target commits with exact shared paths were considered.` };
+  }
+  if (history.entries.length === 0) {
+    return reason === undefined ? { ...fixed, status: "complete" } :
+      { ...fixed, status: "partial", reason };
+  }
+  if (gh === null) return { ...fixed, status: "unavailable", reason: { code: "gh.not_found", reason: "gh is not installed or not on PATH." } };
+  const refusal = gh.rateLimit();
+  if (refusal !== null) return { ...fixed, status: "unavailable", reason: refusal };
   const repo = await gh.repository();
   if ("code" in repo) return { ...fixed, status: "unavailable", reason: repo };
-  const branch = await targetBranch();
+  const branch = await targetBranch(repo);
+  const scoped = { ...fixed, repository: repo.nameWithOwner };
+  if (branch !== null && typeof branch !== "string") return { ...scoped, status: "unavailable", reason: branch };
 
-  const found = new Map<number, { integrationCommit: CommitId; sharedFiles: Set<string> }>();
-  const integrationChecks = new Map<CommitId, boolean | Failure>();
-  let reason = inputLimitation;
-  for (const commit of history.slice(0, MERGED_HISTORY_LIMIT)) {
-    const sharedPaths = await git.sharedPaths(commit, paths);
-    if ("code" in sharedPaths) { reason ??= sharedPaths; continue; }
-    if (sharedPaths.length === 0) continue;
+  const found = new Map<number, { baseBranch: string; integrationCommit: CommitId; sharedFiles: Set<string> }>();
+  for (const { commit, sharedFiles } of history.entries.slice(0, MERGED_HISTORY_LIMIT)) {
     const pulls = await gh.remote.commitPullRequests(commit);
     if ("code" in pulls) { reason = pulls; break; }
     for (const pull of pulls) {
-      const integration = pull.mergeCommit;
-      if (integration === null || pull.baseRepository.toLowerCase() !== repo.nameWithOwner.toLowerCase() ||
+      if (pull.baseRepository.toLowerCase() !== repo.nameWithOwner.toLowerCase() ||
         (branch !== null && pull.baseBranch !== branch)) continue;
+      const integration = pull.mergeCommit;
+      if (integration === null) {
+        reason ??= { code: "gh.integration_unavailable", reason: `GitHub did not give a verified integration commit for #${pull.number}.` };
+        continue;
+      }
       if (integration !== commit) {
-        // A rebase merge's last commit can differ from the commit that changed a shared path.
-        const present = integrationChecks.get(integration) ?? await git.hasIntegrationCommit(base, target, integration);
-        integrationChecks.set(integration, present);
+        // A rebase merge's last commit can differ from the commit touching a shared path.
+        const present = await git.hasIntegrationCommit(base, target, commit, integration);
         if (typeof present !== "boolean") { reason ??= present; continue; }
         if (!present) continue;
       }
       const existing = found.get(pull.number);
-      if (existing !== undefined && existing.integrationCommit !== integration) {
-        reason ??= { code: "gh.inconsistent_integration", reason: "GitHub returned different integration commits for the same pull request." };
+      if (existing !== undefined && (existing.integrationCommit !== integration || existing.baseBranch !== pull.baseBranch)) {
+        reason ??= { code: "gh.inconsistent_integration", reason: "GitHub returned inconsistent integration data for the same pull request." };
         continue;
       }
-      const row = existing ?? { integrationCommit: integration, sharedFiles: new Set<string>() };
-      for (const path of sharedPaths) row.sharedFiles.add(path);
+      const row = existing ?? { baseBranch: pull.baseBranch, integrationCommit: integration, sharedFiles: new Set<string>() };
+      for (const path of sharedFiles) row.sharedFiles.add(path);
       found.set(pull.number, row);
     }
   }
-  if (history.length > MERGED_HISTORY_LIMIT) {
-    reason ??= { code: "git.target_history_limit", reason: `Only the newest ${MERGED_HISTORY_LIMIT} relevant target commits were considered.` };
-  }
-  const pullRequests = [...found].map(([number, row]) => ({ number, integrationCommit: row.integrationCommit, sharedFiles: [...row.sharedFiles].sort() }));
-  return { ...fixed, pullRequests, status: reason === undefined ? "complete" : "partial", ...(reason === undefined ? {} : { reason }) };
+  const pullRequests = [...found].map(([number, row]) => ({
+    number, baseBranch: row.baseBranch, integrationCommit: row.integrationCommit, sharedFiles: [...row.sharedFiles].sort(),
+  }));
+  return { ...scoped, targetBranch: branch, pullRequests, status: reason === undefined ? "complete" : "partial",
+    ...(reason === undefined ? {} : { reason }) };
 }

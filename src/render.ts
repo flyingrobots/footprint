@@ -635,17 +635,19 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
 }
 
 function renderMergedTarget(merged: MergedTarget): string {
-  const rows = merged.pullRequests.slice(0, 12).map(({ number, sharedFiles }) => {
+  const rows = merged.pullRequests.slice(0, 12).map(({ number, baseBranch, sharedFiles }) => {
     const paths = sharedFiles.slice(0, 5).map(codeSpan).join(", ");
     const more = sharedFiles.length - Math.min(5, sharedFiles.length);
-    return `- #${number} · ${paths}${more === 0 ? "" : ` and ${more} more`}`;
+    return `- #${number}${merged.targetBranch === null ? ` → ${codeSpan(baseBranch)}` : ""} · ${paths}${more === 0 ? "" : ` and ${more} more`}`;
   });
   const omitted = merged.pullRequests.length - rows.length;
   if (omitted > 0) rows.push(`- ${omitted} more merged pull requests are in the result line.`);
   if (merged.reason !== undefined) {
     rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
   } else if (rows.length === 0) rows.push("No merged pull request on the target touched a changed path in this range.");
-  return "### Merged since the target merge base\n\n" + rows.join("\n");
+  const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
+  const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
+  return `### Merged since the target merge base\n\n${target}${destination}\n\n${rows.join("\n")}`;
 }
 
 /** How many pull requests, conflicts and waves the overlap section names before it counts the rest. */

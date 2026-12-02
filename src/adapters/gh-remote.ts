@@ -130,7 +130,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
   const read = async (args: string[], what: string, maxBytes: number): Promise<string | Failure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
-    if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
+    if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
       return f.code === "gh.rate_limited" ? f : { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };

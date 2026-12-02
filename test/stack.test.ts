@@ -55,7 +55,7 @@ test("a three-deep stack reports both directions and the unlisted base branch", 
   const validate = new Ajv2020({ strict: false }).compile(OVERLAP_SCHEMA);
   expect(validate({
     t: 1, seq: 2, run: "r", _schema: OVERLAP_TYPE,
-    ...overlapRecord("base...head", overlap, { status: "unavailable", mergeBase: null, targetCommit: null, pullRequests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }),
+    ...overlapRecord("base...head", overlap, { status: "unavailable", mergeBase: null, targetCommit: null, targetRef: "base", targetBranch: null, repository: null, pullRequests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }),
   })).toBe(true);
 
   const opening = renderOverlap(overlap).split("<details>", 1)[0];

@@ -349,6 +349,11 @@ describe("symbol level through the GitHub API, end to end", () => {
     const source = ["src/remote.ts", "src/adapters/gh-remote.ts"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");
     const produced = [...new Set([...source.matchAll(/"(gh\.[a-z_]+)"/g)].map((m) => m[1]!))].sort();
     expect(produced.length).toBeGreaterThanOrEqual(7);
-    for (const code of produced) expect(schema.$defs.fileLevel.properties.code.enum).toContain(code);
+    // Commit associations report limitations on merged_since_base, never on symbol evidence.
+    const commitOnly = new Set(["gh.commit_pulls_truncated", "gh.commit_unpinned", "gh.response_invalid"]);
+    for (const code of produced.filter((value) => !commitOnly.has(value))) {
+      expect(schema.$defs.fileLevel.properties.code.enum).toContain(code);
+    }
+    for (const code of commitOnly) expect(produced).toContain(code);
   });
 });

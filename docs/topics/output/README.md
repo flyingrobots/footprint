@@ -198,7 +198,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
-| `merged_since_base` | Pinned `merge_base` and `target_commit`, and `pull_requests` with their `number`, `integration_commit` and `shared_files`. Incomplete evidence includes `reason` |
+| `merged_since_base` | Pinned `merge_base` and `target_commit`, the supplied `target_ref`, the GitHub `repository` and `target_branch` when identified, and `pull_requests` with their `number`, `base_branch`, `integration_commit` and `shared_files`. Incomplete evidence includes `reason` |
 | `digest` | SHA-256 over the canonical JSON of `range`, `overlap` and `merged_since_base` |
 
 With `merged_since_base.status` of `complete`, all relevant first-parent candidates were

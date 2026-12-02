@@ -19,7 +19,7 @@ import { mergedTarget } from "./merged-target.ts";
 import { mergedHistoryGit } from "./adapters/git/merged-history.ts";
 import { targetContainment } from "./target-containment.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
-import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
+import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -47,6 +47,19 @@ function pinComparisonRef(git: GitIdentityPort, ref: string): Promise<CommitId |
   const next = git.resolve(ref);
   comparisonPins.set(ref, next);
   return next;
+}
+
+const targetPins = new Map<string, Promise<PinnedHead>>();
+
+function pinTarget(git: GitIdentityPort, ref: string): Promise<PinnedHead> {
+  const previous = targetPins.get(ref);
+  if (previous !== undefined) return previous;
+  const target = (async () => {
+    const symbolic = await git.symbolicRef(ref);
+    return { ref, symbolic, commit: await pinComparisonRef(git, symbolic?.ref ?? ref) };
+  })();
+  targetPins.set(ref, target);
+  return target;
 }
 
 let defaultBaseChoice: Promise<string | null> | undefined;
@@ -118,11 +131,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // below fails with git's own message.
   const ends = rangeEnds(range);
   const git = gitIdentity(ctx.cwd);
-  const baseId = await pinComparisonRef(git, ends.base);
+  const targetRef = parsed.flags["--target"] ?? ends.base;
+  const targetPin = await pinTarget(git, targetRef);
+  const targetCommit = targetPin.commit;
+  const baseId = targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   const pinnedHead = await pinHead(git, ends.head);
   const headId = pinnedHead.commit;
-  const targetRef = parsed.flags["--target"] ?? ends.base;
-  const targetCommit = targetRef === ends.base ? baseId : await pinComparisonRef(git, targetRef);
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -244,10 +258,15 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
   const merged = await mergedTarget(
-    mergedHistoryGit(ctx.cwd), gh, targetBase?.ok ? targetBase.ref : null, targetCommit, paths,
-    async () => gh === null ? null : (await rangeBranch(await git.symbolicRef(targetRef), await pullSource(gh, git), git)).branch,
+    mergedHistoryGit(ctx.cwd), gh, targetBase?.ok ? targetBase.ref : null, targetCommit, targetRef, paths,
+    async (repo) => {
+      const symbolic = targetPin.symbolic;
+      if (symbolic === null || symbolic.kind === "other") return null;
+      const branch = await rangeBranch(symbolic, await pullSourceFor(repo, git), git);
+      return branch.upstreamBranch ?? branch.branch ??
+        { code: "gh.target_unconfirmed", reason: "The named target could not be tied to the GitHub repository used for the lookup." };
+    },
     ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
-    !overlap.available && overlap.code === "gh.rate_limited" ? { code: overlap.code, reason: overlap.reason } : undefined,
   );
   out.result({ kind: "overlap", range, overlap, merged, markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged) });
 }
@@ -385,9 +404,9 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
   const ends = range === null ? null : rangeEnds(range);
   const git = gitIdentity(".");
-  const baseCommit = ends === null ? null : await pinComparisonRef(git, ends.base);
   const targetRef = flags["--target"] ?? ends?.base ?? null;
-  const targetCommit = targetRef === null || targetRef === ends?.base ? baseCommit : await pinComparisonRef(git, targetRef);
+  const targetCommit = targetRef === null || targetRef === "" ? null : (await pinTarget(git, targetRef)).commit;
+  const baseCommit = ends === null ? null : targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   return {
     command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.

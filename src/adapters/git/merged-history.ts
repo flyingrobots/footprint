@@ -1,11 +1,42 @@
 import { Buffer, isUtf8 } from "node:buffer";
 import { runBounded } from "../../bounded.ts";
-import type { MergedHistoryGit } from "../../ports/index.ts";
+import type { MergedHistoryGit, TargetHistory } from "../../ports/index.ts";
 import { FULL_COMMIT } from "../../remote.ts";
 import type { Failure } from "../../symbols.ts";
 
 const TIMEOUT_MS = 20_000;
-const INTEGRATION_LIMIT = 1024;
+const FIRST_PARENT_LIMIT = 1024;
+
+const invalidHistory = (): Failure => ({ code: "git.target_history_invalid", reason: "Git returned an invalid target history entry." });
+
+/** Git emits NUL, the full id, two NULs, then the first pathname after a single LF. */
+function parseHistory(text: string, paths: readonly string[]): TargetHistory | Failure {
+  const allowed = new Set(paths);
+  const tokens = text.split("\0");
+  if (tokens.at(-1) !== "") return invalidHistory();
+  let records = 0;
+  let index = 0;
+  const entries: TargetHistory["entries"][number][] = [];
+  while (index < tokens.length - 1) {
+    const [marker, commit, separator] = tokens.slice(index, index + 3);
+    if (marker !== "" || commit === undefined || !FULL_COMMIT.test(commit) || separator !== "") return invalidHistory();
+    index += 3;
+    records++;
+    const sharedFiles: string[] = [];
+    let first = true;
+    while (index < tokens.length - 1 && tokens[index] !== "") {
+      const token = tokens[index++]!;
+      if (first && !token.startsWith("\n")) return invalidHistory();
+      const raw = Buffer.from(first ? token.slice(1) : token, "latin1");
+      first = false;
+      if (!isUtf8(raw)) continue;
+      const path = raw.toString("utf8");
+      if (allowed.has(path)) sharedFiles.push(path);
+    }
+    if (sharedFiles.length > 0) entries.push({ commit, sharedFiles });
+  }
+  return { entries, scanLimited: records > FIRST_PARENT_LIMIT };
+}
 
 export function mergedHistoryGit(cwd: string): MergedHistoryGit {
   const {
@@ -23,34 +54,30 @@ export function mergedHistoryGit(cwd: string): MergedHistoryGit {
     if (result.code !== 0) return { code: "git.target_history_failed", reason: result.err.trim() || "Git could not read the target history." };
     return result.out;
   }
-  async function commits(args: readonly string[]): Promise<readonly string[] | Failure> {
-    const result = await run(args);
+  let firstParents: Promise<readonly string[] | Failure> | undefined;
+  async function scanFirstParents(base: string, target: string): Promise<readonly string[] | Failure> {
+    const result = await run(["rev-list", "--first-parent", `--max-count=${FIRST_PARENT_LIMIT + 1}`, `${base}..${target}`]);
     if (typeof result !== "string") return result;
     const rows = result.trim() === "" ? [] : result.trim().split("\n");
-    return rows.every((row) => FULL_COMMIT.test(row)) ? rows :
-      { code: "git.target_history_invalid", reason: "Git returned an invalid target history entry." };
+    return rows.every((row) => FULL_COMMIT.test(row)) ? rows : invalidHistory();
   }
-  const pathspecs = (paths: readonly string[]) => paths.map((path) => `:(top,literal)${path}`);
   return {
-    relevantCommits: (base, target, paths, limit) => commits([
-      "log", "--first-parent", "--full-history", "--no-show-signature", "--no-notes", "--format=%H",
-      `--max-count=${limit}`, `${base}..${target}`, "--", ...pathspecs(paths),
-    ]),
-    async sharedPaths(commit, paths) {
+    async history(base, target, paths) {
       const result = await run([
-        "diff-tree", "--no-commit-id", "-r", "--name-only", "-z", "--no-renames", "--no-relative",
-        `${commit}^1`, commit, "--", ...pathspecs(paths),
+        "log", "--first-parent", "--full-history", "--no-show-signature", "--no-notes", "--format=tformat:%x00%H%x00",
+        "--diff-merges=first-parent", "--name-only", "--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv",
+        "-z", `--max-count=${FIRST_PARENT_LIMIT + 1}`, `${base}..${target}`, "--",
+        ...paths.map((path) => `:(top,literal)${path}`),
       ], true);
-      if (typeof result !== "string") return result;
-      const allowed = new Set(paths);
-      return result.split("\0").map((path) => Buffer.from(path, "latin1")).filter(isUtf8)
-        .map((path) => path.toString("utf8")).filter((path) => allowed.has(path));
+      return typeof result === "string" ? parseHistory(result, paths) : result;
     },
-    async hasIntegrationCommit(base, target, integration) {
-      const rows = await commits(["rev-list", "--first-parent", `--max-count=${INTEGRATION_LIMIT + 1}`, `${base}..${target}`]);
+    async hasIntegrationCommit(base, target, source, integration) {
+      const rows = await (firstParents ??= scanFirstParents(base, target));
       if ("code" in rows) return rows;
-      if (rows.includes(integration)) return true;
-      return rows.length <= INTEGRATION_LIMIT ? false :
+      const sourceAt = rows.indexOf(source);
+      const integrationAt = rows.indexOf(integration);
+      if (sourceAt >= 0 && integrationAt >= 0) return integrationAt <= sourceAt;
+      return rows.length <= FIRST_PARENT_LIMIT ? false :
         { code: "git.target_history_limit", reason: "A reported integration commit falls outside the bounded first-parent history." };
     },
   };

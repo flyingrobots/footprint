@@ -35,6 +35,7 @@ export interface GhPort {
   repository(): Promise<GhRepository | Failure>;
   /** Commit contents and compares over the API, for heads that are not local; bounded per run. */
   readonly remote: Remote;
+  rateLimit(): Failure | null;
   /** The login gh is authenticated as. */
   login(): Promise<string | GhFailure>;
   headCommit(pullRequest: number): Promise<CommitId | GhFailure>;

@@ -157,8 +157,11 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
     status: merged.status,
     merge_base: merged.mergeBase,
     target_commit: merged.targetCommit,
+    target_ref: merged.targetRef,
+    target_branch: merged.targetBranch,
+    repository: merged.repository,
     pull_requests: merged.pullRequests.map((row) => ({
-      number: row.number, integration_commit: row.integrationCommit, shared_files: row.sharedFiles,
+      number: row.number, base_branch: row.baseBranch, integration_commit: row.integrationCommit, shared_files: row.sharedFiles,
     })),
     ...(merged.reason === undefined ? {} : { reason: { code: merged.reason.code, reason: merged.reason.reason } }),
   };

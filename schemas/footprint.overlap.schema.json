@@ -369,20 +369,24 @@
     },
     "merged_since_base": {
       "type": "object",
-      "required": ["status", "merge_base", "target_commit", "pull_requests"],
+      "required": ["status", "merge_base", "target_commit", "target_ref", "target_branch", "repository", "pull_requests"],
       "additionalProperties": false,
       "properties": {
         "status": { "enum": ["complete", "partial", "unavailable"] },
         "merge_base": { "type": ["string", "null"], "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
         "target_commit": { "type": ["string", "null"], "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+        "target_ref": { "type": "string", "minLength": 1 },
+        "target_branch": { "type": ["string", "null"], "minLength": 1 },
+        "repository": { "type": ["string", "null"], "minLength": 1 },
         "pull_requests": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["number", "integration_commit", "shared_files"],
+            "required": ["number", "base_branch", "integration_commit", "shared_files"],
             "additionalProperties": false,
             "properties": {
               "number": { "type": "integer", "minimum": 1 },
+              "base_branch": { "type": "string", "minLength": 1 },
               "integration_commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
               "shared_files": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
             }

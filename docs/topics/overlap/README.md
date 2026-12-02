@@ -42,19 +42,23 @@ clean merge is textual evidence only: it does not say the two changes work toget
 
 Footprint pins the target to the left endpoint of the range or to the separate
 `--target` ref. It finds the merge base of that commit and the candidate head.
-A first-parent Git log after that base supplies commits touching candidate paths.
-The diff against each commit's first parent confirms its shared paths. Both names
+A first-parent Git log after that base supplies paths changed against each commit’s first parent.
+Footprint keeps exact path matches. Both names
 of a candidate rename can match. The path lookup includes only literal names.
 
 The GitHub commit association supplies the pull request number. Footprint retains
-merged associations for the selected repository and checks the destination branch
-when it can confirm the branch name. The integration commit must be on the same
+merged associations for the selected repository. For a named branch, it also verifies
+the destination branch, resolving an upstream alias to its configured branch name. If
+it cannot connect a named target to the repository, coverage is unavailable. For a raw
+commit or tag, it reports the recorded destination in each row because a snapshot has
+no single destination branch. The integration commit must be on the same
 first-parent history after the merge base. A rebase can associate several commits
 with the same pull request, so their paths combine in one row. A direct push with
 an empty association contributes no row.
 [GitHub commit associations](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
 
-Footprint considers up to 64 path-relevant target commits and uses the same
+The Git path scan reads at most 1025 records and filters out descendant-only changes
+before applying the limit of 64 matches. Footprint uses the same
 32-call GitHub budget as the open-PR symbol analysis. That analysis runs first.
 A rate limit ends further API requests. Verifying a rebase integration point
 checks at most the first 1025 entries in the target's first-parent range.

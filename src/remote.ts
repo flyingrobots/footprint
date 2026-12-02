@@ -46,6 +46,7 @@ export interface Remote {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
+  rateLimit(): Failure | null;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
 }
 
@@ -137,6 +138,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
       }
       return request;
     },
+    rateLimit: () => limited,
     stats: () => ({ calls, budget, timeoutMs: api.timeoutMs }),
   };
 }
