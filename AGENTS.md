@@ -98,7 +98,7 @@ _Table 1. Tier 1 statuses in display order. Each occurrence needs its own eviden
 | ⚖️ Licence | A measured change to a recognised licence path |
 | 🧳 Large file | A supported per-file measurement matches an approved size rule. The badge is held until that measurement and rule exist. |
 | 🤖 Mostly generated | The computed generated or vendored share is at least 50%. |
-| ✨ Export additions | The export diff reports an addition. Add the visibility qualifier when verified, as in **Export additions (crate-private)**. |
+| ✨ Export additions | The export diff reports an addition. State verified visibility, as in **Export additions (crate-private)**. If visibility is unverified, say so. |
 | ⬆️ Dependency bump | Structured diff identifies an applicable dependency key in a package manifest |
 | 🧱 Stacked | Verified PR base/head links establish a stack |
 | 🐣 Draft | GitHub identifies the PR as a draft |

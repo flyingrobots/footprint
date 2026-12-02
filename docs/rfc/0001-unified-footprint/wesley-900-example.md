@@ -22,11 +22,11 @@ The scan found no shared path between #900 and the five other open PRs. #900 lin
 
 | Wave | Pull requests |
 | --- | --- |
-| 1 | #894, #898, #899, #900 |
+| 1 | #894, #898, #899 |
 | 2 | #895 |
 | 3 | #896 |
 
-_Table 1. The posted repository-wide wave proposal. Its three overlap edges involve other PRs, and it places #900 alongside the first wave._
+_Table 1. The posted waves for other PRs. The original first wave also contained #900, whose overlap is reported above._
 
 The edges are #894–#895, #894–#896, and #895–#896. Each pair shares `Cargo.lock`. Graft has no grammar for that file, so each symbol comparison is undetermined. The planner separated those pairs using file-level overlap. These edges do not establish a landing dependency for #900.
 
@@ -135,15 +135,15 @@ The overlap snapshot and graft observations come from the posted report. Test de
 **Base** · `34d1df25289aad74b7fe9ebd72324d5a4d35b8b4`\
 **Head** · `938f89fdc1b965b97b831a9c01b728a1df5ebe53`
 
-| Item | Source |
-| --- | --- |
-| Table 1 | `gh pr list` and `gh pr diff --name-only`. Symbol placement uses zero-context diffs and graft outlines when available. The recorded run used 0 of 24 available outline calls. Waves are a greedy first-fit proposal. |
-| Table 2 | Graft's `graft.cli.struct_exports` 1.0.0 and Footprint's whole-word scan of tracked non-binary working-tree files. The code reading comes from the posting agent. |
-| Table 3 | Added Rust `#[test]` declarations and pinned head lines, checked against the base-to-head diff. |
-| Table 4 | `git diff --numstat` and Footprint's file classifier. `graft struct review` supplies the structural counts above it. |
-| Table 5 | `git diff --numstat`, changed hunk ranges, and selected anchors from the evaluated head. |
-| Table 6 | Sources mapped for this preview. |
-| Table 7 | The Changelog in the posted report. |
+| Item | Shows | Computed by |
+| --- | --- | --- |
+| Table 1 | Merge waves proposed for other PRs | `gh pr list` and `gh pr diff --name-only`. Symbol placement uses zero-context diffs and graft outlines when available. The run used 0 of 24 available outline calls. Waves are a greedy first-fit proposal. |
+| Table 2 | Export additions and identifier matches | Graft's `graft.cli.struct_exports` 1.0.0 and Footprint's whole-word scan of tracked non-binary working-tree files. The code reading comes from the posting agent. |
+| Table 3 | Added Rust test declarations | Rust `#[test]` declarations and pinned head lines, checked against the base-to-head diff. |
+| Table 4 | Composition by file kind | `git diff --numstat` and Footprint's file classifier. `graft struct review` supplies the structural counts above it. |
+| Table 5 | Changed paths and review entry points | `git diff --numstat`, changed hunk ranges, and selected anchors from the evaluated head. |
+| Table 6 | Evidence source for each numbered item | RFC prototype source mapping. |
+| Table 7 | Publication record | Changelog in the posted report. |
 
 _Table 6. Each numbered table's evidence source._
 
