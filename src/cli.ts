@@ -23,6 +23,7 @@ import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
+import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { parseArgs } from "./args.ts";
 import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./impact.ts";
 import { commentCommand } from "./comment.ts";
@@ -219,7 +220,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastMarkdown = blastRadius(surface, unanalysed, blastBudget(compositionLength, landingMarkdown.length, maxChars), BLAST_LIMITS, impact);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET);
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact);
   if (impact !== undefined) {
     const rows = surface.available && surface.surface.callSiteScan.available ? surfaceCallSiteRows(surface.surface) : [];
     const unmatched = unmatchedEntries(impact, rows);

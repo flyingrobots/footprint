@@ -15,6 +15,7 @@ import type { TargetContainment } from "./target-containment.ts";
 import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
+import { caption, numberCaptions } from "./report-sources.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, REPORT_LIMIT, clamp, shrinkToFit, type BlastLimits, type Rendered } from "./bound.ts";
 
 export interface GutCheck {
@@ -87,17 +88,7 @@ function section(title: string, opening: string, ...parts: string[]): string {
   return [`## ${title}`, opening, ...parts].filter((part) => part !== "").join("\n\n");
 }
 
-type CaptionKind = "Figure" | "Table" | "Listing";
-
-/** Reserve enough digits for every caption in a bounded report before allocating the budgets. */
-function caption(kind: CaptionKind, description: string): string {
-  return `_${kind} 0000. ${description}_`;
-}
-
-export function numberCaptions(markdown: string): string {
-  const next: Record<CaptionKind, number> = { Figure: 0, Table: 0, Listing: 0 };
-  return markdown.replace(/^_(Figure|Table|Listing) 0000\. /gm, (_, kind: CaptionKind) => `_${kind} ${++next[kind]}. `);
-}
+export { numberCaptions };
 
 export function render(
   c: Composition,
@@ -149,18 +140,21 @@ export function compositionSections(
     `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
+    true,
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
     shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
     available,
     "the composition and structural evidence",
+    true,
   );
   const filesBudget = available - evidence.length;
   const changedFiles = clamp(
     shrinkToFit({ files: FILES_SHOWN }, (limits) => compositionFiles(changes, limits.files), filesBudget).text,
     filesBudget,
     "the changed files",
+    true,
   );
   return { opening, evidence, changedFiles };
 }
@@ -201,7 +195,7 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
-  evidence.push(table(c), caption("Table", "Changed lines and files by kind."));
+  evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n")),
@@ -226,7 +220,7 @@ function compositionFiles(changes: readonly FileChange[], limit: number): Render
   if (visible.length > 0) {
     const rows = visible.map(({ kind, file }) => `| ${pipes(codeSpan(file.path))} | ${file.binary ? `${kind} (binary)` : kind} | ${file.binary ? "—" : file.added} | ${file.binary ? "—" : file.removed} |`);
     parts.push(["| File | Kind | Added | Removed |", "| --- | --- | ---: | ---: |", ...rows].join("\n"),
-      caption("Table", "Changed paths by file kind."));
+      caption("Table", "Changed paths by file kind.", "`git diff --numstat` and Footprint’s file classifier."));
   }
   const omitted = changes.length - visible.length;
   if (omitted > 0) {
@@ -253,7 +247,7 @@ const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
  * observation about paths, not a verdict, and the sentence says which rule found it.
  */
 export function renderLanding(l: Landing, budget: number = LANDING_BUDGET): string {
-  return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section");
+  return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section", true);
 }
 
 /** How many before-merge items and after-merge steps are written out before the rest are counted. */
@@ -314,7 +308,7 @@ export function blastRadius(
   impact?: ImpactIndex,
 ): string {
   const start = { symbols: limits.symbols, sites: limits.sites };
-  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact), budget).text, budget, "the blast-radius section");
+  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact), budget).text, budget, "the blast-radius section", true);
 }
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
@@ -364,7 +358,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
       `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`,
     );
     const left = rows.length - kept.length;
-    const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.")] : [];
+    const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.", EXPORT_SOURCE)] : [];
     if (left > 0) {
       parts.push(
         `<sub>${left} more exported symbol${left === 1 ? "" : "s"} omitted (${kept.length} of ${rows.length} shown, signature-changed and removed first) ` +
@@ -474,7 +468,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
   const head = impact === undefined
     ? "| Symbol | Call sites | By system | Not `None needed` |\n| --- | ---: | --- | ---: |"
     : `| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | ---: | --- | ---: | --- | --- |`;
-  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system."));
+  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system.", IDENTIFIER_SOURCE));
   const left = heavy.length - shown.length;
   if (left > 0) {
     out.push("", `<sub>${left} more symbol${left === 1 ? "" : "s"} with more than ${above} call sites omitted; the blast-radius result line carries every one.</sub>`);
@@ -550,7 +544,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
         `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.`,
     );
   }
-  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.")] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
+  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.", IDENTIFIER_SOURCE)] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
 }
 
 /**
@@ -589,10 +583,10 @@ function pipes(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 
-const FROM_GROUPING = `<sub>**The grouping.** ${SYSTEM_RULE_DETAIL} **The mitigations.** ${MITIGATION_RULE}</sub>`;
+const FROM_GROUPING = `**The grouping.** ${SYSTEM_RULE_DETAIL} **The mitigations.** ${MITIGATION_RULE}`;
 
 const FROM_SCAN =
-  "<sub>Call sites are footprint's own whole-word identifier scan, not graft's: every whole-word occurrence of the name in the tracked, non-binary files of the working tree (`grep -w`'s boundary -- a letter, digit or underscore in any script). It counts the declaration itself and a mention in a comment, a string or prose, and it cannot see a call through dynamic dispatch or a re-export under another name. Evidence to check, not a call graph.</sub>";
+  "Call sites are footprint's own whole-word identifier scan, not graft's: every whole-word occurrence of the name in the tracked, non-binary files of the working tree (`grep -w`'s boundary -- a letter, digit or underscore in any script). It counts the declaration itself and a mention in a comment, a string or prose, and it cannot see a call through dynamic dispatch or a re-export under another name. Evidence to check, not a call graph.";
 
 /**
  * The languages this change could not have been symbol-analysed in, independent of whether graft
@@ -603,7 +597,7 @@ function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary
   if (unanalysed.length === 0) {
     return {
       summary: "",
-      detail: "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>",
+      detail: "Every changed source file was in a language footprint recognises graft's grammars can parse.",
     };
   }
   const total = unanalysed.reduce((n, u) => n + u.count, 0);
@@ -613,7 +607,9 @@ function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary
 }
 
 const FROM_GRAFT =
-  "<sub>Exported symbols from `graft struct exports --json` (`graft.cli.struct_exports` 1.0.0). Whatever graft parses counts as an export surface, including fields in config and lock files.</sub>";
+  "Graft’s export surface includes fields in config and lock files.";
+const EXPORT_SOURCE = "`graft struct exports --json` (`graft.cli.struct_exports` 1.0.0). Identifier counts, when shown, come from Footprint’s whole-word scan.";
+const IDENTIFIER_SOURCE = "Footprint’s whole-word scan of tracked, non-binary working-tree files.";
 
 /** A signature is verbatim in the result; a table cell cannot carry its newlines or pipes. */
 function cell(signature: string | undefined): string {
@@ -627,7 +623,7 @@ function cell(signature: string | undefined): string {
  * composition section above stays exactly what it was.
  */
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT): string {
-  return clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), budget).text, budget, "the overlap section");
+  return clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), budget).text, budget, "the overlap section", true);
 }
 
 /** How many pull requests, conflicts and waves the overlap section names before it counts the rest. */
@@ -761,9 +757,9 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  const method = "<sub>The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method = "The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.`;
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);

@@ -15,7 +15,7 @@ import {
 } from "../src/exports.ts";
 import { parseExportSurface } from "../src/adapters/graft.ts";
 import type { CallSite, CallSiteScan } from "../src/callsites.ts";
-import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
+import { blastRadius, numberCaptions, render, renderLanding, renderOverlap } from "../src/render.ts";
 import { BLAST_LIMITS, LANDING_BUDGET, REPORT_LIMIT, UNBOUNDED_BLAST, blastBudget, clamp } from "../src/bound.ts";
 import { compose } from "../src/footprint.ts";
 import type { FileChange } from "../src/footprint.ts";
@@ -252,6 +252,23 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown).not.toContain("| Change | Symbol |");
     const additions = markdown.slice(markdown.indexOf("## What it adds"));
     expect(additions).toContain("The blast-radius result carries the full list");
+  });
+
+  test("Sources omits an undisplayed table and preserves the route to its evidence", () => {
+    const surface = fixture({ added: 1, changed: 1, commonSites: 0, uniqueSites: 0 });
+    const full = numberCaptions(blastRadius(surface, [], REPORT_LIMIT), true);
+    const shortened = numberCaptions(blastRadius(surface, [], REPORT_LIMIT, { ...BLAST_LIMITS, symbols: 0 }), true);
+    expect(full).toMatch(/\| Table \d+ \| Changes to the export surface/);
+    expect(shortened).not.toContain("Changes to the export surface");
+    expect(shortened).toContain("the blast-radius result line carries every one");
+  });
+
+  test("an unfit finding is omitted with a notice when its qualifier cannot fit", () => {
+    const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable. ".repeat(200) } };
+    const markdown = blastRadius(unavailable, [], 300);
+    expect(markdown).toContain("Details of the blast-radius section were omitted");
+    expect(markdown).not.toContain("Export-surface diff unavailable");
+    expect(markdown.length).toBeLessThanOrEqual(300);
   });
 
   test("the last resort cuts any text to the bound, closes what it opened and states what it cut", () => {
