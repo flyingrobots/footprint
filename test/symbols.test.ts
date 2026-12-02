@@ -444,18 +444,33 @@ describe("symbol-level overlap through the CLI", () => {
     expect(await readOverlap(dir, bin, "main...refs/remotes/upstream/current")).toMatchObject({ self: 7, stack: null });
   });
 
-  test("the CLI uses a configured upstream branch name for a local alias", async () => {
+  test("the CLI uses a configured upstream branch name for a local alias without a competing PR", async () => {
     const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
     const commit = heads.current!;
     await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
     await git(dir, "update-ref", "refs/remotes/upstream/current", commit);
     await git(dir, "switch", "-q", "-c", "inspect", "--track", "upstream/current");
-    const bin = await fakeGh(dir, main, [
-      { number: 7, head: commit, branch: "inspect", files: ["lib.ts"] },
-      { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
-    ], { repository: true });
-
+    const other = { number: 7, head: commit, branch: "other", files: ["lib.ts"] };
+    const current = { number: 8, head: commit, branch: "current", files: ["lib.ts"] };
+    const bin = await fakeGh(dir, main, [other, current], { repository: true });
     expect(await readOverlap(dir, bin, "main...HEAD")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+
+    const ambiguous = await fakeGh(dir, main, [{ ...other, branch: "inspect" }, current], { repository: true });
+    expect(await readOverlap(dir, ambiguous, "main...HEAD")).toMatchObject({ self: 7, stack: null });
+  });
+
+  test("a local branch can be published under its own name while tracking a different branch", async () => {
+    const { dir, heads, main } = await fixture({ feature: { lib: alphaBody }, base: { lib: betaBody } });
+    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
+    await git(dir, "update-ref", "refs/remotes/upstream/main", heads.base!);
+    await git(dir, "branch", "--set-upstream-to=upstream/main", "feature");
+    const base = { number: 7, head: heads.base!, branch: "main", files: ["lib.ts"] };
+    const feature = { number: 8, head: heads.feature!, branch: "feature", files: ["lib.ts"] };
+    const bin = await fakeGh(dir, main, [base, feature], { repository: true });
+    expect(await readOverlap(dir, bin, "main...feature")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+
+    const missing = await fakeGh(dir, main, [base], { repository: true });
+    expect(await readOverlap(dir, missing, "main...feature")).toMatchObject({ self: null, stack: null });
   });
 
   test("the CLI pins HEAD's branch when a checkout changes during the GitHub listing", async () => {
