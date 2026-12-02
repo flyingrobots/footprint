@@ -359,8 +359,7 @@ describe("symbol-level overlap through the CLI", () => {
   async function fakeGh(
     dir: string,
     base: string,
-    prs: Array<{ number: number; head: string; branch: string; baseBranch?: string; files: string[] }>,
-    options: { readonly repository?: boolean; readonly switchHead?: string } = {},
+    prs: Array<{ number: number; head: string; branch: string; files: string[] }>,
   ): Promise<string> {
     const bin = scratch("bin-");
     for (const exe of ["git", "node"]) {
@@ -368,125 +367,20 @@ describe("symbol-level overlap through the CLI", () => {
       // A symlink, not a shell wrapper: a wrapper would split a path holding a space (flyingrobots/footprint#56).
       if (found !== null) symlinkSync(found, join(bin, exe));
     }
-    const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: p.baseBranch ?? "main", baseRefOid: base })));
+    const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: "main", baseRefOid: base })));
     writeFileSync(join(dir, ".git", "fake-gh-list.json"), list);
     for (const p of prs) writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), `${p.files.join("\n")}\n`);
     const gh = [
       "#!/bin/sh",
       `D=${JSON.stringify(join(dir, ".git"))}`,
-      ...(options.switchHead === undefined ? [] : [
-        `if [ "$1 $2" = "pr list" ]; then git symbolic-ref HEAD refs/heads/${options.switchHead}; fi`,
-      ]),
       'if [ "$1 $2" = "pr list" ]; then /bin/cat "$D/fake-gh-list.json"; exit 0; fi',
       'if [ "$1 $2" = "pr diff" ]; then /bin/cat "$D/fake-gh-diff-$3.txt"; exit 0; fi',
-      ...(options.repository ? [
-        `if [ "$1 $2" = "repo view" ]; then printf '%s\n' '{"nameWithOwner":"upstream/project","url":"https://github.com/upstream/project"}'; exit 0; fi`,
-      ] : []),
       'echo "unexpected gh $*" >&2; exit 1',
     ].join("\n");
     writeFileSync(join(bin, "gh"), `${gh}\n`);
     chmodSync(join(bin, "gh"), 0o755);
     return bin;
   }
-
-  async function readOverlap(dir: string, bin: string, range: string) {
-    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
-    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), range, "--no-fetch"], {
-      cwd: dir, env, stdout: "pipe", stderr: "pipe",
-    });
-    const [output, errors, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    expect({ range, status, errors: status === 0 ? "" : errors }).toEqual({ range, status: 0, errors: "" });
-    return output.trim().split("\n").map((line) => JSON.parse(line) as {
-      _schema?: { id: string };
-      overlap?: { self: number | null; stack: { base: { branch: string } } | null };
-    }).find((line) => line._schema?.id === "footprint.overlap")?.overlap;
-  }
-
-  test("qualified local and tracking refs preserve branch identity through the CLI", async () => {
-    const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
-    const commit = heads.current!;
-    await git(dir, "remote", "add", "origin", "https://github.com/upstream/project");
-    await git(dir, "update-ref", "refs/remotes/origin/current", commit);
-    const bin = await fakeGh(dir, main, [
-      { number: 7, head: commit, branch: "other", files: ["lib.ts"] },
-      { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
-    ], { repository: true });
-    for (const ref of ["current", "refs/heads/current", "origin/current", "refs/remotes/origin/current"]) {
-      const overlap = await readOverlap(dir, bin, `main...${ref}`);
-      expect({ ref, self: overlap?.self, base: overlap?.stack?.base?.branch }).toEqual({ ref, self: 8, base: "main" });
-    }
-  });
-
-  test("the CLI uses only tracking refs belonging to the repository GitHub listed", async () => {
-    const { dir, heads, main } = await fixture({ current: { lib: alphaBody }, fork: { readme: true } });
-    await git(dir, "remote", "add", "origin", "https://github.com/a-fork/project");
-    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
-    await git(dir, "update-ref", "refs/remotes/origin/current", heads.fork!);
-    await git(dir, "update-ref", "refs/remotes/upstream/current", heads.current!);
-    const bin = await fakeGh(dir, main, [
-      { number: 7, head: heads.current!, branch: "other", files: ["lib.ts"] },
-      { number: 8, head: heads.current!, branch: "current", files: ["lib.ts"] },
-    ], { repository: true });
-
-    expect(await readOverlap(dir, bin, "main...refs/remotes/origin/current")).toMatchObject({ self: null, stack: null });
-    expect(await readOverlap(dir, bin, "main...refs/remotes/upstream/current")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
-  });
-
-  test("the CLI withholds a stack when a verified branch and pinned SHA point to different pull requests", async () => {
-    const { dir, heads, main } = await fixture({ current: { lib: alphaBody }, stale: { lib: betaBody } });
-    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
-    await git(dir, "update-ref", "refs/remotes/upstream/current", heads.stale!);
-    const bin = await fakeGh(dir, main, [
-      { number: 7, head: heads.stale!, branch: "other", files: ["lib.ts"] },
-      { number: 8, head: heads.current!, branch: "current", files: ["lib.ts"] },
-    ], { repository: true });
-
-    expect(await readOverlap(dir, bin, "main...refs/remotes/upstream/current")).toMatchObject({ self: 7, stack: null });
-  });
-
-  test("the CLI uses a configured upstream branch name for a local alias without a competing PR", async () => {
-    const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
-    const commit = heads.current!;
-    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
-    await git(dir, "update-ref", "refs/remotes/upstream/current", commit);
-    await git(dir, "switch", "-q", "-c", "inspect", "--track", "upstream/current");
-    const other = { number: 7, head: commit, branch: "other", files: ["lib.ts"] };
-    const current = { number: 8, head: commit, branch: "current", files: ["lib.ts"] };
-    const bin = await fakeGh(dir, main, [other, current], { repository: true });
-    expect(await readOverlap(dir, bin, "main...HEAD")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
-
-    const ambiguous = await fakeGh(dir, main, [{ ...other, branch: "inspect" }, current], { repository: true });
-    expect(await readOverlap(dir, ambiguous, "main...HEAD")).toMatchObject({ self: 7, stack: null });
-  });
-
-  test("a local branch can be published under its own name while tracking a different branch", async () => {
-    const { dir, heads, main } = await fixture({ feature: { lib: alphaBody }, base: { lib: betaBody } });
-    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
-    await git(dir, "update-ref", "refs/remotes/upstream/main", heads.base!);
-    await git(dir, "branch", "--set-upstream-to=upstream/main", "feature");
-    const base = { number: 7, head: heads.base!, branch: "main", baseBranch: "release", files: ["lib.ts"] };
-    const feature = { number: 8, head: heads.feature!, branch: "feature", files: ["lib.ts"] };
-    const bin = await fakeGh(dir, main, [base, feature], { repository: true });
-    expect(await readOverlap(dir, bin, "main...feature")).toMatchObject({ self: 8, stack: { below: [7], base: { branch: "release" } } });
-
-    const missing = await fakeGh(dir, main, [base], { repository: true });
-    expect(await readOverlap(dir, missing, "main...feature")).toMatchObject({ self: null, stack: null });
-  });
-
-  test("the CLI pins HEAD's branch when a checkout changes during the GitHub listing", async () => {
-    const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
-    const commit = heads.current!;
-    await git(dir, "remote", "add", "origin", "https://github.com/upstream/project");
-    await git(dir, "branch", "different", commit);
-    await git(dir, "checkout", "-q", "current");
-    const bin = await fakeGh(dir, main, [
-      { number: 7, head: commit, branch: "different", files: ["lib.ts"] },
-      { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
-    ], { repository: true, switchHead: "different" });
-
-    expect(await readOverlap(dir, bin, "main...HEAD")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
-    expect(await git(dir, "symbolic-ref", "--short", "HEAD")).toBe("different");
-  });
 
   withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.4.0", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });

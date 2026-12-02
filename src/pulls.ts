@@ -15,7 +15,7 @@
 
 import { LIST_LIMIT, rangeMatches, underReview, type PullRequest, type RangeHead } from "./overlap.ts";
 import { pullStack, type PullStack } from "./stack.ts";
-import type { GhPort, GitIdentityPort, GitRef } from "./ports/index.ts";
+import type { CommitId, GhPort, GitIdentityPort, GitRef } from "./ports/index.ts";
 import { fetchSourceFor } from "./mergetree.ts";
 
 export interface PullsFailure {
@@ -92,6 +92,19 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
   return { self, stack };
 }
 
+
+export interface PinnedHead {
+  readonly ref: string;
+  readonly commit: CommitId | null;
+  readonly symbolic: GitRef | null;
+}
+
+/** Capture the head's ref and commit before reading pull request metadata. */
+export async function pinHead(git: GitIdentityPort, ref: string): Promise<PinnedHead> {
+  const symbolic = await git.symbolicRef(ref);
+  const commit = await git.resolve(symbolic?.ref ?? ref);
+  return { ref, commit, symbolic };
+}
 
 export interface PullSource {
   readonly fetchFrom: string;

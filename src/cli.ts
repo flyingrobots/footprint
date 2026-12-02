@@ -6,12 +6,12 @@ import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
-import type { GhPort, GitIdentityPort, GitRef, GraftPort } from "./ports/index.ts";
+import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
-import { isFailure, listOpenPullRequests, pullContext, pullSource, rangeBranch } from "./pulls.ts";
+import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -89,8 +89,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const ends = rangeEnds(range);
   const git = gitIdentity(ctx.cwd);
   const baseId = await git.resolve(ends.base);
-  const symbolicHead = await git.symbolicRef(ends.head);
-  const headId = await git.resolve(symbolicHead?.ref ?? ends.head);
+  const pinnedHead = await pinHead(git, ends.head);
+  const headId = pinnedHead.commit;
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -187,7 +187,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), { ref: ends.head, commit: headId, symbolic: symbolicHead }, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
   out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
 }
 
@@ -200,7 +200,7 @@ async function crossPullRequest(
   ctx: CommandContext,
   git: GitIdentityPort,
   changed: readonly string[],
-  headRef: { readonly ref: string; readonly commit: string | null; readonly symbolic: GitRef | null },
+  headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
   mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
