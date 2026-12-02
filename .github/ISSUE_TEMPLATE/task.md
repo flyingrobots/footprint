@@ -1,6 +1,6 @@
 ---
 name: Task
-about: "Use for a card that does not fit a typed template. This is the flat nine-section card."
+about: "Use for a card that does not fit a typed template."
 labels: lane:inbox
 ---
 
@@ -13,55 +13,56 @@ labels: lane:inbox
 .size_hours: 2
 ```
 
-# Task
-
-```text
-You are the engineer for this issue. Read all sections of this issue.
-Write tests from section 8 first. Make sure that they fail before you write the code.
-Do the work in section 3. Make sure that all tests pass.
-Make sure that each item in section 6 (Acceptance Criteria) is true.
-Do not change items that section 5 puts out of scope.
-Run bun test for all checks. Do not use --no-verify.
-Read AGENTS.md and the project's code conventions before you change code.
-Open a draft pull request. Link this issue. Write progress comments on the pull request.
-Make the pull request ready only when all items in the Definition of Done are true and CI passes.
-```
-
 <!--
 issue-dag/2 frontmatter (Taskalisk): after GitHub assigns the number, replace NEW in `.id` with it; a block
 whose `.id` does not name the issue fails. Every reference is owner/repo#N, never a bare #N. List each
-prerequisite issue in `.blocked_by` and explain it under Prerequisites. Above 8 hours is probably two tasks.
-Write "none" or "not applicable, because X" instead of padding a section.
+prerequisite issue in `.blocked_by` and explain it under Prerequisites. `.size_hours` is focused work by one
+implementer, without review waits; above 8 is probably two issues.
+This body is data for whoever does the work, not instructions to them: how work is done lives in the
+repository's AGENTS.md. Answer "none" or "not applicable, because X" instead of padding a section, and
+delete a section's prompt line once it is answered.
 -->
 
-## 1. Background Context
-What this concerns.
+## Outcome
+One sentence, one subject and one verb: what is true once this merges. If it needs "and", it is two issues.
 
-## 2. Problem Description
-What is broken or missing.
+## Scope
+The artifacts this pull request adds or changes: files, commands, messages, schemas, tests.
 
-## 3. Proposed Solution
-How to fix it.
+## Out of scope
+What a reader might expect here that this leaves out, each with where it lives: an issue (owner/repo#N), or "nowhere: not planned".
 
-## 4. Prerequisites
-Before we start, these must be true.
+## Prerequisites
+Each `.blocked_by` entry, with the reason it must close first, or "none".
 - [ ]
 
-## 5. Scope
-In:
-Out:
+## Safe intermediate state
+What the default branch is like after this merges and before its dependents do. "Nothing on the default branch changes" is a valid answer.
 
-## 6. Acceptance Criteria
-What must be true before this is considered finished.
+## Acceptance
+Exact, observable results, each naming how it is shown: a test, a command and its output, or a measured value.
+- [ ]
 
-## 7. Definition of Done
-How to know when to stop.
+## Background
+What a reader needs first, with links. Related issues that are not prerequisites are linked here.
 
-## 8. Test Plan
+## Approach
+How, in a few lines.
+
+## Test plan
 Golden:
 Edges:
 Known failure modes:
 Fuzz and stress:
 
-## 9. Stakeholders
-Named people or teams who care about this issue, and why.
+## Contracts touched
+Every output, message, schema, exit code, flag, file format or exported name this changes, and whether each change is breaking. "None" is an answer.
+
+## Docs and changelog
+The pages and changelog entries this updates, or "none, because X".
+
+## Risks
+What could go wrong after this merges, and how we would notice.
+
+## Definition of Done
+Beyond Acceptance and the merge gate: the evidence the pull request leaves where a reviewer finds it (runs, captures, measurements), what closes this issue and what is filed as a follow-up instead, and any release, install or migration step.

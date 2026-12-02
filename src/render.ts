@@ -17,6 +17,7 @@ import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
+import type { Codeowners } from "./codeowners.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, REPORT_LIMIT, clamp, shrinkToFit, type BlastLimits, type Rendered } from "./bound.ts";
 
 export interface GutCheck {
@@ -309,13 +310,27 @@ export function blastRadius(
   budget: number = REPORT_LIMIT,
   limits: BlastLimits = BLAST_LIMITS,
   impact?: ImpactIndex,
+  codeowners?: Codeowners,
 ): string {
   const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length };
-  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact), budget).text, budget, "the blast-radius section", true);
+  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners), budget).text, budget, "the blast-radius section", true);
+}
+
+function codeownersNote(codeowners: Codeowners | undefined): string {
+  switch (codeowners?.status) {
+    case "available":
+      return `Declared owners come from ${codeSpan(codeowners.source)} at the pinned base ${codeSpan(codeowners.base)}. GitHub account and team permissions were not checked.`;
+    case "missing":
+      return `No CODEOWNERS file at the pinned base ${codeSpan(codeowners.base)}.`;
+    case "unavailable":
+      return `Declared CODEOWNERS unavailable. ${evidenceText(codeowners.reason.reason)}`;
+    default:
+      return "";
+  }
 }
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
-function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits & { readonly languages: number }, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites" | "languages"> {
+function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits & { readonly languages: number }, impact: ImpactIndex | undefined, codeowners: Codeowners | undefined): Rendered<"symbols" | "sites" | "languages"> {
   const out: string[] = [];
   const languages = languageCoverage(unanalysed, limits.languages);
   const sizes = { symbols: 0, sites: 0, languages: languages.detail.length };
@@ -330,6 +345,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     return {
       text: section("Blast radius", "The export-surface comparison could not run.",
         languages.summary,
+        codeownersNote(codeowners),
         details("See the unavailable evidence and language coverage", out.join("\n")),
         "The report cannot establish which exports changed."),
       sizes,
@@ -385,7 +401,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     const heavy = heavySymbols(siteRows, limits.summariseAbove);
     const body = [
       ...(heavy.length > 0 ? [heavyTable(heavy, limits.summariseAbove, limits.sites, impact)] : []),
-      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact)),
+      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
     const summary =
@@ -403,7 +419,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening,
     scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
-    languages.summary, out.join("\n"),
+    languages.summary, codeownersNote(codeowners), out.join("\n"),
     "The export comparison lists structural evidence for the evaluated range.");
   const additions = s.added.length === 0 ? "" : section("What it adds",
     `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
@@ -496,10 +512,15 @@ const NOTES_SHOWN = 10;
  * in `skip` are the summarised ones and have no row here. At most `limit` rows are written; the
  * ones with a mitigation other than `None needed` are kept first, and the rest are counted.
  */
-function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined): string {
-  const head = impact === undefined
-    ? "| Symbol | Call site | Mitigation |\n| --- | --- | --- |"
-    : `| Symbol | Call site | Mitigation | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | --- | --- | --- | --- |`;
+function ownerCell(owners: readonly string[]): string {
+  return owners.length === 0 ? "—" : owners.map((owner) => pipes(codeSpan(owner))).join(", ");
+}
+
+function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined, owners: ReadonlyMap<string, readonly string[]> | undefined): string {
+  const columns = ["Symbol", "Call site", "Mitigation"];
+  if (owners !== undefined) columns.push("Declared owners");
+  if (impact !== undefined) columns.push(IMPACT_COLUMNS.impact, IMPACT_COLUMNS.dataFlow);
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const candidates: SystemRow[] = [];
   const elided = new Map<string, number>();
   let symbol: string | null = null;
@@ -524,9 +545,19 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
     const a = impact.forRow(row.symbol, row.site.system, row.site.file);
     return ` ${cellText(a?.impact ?? NOT_ASSESSED)} | ${cellText(a?.dataFlow ?? NOT_ASSESSED)} |`;
   };
-  const body = kept.map((row) => `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${assessed(row)}`);
+  const body = kept.map((row) => {
+    const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
+    return `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${declared}${assessed(row)}`;
+  });
   const title = `**${codeSpan(group.system)}** — ${group.rows.length} call site${group.rows.length === 1 ? "" : "s"}`;
   const notes: string[] = [];
+  if (owners !== undefined && summarised > 0) {
+    const grouped = [...new Set(group.rows.filter((row) => skip.has(row.symbol)).flatMap((row) => owners.get(row.site.file) ?? []))].sort();
+    const shownOwners = grouped.slice(0, Math.min(10, limit));
+    const omittedOwners = grouped.length - shownOwners.length;
+    const more = omittedOwners === 0 ? "" : ` ${omittedOwners} more declared owner${omittedOwners === 1 ? "" : "s"} in the result.`;
+    notes.push(`Declared owners for the files of summarised matches: ${ownerCell(shownOwners)}.${more}`);
+  }
   // One note per capped symbol, up to NOTES_SHOWN of them and never more than the row limit; the
   // symbols past that are counted together, so the total of omitted sites stays exact.
   const all = [...elided.entries()];
@@ -547,7 +578,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
         `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.`,
     );
   }
-  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.", IDENTIFIER_SOURCE)] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
+  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.", owners === undefined ? IDENTIFIER_SOURCE : `${IDENTIFIER_SOURCE} Declared owners use CODEOWNERS from the pinned comparison base.`)] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
 }
 
 /**

@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.1.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.2.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -54,6 +54,19 @@ outside, and guessing which is which would be a figure that was not computed.
 The base is the **merge base** when the range is written with three dots (`origin/main...HEAD`,
 which is the default), so symbols the default branch moved elsewhere are not attributed to this
 change. A two-dot range is compared end to end, exactly as given.
+
+## Declared CODEOWNERS
+
+The report uses the pinned left endpoint of the range for CODEOWNERS. In a three-dot range
+that is the named base branch's pinned commit. The export comparison has its own merge base.
+Footprint reads the first file it finds in `.github/CODEOWNERS`, `CODEOWNERS`, and
+`docs/CODEOWNERS`, in that order.
+
+For each file found by the identifier scan, the last matching valid rule supplies the declared
+owners. An ownerless rule can override an earlier match. Owner labels are rendered in code spans.
+The result records these declarations, and GitHub determines account and team eligibility.
+A missing or unreadable CODEOWNERS file is reported once without an owners column.
+[GitHub CODEOWNERS syntax](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-syntax)
 
 ## Call sites, and why they are footprint's own
 
