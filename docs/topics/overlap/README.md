@@ -406,7 +406,7 @@ When a commit matches multiple pull requests, a unique branch verified in
 the listed repository can break the tie. The branch can also identify a
 same-repository pull request when no commit matches. Branch identity can
 come from `HEAD` on a branch, a local branch, or a mapped remote-tracking
-ref. A commit id or tag supplies only the commit. If several pull requests
+ref. A raw commit or an unmapped tag supplies only the commit. If several pull requests
 remain indistinguishable, `self` uses the lowest number and the stack is
 withheld.
 

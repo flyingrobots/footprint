@@ -18,12 +18,12 @@ function fixture() {
     return result.stdout.toString().trim();
   };
   git("init", "-q", "-b", "current");
-  return { git, port: gitIdentity(dir) };
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "base");
+  return { dir, git, port: gitIdentity(dir) };
 }
 
 test("the Git identity adapter and fake agree on local, tracking, raw and missing refs", async () => {
   const { git, port: adapter } = fixture();
-  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "--allow-empty", "-m", "base");
   const commit = git("rev-parse", "HEAD");
   const local = { kind: "local", ref: "refs/heads/current", branch: "current" } as const;
   const tracking = { kind: "tracking", ref: "refs/remotes/upstream/current" } as const;
@@ -74,17 +74,27 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
 });
 
 test("a tracking ref maps back through the configured fetch refspec", async () => {
+  const upstream = fixture();
+  upstream.git("branch", "release");
+  upstream.git("branch", "private/a");
   const { git, port } = fixture();
-  git("config", "--add", "remote.upstream.fetch", "+refs/heads/*:refs/remotes/upstream/review/*");
-  git("config", "--add", "remote.upstream.fetch", "+refs/heads/release:refs/remotes/cache/stable");
+  git("remote", "add", "upstream", upstream.dir);
+  git("config", "--replace-all", "remote.upstream.fetch", "+refs/heads/*:refs/review/upstream/*");
+  git("config", "--add", "remote.upstream.fetch", "+refs/heads/release:remotes/cache/stable");
   git("config", "--add", "remote.upstream.fetch", "^refs/heads/private/*");
-  expect(await port.trackingBranch("refs/remotes/upstream/review/current")).toEqual({ remote: "upstream", branch: "current" });
-  expect(await port.trackingBranch("refs/remotes/cache/stable")).toEqual({ remote: "upstream", branch: "release" });
-  expect(await port.trackingBranch("refs/remotes/upstream/review/private/a")).toBeNull();
+  git("fetch", "--quiet", "--no-tags", "upstream");
+  const custom = "refs/review/upstream/current";
+  const stable = "refs/remotes/cache/stable";
+  expect(await port.symbolicRef(custom)).toEqual({ kind: "other", ref: custom });
+  expect(await port.resolve(custom)).toBe(upstream.git("rev-parse", "current"));
+  expect(await port.resolve(stable)).toBe(upstream.git("rev-parse", "release"));
+  expect(await port.trackingBranch(custom)).toEqual({ remote: "upstream", branch: "current" });
+  expect(await port.trackingBranch(stable)).toEqual({ remote: "upstream", branch: "release" });
+  expect(await port.trackingBranch("refs/review/upstream/private/a")).toBeNull();
   expect(await port.trackingBranch("refs/remotes/upstream/current")).toBeNull();
   git("config", "--add", "remote.upstream.fetch", "+refs/tags/*:refs/remotes/tags/*");
   expect(await port.trackingBranch("refs/remotes/tags/release")).toBeNull();
 
-  git("config", "--add", "remote.origin.fetch", "+refs/heads/unrelated:refs/remotes/upstream/review/current");
-  expect(await port.trackingBranch("refs/remotes/upstream/review/current")).toBeNull();
+  git("config", "--add", "remote.origin.fetch", "+refs/heads/unrelated:refs/remotes/cache/stable");
+  expect(await port.trackingBranch(stable)).toBeNull();
 });

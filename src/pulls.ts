@@ -83,10 +83,12 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
   const matches = rangeMatches(latest, head);
   const match = latest.find((pull) => pull.number === self);
   const exact = head.commit !== null && match?.headCommit === head.commit;
+  const uncertainPeer = !exact && head.branch !== null && latest.some((pull) =>
+    pull.headBranch === head.branch && pull.crossRepository === undefined);
   const alternate = head.upstreamBranch !== undefined && head.upstreamBranch !== head.branch;
   const branchAgrees = head.branch === null || (match?.crossRepository === false && match.headBranch !== undefined &&
     (match.headBranch === head.branch || (exact && match.headBranch === head.upstreamBranch)));
-  const stack = matches.length === 1 && matches[0] === self && branchAgrees && (!alternate || exact)
+  const stack = matches.length === 1 && matches[0] === self && branchAgrees && !uncertainPeer && (!alternate || exact)
     ? pullStack(latest, self, latest.length >= pulls.limit)
     : null;
   return { self, stack };
@@ -128,9 +130,9 @@ export async function pullSource(gh: GhPort, git: GitIdentityPort): Promise<Pull
 
 /** A pinned branch name identifies a pull request only for the repository gh listed. */
 export async function rangeBranch(symbolic: GitRef | null, source: PullSource | undefined, git: GitIdentityPort): Promise<Pick<RangeHead, "branch" | "upstreamBranch">> {
-  if (source === undefined || symbolic === null || symbolic.kind === "other") return { branch: null };
+  if (source === undefined || symbolic === null) return { branch: null };
 
-  if (symbolic.kind === "tracking") {
+  if (symbolic.kind !== "local") {
     const remote = await git.trackingBranch(symbolic.ref);
     return { branch: remote !== null && source.repositoryRemotes.includes(remote.remote) ? remote.branch : null };
   }

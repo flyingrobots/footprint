@@ -63,6 +63,13 @@ function refCapture(pattern: string, ref: string): string | null {
   return ref.slice(prefix.length, ref.length - suffix.length);
 }
 
+/** Exact fetch destinations can omit their namespace. Wildcard destinations are literal patterns. */
+function fetchDestination(target: string): string {
+  if (target.startsWith("refs/") || target.includes("*")) return target;
+  if (/^(?:heads|tags|remotes)\//.test(target)) return `refs/${target}`;
+  return `${LOCAL_PREFIX}${target}`;
+}
+
 /** Reverse a configured destination. A fetch mapping from a tag or object id cannot identify a PR. */
 function fetchSource(config: string, destination: string): RemoteBranch | null {
   const byRemote = new Map<string, string[]>();
@@ -87,7 +94,7 @@ function fetchSource(config: string, destination: string): RemoteBranch | null {
       const source = mapping?.[1];
       const target = mapping?.[2];
       if (source === undefined || target === undefined) continue;
-      const capture = refCapture(target, destination);
+      const capture = refCapture(fetchDestination(target), destination);
       if (capture === null) continue;
       if (source.includes("*") !== target.includes("*") || source.indexOf("*") !== source.lastIndexOf("*")) return null;
       const expanded = source.replace("*", () => capture);

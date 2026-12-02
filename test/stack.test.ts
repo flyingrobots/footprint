@@ -250,6 +250,14 @@ test("a verified same-repository branch resolves a commit tie with a known fork"
   expect((await overlapFor({ branch: "shared", commit: local.headCommit ?? null }, [unverified, local])).stack).toBeNull();
 });
 
+test("an unknown same-name peer leaves a branch-only stack attribution unconfirmed", async () => {
+  const current = listed(8, "current", "main");
+  const { crossRepository: _unknown, ...unverified } = listed(7, "current", "release");
+  const overlap = await overlapFor({ branch: "current", commit: "f".repeat(40) }, [current, unverified]);
+  expect(overlap.self).toBe(8);
+  expect(overlap.stack).toBeNull();
+});
+
 test("a newer stack observation does not contradict the earlier file-overlap count", async () => {
   const current = listed(8, "current", "main");
   const child = listed(9, "child", "current");
@@ -312,7 +320,7 @@ test("a fork remote cannot identify a same-repository pull request by branch nam
   if (commit === undefined) throw Error("fixture must have a head commit");
   const other = { ...listed(7, "review/current", "main"), headCommit: commit };
   const fork = { kind: "tracking", ref: "refs/remotes/origin/current" } as const;
-  const canonical = { kind: "tracking", ref: "refs/remotes/upstream/review/current" } as const;
+  const canonical = { kind: "other", ref: "refs/review/upstream/current" } as const;
   const git = memoryGitIdentity({
     refs: { [fork.ref]: fork, [canonical.ref]: canonical },
     commits: { [fork.ref]: "f".repeat(40), [canonical.ref]: commit },
