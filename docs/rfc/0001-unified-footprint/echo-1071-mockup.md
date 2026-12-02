@@ -6,9 +6,9 @@ Echo #1071 merged on 2026-11-30 at 13:16:57 UTC. Its merge commit is in the obse
 
 **Also found** · 🥊 Historical-head conflict with #974
 
-📚 Docs only · 🚢 Release
+📚 Docs only · 🚢 Version file matched
 
-**3 files, +427/−49** · The release badge in this draft comes from the version-path rule matching `CHANGELOG.md`. [Echo #1071](https://github.com/flyingrobots/echo/pull/1071).
+**3 files, +427/−49** · The version-path rule matched `CHANGELOG.md`. [Echo #1071](https://github.com/flyingrobots/echo/pull/1071).
 
 Evaluated on 2026-12-02 at 08:34:14 UTC for the RFC replay. Historical base `2e11d01a2e6cdf5e61f2e004a25ac607b2d5afa6`. Evaluated head `d0f9c2839af19130821b345614c00b5b80f582ab`. Observed target `1aac89b8f831047137cfc10c0c2dbba7ec8a0b18`. [Run evidence](echo-1071-evidence.md).
 
@@ -20,7 +20,7 @@ Six of seven open PRs shared at least one path with this historical change. GitH
 > The historical head and #974's sampled head conflict in a text merge, including in `CHANGELOG.md`. Echo #1071 has already landed. The comparison concerns those two heads.
 
 <details>
-<summary>Table 1 names the shared files and text-merge results, and Figure 1 shows when the changes were open.</summary>
+<summary>See shared files, text-merge results, and when the changes were open</summary>
 
 | Open Echo PR | Shared paths | Text merge with #1071's historical head |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ The diff contains documentation only. Graft reported no structural symbol change
 The prototype places added lines with the headings at the historical head and removed lines with the headings at the merge base.
 
 <details>
-<summary>Table 2 places the Markdown changes under their level-two headings.</summary>
+<summary>See the Markdown changes grouped by heading</summary>
 
 | File | Heading | Added | Removed |
 | --- | --- | ---: | ---: |
