@@ -19,7 +19,7 @@ import type { TestDeclarations } from "./test-declarations.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
 import type { Failure, SymbolLevel } from "./symbols.ts";
-import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
+import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
 import type { Codeowners } from "./codeowners.ts";
@@ -584,10 +584,14 @@ function blastSections(
       ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined, contributions)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
+    const attribution = impact !== undefined && body.includes(`| ${IMPACT_COLUMNS.changesBehaviourWhen} |`)
+      ? caption("Listing", "Behaviour, benefits and downsides in the call-site tables.",
+        "Readings supplied by the posting agent through `--impact`.")
+      : "";
     const summary =
       `Call sites by system (${total} across ${groups.length} system${groups.length === 1 ? "" : "s"}, ` +
       `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"}) are listed below`;
-    const block = details(summary, body);
+    const block = details(summary, [body, attribution].filter(Boolean).join("\n\n"));
     sizes.sites += block.length;
     out.push(block, "");
   }
@@ -670,16 +674,19 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
     const systems = [...h.bySystem.entries()].sort(([a], [b]) => a.localeCompare(b));
     const per = systems.map(([sys, n]) => `${pipes(codeSpan(sys))} ${n}`).join(", ");
     // A summarised symbol is assessed per system: one line per system it is called in.
-    const assessed = (pick: "impact" | "dataFlow") =>
-      systems.map(([sys]) => `${pipes(codeSpan(sys))}: ${cellText(impact?.forSystem(h.symbol, sys)?.[pick] ?? NOT_ASSESSED)}`).join("<br>");
-    return `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |` + (impact === undefined ? "" : ` ${assessed("impact")} | ${assessed("dataFlow")} |`);
+    const row = `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |`;
+    if (impact === undefined) return row;
+    const assessments = systems.map(([system]) => ({ label: pipes(codeSpan(system)), assessment: impact.forSystem(h.symbol, system) }));
+    const assessed = IMPACT_FIELDS.map((field) =>
+      assessments.map(({ label, assessment }) => `${label}: ${cellText(assessment?.[field] ?? NOT_ASSESSED)}`).join("<br>"));
+    return `${row} ${assessed.join(" | ")} |`;
   });
   const out = [
     `**Symbols with more than ${above} call sites** — counted by system instead of listed, because a name that common matches whole-word almost anywhere. The result line carries every site.`,
   ];
-  const head = impact === undefined
-    ? "| Symbol | Call sites | By system | Not `None needed` |\n| --- | ---: | --- | ---: |"
-    : `| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | ---: | --- | ---: | --- | --- |`;
+  const columns = ["Symbol", "Call sites", "By system", "Not `None needed`"];
+  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map((_, index) => index === 1 || index === 3 ? "---:" : "---").join(" | ")} |`;
   if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system.", IDENTIFIER_SOURCE));
   const left = heavy.length - shown.length;
   if (left > 0) {
@@ -713,7 +720,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
   const columns = ["Symbol", "Call site", "Mitigation"];
   if (owners !== undefined) columns.push("Declared owners");
   if (contributions !== undefined) columns.push("File author", "Last line contributor");
-  if (impact !== undefined) columns.push(IMPACT_COLUMNS.impact, IMPACT_COLUMNS.dataFlow);
+  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
   const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const candidates: SystemRow[] = [];
   const elided = new Map<string, number>();
@@ -737,7 +744,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
   const assessed = (row: SystemRow): string => {
     if (impact === undefined) return "";
     const a = impact.forRow(row.symbol, row.site.system, row.site.file);
-    return ` ${cellText(a?.impact ?? NOT_ASSESSED)} | ${cellText(a?.dataFlow ?? NOT_ASSESSED)} |`;
+    return ` ${IMPACT_FIELDS.map((field) => cellText(a?.[field] ?? NOT_ASSESSED)).join(" | ")} |`;
   };
   const body = kept.map((row) => {
     const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
