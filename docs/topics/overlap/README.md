@@ -471,7 +471,7 @@ per message, one ledger for the messages.
 
 The linked issues fold lists issues mentioned by the evaluated pull request or a pull request
 that shares a changed path. Footprint combines GitHub's closing references and issue links in
-pull request bodies by repository and issue number. Each row shows its source pull requests,
+the body HTML rendered by GitHub, then merges references that resolve to the same issue. Each row shows its source pull requests,
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 

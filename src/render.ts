@@ -868,7 +868,7 @@ function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issu
   if (rows.length > 0) body.push([
     "| Issue | State | Linked by | Declared dependencies |",
     "| --- | --- | --- | --- |", ...rows, "",
-    caption("Table", "Issues linked by the evaluated and intersecting pull requests.", "GitHub closing references, issue links in pull request bodies, and issue-dag/2 frontmatter."),
+    caption("Table", "Issues linked by the evaluated and intersecting pull requests.", "GitHub closing references, rendered pull request links, and issue-dag/2 frontmatter."),
   ].join("\n"));
   if (linked.issues.length === 0 && linked.status === "available") body.push("No issue links in the inspected pull requests.");
   const omitted = linked.issues.length - rows.length;

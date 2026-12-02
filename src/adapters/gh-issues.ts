@@ -1,6 +1,6 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import type { LinkedIssueDetails, PullIssueLinks } from "../remote.ts";
+import type { IssueReference, LinkedIssueDetails, PullIssueLinks } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 
 const Repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[\w.-]+$/).refine((name) => !name.endsWith("/.") && !name.endsWith("/.."));
@@ -8,6 +8,8 @@ const IssueNumber = z.int().positive();
 const Dependency = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[\w.-]+#[1-9]\d*$/);
 const Frontmatter = z.object({ ".dag": z.literal("issue-dag/2"), ".blocked_by": z.array(Dependency).optional() });
 const Issue = z.object({
+  number: IssueNumber,
+  repository_url: z.string(),
   state: z.enum(["open", "closed"]),
   body: z.string().nullable(),
   pull_request: z.object({}).optional(),
@@ -15,7 +17,7 @@ const Issue = z.object({
 const LinkedPull = z.object({
   errors: z.array(z.unknown()).max(0).optional(),
   data: z.object({ repository: z.object({ pullRequest: z.object({
-    body: z.string(),
+    bodyHTML: z.string(),
     closingIssuesReferences: z.object({
       pageInfo: z.object({ hasNextPage: z.boolean() }),
       nodes: z.array(z.object({ number: IssueNumber, repository: z.object({ nameWithOwner: Repository }) })),
@@ -26,7 +28,7 @@ const LinkedPull = z.object({
 export const LINKED_PULL_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
-      body
+      bodyHTML
       closingIssuesReferences(first: 100) {
         pageInfo { hasNextPage }
         nodes { number repository { nameWithOwner } }
@@ -48,9 +50,17 @@ function decode<T>(text: string, schema: z.ZodType<T>): T | Failure {
 export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
   const decoded = decode(text, LinkedPull);
   if ("code" in decoded) return decoded;
-  const { body, closingIssuesReferences } = decoded.data.repository.pullRequest;
+  const { bodyHTML, closingIssuesReferences } = decoded.data.repository.pullRequest;
+  const references: IssueReference[] = [];
+  for (const [anchor] of bodyHTML.matchAll(/<a\b[^>]*>/gi)) {
+    const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(anchor);
+    const link = /^(?:https:\/\/github\.com)?\/([^/]+\/[^/]+)\/issues\/([1-9]\d*)(?:[?#].*)?$/.exec(href?.[1] ?? href?.[2] ?? "");
+    const repository = Repository.safeParse(link?.[1]);
+    const number = IssueNumber.safeParse(Number(link?.[2]));
+    if (repository.success && number.success) references.push({ repository: repository.data, number: number.data });
+  }
   return {
-    body,
+    references,
     closing: closingIssuesReferences.nodes.map(({ number, repository }) => ({ number, repository: repository.nameWithOwner })),
     truncated: closingIssuesReferences.pageInfo.hasNextPage,
   };
@@ -64,7 +74,7 @@ export function linkedIssuePath(repository: string, number: number): string | Fa
 }
 
 function dependencies(body: string): Pick<LinkedIssueDetails, "blockedBy" | "dependencyFailure"> {
-  const content = /^ {0,3}```yaml[ \t]*\r?\n([\s\S]*?)^ {0,3}```[ \t]*\r?$/m.exec(body)?.[1];
+  const content = /^(?:[ \t]*\r?\n)* {0,3}```yaml[ \t]*\r?\n([\s\S]*?)\r?\n {0,3}```[ \t]*(?:\r?\n|$)/.exec(body)?.[1];
   if (content === undefined || !/^['"]?\.dag['"]?\s*:\s*['"]?issue-dag\/2\b/m.test(content)) return {};
   const invalid = { dependencyFailure: { code: "gh.issue_dag_unreadable", reason: "The issue declares issue-dag/2, but its dependency list could not be read." } };
   try {
@@ -82,5 +92,10 @@ export function decodeLinkedIssue(text: string): LinkedIssueDetails | null | Fai
   const decoded = decode(text, Issue);
   if ("code" in decoded) return decoded;
   if (decoded.pull_request !== undefined) return null;
-  return { state: decoded.state, ...dependencies(decoded.body ?? "") };
+  const canonical = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(decoded.repository_url)?.[1];
+  const repository = Repository.safeParse(canonical);
+  if (!repository.success) {
+    return { code: "gh.issue_links_invalid", reason: "GitHub did not provide a canonical repository for the linked issue." };
+  }
+  return { state: decoded.state, identity: { repository: repository.data, number: decoded.number }, ...dependencies(decoded.body ?? "") };
 }

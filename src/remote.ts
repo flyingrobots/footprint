@@ -48,13 +48,14 @@ export interface IssueReference {
 }
 
 export interface PullIssueLinks {
-  readonly body: string;
+  readonly references: readonly IssueReference[];
   readonly closing: readonly IssueReference[];
   readonly truncated?: boolean;
 }
 
 export interface LinkedIssueDetails {
   readonly state: "open" | "closed";
+  readonly identity?: IssueReference;
   readonly blockedBy?: readonly string[];
   readonly dependencyFailure?: Failure;
 }

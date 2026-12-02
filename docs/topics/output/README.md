@@ -198,7 +198,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | Field | Meaning |
 | --- | --- |
 | `range` | The Git range whose files were compared with open and merged pull requests |
-| `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
+| `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the resolved repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
