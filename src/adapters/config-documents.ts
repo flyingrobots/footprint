@@ -1,6 +1,6 @@
 import { parseTree, printParseErrorCode, type Node as JsonNode, type ParseError } from "jsonc-parser";
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Node as YamlNode } from "yaml";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigNode, ConfigSpan } from "../ports/config.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigMapKey, ConfigNode, ConfigSpan } from "../ports/config.ts";
 import type { FilesPort } from "../ports/files.ts";
 
 function sourceLines(text: string): (offset: number) => number {
@@ -20,15 +20,48 @@ function sourceLines(text: string): (offset: number) => number {
   };
 }
 
-function property(entries: Map<string, ConfigNode>, key: string, node: ConfigNode): void {
-  if (entries.has(key)) throw new Error(`Duplicate mapping key at line ${node.start}.`);
+type Source = Pick<ConfigNode, "start" | "end" | "keySpan" | "aliasSpans">;
+
+function property(entries: Map<ConfigMapKey, ConfigNode>, key: ConfigMapKey, node: ConfigNode): void {
+  if (entries.has(key)) throw new Error(`Duplicate mapping key at line ${node.keySpan?.start ?? node.start}.`);
   entries.set(key, node);
 }
 
-function scalar(value: unknown, span: ConfigSpan): ConfigNode {
-  if (value === null || typeof value === "string" || typeof value === "boolean" ||
-      (typeof value === "number" && Number.isFinite(value))) return { kind: "scalar", value, ...span };
-  throw new Error(`Value at line ${span.start} cannot be represented as a JSON value.`);
+/** A decimal coefficient and exponent are exact even when JavaScript's Number rounds. */
+function decimal(raw: string): string | undefined {
+  const parts = /^([+-]?)([0-9]*)(?:\.([0-9]*))?(?:e([+-]?[0-9]+))?$/i.exec(raw);
+  if (parts === null) return undefined;
+  const fraction = parts[3] ?? "";
+  const digits = ((parts[2] ?? "") + fraction).replace(/^0+/, "");
+  if (digits === "") return "0";
+
+  const coefficient = digits.replace(/0+$/, "");
+  const exponent = BigInt(parts[4] ?? "0") - BigInt(fraction.length) + BigInt(digits.length - coefficient.length);
+  const sign = parts[1] === "-" ? "-" : "";
+  const point = BigInt(coefficient.length) + exponent;
+  if (point >= -6n && point <= 32n) {
+    const offset = Number(point);
+    if (offset <= 0) return sign + "0." + "0".repeat(-offset) + coefficient;
+    if (offset >= coefficient.length) return sign + coefficient + "0".repeat(offset - coefficient.length);
+    return sign + coefficient.slice(0, offset) + "." + coefficient.slice(offset);
+  }
+  return `${sign}${coefficient}e${exponent}`;
+}
+
+function scalar(value: unknown, source: Source, raw?: string): ConfigNode {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return { kind: "scalar", value, ...source };
+  }
+  if (typeof value === "number" || typeof value === "bigint") {
+    const number = Number(value);
+    const exact = decimal(typeof value === "bigint" ? value.toString() : raw ?? String(value));
+    const safe = Number.isFinite(number) && (!Number.isInteger(number) || Number.isSafeInteger(number));
+    if (safe && (exact === undefined || decimal(String(number)) === exact)) {
+      return { kind: "scalar", value: number, ...source };
+    }
+    if (exact !== undefined) return { kind: "number", decimal: exact, ...source };
+  }
+  throw new Error(`Value at line ${source.start} cannot be represented as a configuration value.`);
 }
 
 function readJson(text: string, line: (offset: number) => number): ConfigNode {
@@ -40,41 +73,62 @@ function readJson(text: string, line: (offset: number) => number): ConfigNode {
   }
   if (root === undefined) throw new Error("The document has no JSON value.");
 
-  function convert(node: JsonNode, start = node.offset): ConfigNode {
-    const span = { start: line(start), end: line(node.offset + Math.max(0, node.length - 1)) };
+  function convert(node: JsonNode, key?: JsonNode): ConfigNode {
+    const span = {
+      start: line(node.offset), end: line(node.offset + Math.max(0, node.length - 1)),
+      ...(key === undefined ? {} : { keySpan: { start: line(key.offset), end: line(key.offset + key.length - 1) } }),
+    };
     if (node.type === "array") {
       return { kind: "array", items: (node.children ?? []).map((child) => convert(child)), ...span };
     }
     if (node.type === "object") {
-      const entries = new Map<string, ConfigNode>();
+      const entries = new Map<ConfigMapKey, ConfigNode>();
       for (const child of node.children ?? []) {
         const [key, value] = child.children ?? [];
         if (key === undefined || typeof key.value !== "string" || value === undefined) {
           throw new Error(`Invalid object property at line ${line(child.offset)}.`);
         }
-        property(entries, key.value, convert(value, key.offset));
+        property(entries, key.value, convert(value, key));
       }
       return { kind: "object", entries, ...span };
     }
-    return scalar(node.value, span);
+    return scalar(node.value, span, node.type === "number" ? text.slice(node.offset, node.offset + node.length) : undefined);
   }
 
   return convert(root);
 }
 
 function readYaml(text: string, line: (offset: number) => number): ConfigNode {
-  const document = parseDocument(text, { prettyErrors: false, uniqueKeys: true, merge: false });
+  const document = parseDocument(text, { prettyErrors: false, uniqueKeys: true, merge: false, intAsBigInt: true });
   const error = document.errors[0] ?? document.warnings[0];
   if (error !== undefined) throw new Error(`${error.code} at line ${line(error.pos[0])}.`);
 
   const active = new Set<YamlNode>();
   let expansions = 0;
 
-  function convert(node: YamlNode | null, keyOffset?: number, aliasSpan?: ConfigSpan): ConfigNode {
-    const start = keyOffset ?? node?.range?.[0] ?? 0;
+  function nodeSpan(node: YamlNode | null, fallback = 0): ConfigSpan {
+    const start = node?.range?.[0] ?? fallback;
     const end = Math.max(start, (node?.range?.[1] ?? start) - 1);
-    const span = aliasSpan ?? { start: line(start), end: line(end) };
-    if ((node !== null && active.has(node)) || (aliasSpan !== undefined && ++expansions > 100_000)) {
+    return { start: line(start), end: line(end) };
+  }
+
+  function mappingKey(node: YamlNode | null): ConfigMapKey {
+    if (node === null) return null;
+    if (!isScalar(node)) throw new Error(`Complex mapping key at line ${nodeSpan(node).start}.`);
+    const value = scalar(node.value, nodeSpan(node), node.source?.replaceAll("_", ""));
+    if (value.kind === "scalar") return value.value;
+    if (typeof node.value === "bigint") return node.value;
+    throw new Error(`Nonrepresentable mapping key at line ${value.start}.`);
+  }
+
+  function convert(node: YamlNode | null, key?: YamlNode, aliasSpans?: readonly ConfigSpan[]): ConfigNode {
+    const keySpan = key === undefined ? undefined : nodeSpan(key);
+    const span = {
+      ...nodeSpan(node, key?.range?.[0]),
+      ...(keySpan === undefined ? {} : { keySpan }),
+      ...(aliasSpans === undefined ? {} : { aliasSpans }),
+    };
+    if ((node !== null && active.has(node)) || (aliasSpans !== undefined && ++expansions > 100_000)) {
       throw new Error(`Alias expansion could not be resolved at line ${span.start}.`);
     }
     if (node === null) return scalar(null, span);
@@ -83,20 +137,18 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
       if (isAlias(node)) {
         const target = node.resolve(document);
         if (target === undefined) throw new Error(`Alias has no target at line ${span.start}.`);
-        return convert(target, undefined, span);
+        return convert(target, undefined, [...(aliasSpans ?? []), nodeSpan(node), ...(keySpan === undefined ? [] : [keySpan])]);
       }
-      if (isScalar(node)) return scalar(node.value, span);
+      if (isScalar(node)) return scalar(node.value, span, node.source?.replaceAll("_", ""));
       if (isSeq(node)) {
-        const items = node.items.map((item) => convert(isNode(item) ? item : null, undefined, aliasSpan));
+        const items = node.items.map((item) => convert(isNode(item) ? item : null, undefined, aliasSpans));
         return { kind: "array", items, ...span };
       }
       if (isMap(node)) {
-        const entries = new Map<string, ConfigNode>();
+        const entries = new Map<ConfigMapKey, ConfigNode>();
         for (const { key, value } of node.items) {
-          if (!isScalar(key) || typeof key.value !== "string") {
-            throw new Error(`Mapping keys must be strings near line ${span.start}.`);
-          }
-          property(entries, key.value, convert(isNode(value) ? value : null, key.range?.[0], aliasSpan));
+          const keyNode = isNode(key) ? key : null;
+          property(entries, mappingKey(keyNode), convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans));
         }
         return { kind: "object", entries, ...span };
       }

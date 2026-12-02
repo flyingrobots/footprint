@@ -238,7 +238,7 @@
       "required": ["path", "before", "after", "dependency_bump"],
       "additionalProperties": false,
       "properties": {
-        "path": { "type": "array", "items": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] } },
+        "path": { "type": "array", "items": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }, { "$ref": "#/$defs/configYamlKey" }] } },
         "before": { "$ref": "#/$defs/configValueSnapshot" },
         "after": { "$ref": "#/$defs/configValueSnapshot" },
         "dependency_bump": { "type": "boolean" }
@@ -252,13 +252,66 @@
           "additionalProperties": false,
           "properties": { "kind": { "const": "absent" } }
         },
+        { "$ref": "#/$defs/configPresentValue" }
+      ]
+    },
+    "configPresentValue": {
+      "oneOf": [
         {
           "type": "object",
           "required": ["kind", "value"],
           "additionalProperties": false,
           "properties": { "kind": { "const": "value" }, "value": true }
+        },
+        { "$ref": "#/$defs/configExactNumber" },
+        {
+          "type": "object",
+          "required": ["kind", "entries"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "mapping" },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["key", "value"],
+                "additionalProperties": false,
+                "properties": {
+                  "key": { "anyOf": [{ "type": ["string", "number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }] },
+                  "value": { "$ref": "#/$defs/configPresentValue" }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "items"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "sequence" },
+            "items": { "type": "array", "items": { "$ref": "#/$defs/configPresentValue" } }
+          }
         }
       ]
+    },
+    "configExactNumber": {
+      "type": "object",
+      "required": ["kind", "decimal"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "number" },
+        "decimal": { "type": "string", "pattern": "^-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:e-?[0-9]+)?$" }
+      }
+    },
+    "configYamlKey": {
+      "type": "object",
+      "required": ["kind", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "yaml_key" },
+        "value": { "anyOf": [{ "type": ["number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }] }
+      }
     }
   }
 }

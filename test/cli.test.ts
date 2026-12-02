@@ -328,27 +328,37 @@ describe("the CLI speaks the Parley output protocol", () => {
     }
     git("init", "-q");
     const manifest = join(dir, "package.json");
+    const yaml = join(dir, "settings.yaml");
     writeFileSync(manifest, '{\n  "dependencies": {\n    "alpha": "1.0.0"\n  }\n}\n');
-    git("add", "package.json");
+    writeFileSync(yaml, "1: 9007199254740992\n");
+    git("add", "package.json", "settings.yaml");
     git("commit", "--no-gpg-sign", "-qm", "add manifest");
     const base = git("rev-parse", "HEAD");
     writeFileSync(manifest, '{\n  "dependencies": {\n    "alpha": "2.0.0"\n  }\n}\n');
+    writeFileSync(yaml, "1: 9007199254740993\n");
     git("commit", "--no-gpg-sign", "-qam", "bump dependency");
     const head = git("rev-parse", "HEAD");
     writeFileSync(manifest, '{"dependencies":{"alpha":"uncommitted"}}\n');
 
-    const r = await cli(["HEAD~1..HEAD", "--no-fetch"], dir);
+    const r = await cli([`${base}..${head}`, "--no-fetch"], dir);
     expect(r.status).toBe(0);
     const lines = validateAll(r.stdout, "stdout");
     const result = lines.find((record) => record._schema.id === "footprint.composition");
     expect(result?.gut_check).toMatchObject({ flags: expect.arrayContaining(["⬆️ Dependency bump"]) });
     expect(result?.config_placements).toMatchObject({
       base_commit: base, head_commit: head,
-      files: [{ path: "package.json", format: "json", status: "parsed", hunks: [{
-        base: { start: 3, count: 1 }, head: { start: 3, count: 1 },
-        edits: [{ path: ["dependencies", "alpha"], dependency_bump: true,
-          before: { kind: "value", value: "1.0.0" }, after: { kind: "value", value: "2.0.0" } }],
-      }] }],
+      files: [
+        { path: "package.json", format: "json", status: "parsed", hunks: [{
+          base: { start: 3, count: 1 }, head: { start: 3, count: 1 },
+          edits: [{ path: ["dependencies", "alpha"], dependency_bump: true,
+            before: { kind: "value", value: "1.0.0" }, after: { kind: "value", value: "2.0.0" } }],
+        }] },
+        { path: "settings.yaml", format: "yaml", status: "parsed", hunks: [{
+          base: { start: 1, count: 1 }, head: { start: 1, count: 1 },
+          edits: [{ path: [{ kind: "yaml_key", value: 1 }], dependency_bump: false,
+            before: { kind: "number", decimal: "9007199254740992" }, after: { kind: "number", decimal: "9007199254740993" } }],
+        }] },
+      ],
     });
     expect(receiptOf(lines).find((record) => record._schema.id === "footprint.composition")?.markdown).toContain("⬆️ Dependency bump");
   });

@@ -66,11 +66,18 @@ is available in JSON Lines and the receipt. Rendering the placements is tracked 
 
 The configuration placement pass reads the committed documents on both sides. Each parsed
 file includes Git's original hunk ranges and the changed key paths whose declarations
-or values overlap those ranges. A path uses string keys and zero-based array indexes.
-Each side of an edit carries its JSON value or an explicit `absent` state. Formatting
-and object key order alone produce no edits. An unparsed document retains its ranges
-and reports the affected side and reason. A file whose Git ranges are unavailable has
-`hunks: null` and its own reason.
+or values overlap those ranges. YAML alias values also carry the source of the resolved
+anchor. A path uses string keys, zero-based array indexes, and tagged `yaml_key` values
+for non-string scalar keys. A change in array length reports the whole array at its
+containing path. Formatting and key order alone produce no edits.
+
+Each side of an edit carries its value or an explicit `absent` state. JSON-compatible
+values use `kind: value` directly. Numbers that would lose precision as JSON numbers
+carry their exact decimal text. A mapping or sequence containing a value that needs a
+tag retains that value's tag in its entries or items. The YAML reader handles a single
+document with scalar mapping keys. An unparsed document retains its ranges and reports
+the affected side and reason. A file whose Git ranges are unavailable has `hunks: null`
+and its own reason.
 
 A changed string version in a recognized manifest dependency produces `dependency_bump`
 on the edit and ⬆️ Dependency bump in the composition observations. The npm, pnpm, and

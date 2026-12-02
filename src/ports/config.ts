@@ -1,16 +1,21 @@
 import type { Failure } from "../symbols.ts";
 
 export type ConfigValue = string | number | boolean | null | readonly ConfigValue[] | { readonly [key: string]: ConfigValue };
+export type ConfigMapKey = string | number | bigint | boolean | null;
 
 export interface ConfigSpan {
   readonly start: number;
   readonly end: number;
 }
 
-export type ConfigNode = ConfigSpan & (
+export type ConfigNode = ConfigSpan & {
+  readonly keySpan?: ConfigSpan;
+  readonly aliasSpans?: readonly ConfigSpan[];
+} & (
   | { readonly kind: "scalar"; readonly value: string | number | boolean | null }
+  | { readonly kind: "number"; readonly decimal: string }
   | { readonly kind: "array"; readonly items: readonly ConfigNode[] }
-  | { readonly kind: "object"; readonly entries: ReadonlyMap<string, ConfigNode> }
+  | { readonly kind: "object"; readonly entries: ReadonlyMap<ConfigMapKey, ConfigNode> }
 );
 
 export type ConfigFormat = "json" | "yaml";

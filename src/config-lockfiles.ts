@@ -36,18 +36,27 @@ function pnpmPackageVersion(path: readonly string[]): string | undefined {
 function packageVersion(node: ConfigNode, path: readonly string[], lockfile: Lockfile): ConfigNode | undefined {
   if (lockfile === "pnpm") {
     const version = pnpmPackageVersion(path);
-    if (version !== undefined) return { kind: "scalar", value: version, start: node.start, end: node.start };
+    if (version !== undefined) {
+      const source = node.keySpan ?? { start: node.start, end: node.start };
+      return { kind: "scalar", value: version, ...source };
+    }
+    if (node.kind === "scalar" && typeof node.value === "string" && pnpmImporterVersion(path, node)) {
+      return { ...node, value: node.value.split("(")[0] ?? node.value };
+    }
   }
   if (node.kind === "scalar" && typeof node.value === "string") {
-    const isVersion = lockfile === "npm" ? npmVersion(path) : lockfile === "pnpm" ? pnpmImporterVersion(path, node)
-      : path.length === 4 && path[0] === "dependencies" && path[3] === "resolved";
+    const isVersion = lockfile === "npm" ? npmVersion(path)
+      : lockfile === "nuget" && path.length === 4 && path[0] === "dependencies" && path[3] === "resolved";
     if (isVersion) return node;
   }
   if (node.kind !== "object") return undefined;
   const entries = new Map<string, ConfigNode>();
   for (const [key, child] of node.entries) {
-    const version = packageVersion(child, [...path, key], lockfile);
-    if (version !== undefined) entries.set(key, version);
+    if (typeof key !== "string") continue;
+    const locator = lockfile === "pnpm" && path.length === 1 && (path[0] === "packages" || path[0] === "snapshots")
+      ? key.split("(")[0] ?? key : key;
+    const version = packageVersion(child, [...path, locator], lockfile);
+    if (version !== undefined && !entries.has(locator)) entries.set(locator, version);
   }
   return entries.size > 0 ? { ...node, entries } : undefined;
 }

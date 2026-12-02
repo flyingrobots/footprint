@@ -146,3 +146,65 @@ test("pnpm lockfiles keep importer and package versions while omitting lock meta
     [],
   ]);
 });
+
+test("pnpm peer context cannot create a package version edit", async () => {
+  const before = [
+    "importers:", "  .:", "    dependencies:", "      alpha:", "        version: 1.0.0(peer@1.0.0)",
+    "snapshots:", "  alpha@1.0.0(peer@1.0.0): {}",
+  ].join("\n");
+  const after = before.replaceAll("peer@1.0.0", "peer@2.0.0");
+  const file = (await compare("pnpm-lock.yaml", before, after, [replacement(5), replacement(7)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [] }, { edits: [] }] });
+});
+
+test("a YAML alias value change is attributed to its changed anchor", async () => {
+  const before = "first: &a false\nsecond: &b true\ncopy: *a\n";
+  const after = "first: &b false\nsecond: &a true\ncopy: *a\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(1, 2)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [
+    { path: ["copy"], before: value(false), after: value(true), dependencyBump: false },
+  ] }] });
+});
+
+test("numeric YAML keys remain distinct from quoted strings", async () => {
+  const before = "1: no\n'1': unchanged\n";
+  const after = "1: yes\n'1': unchanged\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(1)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [
+    { path: [{ kind: "yaml_key", value: 1 }], before: value("no"), after: value("yes"), dependencyBump: false },
+  ] }] });
+});
+
+test("JSON and YAML report exactly represented large numbers", async () => {
+  const before = "9007199254740992";
+  const after = "9007199254740993";
+  for (const [path, wrap] of [
+    ["settings.json", (text: string) => '{"id":' + text + '}'],
+    ["settings.yaml", (text: string) => "id: " + text + "\n"],
+  ] as const) {
+    const file = (await compare(path, wrap(before), wrap(after), [replacement(1)])).files[0];
+    expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [{
+      path: ["id"], before: { kind: "number", decimal: before }, after: { kind: "number", decimal: after },
+    }] }] });
+  }
+});
+
+test("whitespace between a property name and value does not acquire the value edit", async () => {
+  const before = '{\n  "retry":\n  \n\n    3\n}';
+  const after = '{\n  "retry":\n\t\n\n    4\n}';
+  const file = (await compare("settings.json", before, after, [replacement(3), replacement(5)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [
+    { edits: [] }, { edits: [{ path: ["retry"], before: value(3), after: value(4) }] },
+  ] });
+});
+
+test("array insertions retain the whole positional change at the containing path", async () => {
+  const before = '{"workers":[\n  "a",\n  "b"\n]}';
+  const after = '{"workers":[\n  "inserted",\n  "a",\n  "b"\n]}';
+  const hunk = { base: { start: 1, count: 0 }, head: { start: 2, count: 1 } };
+  const file = (await compare("settings.json", before, after, [hunk])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [{
+    path: ["workers"], before: { kind: "value", value: ["a", "b"] },
+    after: { kind: "value", value: ["inserted", "a", "b"] },
+  }] }] });
+});

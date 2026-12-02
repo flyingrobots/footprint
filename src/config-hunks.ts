@@ -1,14 +1,21 @@
 import { configTree } from "./config-lockfiles.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigNode, ConfigValue } from "./ports/config.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue } from "./ports/config.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
-type ValueSnapshot = { readonly kind: "absent" } | { readonly kind: "value"; readonly value: ConfigValue };
+type ExactNumber = { readonly kind: "number"; readonly decimal: string };
+type WireKey = Exclude<ConfigMapKey, bigint> | ExactNumber;
+type PresentValue =
+  | { readonly kind: "value"; readonly value: ConfigValue }
+  | ExactNumber
+  | { readonly kind: "mapping"; readonly entries: readonly { readonly key: WireKey; readonly value: PresentValue }[] }
+  | { readonly kind: "sequence"; readonly items: readonly PresentValue[] };
+type ValueSnapshot = { readonly kind: "absent" } | PresentValue;
 
 export interface ConfigKeyEdit {
-  readonly path: readonly (string | number)[];
+  readonly path: ConfigPath;
   readonly before: ValueSnapshot;
   readonly after: ValueSnapshot;
   readonly dependencyBump: boolean;
@@ -42,7 +49,7 @@ export function hasDependencyBump(placements: ConfigHunkPlacements): boolean {
 type ConfigRange = { readonly base: CommitId; readonly head: CommitId } | Failure;
 type DocumentSides = { readonly base: ConfigDocumentsPort; readonly head: ConfigDocumentsPort };
 
-type ConfigPath = readonly (string | number)[];
+type ConfigPath = readonly (string | number | { readonly kind: "yaml_key"; readonly value: Exclude<WireKey, string> })[];
 
 interface PositionedEdit {
   readonly path: ConfigPath;
@@ -61,14 +68,35 @@ function fileFormat(path: string): ConfigFormat | null {
   return /\.ya?ml$/i.test(path) ? "yaml" : null;
 }
 
-function nodeValue(node: ConfigNode): ConfigValue {
-  if (node.kind === "scalar") return node.value;
-  if (node.kind === "array") return node.items.map(nodeValue);
-  return Object.fromEntries(Array.from(node.entries, ([key, value]) => [key, nodeValue(value)]));
+function keyValue(key: ConfigMapKey): WireKey {
+  return typeof key === "bigint" ? { kind: "number", decimal: key.toString() } : key;
+}
+
+function pathKey(key: ConfigMapKey): ConfigPath[number] {
+  const value = keyValue(key);
+  return typeof value === "string" ? value : { kind: "yaml_key", value };
+}
+
+function nodeValue(node: ConfigNode): PresentValue {
+  if (node.kind === "scalar") return { kind: "value", value: node.value };
+  if (node.kind === "number") return { kind: "number", decimal: node.decimal };
+  if (node.kind === "array") {
+    const items = node.items.map(nodeValue);
+    return items.every((item) => item.kind === "value")
+      ? { kind: "value", value: items.map((item) => item.value) }
+      : { kind: "sequence", items };
+  }
+  const entries = Array.from(node.entries, ([key, value]) => ({ key: keyValue(key), value: nodeValue(value) }));
+  const object: [string, ConfigValue][] = [];
+  for (const entry of entries) {
+    if (typeof entry.key !== "string" || entry.value.kind !== "value") return { kind: "mapping", entries };
+    object.push([entry.key, entry.value.value]);
+  }
+  return { kind: "value", value: Object.fromEntries(object) };
 }
 
 function snapshot(node: ConfigNode | undefined): ValueSnapshot {
-  return node === undefined ? { kind: "absent" } : { kind: "value", value: nodeValue(node) };
+  return node === undefined ? { kind: "absent" } : nodeValue(node);
 }
 
 function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined): readonly PositionedEdit[] {
@@ -77,18 +105,17 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
   function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath): void {
     if (old?.kind === "object" && next?.kind === "object") {
       const keys = new Set([...old.entries.keys(), ...next.entries.keys()]);
-      for (const key of keys) compare(old.entries.get(key), next.entries.get(key), [...path, key]);
+      for (const key of keys) compare(old.entries.get(key), next.entries.get(key), [...path, pathKey(key)]);
       return;
     }
-    if (old?.kind === "array" && next?.kind === "array") {
-      const size = Math.max(old.items.length, next.items.length);
-      for (let index = 0; index < size; index += 1) compare(old.items[index], next.items[index], [...path, index]);
+    if (old?.kind === "array" && next?.kind === "array" && old.items.length === next.items.length) {
+      for (let index = 0; index < old.items.length; index += 1) compare(old.items[index], next.items[index], [...path, index]);
       return;
     }
     if (path.length === 0 && (old === undefined || next === undefined)) {
       const document = old ?? next;
       if (document?.kind === "object" && document.entries.size > 0) {
-        for (const [key, node] of document.entries) compare(old === undefined ? undefined : node, next === undefined ? undefined : node, [key]);
+        for (const [key, node] of document.entries) compare(old === undefined ? undefined : node, next === undefined ? undefined : node, [pathKey(key)]);
         return;
       }
       if (document?.kind === "array" && document.items.length > 0) {
@@ -98,6 +125,7 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
     }
     if (old === undefined && next === undefined) return;
     if (old?.kind === "scalar" && next?.kind === "scalar" && old.value === next.value) return;
+    if (old?.kind === "number" && next?.kind === "number" && old.decimal === next.decimal) return;
     edits.push({ path, before: old, after: next });
   }
 
@@ -106,7 +134,11 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
 }
 
 function touches(node: ConfigNode | undefined, range: HunkRange): boolean {
-  return node !== undefined && range.count > 0 && node.start <= range.start + range.count - 1 && node.end >= range.start;
+  if (node === undefined || range.count === 0) return false;
+  const end = range.start + range.count - 1;
+  const intersects = (source: ConfigSpan) => source.start <= end && source.end >= range.start;
+  return intersects(node) || (node.keySpan !== undefined && intersects(node.keySpan)) ||
+    (node.aliasSpans?.some(intersects) ?? false);
 }
 
 function dependencyBump(file: string, edit: PositionedEdit): boolean {
