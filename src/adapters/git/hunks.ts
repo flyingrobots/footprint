@@ -2,7 +2,7 @@ import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
 import type { FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
-import type { HunkGitPort } from "../../ports/index.ts";
+import type { CommitId, FilesPort, HunkGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
 
 const GIT_HUNK_TIMEOUT_MS = 20_000;
@@ -78,6 +78,18 @@ export function gitHunks(cwd: string): HunkGitPort {
       return content.code === 0
         ? content.out
         : { code: "git.hunk_content_failed", reason: content.err.trim().split("\n")[0] || "Git could not read the file's content." };
+    },
+  };
+}
+
+/** Read text at a fixed commit through the FilesPort. */
+export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: CommitId): Pick<FilesPort, "readText"> {
+  return {
+    async readText(path) {
+      const text = await git.readFile(commit, path);
+      if (typeof text === "string") return text;
+      if (text === null) return { code: "file.missing", reason: "The selected commit does not contain the file." };
+      return { code: "file.unreadable", reason: text.reason };
     },
   };
 }

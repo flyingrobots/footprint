@@ -34,6 +34,11 @@ export interface ConfigHunkPlacements {
   readonly files: readonly ConfigHunkFile[];
 }
 
+export function hasDependencyBump(placements: ConfigHunkPlacements): boolean {
+  return placements.files.some((file) => file.status === "parsed" &&
+    file.hunks.some((hunk) => hunk.edits.some((edit) => edit.dependencyBump)));
+}
+
 type ConfigRange = { readonly base: CommitId; readonly head: CommitId } | Failure;
 type DocumentSides = { readonly base: ConfigDocumentsPort; readonly head: ConfigDocumentsPort };
 

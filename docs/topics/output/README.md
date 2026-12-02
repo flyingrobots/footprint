@@ -28,7 +28,7 @@ Four result lines, in this order and in the same run: the composition, then the 
 the blast radius, then the cross-pull-request overlap. One result type per message, each with its
 own schema and its own version.
 
-### `footprint.composition` 1.1.0
+### `footprint.composition` 1.3.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -39,7 +39,8 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `gut_check` | The `headline` and the `flags`, observations and never verdicts |
 | `structural` | `available: false` when graft could not be resolved or failed; otherwise the counts and `breakingChanges`, which is `graft struct review`'s list (the `--human` line says so; the blast radius's `semver_impact` is `graft struct exports`'s reading, a separate measure). The section is stated, never omitted. |
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
-| `digest` | SHA-256 over the canonical JSON of the five fields above, so two runs compare with one string |
+| `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
+| `digest` | SHA-256 over the canonical JSON of the six fields above, so two runs compare with one string |
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
@@ -62,6 +63,19 @@ The placement pass uses at most 24 Graft outlines per run and records the count 
 `outlines_run`. It reads at most one outline per selected file side. The composition field
 is available in JSON Lines and the receipt. Rendering the placements is tracked separately.
 [Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
+
+The configuration placement pass reads the committed documents on both sides. Each parsed
+file includes Git's original hunk ranges and the changed key paths whose declarations
+or values overlap those ranges. A path uses string keys and zero-based array indexes.
+Each side of an edit carries its JSON value or an explicit `absent` state. Formatting
+and object key order alone produce no edits. An unparsed document retains its ranges
+and reports the affected side and reason. A file whose Git ranges are unavailable has
+`hunks: null` and its own reason.
+
+A changed string version in a recognized manifest dependency produces `dependency_bump`
+on the edit and ⬆️ Dependency bump in the composition observations. The npm, pnpm, and
+NuGet lockfile readers report package paths and versions. Rendering the hunk details is
+tracked separately. [Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
 
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
 `markdown` (the composition's Markdown evidence, with its own caption numbering).
@@ -261,7 +275,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.1.0, `footprint.landing`
+default command, `footprint`, and carries `footprint.composition` 1.3.0, `footprint.landing`
 1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`

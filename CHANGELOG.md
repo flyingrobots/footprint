@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Configuration hunk key paths** (flyingrobots/footprint#130). Composition 1.3.0
+  reports typed before-and-after values for JSON and YAML hunks. It preserves ranges
+  when one side cannot be parsed and adds a ⬆️ Dependency bump observation for
+  changed dependency versions in recognized manifests.
+
 - **Source hunk placements** (flyingrobots/footprint#128). Composition names the top-level
   symbol and kind that enclose each source hunk, or records when a hunk is outside or why it is unplaced.
   Hunks with removals use the base outline. The versioned result carries both line ranges and commit IDs in

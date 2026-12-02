@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.1.0",
-  "title": "footprint.composition 1.1.0",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.3.0",
+  "title": "footprint.composition 1.3.0",
   "description": "The result of a footprint run: what the change touches, by file kind, with the gut check, structural summary, and source hunk placements. Composition totals are computed from git diff --numstat.",
   "type": "object",
-  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "digest", "_schema"],
+  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "config_placements", "digest", "_schema"],
   "properties": {
     "event": { "const": "result" },
     "t": { "type": "integer", "minimum": 0 },
@@ -68,12 +68,22 @@
         "files": { "type": "array", "items": { "$ref": "#/$defs/sourceFile" } }
       }
     },
-    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural and hunk_placements (spec §7.1)" },
+    "config_placements": {
+      "type": "object",
+      "required": ["base_commit", "head_commit", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "base_commit": { "$ref": "#/$defs/commit" },
+        "head_commit": { "$ref": "#/$defs/commit" },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/configFile" } }
+      }
+    },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements and config_placements (spec §7.1)" },
     "_schema": {
       "type": "object",
       "required": ["id", "version"],
       "additionalProperties": false,
-      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.1.0" } }
+      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.3.0" } }
     }
   },
   "$defs": {
@@ -161,6 +171,92 @@
             "code": { "type": "string", "minLength": 1 },
             "reason": { "type": "string", "minLength": 1 }
           }
+        }
+      ]
+    },
+    "configFile": {
+      "type": "object",
+      "required": ["path", "format", "status", "hunks"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "previous_path": { "type": "string", "minLength": 1 },
+        "format": { "enum": ["json", "yaml"] },
+        "status": { "enum": ["parsed", "unparsed", "unavailable"] },
+        "hunks": { "type": ["array", "null"] },
+        "reason": { "$ref": "#/$defs/failure" },
+        "issues": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/configIssue" } }
+      },
+      "oneOf": [
+        {
+          "properties": { "status": { "const": "parsed" }, "hunks": { "type": "array", "items": { "$ref": "#/$defs/configHunk" } } },
+          "not": { "anyOf": [{ "required": ["reason"] }, { "required": ["issues"] }] }
+        },
+        {
+          "required": ["issues"],
+          "properties": { "status": { "const": "unparsed" }, "hunks": { "type": "array", "items": { "$ref": "#/$defs/configHunkRange" } } },
+          "not": { "required": ["reason"] }
+        },
+        {
+          "required": ["reason"],
+          "properties": { "status": { "const": "unavailable" }, "hunks": { "type": "null" } },
+          "not": { "required": ["issues"] }
+        }
+      ]
+    },
+    "configIssue": {
+      "type": "object",
+      "required": ["side", "code", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "side": { "enum": ["base", "head"] },
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "configHunkRange": {
+      "type": "object",
+      "required": ["base", "head"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "$ref": "#/$defs/lineRange" },
+        "head": { "$ref": "#/$defs/lineRange" }
+      }
+    },
+    "configHunk": {
+      "type": "object",
+      "required": ["base", "head", "edits"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "$ref": "#/$defs/lineRange" },
+        "head": { "$ref": "#/$defs/lineRange" },
+        "edits": { "type": "array", "items": { "$ref": "#/$defs/configEdit" } }
+      }
+    },
+    "configEdit": {
+      "type": "object",
+      "required": ["path", "before", "after", "dependency_bump"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "array", "items": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 0 }] } },
+        "before": { "$ref": "#/$defs/configValueSnapshot" },
+        "after": { "$ref": "#/$defs/configValueSnapshot" },
+        "dependency_bump": { "type": "boolean" }
+      }
+    },
+    "configValueSnapshot": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "absent" } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "value"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "value" }, "value": true }
         }
       ]
     }
