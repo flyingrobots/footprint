@@ -293,11 +293,52 @@ describe("the CLI speaks the Parley output protocol", () => {
     };
     expect(readComposition(omitted)).toEqual(readComposition(explicit));
     const triple = await shared(["...signature"]);
-    expect(readComposition(triple)).toMatchObject({ files: [] });
+    const threeDotPlacement = readComposition(triple) as { base_commit: string; head_commit: string; files: unknown[] };
+    expect(threeDotPlacement).toMatchObject({ files: [] });
+    expect(threeDotPlacement.base_commit).toBe(threeDotPlacement.head_commit);
     const resolved = receiptOf(validateAll(triple.stdout, "stdout"))[0]?.resolved;
     const explicitHead = receiptOf(validateAll(explicit.stdout, "stdout"))[0]?.resolved as { base_commit: string };
     expect(explicitHead.base_commit).toMatch(/^[0-9a-f]{40}$/);
     expect(resolved).toMatchObject({ range: "...signature", base_commit: explicitHead.base_commit });
+    expect(threeDotPlacement.base_commit).not.toBe(explicitHead.base_commit);
+  });
+
+  test("source hunk ranges use zero context and literal matching under Git environment overrides", async () => {
+    const settings: readonly Readonly<Record<string, string>>[] = [
+      { GIT_DIFF_OPTS: "--unified=3" },
+      { GIT_LITERAL_PATHSPECS: "1" },
+    ];
+    for (const environment of settings) {
+      const r = await cli([RANGE], REPO, environment);
+      expect(r.status).toBe(0);
+      const result = validateAll(r.stdout, "stdout").find((record) => record._schema.id === "footprint.composition");
+      const placements = result?.hunk_placements as { files: Array<{ path: string; hunks: unknown }> };
+      expect(placements.files.find((file) => file.path === "src/render.ts")?.hunks).toMatchObject([{
+        base: { start: 2, count: 2 }, head: { start: 2, count: 2 }, side: "base",
+      }]);
+    }
+  });
+
+  test("composition and the receipt identify commits through annotated tag endpoints", async () => {
+    const dir = join(mkdtempSync(join(OUTLINE_SCRATCH, "annotated-")), "repo");
+    const clone = Bun.spawnSync(["git", "clone", "-q", REPO, dir]);
+    expect(clone.success).toBe(true);
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args]);
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    git("tag", "--annotate", "--no-sign", "-m", "before", "annotated-base", "signature~1");
+    git("tag", "--annotate", "--no-sign", "-m", "after", "annotated-head", "signature");
+    const base = git("rev-parse", "annotated-base^{commit}");
+    const head = git("rev-parse", "annotated-head^{commit}");
+    expect(git("rev-parse", "annotated-base")).not.toBe(base);
+    const r = await cli(["annotated-base..annotated-head"], dir);
+    expect(r.status).toBe(0);
+    const lines = validateAll(r.stdout, "stdout");
+    const result = lines.find((record) => record._schema.id === "footprint.composition");
+    expect(result?.hunk_placements).toMatchObject({ base_commit: base, head_commit: head });
+    expect(receiptOf(lines)[0]?.resolved).toMatchObject({ base_commit: base, head_commit: head });
   });
 
   test("the blast-radius result follows the composition result in the same run", async () => {

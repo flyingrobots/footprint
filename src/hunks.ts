@@ -32,6 +32,8 @@ type FileHunkPlacement = {
 );
 
 export interface HunkPlacements {
+  readonly baseCommit: CommitId | null;
+  readonly headCommit: CommitId | null;
   readonly outlineBudget: number;
   readonly outlinesRun: number;
   readonly files: readonly FileHunkPlacement[];
@@ -109,5 +111,8 @@ export async function sourceHunkPlacements(
     }
     files.push({ ...file, hunks: placements });
   }
-  return { outlineBudget, outlinesRun, files };
+  const commits = "code" in range
+    ? { baseCommit: null, headCommit: null }
+    : { baseCommit: range.base, headCommit: range.head };
+  return { ...commits, outlineBudget, outlinesRun, files };
 }

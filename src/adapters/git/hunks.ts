@@ -40,8 +40,18 @@ function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Fa
 }
 
 export function gitHunks(cwd: string): HunkGitPort {
+  // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
+  const {
+    GIT_DIFF_OPTS: _diff,
+    GIT_LITERAL_PATHSPECS: _literal,
+    GIT_GLOB_PATHSPECS: _glob,
+    GIT_NOGLOB_PATHSPECS: _noGlob,
+    GIT_ICASE_PATHSPECS: _ignoreCase,
+    ...gitEnv
+  } = process.env;
+  const env = { ...gitEnv, GIT_NO_LAZY_FETCH: "1" };
   const run = (args: readonly string[], label: string) =>
-    runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, { ...process.env, GIT_NO_LAZY_FETCH: "1" });
+    runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env);
 
   return {
     async diffHunks(base, head, change) {

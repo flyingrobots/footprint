@@ -54,6 +54,8 @@ export function structuralOf(review: StructuralReview | null): Structural {
 
 function hunkPlacementsPayload(placements: HunkPlacements) {
   return {
+    base_commit: placements.baseCommit,
+    head_commit: placements.headCommit,
     outline_budget: placements.outlineBudget,
     outlines_run: placements.outlinesRun,
     files: placements.files.map((file) => {

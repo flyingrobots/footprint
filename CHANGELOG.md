@@ -9,7 +9,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - **Source hunk placements** (flyingrobots/footprint#128). Composition names the top-level
   symbol and kind that enclose each source hunk, or records when a hunk is outside or why it is unplaced.
-  Hunks with removals use the base outline. The versioned result carries both line ranges in
+  Hunks with removals use the base outline. The versioned result carries both line ranges and commit IDs in
   `footprint.composition` 1.1.0.
 
 - **Pull request stacks** (flyingrobots/footprint#143). Intersecting work shows open pull requests

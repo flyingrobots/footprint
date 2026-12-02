@@ -33,7 +33,7 @@ const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: system
 
 async function defaultBase(): Promise<string | null> {
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
-    if (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
+    if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
   }
   return null;
 }
@@ -333,9 +333,9 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const spec = given ?? (await defaultBase());
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
   const ends = range === null ? null : rangeEnds(range);
-  const rev = async (ref: string | null) => (ref === null ? null : (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow()).text().trim() || null);
+  const git = gitIdentity(".");
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends?.base ?? null), head_commit: await rev(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: ends === null ? null : await git.resolve(ends.base), head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),

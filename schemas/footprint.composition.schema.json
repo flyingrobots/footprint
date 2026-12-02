@@ -58,9 +58,11 @@
     },
     "hunk_placements": {
       "type": "object",
-      "required": ["outline_budget", "outlines_run", "files"],
+      "required": ["base_commit", "head_commit", "outline_budget", "outlines_run", "files"],
       "additionalProperties": false,
       "properties": {
+        "base_commit": { "$ref": "#/$defs/commit", "description": "The commit used for base-side ranges, or null when the comparison could not be pinned." },
+        "head_commit": { "$ref": "#/$defs/commit", "description": "The commit used for head-side ranges, or null when the comparison could not be pinned." },
         "outline_budget": { "type": "integer", "minimum": 0 },
         "outlines_run": { "type": "integer", "minimum": 0 },
         "files": { "type": "array", "items": { "$ref": "#/$defs/sourceFile" } }
@@ -75,6 +77,10 @@
     }
   },
   "$defs": {
+    "commit": {
+      "type": ["string", "null"],
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
     "lineRange": {
       "type": "object",
       "required": ["start", "count"],
