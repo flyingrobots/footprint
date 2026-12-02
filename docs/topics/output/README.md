@@ -134,7 +134,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.1.0
+### `footprint.blast_radius` 1.2.0
 
 The export-surface diff and the call sites of every symbol in it, grouped by the system that
 contains them, the third result line of the run, after the landing plan (`schemas/footprint.blast_radius.schema.json`). What it lists, the graft
@@ -157,7 +157,8 @@ bound for the call-site scan is stated there too, under
 | `exports.semver_impact` | graft's own judgement, verbatim; `null` when it reported none. footprint derives no semver impact. |
 | `exports.contract` | The graft CLI contract that answered: `graft.cli.struct_exports` 1.0.0 |
 | `unanalysed_languages` | Changed source files in languages footprint does not recognise as one graft's grammars can parse, grouped by extension with a count. Present and empty when every changed file was in a supported language — never omitted. Independent of `exports`: a parse failure in a *supported* language is never counted here, because this is extension-only and does not depend on whether graft ran or what it returned. |
-| `digest` | SHA-256 over the canonical JSON of `range`, `exports` and `unanalysed_languages` |
+| `codeowners` | Ownership declarations from the pinned left endpoint. `available` includes the selected `source`, `base_commit` and one `files` row per unique matching file. Empty `owners` means the rules assigned no declared owner. `missing` means no file was found. `unavailable` carries a reason. |
+| `digest` | SHA-256 over the canonical JSON of `range`, `exports`, `unanalysed_languages` and `codeowners` when present |
 
 Every `symbol`, `kind` and `signature` is graft's, passed through unchanged. The `call_sites` are
 footprint's own conservative whole-word identifier scan — `grep -w`'s boundary, a letter, digit or
@@ -323,7 +324,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.4.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.2.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
