@@ -345,7 +345,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   ];
   const scan = s.callSiteScan;
   const opening = `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
-    ` · \`${s.base}\` → \`${s.head}\`` +
+    ` · ${codeSpan(s.base)} → ${codeSpan(s.head)}` +
     (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${evidenceText(s.semverImpact)}** change.`);
   if (rows.length === 0) {
     out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
@@ -774,7 +774,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ...stackLines(o.stack, limit),
     o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
     stackNote,
-    `**${o.summary}**`,
+    `**${evidenceText(o.summary)}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");
