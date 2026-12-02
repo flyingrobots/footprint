@@ -293,17 +293,18 @@ export function blastRadius(
 function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites"> {
   const out: string[] = [];
   const sizes = { symbols: 0, sites: 0 };
-  const languages = unanalysedSection(unanalysed);
+  const languages = languageCoverage(unanalysed);
   if (!exports.available) {
     out.push(
       `Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.`,
       "",
       FROM_GRAFT,
+      "",
+      languages.detail,
     );
-    if (unanalysed.length === 0) out.push("", languages);
     return {
       text: section("Blast radius", "The export-surface comparison could not run.",
-        unanalysed.length > 0 ? languages : "",
+        languages.summary,
         details("See the unavailable evidence and language coverage", out.join("\n")),
         "The report cannot establish which exports changed."),
       sizes,
@@ -373,11 +374,11 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   const method = [FROM_GRAFT];
   if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
   if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
-  if (unanalysed.length === 0) method.push(languages);
+  method.push(languages.detail);
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening,
     scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
-    unanalysed.length > 0 ? languages : "", out.join("\n"),
+    languages.summary, out.join("\n"),
     "The export comparison lists structural evidence for the evaluated range.");
   const additions = s.added.length === 0 ? "" : section("What it adds",
     `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
@@ -570,13 +571,17 @@ const FROM_SCAN =
  * itself ran: present whether the exports section above succeeded, failed, or was unavailable
  * (flyingrobots/footprint#12).
  */
-function unanalysedSection(unanalysed: readonly UnsupportedLanguage[]): string {
+function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary: string; detail: string } {
   if (unanalysed.length === 0) {
-    return "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>";
+    return {
+      summary: "",
+      detail: "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>",
+    };
   }
   const total = unanalysed.reduce((n, u) => n + u.count, 0);
+  const count = `${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}`;
   const byExtension = unanalysed.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
-  return `**${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}:** ${byExtension}.`;
+  return { summary: `${count}.`, detail: `**${count}:** ${byExtension}.` };
 }
 
 const FROM_GRAFT =
@@ -603,6 +608,8 @@ const PULLS_SHOWN = 50;
 const SHARED_FILES_SHOWN = 10;
 /** How many symbols of one side of one shared file the section names. */
 const SYMBOLS_SHOWN = 5;
+/** Room for the paths in the above-fold shared-file summary. */
+const SHARED_PATH_SUMMARY_CHARS = 1024;
 
 /**
  * The symbol level of one overlap or edge, one nested bullet per shared file: the symbols each
@@ -694,9 +701,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
+  const inlinePaths = files(sharedPaths);
+  const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
+    ? `Shared paths: ${inlinePaths}.`
+    : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
     `**${o.summary}**`,
-    sharedPaths.length === 0 ? "" : `Shared paths: ${files(sharedPaths)}.`,
+    pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");
   const text = section("Intersecting work", opening, out.join("\n").trim(),
