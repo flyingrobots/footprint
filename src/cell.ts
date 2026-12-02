@@ -53,6 +53,10 @@ export function noMentions(text: string): string {
 
 /** No bare `@handle`, `|` escaped, every newline a `<br>`, never empty. */
 export function cellText(text: string): string {
-  const t = noMentions(text.trim()).replace(/\r\n|\r|\n/g, "<br>").replace(/(\\*)\|/g, (_, slashes: string) => slashes + slashes + "\\|");
+  const t = noMentions(text.trim()).replace(/\r\n|\r|\n/g, "<br>").replace(/\\+\|?|\|/g, (token) => {
+    if (!token.endsWith("|")) return token;
+    const slashes = token.slice(0, -1);
+    return slashes + slashes + "\\|";
+  });
   return t === "" ? EMPTY_CELL : t;
 }

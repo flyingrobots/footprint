@@ -60,7 +60,8 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
   });
 
   test("behaviour readings keep table separators escaped across punctuation combinations", () => {
-    const suffixes = ["|", "\\|", "\\\\|", "|\\", "\n|\r", "|\r\n|", "@reviewer | *marker*"];
+    const parts = ["|", "\\|", "\\\\|", "|\\", "\n|\r", "|\r\n|", "@reviewer | *marker*"];
+    const suffixes = parts.flatMap((first) => parts.map((second) => first + second));
     for (const suffix of suffixes) {
       const parsed = parseImpact(JSON.stringify({
         symbol: "alpha", system: "src", impact: "i", dataFlow: "d",
