@@ -190,7 +190,7 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
-for (const [id, version] of [["composition", "1.5.0"], ["landing", "1.0.0"], ["blast_radius", "1.3.0"], ["overlap", "2.5.0"]] as const) {
+for (const [id, version] of [["composition", "1.5.0"], ["landing", "1.0.0"], ["blast_radius", "1.4.0"], ["overlap", "2.5.0"]] as const) {
   byPair.set(`footprint.${id}@${version}`, ajv.compile(JSON.parse(readFileSync(join(ROOT, `schemas/footprint.${id}.schema.json`), "utf8"))));
 }
 type Line = Record<string, unknown> & { _schema: { id: string; version: string } };
@@ -237,6 +237,7 @@ describe("the impact columns through the CLI", () => {
     }
     const human = await cli([RANGE, "--impact", file, "--human"]);
     expect(human.status).toBe(0);
+    expect(human.stdout).toContain("| File author | Last line contributor | Impact | Data flow | Changes behaviour when | For good | For bad |");
     expect(human.stdout).toContain("| MEASURED_WINDOW_MARKER | BENEFIT_MARKER | DOWNSIDE_MARKER |");
     const sources = human.stdout.split("## Appendix. Sources")[1];
     expect(sources?.match(/the posting agent/g)).toHaveLength(1);

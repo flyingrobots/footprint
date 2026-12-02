@@ -22,6 +22,7 @@ import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIn
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
 import type { Codeowners } from "./codeowners.ts";
+import type { Contributions } from "./contributions.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, REPORT_LIMIT, clamp, shrinkToFit, type BlastLimits, type Rendered } from "./bound.ts";
 
 export interface GutCheck {
@@ -435,10 +436,11 @@ export function blastRadius(
   impact?: ImpactIndex,
   codeowners?: Codeowners,
   testDeclarations?: TestDeclarations,
+  contributions?: Contributions,
 ): string {
   const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length, tests: 10 };
   return clamp(shrinkToFit(start,
-    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations),
+    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations, contributions),
     budget).text, budget, "the blast-radius section", true);
 }
 
@@ -463,6 +465,7 @@ function blastSections(
   impact: ImpactIndex | undefined,
   codeowners: Codeowners | undefined,
   testDeclarations: TestDeclarations | undefined,
+  contributions: Contributions | undefined,
 ): Rendered<"symbols" | "sites" | "languages" | "tests"> {
   const out: string[] = [];
   const languages = languageCoverage(unanalysed, limits.languages);
@@ -542,7 +545,7 @@ function blastSections(
     const heavy = heavySymbols(siteRows, limits.summariseAbove);
     const body = [
       ...(heavy.length > 0 ? [heavyTable(heavy, limits.summariseAbove, limits.sites, impact)] : []),
-      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined)),
+      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined, contributions)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
     const attribution = impact !== undefined && body.includes(`| ${IMPACT_COLUMNS.changesBehaviourWhen} |`)
@@ -567,6 +570,14 @@ function blastSections(
     }
   }
   if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
+  if (contributions?.unavailable !== undefined) {
+    method.push("Contribution history unavailable. " + evidenceText(contributions.unavailable.reason));
+  } else if (contributions?.baseCommit != null) {
+    const unavailable = [...contributions.files.values()].filter((file) => file.unavailable !== undefined).length;
+    method.push("File authors come from rename-following Git history at " + codeSpan(contributions.baseCommit)
+      + ". Last line contributors come from Git blame on unchanged lines aligned to that base. Bot identities and revisions listed in the base ignore-revisions file are skipped."
+      + (unavailable === 0 ? "" : " Contribution history was unavailable for " + unavailable + " files. See the blast-radius result for the reasons."));
+  }
   method.push(languages.detail);
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening,
@@ -669,9 +680,10 @@ function ownerCell(owners: readonly string[]): string {
   return owners.length === 0 ? "—" : owners.map((owner) => pipes(codeSpan(owner))).join(", ");
 }
 
-function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined, owners: ReadonlyMap<string, readonly string[]> | undefined): string {
+function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined, owners: ReadonlyMap<string, readonly string[]> | undefined, contributions?: Contributions): string {
   const columns = ["Symbol", "Call site", "Mitigation"];
   if (owners !== undefined) columns.push("Declared owners");
+  if (contributions !== undefined) columns.push("File author", "Last line contributor");
   if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
   const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const candidates: SystemRow[] = [];
@@ -700,7 +712,13 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
   };
   const body = kept.map((row) => {
     const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
-    return `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${declared}${assessed(row)}`;
+    const file = contributions?.files.get(row.site.file);
+    const line = file?.lines.get(row.site.line);
+    const missing = file?.unavailable !== undefined || contributions?.unavailable !== undefined ? "Unavailable" : "None";
+    const missingLine = line?.baseLine != null ? "Unavailable" : missing;
+    const attribution = contributions === undefined ? "" :
+      ` ${cellText(file?.fileAuthor ?? missing)} | ${cellText(line?.contributor ?? missingLine)} |`;
+    return `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${declared}${attribution}${assessed(row)}`;
   });
   const title = `**${codeSpan(group.system)}** — ${group.rows.length} call site${group.rows.length === 1 ? "" : "s"}`;
   const notes: string[] = [];

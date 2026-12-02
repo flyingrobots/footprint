@@ -29,6 +29,8 @@ import { unsupportedLanguages } from "./languages.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
+import { readContributions } from "./contributions.ts";
+import type { Contributions } from "./contributions.ts";
 import { parseArgs } from "./args.ts";
 import { impactIndex, unmatchedEntries, type ImpactIndex } from "./impact.ts";
 import { parseImpact } from "./adapters/impact.ts";
@@ -249,7 +251,19 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
-  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations);
+  const contributionBase = sites.length === 0 || baseId === null || headId === null
+    ? null
+    : ends.threeDot ? baseRef : await rangeBase(ctx.cwd, baseId + "..." + headId);
+  let contributions: Contributions | undefined;
+  if (sites.length > 0) {
+    contributions = contributionBase?.ok === true
+      ? await readContributions(hunkGit, { readText: (path) => SYSTEM.files.readText(join(ctx.cwd, path)) },
+        contributionBase.ref, sites.map((row) => row.site))
+      : { baseCommit: null, files: new Map(), unavailable: {
+        code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
+      } };
+  }
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions);
   if (impact !== undefined) {
     const unmatched = unmatchedEntries(impact, sites);
     if (unmatched.length > 0) {
@@ -260,7 +274,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       });
     }
   }
-  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, codeowners, markdown: blastMarkdown });
+  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, codeowners,
+    ...(contributions === undefined ? {} : { contributions }), markdown: blastMarkdown });
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;

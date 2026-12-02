@@ -30,7 +30,7 @@ const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
 byPair.set("footprint.composition@1.5.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
-byPair.set("footprint.blast_radius@1.3.0", ajv.compile(BLAST_RADIUS));
+byPair.set("footprint.blast_radius@1.4.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -1284,6 +1284,94 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(rendered).not.toContain("@root-copy");
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("call-site contribution history uses the relevant merge-base lines", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "call-site-contributions-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=File Author", "-c", "user.email=author@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    function commit(author: string, description: string): void {
+      git("add", ".");
+      git("commit", "--no-gpg-sign", "--author", author, "-qm", description);
+    }
+
+    git("init", "-qb", "main");
+    for (const folder of ["src", "apps", ".github"]) mkdirSync(join(dir, folder));
+    const view = join(dir, "apps/view.ts");
+    const oldPath = join(dir, "apps/rename.ts");
+    const movedPath = join(dir, "apps/moved.ts");
+    const hiddenPath = join(dir, "apps/hidden.ts");
+    const renderer = join(dir, "src/render.ts");
+    const importLine = 'import { render } from "../src/render";';
+    function writeView(argument: string, prefix = ""): void {
+      writeFileSync(view, `${importLine}\n${prefix}export const view = render("${argument}");\n`);
+    }
+    writeFileSync(renderer, "export function render(text: string): string { return text; }\n");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "apps/ @declared-owner\n");
+    writeView("original");
+    writeFileSync(oldPath, importLine + '\nexport const relocated = render("original");\n');
+    writeFileSync(hiddenPath, importLine + '\nexport const hidden = render("committed");\n');
+    commit("File Author <author@example.invalid>", "introduce view");
+    writeView("human edit");
+    writeFileSync(oldPath, importLine + '\nexport const relocated = render("edited");\n');
+    commit("Line Contributor @observer <human@example.invalid>", "change the view");
+    writeView("automation edit");
+    commit("automation[bot] <automation[bot]@users.noreply.github.com>", "automate the view edit");
+    writeView("automation edit", "  ");
+    commit("Formatter <formatter@example.invalid>", "format the view");
+    writeFileSync(join(dir, ".git-blame-ignore-revs"), `${git("rev-parse", "HEAD")}\n`);
+    commit("File Author <author@example.invalid>", "record the bulk formatter revision");
+    const mergeBase = git("rev-parse", "HEAD");
+
+    git("switch", "-qc", "candidate");
+    git("mv", "apps/rename.ts", "apps/moved.ts");
+    writeFileSync(renderer, "export function render(text: string, width?: number): string { return text.slice(0, width); }\n");
+    writeFileSync(join(dir, "apps/new.ts"), `${importLine}\nexport const newer = render("new file");\n`);
+    commit("Patch Author <patch@example.invalid>", "change the signature and add a file");
+    git("switch", "-q", "main");
+    writeView("target edit");
+    commit("Target Author <target@example.invalid>", "edit target after the fork");
+    git("switch", "-q", "candidate");
+    writeFileSync(movedPath, "// Local line offset\n" + readFileSync(movedPath, "utf8"));
+    git("update-index", "--assume-unchanged", "apps/hidden.ts");
+    writeFileSync(hiddenPath, importLine + '\nexport const hidden = render("untracked edit");\n');
+    const candidateView = readFileSync(view, "utf8");
+    writeFileSync(view, `// Local line offset\n${candidateView}export const local = render("worktree only");\n`);
+
+    const run = await cli(["main...candidate", "--no-fetch"], dir);
+    expect(run.status).toBe(0);
+    const records = validateAll(run.stdout, "stdout");
+    const blast = records.find((record) => record._schema.id === "footprint.blast_radius");
+    expect(blast?.exports).toMatchObject({ available: true, call_site_scan: { available: true } });
+    expect(blast?.codeowners).toMatchObject({
+      files: expect.arrayContaining([{ path: "apps/view.ts", owners: ["@declared-owner"] }]),
+    });
+    expect(blast?.contributions).toMatchObject({
+      base_commit: mergeBase,
+      files: expect.arrayContaining([
+        { path: "apps/hidden.ts", file_author: "File Author", lines: [], unavailable: expect.objectContaining({ code: "git.contribution_index_hidden" }) },
+        { path: "apps/moved.ts", previous_path: "apps/rename.ts", file_author: "File Author", lines: expect.arrayContaining([
+          { line: 3, base_line: 2, contributor: "Line Contributor @\u200bobserver" },
+        ]) },
+        { path: "apps/new.ts", file_author: null, lines: expect.arrayContaining([{ line: 2, base_line: null, contributor: null }]) },
+        { path: "apps/view.ts", file_author: "File Author", lines: expect.arrayContaining([
+          { line: 2, base_line: 1, contributor: "File Author" },
+          { line: 3, base_line: 2, contributor: "Line Contributor @\u200bobserver" },
+          { line: 4, base_line: null, contributor: null },
+        ]) },
+      ]),
+    });
+    const markdown = receiptOf(records).find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
+    expect(markdown).toContain("Last line contributor");
+    expect(markdown).toContain("Line Contributor @\u200bobserver");
+    expect(markdown).not.toContain("@observer");
+    expect(markdown).not.toContain("Target Author");
+  });
+
   test("a base without CODEOWNERS reports the missing file once", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
@@ -1299,7 +1387,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const results = out.filter((o) => o.event === "result");
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
-    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.3.0" });
+    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.4.0" });
     expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
@@ -1478,7 +1566,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.3.0", "footprint.overlap@2.5.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1509,7 +1597,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.3.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.3.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.4.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -54,6 +54,21 @@ outside, and guessing which is which would be a figure that was not computed.
 The base is the **merge base** when the range is written with three dots (`origin/main...HEAD`,
 which is the default), so symbols the default branch moved elsewhere are not attributed to this
 change. A two-dot range is compared end to end, exactly as given.
+
+## Call-site contribution history
+
+The blast-radius result groups contribution history by file and working-tree line. Footprint
+aligns each unchanged line to its coordinate at the merge base, then uses `git blame` there.
+For the file author, `git log --diff-filter=A --follow` follows file history across earlier
+renames. When Git detects a rename in the current patch, the receipt carries the previous
+path at the merge base. The report shows contribution history beside declared CODEOWNERS.
+
+Footprint follows Git's attribution through recognized `[bot]` accounts and revisions listed
+in `.git-blame-ignore-revs` at that merge base. A new line without a corresponding base line
+has no base contributor. File, line and retry limits bound the history reads. The result
+records the reason when a file's history is unavailable. Footprint checks the aligned
+lines against the working-tree text and reports line attribution as unavailable when
+index flags can hide edits.
 
 ## Declared CODEOWNERS
 
