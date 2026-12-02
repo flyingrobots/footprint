@@ -58,6 +58,15 @@ test("Git supplies separate zero-context insertion and removal ranges for a lite
   expect(await adapter.diffHunks(base, head, { ...change, added: 2 })).toMatchObject({ code: "git.hunks_unreadable" });
 });
 
+test("a bounded committed read checks blob bytes before returning text", async () => {
+  const { dir, commit } = fixture();
+  writeFileSync(join(dir, "CODEOWNERS"), "å");
+  const head = commit("owners");
+  const port = gitHunks(dir);
+  expect(await Reflect.apply(port.readFile, port, [head, "CODEOWNERS", 1])).toMatchObject({ code: "git.hunk_content_too_large" });
+  expect(await Reflect.apply(port.readFile, port, [head, "CODEOWNERS", 2])).toBe("å");
+});
+
 test("Git compares the two file blobs of a rename and preserves their paths for content reads", async () => {
   const { dir, git, commit } = fixture();
   const previousPath = "old [file].ts";

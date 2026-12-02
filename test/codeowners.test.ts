@@ -50,6 +50,11 @@ test("handles escaped spaces, anchored patterns, owner replacement and invalid r
   expect(Object.fromEntries(declaredOwners(content, Object.keys(expected)))).toEqual(expected);
 });
 
+test("ignores GitHub's documented invalid triple-star example", () => {
+  const content = "* @default\n***/*.rb @invalid\n";
+  expect(declaredOwners(content, ["lib/app.rb"]).get("lib/app.rb")).toEqual(["@default"]);
+});
+
 test("reads paths in precedence order and stops on an unreadable highest candidate", async () => {
   const base = "a".repeat(40);
   const checked: string[] = [];
