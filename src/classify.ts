@@ -21,7 +21,7 @@ const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   ["test", /(^|\/)(tests?|__tests__|fixtures?|testdata)\//],
   // `spec/` holds RSpec-style test code, and also a specification-first repository's prose
   // (flyingrobots/footprint#42): a documentation extension there falls through to the docs rules.
-  ["test", /(^|\/)spec\/(?!.*\.(md|mdx|rst|adoc|txt)$)/i],
+  ["test", /(^|\/)spec\/(?!.*\.(md|mdx|markdown|rst|adoc|txt)$)/i],
   ["test", /\.(test|spec)\.[cm]?[jt]sx?$/],
   ["test", /_test\.(go|py|rs)$/],
   // Lockfiles and generated-source names are name rules, so they come after the test rules: a test
@@ -45,7 +45,7 @@ const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   // to source and read as code in an unanalysed language (flyingrobots/footprint#36).
   ["docs", /(^|\/)(LICENSE(\.[^/]+)?|NOTICE|COPYING)$/],
   ["docs", /(^|\/)docs?\//],
-  ["docs", /\.(md|mdx|rst|adoc|txt)$/i],
+  ["docs", /\.(md|mdx|markdown|rst|adoc|txt)$/i],
   ["assets", /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|mp4|webm|pdf)$/i],
   ["config", /\.(json|ya?ml|toml|ini|env|conf|cfg)$/i],
   ["config", /(^|\/)\.[^/]+rc(\.[a-z]+)?$/],

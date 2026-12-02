@@ -95,3 +95,13 @@ test("seeded headings never place a hunk under a heading that follows it", async
     }
   }
 });
+
+test("a fence opened on a list item hides its example heading", async () => {
+  const fence = "~".repeat(3);
+  const text = ["## Real section", "", "- " + fence, "  ### Example", "  " + fence, "", "### Actual heading"].join("\n");
+  const result = await places(text, [insertion(4), insertion(7)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real section"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section", "Actual heading"], line: 7, newHeading: true }],
+  ]);
+});

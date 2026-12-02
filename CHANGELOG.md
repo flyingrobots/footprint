@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Markdown hunk headings** (flyingrobots/footprint#129). Composition 1.2.0 reports the
+  compared head's heading paths for Markdown hunks and marks headings introduced by the
+  hunk. It preserves outside and unplaced ranges and ignores fenced code.
+
 - **Source hunk placements** (flyingrobots/footprint#128). Composition names the top-level
   symbol and kind that enclose each source hunk, or records when a hunk is outside or why it is unplaced.
   Hunks with removals use the base outline. The versioned result carries both line ranges and commit IDs in

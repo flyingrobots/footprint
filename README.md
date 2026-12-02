@@ -43,7 +43,7 @@ One run writes four JSON Lines results, each with its own schema. `--human` puts
 
 | Result | Section | What it says |
 | --- | --- | --- |
-| `footprint.composition` | Status and facts, Evidence, Where it changed | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, Graft's structural summary, and source-hunk placements in JSON Lines |
+| `footprint.composition` | Status and facts, Evidence, Where it changed | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, Graft's structural summary, and source and Markdown hunk placements in JSON Lines |
 | `footprint.landing` | Landing | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
 | `footprint.blast_radius` | Blast radius, What it adds | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
 | `footprint.overlap` | Intersecting work | Open pull requests sharing files, symbol comparisons, proposed merge waves, and pull requests stacked above or below this one |

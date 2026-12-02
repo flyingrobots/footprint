@@ -11,7 +11,8 @@ import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
-import { gitHunks } from "./adapters/git/hunks.ts";
+import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
+import { markdownHunkPlacements } from "./markdown-hunks.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -133,11 +134,14 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const hunkRange = baseRef.ok && baseId !== null && headId !== null
     ? { base: baseRef.ref, head: headId }
     : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
-  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, gitHunks(ctx.cwd), graft).finally(() => {
+  const hunkGit = gitHunks(ctx.cwd);
+  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, hunkGit, graft).finally(() => {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
   });
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, files: changes, sections });
+  const documents = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
+  const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, documents);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.

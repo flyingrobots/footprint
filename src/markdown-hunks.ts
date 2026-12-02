@@ -34,8 +34,9 @@ interface Heading {
   readonly path: readonly string[];
 }
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
+const LIST_PREFIX = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=[^ ]|$)/;
+const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const INTERRUPTS_PARAGRAPH = /^(?: {4}| {0,3}\t| {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)|<(?:[A-Za-z!?/])))/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
@@ -44,7 +45,8 @@ const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
   const stack: Heading[] = [];
-  let fence: string | null = null;
+  let fence: { readonly marker: string; readonly indent: number } | null = null;
+  let listIndent = 0;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -59,15 +61,32 @@ function headingsOf(text: string): readonly Heading[] {
   for (const [index, raw] of text.split("\n").entries()) {
     const line = raw.replace(/\r$/, "");
     const lineNo = index + 1;
-    const fenceMatch = FENCE.exec(line);
-    const marker = fenceMatch?.[1];
-    const after = fenceMatch?.[2] ?? "";
+    const blank = /^[ \t]*$/.test(line);
     if (fence !== null) {
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(after)) fence = null;
+      if (blank) continue;
+      if (line.startsWith(" ".repeat(fence.indent))) {
+        const close = FENCE.exec(line.slice(fence.indent));
+        const marker = close?.[1];
+        if (marker !== undefined && marker[0] === fence.marker[0] && marker.length >= fence.marker.length &&
+            /^[ \t]*$/.test(close?.[2] ?? "")) fence = null;
+        continue;
+      }
+      // A fenced block in a list ends when the list item's indentation ends.
+      fence = null;
+    }
+
+    const listPrefix = LIST_PREFIX.exec(line)?.[0];
+    if (listPrefix !== undefined) listIndent = listPrefix.length;
+    else if (!blank && !line.startsWith(" ".repeat(listIndent))) listIndent = 0;
+
+    const fenceMatch = FENCE.exec(line.slice(listIndent));
+    const marker = fenceMatch?.[1];
+    if (marker !== undefined && (marker[0] === "~" || !(fenceMatch?.[2] ?? "").includes("`"))) {
+      fence = { marker, indent: listIndent };
+      paragraph = null;
       continue;
     }
-    if (marker !== undefined && (marker[0] === "~" || !after.includes("`"))) {
-      fence = marker;
+    if (listIndent > 0) {
       paragraph = null;
       continue;
     }
