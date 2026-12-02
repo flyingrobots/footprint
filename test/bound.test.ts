@@ -183,7 +183,7 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   test("trims merged path rows before target identity and coverage", () => {
-    const overlap: Overlap = { available: false, reason: "gh.unavailable", summary: "Open pull requests were unavailable." };
+    const overlap: Overlap = { available: false, code: "gh.unavailable", reason: "No opening listing.", summary: "Open pull requests were unavailable." };
     const targetCommit = "a".repeat(40);
     const merged: MergedTarget = {
       status: "partial", mergeBase: "b".repeat(40), targetCommit, targetRef: "origin/main",
@@ -199,7 +199,8 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown).toContain(`Target \`origin/main\` at \`${targetCommit}\`.`);
     expect(markdown).toContain("Coverage partial: The provider stopped after a rate limit.");
     const visible = markdown.match(/^- #\d+/gm)?.length ?? 0;
-    const omitted = Number(/(\d+) more merged pull requests? (?:are|is) in the result line/.exec(markdown)?.[1]);
+    const omitted = Number(/(\d+) more merged pull requests? (?:are|is) in the result line/.exec(markdown)?.[1] ?? 0);
+    expect(markdown).toMatch(/shared paths in the result line| and [1-9] more/);
     expect(visible).toBeGreaterThan(0);
     expect(visible + omitted).toBe(12);
   });

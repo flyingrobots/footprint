@@ -631,26 +631,41 @@ function cell(signature: string | undefined): string {
  * composition section above stays exactly what it was.
  */
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget): string {
-  const mergedText = merged === undefined ? "" : clamp(renderMergedTarget(merged), Math.floor(budget / 3), "merged pull requests on the target", true);
+  const mergedBudget = Math.floor(budget / 3);
+  const mergedText = merged === undefined ? "" : clamp(
+    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
+    mergedBudget,
+    "merged pull requests on the target",
+    true,
+  );
   const remaining = Math.max(0, budget - mergedText.length - (mergedText === "" ? 0 : 2));
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
   return [open, mergedText].filter((part) => part !== "").join("\n\n");
 }
 
-function renderMergedTarget(merged: MergedTarget): string {
-  const rows = merged.pullRequests.slice(0, 12).map(({ number, baseBranch, sharedFiles }) => {
-    const paths = sharedFiles.slice(0, 5).map(codeSpan).join(", ");
-    const more = sharedFiles.length - Math.min(5, sharedFiles.length);
-    return `- #${number}${merged.targetBranch === null ? ` → ${codeSpan(baseBranch)}` : ""} · ${paths}${more === 0 ? "" : ` and ${more} more`}`;
+function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
+  let pathSize = 0;
+  const rows = merged.pullRequests.slice(0, limits.pulls).map(({ number, baseBranch, sharedFiles }) => {
+    const shown = sharedFiles.slice(0, limits.paths);
+    const paths = shown.map(codeSpan).join(", ");
+    const more = sharedFiles.length - shown.length;
+    pathSize += paths.length;
+    const evidence = paths === "" ? `${more} shared path${more === 1 ? "" : "s"} in the result line` :
+      paths + (more === 0 ? "" : ` and ${more} more`);
+    return `- #${number}${merged.targetBranch === null ? ` → ${codeSpan(baseBranch)}` : ""} · ${evidence}`;
   });
+  const pullSize = rows.join("\n").length - pathSize;
   const omitted = merged.pullRequests.length - rows.length;
-  if (omitted > 0) rows.push(`- ${omitted} more merged pull requests are in the result line.`);
+  if (omitted > 0) rows.push(`- ${omitted} more merged pull request${omitted === 1 ? " is" : "s are"} in the result line.`);
   if (merged.reason !== undefined) {
     rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
   } else if (rows.length === 0) rows.push("No merged pull request on the target touched a changed path in this range.");
   const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
   const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
-  return `### Merged since the target merge base\n\n${target}${destination}\n\n${rows.join("\n")}`;
+  return {
+    text: `### Merged since the target merge base\n\n${target}${destination}\n\n${rows.join("\n")}`,
+    sizes: { paths: pathSize, pulls: pullSize },
+  };
 }
 
 /** How many pull requests, conflicts and waves the overlap section names before it counts the rest. */
