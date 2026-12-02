@@ -15,7 +15,7 @@
 
 import { LIST_LIMIT, rangeMatches, underReview, type PullRequest, type RangeHead } from "./overlap.ts";
 import { pullStack, type PullStack } from "./stack.ts";
-import type { CommitId, GhPort, GitIdentityPort, GitRef } from "./ports/index.ts";
+import type { CommitId, GhPort, GhRepository, GitIdentityPort, GitRef } from "./ports/index.ts";
 import { fetchSourceFor } from "./mergetree.ts";
 
 export interface PullsFailure {
@@ -116,7 +116,10 @@ export interface PullSource {
 /** The repository gh lists pull requests from and the clone's remotes for it. */
 export async function pullSource(gh: GhPort, git: GitIdentityPort): Promise<PullSource | undefined> {
   const repo = await gh.repository();
-  if ("code" in repo) return undefined;
+  return "code" in repo ? undefined : pullSourceFor(repo, git);
+}
+
+export async function pullSourceFor(repo: GhRepository, git: GitIdentityPort): Promise<PullSource> {
   const remotes = await git.remotes();
   const repositoryRemotes = remotes.filter((remote) => {
     const network = /^(?:https?|ssh|git):\/\/|^[^/:\s]+:(?!\/)/i.test(remote.url);

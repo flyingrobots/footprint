@@ -53,7 +53,7 @@ export function resolveGh(path?: string): string | null {
  */
 export function classifyFailure(stderr: string, exitCode: number): PullsFailure {
   const said = stderr.trim().split("\n").filter((l) => l !== "").join("; ") || `(no message, exit ${exitCode})`;
-  if (/rate limit/i.test(said)) return { code: "gh.rate_limited", reason: said };
+  if (/rate limit|HTTP 429|too many requests/i.test(said)) return { code: "gh.rate_limited", reason: said };
   if (/auth login|not logged in|requires authentication|authentication failed|bad credentials|HTTP 401/i.test(said)) {
     return { code: "gh.unauthenticated", reason: said };
   }
@@ -88,9 +88,22 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     return r.out;
   };
 
+  const remote = ghRemote(location, cwd, {
+    ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
+    timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
+  });
+  const rateLimit = () => remote.rateLimit();
+  const noteFailure = (failure: Failure): Failure => {
+    remote.recordRateLimit(failure);
+    return failure;
+  };
+  let repositoryRead: Promise<GhRepository | Failure> | undefined;
+
   const list = async (limit: number): Promise<readonly ListedPullRequest[] | PullsFailure> => {
+    const refusal = rateLimit();
+    if (refusal !== null) return refusal;
     const listed = await $`${location} pr list --state open --json ${FIELDS} --limit ${limit}`.cwd(cwd).quiet().nothrow();
-    if (listed.exitCode !== 0) return classifyFailure(listed.stderr.toString(), listed.exitCode);
+    if (listed.exitCode !== 0) return noteFailure(classifyFailure(listed.stderr.toString(), listed.exitCode));
     return decodePullList(listed.text());
   };
 
@@ -98,23 +111,29 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     location,
     openPullRequests: list,
     async changedFiles(pullRequest) {
+      if (rateLimit() !== null) return null;
       const diff = await $`${location} pr diff ${pullRequest} --name-only`.cwd(cwd).quiet().nothrow();
-      if (diff.exitCode !== 0) return null;
+      if (diff.exitCode !== 0) {
+        noteFailure(classifyFailure(diff.stderr.toString(), diff.exitCode));
+        return null;
+      }
       return diff.text().split("\n").map((l) => l.trim()).filter((l) => l !== "");
     },
-    async repository() {
-      const view = await runBounded([location, "repo", "view", "--json", "nameWithOwner,url"], cwd, REPO_VIEW_TIMEOUT_MS, "gh repo view");
-      if (!view.ok) return { code: view.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: view.reason };
-      if (view.code !== 0) {
-        const f = classifyFailure(view.err, view.code);
-        return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: f.reason };
-      }
-      return decodeRepository(view.out);
+    repository() {
+      const refusal = rateLimit();
+      if (refusal !== null) return Promise.resolve(refusal);
+      return repositoryRead ??= (async () => {
+        const view = await runBounded([location, "repo", "view", "--json", "nameWithOwner,url"], cwd, REPO_VIEW_TIMEOUT_MS, "gh repo view");
+        if (!view.ok) return { code: view.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: view.reason };
+        if (view.code !== 0) {
+          const f = noteFailure(classifyFailure(view.err, view.code));
+          return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: f.reason };
+        }
+        return decodeRepository(view.out);
+      })();
     },
-    remote: ghRemote(location, cwd, {
-      ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
-      timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
-    }),
+    remote,
+    rateLimit,
     async login() {
       const out = call(["api", "user", "--jq", ".login"]);
       return typeof out === "string" ? out.trim() : out;

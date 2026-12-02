@@ -10,7 +10,7 @@
 import type { PullComment } from "../../src/comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
 import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
-import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type RemoteCompare } from "../../src/remote.ts";
+import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type RemoteCompare } from "../../src/remote.ts";
 import type { Failure } from "../../src/symbols.ts";
 
 export interface GhWorld {
@@ -29,6 +29,7 @@ export interface GhWorld {
   readonly compares?: Readonly<Record<string, RemoteCompare | Failure>>;
   /** Keyed `"<sha>:<path>"`. */
   readonly contents?: Readonly<Record<string, string | Failure>>;
+  readonly commitPulls?: Readonly<Record<string, readonly CommitPullRequest[] | Failure>>;
   readonly remoteBudget?: number;
   readonly remoteTimeoutMs?: number;
 }
@@ -44,33 +45,46 @@ export function memoryGh(world: GhWorld = {}): GhPort {
   const login = world.login ?? "me";
   const notFound = (what: string): Failure => ({ code: "gh.remote_failed", reason: `gh api for ${what} failed: gh: Not Found (HTTP 404)` });
 
+  const remote = boundedRemote({
+    timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
+    async commitPullRequests(sha) {
+      return world.commitPulls?.[sha] ?? notFound(`pull requests associated with ${sha.slice(0, 12)}`);
+    },
+    async compare(base, head) {
+      return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
+    },
+    async content(sha, path) {
+      const what = contentLabel(sha, path);
+      const c = world.contents?.[`${sha}:${path}`];
+      if (c === undefined) return notFound(what);
+      if (typeof c === "string" && Buffer.byteLength(c) > MAX_CONTENT_BYTES) return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
+      return c;
+    },
+  }, world.remoteBudget === undefined ? {} : { budget: world.remoteBudget });
+  const rateLimit = () => remote.rateLimit();
   return {
     location: world.location ?? "memory:gh",
     async openPullRequests() {
+      const refusal = rateLimit();
+      if (refusal !== null) return refusal;
       const listings = world.listings ?? [[]];
       const answer = listings[Math.min(listed, listings.length - 1)] ?? [];
       listed += 1;
+      if ("code" in answer) remote.recordRateLimit(answer);
       return answer;
     },
     async changedFiles(n) {
-      return world.files?.[n] ?? null;
+      return rateLimit() === null ? world.files?.[n] ?? null : null;
     },
     async repository() {
-      return world.repository ?? { code: "gh.no_remote", reason: "no git remotes found" };
+      const refusal = rateLimit();
+      if (refusal !== null) return refusal;
+      const answer = world.repository ?? { code: "gh.no_remote", reason: "no git remotes found" };
+      if ("code" in answer) remote.recordRateLimit(answer);
+      return answer;
     },
-    remote: boundedRemote({
-      timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
-      async compare(base, head) {
-        return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
-      },
-      async content(sha, path) {
-        const what = contentLabel(sha, path);
-        const c = world.contents?.[`${sha}:${path}`];
-        if (c === undefined) return notFound(what);
-        if (typeof c === "string" && Buffer.byteLength(c) > MAX_CONTENT_BYTES) return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
-        return c;
-      },
-    }, world.remoteBudget === undefined ? {} : { budget: world.remoteBudget }),
+    remote,
+    rateLimit,
     async login() {
       return login;
     },

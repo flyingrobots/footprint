@@ -15,9 +15,11 @@ import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
+import { mergedTarget } from "./merged-target.ts";
+import { mergedHistoryGit } from "./adapters/git/merged-history.ts";
 import { targetContainment } from "./target-containment.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
-import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
+import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -45,6 +47,19 @@ function pinComparisonRef(git: GitIdentityPort, ref: string): Promise<CommitId |
   const next = git.resolve(ref);
   comparisonPins.set(ref, next);
   return next;
+}
+
+const targetPins = new Map<string, Promise<PinnedHead>>();
+
+function pinTarget(git: GitIdentityPort, ref: string): Promise<PinnedHead> {
+  const previous = targetPins.get(ref);
+  if (previous !== undefined) return previous;
+  const target = (async () => {
+    const symbolic = await git.symbolicRef(ref);
+    return { ref, symbolic, commit: await pinComparisonRef(git, symbolic?.ref ?? ref) };
+  })();
+  targetPins.set(ref, target);
+  return target;
 }
 
 let defaultBaseChoice: Promise<string | null> | undefined;
@@ -116,11 +131,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // below fails with git's own message.
   const ends = rangeEnds(range);
   const git = gitIdentity(ctx.cwd);
-  const baseId = await pinComparisonRef(git, ends.base);
+  const targetRef = parsed.flags["--target"] ?? ends.base;
+  const targetPin = await pinTarget(git, targetRef);
+  const targetCommit = targetPin.commit;
+  const baseId = targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   const pinnedHead = await pinHead(git, ends.head);
   const headId = pinnedHead.commit;
-  const targetRef = parsed.flags["--target"] ?? ends.base;
-  const targetCommit = targetRef === ends.base ? baseId : await pinComparisonRef(git, targetRef);
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -171,8 +187,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
+  const ambiguous = ambiguousNumstatPaths(diff.stdout);
   const containment = await targetContainment(
-    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout),
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
@@ -235,8 +252,23 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
-  out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
+  const gh = ghFor(ctx.cwd);
+  const overlap = await crossPullRequest(ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
+  const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
+    .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
+  const merged = await mergedTarget(
+    mergedHistoryGit(ctx.cwd), gh, targetBase?.ok ? targetBase.ref : null, targetCommit, targetRef, paths,
+    async (repo) => {
+      const symbolic = targetPin.symbolic;
+      if (symbolic === null || symbolic.kind === "other") return null;
+      const branch = await rangeBranch(symbolic, await pullSourceFor(repo, git), git);
+      return branch.upstreamBranch ?? branch.branch ??
+        { code: "gh.target_unconfirmed", reason: "The named target could not be tied to the GitHub repository used for the lookup." };
+    },
+    ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
+  );
+  out.result({ kind: "overlap", range, overlap, merged, markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged) });
 }
 
 /**
@@ -247,6 +279,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 async function crossPullRequest(
   ctx: CommandContext,
   git: GitIdentityPort,
+  gh: GhPort | null,
   changed: readonly string[],
   headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
@@ -255,12 +288,10 @@ async function crossPullRequest(
 ): Promise<Overlap> {
   const out = ctx.out;
   // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
-  const ghAt = resolveGh();
-  if (ghAt === null) {
+  if (gh === null) {
     out.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
     return unavailableOverlap("gh.not_found", "gh is not installed or not on PATH");
   }
-  const gh = ghCli(ghAt, ctx.cwd);
   const pulls = await listOpenPullRequests(gh);
   if (isFailure(pulls)) {
     out.step("cross-pull-request overlap unavailable", `gh resolved but could not list the open pull requests (${pulls.code}); the result states the limitation rather than omitting the section`);
@@ -373,9 +404,9 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
   const ends = range === null ? null : rangeEnds(range);
   const git = gitIdentity(".");
-  const baseCommit = ends === null ? null : await pinComparisonRef(git, ends.base);
   const targetRef = flags["--target"] ?? ends?.base ?? null;
-  const targetCommit = targetRef === null || targetRef === ends?.base ? baseCommit : await pinComparisonRef(git, targetRef);
+  const targetCommit = targetRef === null || targetRef === "" ? null : (await pinTarget(git, targetRef)).commit;
+  const baseCommit = ends === null ? null : targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   return {
     command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.

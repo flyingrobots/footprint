@@ -25,10 +25,11 @@ describe("the output adapter's encoders", () => {
 
   test("a result's digest covers its semantic content and nothing else", () => {
     const overlap = unavailableOverlap("gh.not_found", "gh is not on PATH");
-    const r = overlapRecord("a..b", overlap);
-    expect(Object.keys(r)).toEqual(["event", "range", "overlap", "digest"]);
-    expect(r.digest).toBe(sha256(canonical({ range: "a..b", overlap })));
-    expect(overlapRecord("a..b", overlap).digest).toBe(r.digest);
+    const merged = { status: "unavailable", mergeBase: null, targetCommit: null, targetRef: "base", targetBranch: null, repository: null, pullRequests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } } as const;
+    const r = overlapRecord("a..b", overlap, merged);
+    expect(Object.keys(r)).toEqual(["event", "range", "overlap", "merged_since_base", "digest"]);
+    expect(r.digest).toBe(sha256(canonical({ range: "a..b", overlap, merged_since_base: r.merged_since_base })));
+    expect(overlapRecord("a..b", overlap, merged).digest).toBe(r.digest);
     expect(Object.keys(landingRecord("a..b", landingPlan([], [])))).toEqual(["event", "range", "before_merge", "after_merge", "digest"]);
   });
 
