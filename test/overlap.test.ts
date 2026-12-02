@@ -7,6 +7,7 @@ import { classifyFailure } from "../src/adapters/gh.ts";
 import type { MergeResult } from "../src/merge.ts";
 import type { SymbolLevel } from "../src/symbols.ts";
 import { OVERLAP_SCHEMA } from "../src/adapters/output.ts";
+import { renderOverlap } from "../src/render.ts";
 
 /** What an overlap or an edge carries when no symbol analysis was passed in (footprint.overlap 2.x). */
 function notAnalysed(files: string[]): SymbolLevel {
@@ -64,6 +65,13 @@ describe("overlap with this change", () => {
     expect(o.overlapping.map((x) => x.number)).toEqual([9]);
     expect(o.waves.flatMap((w) => w.pullRequests)).not.toContain(7);
     expect(o.summary).toContain("1 pull request's files could not be read");
+  });
+
+  test("the overlap opening shows shared paths and an incomplete listing before details", () => {
+    const overlap = computeOverlap(["src/audit.ts"], [pr(7, ["src/audit.ts"])], { limit: 1 });
+    const opening = renderOverlap(overlap).split("<details>", 1)[0];
+    expect(opening).toContain("Shared paths: `src/audit.ts`.");
+    expect(opening).toContain("The pull-request list reached its limit of 1");
   });
 
   test("a list at the limit says it is truncated", () => {
