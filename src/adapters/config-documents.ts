@@ -1,6 +1,7 @@
 import { parseTree, printParseErrorCode, type Node as JsonNode, type ParseError } from "jsonc-parser";
 import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Node as YamlNode } from "yaml";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigMapKey, ConfigNode, ConfigSpan } from "../ports/config.ts";
+import { configKeyIdentity } from "../config-keys.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigEntry, ConfigMapKey, ConfigNode, ConfigSpan } from "../ports/config.ts";
 import type { FilesPort } from "../ports/files.ts";
 
 function sourceLines(text: string): (offset: number) => number {
@@ -22,9 +23,10 @@ function sourceLines(text: string): (offset: number) => number {
 
 type Source = Pick<ConfigNode, "start" | "end" | "keySpan" | "aliasSpans">;
 
-function property(entries: Map<ConfigMapKey, ConfigNode>, key: ConfigMapKey, node: ConfigNode): void {
-  if (entries.has(key)) throw new Error(`Duplicate mapping key at line ${node.keySpan?.start ?? node.start}.`);
-  entries.set(key, node);
+function property(entries: Map<string, ConfigEntry>, key: ConfigMapKey, node: ConfigNode): void {
+  const identity = configKeyIdentity(key);
+  if (entries.has(identity)) throw new Error(`Duplicate mapping key at line ${node.keySpan?.start ?? node.start}.`);
+  entries.set(identity, { key, node });
 }
 
 /** A decimal coefficient and exponent are exact even when JavaScript's Number rounds. */
@@ -82,7 +84,7 @@ function readJson(text: string, line: (offset: number) => number): ConfigNode {
       return { kind: "array", items: (node.children ?? []).map((child) => convert(child)), ...span };
     }
     if (node.type === "object") {
-      const entries = new Map<ConfigMapKey, ConfigNode>();
+      const entries = new Map<string, ConfigEntry>();
       for (const child of node.children ?? []) {
         const [key, value] = child.children ?? [];
         if (key === undefined || typeof key.value !== "string" || value === undefined) {
@@ -99,7 +101,8 @@ function readJson(text: string, line: (offset: number) => number): ConfigNode {
 }
 
 function readYaml(text: string, line: (offset: number) => number): ConfigNode {
-  const document = parseDocument(text, { prettyErrors: false, uniqueKeys: true, merge: false, intAsBigInt: true });
+  // Compare decoded key identities after preserving the exact numeric lexemes.
+  const document = parseDocument(text, { prettyErrors: false, uniqueKeys: false, merge: false, intAsBigInt: true });
   const error = document.errors[0] ?? document.warnings[0];
   if (error !== undefined) throw new Error(`${error.code} at line ${line(error.pos[0])}.`);
 
@@ -117,7 +120,7 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
     if (!isScalar(node)) throw new Error(`Complex mapping key at line ${nodeSpan(node).start}.`);
     const value = scalar(node.value, nodeSpan(node), node.source?.replaceAll("_", ""));
     if (value.kind === "scalar") return value.value;
-    if (typeof node.value === "bigint") return node.value;
+    if (value.kind === "number") return { kind: "number", decimal: value.decimal };
     throw new Error(`Nonrepresentable mapping key at line ${value.start}.`);
   }
 
@@ -145,7 +148,7 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
         return { kind: "array", items, ...span };
       }
       if (isMap(node)) {
-        const entries = new Map<ConfigMapKey, ConfigNode>();
+        const entries = new Map<string, ConfigEntry>();
         for (const { key, value } of node.items) {
           const keyNode = isNode(key) ? key : null;
           property(entries, mappingKey(keyNode), convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans));

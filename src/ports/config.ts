@@ -1,7 +1,17 @@
 import type { Failure } from "../symbols.ts";
 
 export type ConfigValue = string | number | boolean | null | readonly ConfigValue[] | { readonly [key: string]: ConfigValue };
-export type ConfigMapKey = string | number | bigint | boolean | null;
+export interface ExactConfigNumber {
+  readonly kind: "number";
+  readonly decimal: string;
+}
+
+export type ConfigMapKey = string | number | boolean | null | ExactConfigNumber;
+
+export interface ConfigEntry {
+  readonly key: ConfigMapKey;
+  readonly node: ConfigNode;
+}
 
 export interface ConfigSpan {
   readonly start: number;
@@ -13,9 +23,9 @@ export type ConfigNode = ConfigSpan & {
   readonly aliasSpans?: readonly ConfigSpan[];
 } & (
   | { readonly kind: "scalar"; readonly value: string | number | boolean | null }
-  | { readonly kind: "number"; readonly decimal: string }
+  | ExactConfigNumber
   | { readonly kind: "array"; readonly items: readonly ConfigNode[] }
-  | { readonly kind: "object"; readonly entries: ReadonlyMap<ConfigMapKey, ConfigNode> }
+  | { readonly kind: "object"; readonly entries: ReadonlyMap<string, ConfigEntry> }
 );
 
 export type ConfigFormat = "json" | "yaml";

@@ -1,4 +1,5 @@
-import type { ConfigNode } from "./ports/config.ts";
+import { configKeyIdentity } from "./config-keys.ts";
+import type { ConfigEntry, ConfigNode } from "./ports/config.ts";
 
 type Lockfile = "npm" | "pnpm" | "nuget";
 
@@ -50,13 +51,14 @@ function packageVersion(node: ConfigNode, path: readonly string[], lockfile: Loc
     if (isVersion) return node;
   }
   if (node.kind !== "object") return undefined;
-  const entries = new Map<string, ConfigNode>();
-  for (const [key, child] of node.entries) {
+  const entries = new Map<string, ConfigEntry>();
+  for (const { key, node: child } of node.entries.values()) {
     if (typeof key !== "string") continue;
     const locator = lockfile === "pnpm" && path.length === 1 && (path[0] === "packages" || path[0] === "snapshots")
       ? key.split("(")[0] ?? key : key;
     const version = packageVersion(child, [...path, locator], lockfile);
-    if (version !== undefined && !entries.has(locator)) entries.set(locator, version);
+    const identity = configKeyIdentity(locator);
+    if (version !== undefined && !entries.has(identity)) entries.set(identity, { key: locator, node: version });
   }
   return entries.size > 0 ? { ...node, entries } : undefined;
 }

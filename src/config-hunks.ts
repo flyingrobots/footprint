@@ -1,16 +1,14 @@
 import { configTree } from "./config-lockfiles.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue } from "./ports/config.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber } from "./ports/config.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
-type ExactNumber = { readonly kind: "number"; readonly decimal: string };
-type WireKey = Exclude<ConfigMapKey, bigint> | ExactNumber;
 type PresentValue =
   | { readonly kind: "value"; readonly value: ConfigValue }
-  | ExactNumber
-  | { readonly kind: "mapping"; readonly entries: readonly { readonly key: WireKey; readonly value: PresentValue }[] }
+  | ExactConfigNumber
+  | { readonly kind: "mapping"; readonly entries: readonly { readonly key: ConfigMapKey; readonly value: PresentValue }[] }
   | { readonly kind: "sequence"; readonly items: readonly PresentValue[] };
 type ValueSnapshot = { readonly kind: "absent" } | PresentValue;
 
@@ -49,7 +47,7 @@ export function hasDependencyBump(placements: ConfigHunkPlacements): boolean {
 type ConfigRange = { readonly base: CommitId; readonly head: CommitId } | Failure;
 type DocumentSides = { readonly base: ConfigDocumentsPort; readonly head: ConfigDocumentsPort };
 
-type ConfigPath = readonly (string | number | { readonly kind: "yaml_key"; readonly value: Exclude<WireKey, string> })[];
+type ConfigPath = readonly (string | number | { readonly kind: "yaml_key"; readonly value: Exclude<ConfigMapKey, string> })[];
 
 interface PositionedEdit {
   readonly path: ConfigPath;
@@ -68,13 +66,8 @@ function fileFormat(path: string): ConfigFormat | null {
   return /\.ya?ml$/i.test(path) ? "yaml" : null;
 }
 
-function keyValue(key: ConfigMapKey): WireKey {
-  return typeof key === "bigint" ? { kind: "number", decimal: key.toString() } : key;
-}
-
 function pathKey(key: ConfigMapKey): ConfigPath[number] {
-  const value = keyValue(key);
-  return typeof value === "string" ? value : { kind: "yaml_key", value };
+  return typeof key === "string" ? key : { kind: "yaml_key", value: key };
 }
 
 function nodeValue(node: ConfigNode): PresentValue {
@@ -86,7 +79,7 @@ function nodeValue(node: ConfigNode): PresentValue {
       ? { kind: "value", value: items.map((item) => item.value) }
       : { kind: "sequence", items };
   }
-  const entries = Array.from(node.entries, ([key, value]) => ({ key: keyValue(key), value: nodeValue(value) }));
+  const entries = Array.from(node.entries.values(), ({ key, node: value }) => ({ key, value: nodeValue(value) }));
   const object: [string, ConfigValue][] = [];
   for (const entry of entries) {
     if (typeof entry.key !== "string" || entry.value.kind !== "value") return { kind: "mapping", entries };
@@ -105,7 +98,12 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
   function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath): void {
     if (old?.kind === "object" && next?.kind === "object") {
       const keys = new Set([...old.entries.keys(), ...next.entries.keys()]);
-      for (const key of keys) compare(old.entries.get(key), next.entries.get(key), [...path, pathKey(key)]);
+      for (const identity of keys) {
+        const before = old.entries.get(identity);
+        const after = next.entries.get(identity);
+        const entry = before ?? after;
+        if (entry !== undefined) compare(before?.node, after?.node, [...path, pathKey(entry.key)]);
+      }
       return;
     }
     if (old?.kind === "array" && next?.kind === "array" && old.items.length === next.items.length) {
@@ -115,7 +113,9 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
     if (path.length === 0 && (old === undefined || next === undefined)) {
       const document = old ?? next;
       if (document?.kind === "object" && document.entries.size > 0) {
-        for (const [key, node] of document.entries) compare(old === undefined ? undefined : node, next === undefined ? undefined : node, [pathKey(key)]);
+        for (const { key, node } of document.entries.values()) {
+          compare(old === undefined ? undefined : node, next === undefined ? undefined : node, [pathKey(key)]);
+        }
         return;
       }
       if (document?.kind === "array" && document.items.length > 0) {

@@ -208,3 +208,13 @@ test("array insertions retain the whole positional change at the containing path
     after: { kind: "value", value: ["inserted", "a", "b"] },
   }] }] });
 });
+
+test("fractional YAML mapping keys keep their exact decimal identity", async () => {
+  const key = "0.1234567890123456789";
+  const neighbor = "0.1234567890123456790: unchanged\n";
+  const file = (await compare("settings.yaml", key + ": off\n" + neighbor, key + ": on\n" + neighbor, [replacement(1)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [{
+    path: [{ kind: "yaml_key", value: { kind: "number", decimal: key } }],
+    before: value("off"), after: value("on"),
+  }] }] });
+});
