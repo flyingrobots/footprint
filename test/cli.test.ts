@@ -288,6 +288,13 @@ describe("declarations named by composition (#131)", () => {
       "test(`dynamic ${description}`, () => {});",
       String.raw`const quote = /["']/;`,
       "describe('inline suite', () => { it('inline case', () => {}); });",
+      "const nested = `${`",
+      "it('nested template prose', () => {});",
+      "`}`;",
+      "test(",
+      "  'multiline real test',",
+      "  () => {},",
+      ");",
       "",
     ].join("\n"));
     writeFileSync(join(dir, "tests", "cases.rs"), [
@@ -298,6 +305,8 @@ describe("declarations named by composition (#131)", () => {
       "    fn generated(n in 0u8..=9) { prop_assert!(n <= 9); }",
       "}",
       "fn helper() {}",
+      "#[test] #[ignore] fn ignored_test() {}",
+      "proptest! { #[test] fn compact_property(x in 0u8..9) { prop_assert!(x <= 9); } }",
       "",
     ].join("\n"));
     writeFileSync(join(dir, "tests", "test_report.py"), [
@@ -329,14 +338,26 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/cases.rs", name: "same_line", line: 1 },
         { path: "tests/cases.rs", name: "two_lines", line: 3 },
         { path: "tests/cases.rs", name: "generated", line: 5 },
+        { path: "tests/cases.rs", name: "ignored_test", line: 8 },
+        { path: "tests/cases.rs", name: "compact_property", line: 9 },
         { path: "tests/report.test.ts", name: "new name", line: 1 },
         { path: "tests/report.test.ts", name: "outer suite", line: 3 },
         { path: "tests/report.test.ts", name: "inner suite", line: 4 },
         { path: "tests/report.test.ts", name: String.raw`a \"quoted\" name`, line: 5 },
         { path: "tests/report.test.ts", name: "inline suite", line: 18 },
         { path: "tests/report.test.ts", name: "inline case", line: 18 },
+        { path: "tests/report.test.ts", name: "multiline real test", line: 23 },
         { path: "tests/test_report.py", name: "test_receipt", line: 1 },
       ],
+    });
+  });
+
+  test("ignores statement-shaped text in a nested template literal", async () => {
+    const { result } = await declarations();
+    expect(result?.test_declarations).toMatchObject({
+      added: expect.not.arrayContaining([
+        { path: "tests/report.test.ts", name: "nested template prose", line: 20 },
+      ]),
     });
   });
 
@@ -348,9 +369,9 @@ describe("declarations named by composition (#131)", () => {
 
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
-    expect(markdown).toContain("**Test declarations** · 10 added, 1 removed.");
+    expect(markdown).toContain("**Test declarations** · 13 added, 1 removed.");
     expect(markdown).toContain("Added `same_line` in `tests/cases.rs:1`.");
-    expect(markdown).toContain("The receipt lists 1 more declaration.");
+    expect(markdown).toContain("The receipt lists 4 more declarations.");
   });
 });
 
