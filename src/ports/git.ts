@@ -1,6 +1,6 @@
 // Reading a repository: the questions footprint's logic asks of git, in footprint's own types.
-// The adapter (flyingrobots/footprint#104) answers them through @git-stunts/plumbing and owns
-// every argv, environment and parse; nothing here names a git command.
+// Adapters own command execution and decoding. flyingrobots/footprint#104 moves the
+// broader repository reads to @git-stunts/plumbing.
 import type { FileChange } from "../footprint.ts";
 import type { ChangedLines, Failure } from "../symbols.ts";
 
@@ -13,9 +13,30 @@ export interface RemoteUrl {
   readonly url: string;
 }
 
+export type GitRef =
+  | { readonly kind: "local"; readonly ref: string; readonly branch: string }
+  | { readonly kind: "tracking"; readonly ref: string }
+  | { readonly kind: "other"; readonly ref: string };
+
+export type TrackingBranch =
+  | { readonly kind: "mapped"; readonly remote: string; readonly branch: string }
+  | { readonly kind: "unmapped" }
+  | { readonly kind: "unconfirmed" };
+
+export type BranchTracking =
+  | { readonly kind: "unconfigured" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "configured"; readonly remote: string; readonly upstreamBranch?: string };
+
 export interface GitPort {
   /** The commit a revision names, or null when it names none. */
   resolve(revision: string): Promise<CommitId | null>;
+  /** Resolve the symbolic ref a revision names. A raw object id has no symbolic ref. */
+  symbolicRef(revision: string): Promise<GitRef | null>;
+  /** Read a local branch's remote and configured upstream name. */
+  branchTracking(branch: string): Promise<BranchTracking>;
+  /** The unique remote and source branch mapped to a tracking ref by fetch configuration. */
+  trackingBranch(ref: string): Promise<TrackingBranch>;
   /** Whether a revision names a commit at all, without resolving it to one. */
   exists(revision: string): Promise<boolean>;
   /** The best common ancestor of two commits, or null when they share none. */
@@ -34,3 +55,6 @@ export interface GitPort {
   /** What the clone cannot answer: a shallow clone lacks history, a partial clone lacks objects. */
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
 }
+
+/** Git reads needed to pin a range and identify its pull request branch. */
+export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;

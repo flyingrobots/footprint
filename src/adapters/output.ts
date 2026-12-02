@@ -28,7 +28,7 @@ export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as con
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.1.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.3.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.4.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 

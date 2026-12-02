@@ -6,12 +6,12 @@ import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
-import type { GhPort, GraftPort } from "./ports/index.ts";
+import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
-import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
-import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
-import { runBounded } from "./bounded.ts";
-import { isFailure, listOpenPullRequests } from "./pulls.ts";
+import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
+import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { gitIdentity } from "./adapters/git/identity.ts";
+import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -87,9 +87,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // written, is what the report shows. A range git cannot resolve stays as written, so the diff
   // below fails with git's own message.
   const ends = rangeEnds(range);
-  const commitOf = async (ref: string) => (await $`git rev-parse --verify --quiet ${`${ref}^{commit}`}`.quiet().nothrow()).text().trim() || null;
-  const baseId = await commitOf(ends.base);
-  const headId = await commitOf(ends.head);
+  const git = gitIdentity(ctx.cwd);
+  const baseId = await git.resolve(ends.base);
+  const pinnedHead = await pinHead(git, ends.head);
+  const headId = pinnedHead.commit;
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -186,7 +187,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, changes.map((c) => c.path), { ref: ends.head, commit: headId }, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
   out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
 }
 
@@ -197,8 +198,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
  */
 async function crossPullRequest(
   ctx: CommandContext,
+  git: GitIdentityPort,
   changed: readonly string[],
-  headRef: { readonly ref: string; readonly commit: string | null },
+  headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
   mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
@@ -217,13 +219,15 @@ async function crossPullRequest(
     out.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedyTarget: gh.location });
     return unavailableOverlap(pulls.code, pulls.reason);
   }
-  const self = underReview(pulls.pullRequests, await rangeHead(headRef.ref, headRef.commit));
-  const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit });
+  const source = await pullSource(gh, git);
+  const branch = await rangeBranch(headRef.symbolic, source, git);
+  const { self, stack } = pullContext(pulls, { commit: headRef.commit, ...branch });
+  const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
   // level below borrows its objects, so the clone is never written.
   // Asked whether or not fetching is on: under --no-fetch the source still names the command to run.
-  const fetchFrom = await pullSource(gh, ctx.cwd);
+  const fetchFrom = source?.fetchFrom;
   if (fetchFrom === undefined) out.step("pull request heads would be fetched from origin", "gh repo view did not name the repository gh lists pull requests from, so origin stands in for it; in a fork, origin may be the wrong repository");
   const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch, ...(fetchFrom === undefined ? {} : { fetchFrom }) });
   // Refs of pull requests no longer open go; only from a complete list, or an open pull request
@@ -280,7 +284,7 @@ async function crossPullRequest(
   }
   const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit, symbols, merges });
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges });
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
@@ -291,7 +295,7 @@ async function crossPullRequest(
     `symbol level of ${overlap.conflicts.length} edge${overlap.conflicts.length === 1 ? "" : "s"}: ${counted("symbol-disjoint")} disjoint, ${counted("symbol-overlapping")} overlapping, ${counted("undetermined")} undetermined`,
     `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are in neither the clone nor footprint's scratch repository is read over read-only gh api calls by commit id (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
   );
-  if (self !== null) out.step(`#${self} is the pull request under review`, "its head commit is the range's head commit (or, failing a commit match, its same-repository head branch is the range's head branch), so it is excluded from the overlap rather than listed against itself");
+  if (self !== null) out.step(`#${self} is the pull request under review`, "it matches the range's head commit or same-repository branch, so it is excluded from the overlap rather than listed against itself");
   out.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
   if (overlap.undetermined.length > 0) {
     out.warning({ code: "gh.diff_failed", problem: `gh pr diff --name-only would not report the changed files of ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "run gh pr diff --name-only by hand to see why", remedyTarget: gh.location });
@@ -300,37 +304,6 @@ async function crossPullRequest(
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
   return overlap;
-}
-
-/**
- * The range's head as the pull-request match needs it: the commit id pinned at the start of the
- * run, and the branch name when the head is a branch (HEAD resolves to the checked-out branch;
- * `origin/x` is branch `x`; a commit id or a tag has no branch name).
- */
-/**
- * Where pull request heads are fetched from: the repository gh lists them from (`gh repo view`
- * resolves the same default repository `gh pr list` does), reached through the clone's own remote
- * for it when there is one. Undefined when gh cannot say, and the runner falls back to origin. In a
- * fork with an upstream remote, origin is the wrong repository (review of #98).
- */
-async function pullSource(gh: GhPort, cwd: string): Promise<string | undefined> {
-  const repo = await gh.repository();
-  if ("code" in repo) return undefined;
-  const remotes = await runBounded(["git", "remote", "-v"], cwd, 20_000, "git remote -v");
-  const list = remotes.ok && remotes.code === 0
-    ? remotes.out.split("\n").flatMap((l) => { const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(l); return m === null ? [] : [{ name: m[1]!, url: m[2]! }]; })
-    : [];
-  return fetchSourceFor(list, repo.nameWithOwner, repo.url);
-}
-
-async function rangeHead(ref: string, commit: string | null): Promise<RangeHead> {
-  const text = async (...cmd: string[]) => (await $`${cmd}`.quiet().nothrow()).text().trim() || null;
-  let branch: string | null = null;
-  const exists = async (full: string) => (await $`git show-ref --verify --quiet ${full}`.quiet().nothrow()).exitCode === 0;
-  if (ref === "HEAD") branch = await text("git", "symbolic-ref", "--short", "--quiet", "HEAD");
-  else if (await exists(`refs/heads/${ref}`)) branch = ref;
-  else if (ref.startsWith("origin/") && (await exists(`refs/remotes/${ref}`))) branch = ref.slice("origin/".length);
-  return { commit, branch };
 }
 
 /**

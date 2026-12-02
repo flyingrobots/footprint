@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.3.0",
-  "title": "footprint.overlap 2.3.0",
-  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, and a proposed merge order as waves. Every figure comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.4.0",
+  "title": "footprint.overlap 2.4.0",
+  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one. Every figure comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
   "type": "object",
   "required": [
     "event",
@@ -50,6 +50,7 @@
           },
           "required": [
             "self",
+            "stack",
             "openPullRequests",
             "limit",
             "truncated",
@@ -71,7 +72,12 @@
           "required": [
             "code",
             "reason"
-          ]
+          ],
+          "not": {
+            "required": [
+              "stack"
+            ]
+          }
         }
       ],
       "properties": {
@@ -105,7 +111,18 @@
             "integer",
             "null"
           ],
-          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, or, when no head commit matches, the same-repository pull request whose head branch is the range's head branch. Excluded from overlapping and kept in the waves; always present, null when none matches."
+          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, with a unique same-repository branch match preferred on a commit tie or when the commit does not match. If multiple candidates remain, the smallest pull request number is used for overlap. Null when none matches."
+        },
+        "stack": {
+          "description": "Open PR base/head links around the evaluated pull request. Null when the latest listing does not uniquely identify the overlap's evaluated pull request.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/stack"
+            }
+          ]
         },
         "openPullRequests": {
           "type": "integer",
@@ -213,7 +230,7 @@
         },
         "waves": {
           "type": "array",
-          "description": "The proposed merge order. No two pull requests in a wave share a file unless the edge between them is symbol-disjoint; an undetermined or overlapping edge separates them. Wave N+1 lands after wave N. Greedy first-fit, so a proposal rather than a minimum.",
+          "description": "File-overlap waves from greedy first-fit over the conflict graph. A clean merge does not separate a wave and a conflict does. Symbol overlap decides when merge evidence is unavailable. Stack prerequisites are separate and take precedence over these waves.",
           "items": {
             "type": "object",
             "required": [
@@ -366,7 +383,7 @@
           "const": "footprint.overlap"
         },
         "version": {
-          "const": "2.3.0"
+          "const": "2.4.0"
         }
       }
     }
@@ -615,6 +632,115 @@
           }
         }
       ]
+    },
+    "stack": {
+      "type": "object",
+      "required": [
+        "below",
+        "above",
+        "aboveUnconfirmed",
+        "truncated",
+        "base",
+        "cycleAt"
+      ],
+      "properties": {
+        "below": {
+          "type": "array",
+          "description": "Ancestor pull request numbers, nearest first.",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "uniqueItems": true
+        },
+        "above": {
+          "type": "array",
+          "description": "Descendants by distance and parent, nearest first.",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "parent"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "parent": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        },
+        "base": {
+          "description": "Terminal base branch. Null when the listing does not give a branch or the walk reaches a cycle.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "required": [
+                "branch",
+                "match"
+              ],
+              "properties": {
+                "branch": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "match": {
+                  "enum": [
+                    "none",
+                    "ambiguous",
+                    "unconfirmed"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "cycleAt": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ],
+          "description": "The first repeated PR while following base branches."
+        },
+        "aboveUnconfirmed": {
+          "type": "boolean",
+          "description": "Listed PRs target this head branch, with their stack parent unconfirmed."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The later branch listing reached the overlap limit."
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "cycleAt": {
+            "type": "integer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "base": {
+            "type": "null"
+          }
+        }
+      }
     }
   }
 }

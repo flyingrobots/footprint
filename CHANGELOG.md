@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Pull request stacks** (flyingrobots/footprint#143). Intersecting work shows open pull requests
+  below and above the evaluated change and names the base branch. A direct open parent adds
+  ⏳ Waits on #N, and an observed stack adds 🧱 Stacked. Fork branch names, incomplete listings,
+  ambiguous parents, and cycles are handled explicitly. `footprint.overlap` moves to 2.4.0.
+
 - **A `git-footprint` binary** (flyingrobots/footprint#74), beside `footprint`, so an installed
   package runs as `git footprint <range>` and macOS's unrelated `/usr/bin/footprint` no longer
   matters. `bunx @flyingrobots/footprint` still runs `footprint` (checked against a packed

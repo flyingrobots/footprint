@@ -46,7 +46,7 @@ One run writes four JSON Lines results, each with its own schema. `--human` puts
 | `footprint.composition` | Status and facts, Evidence, Where it changed | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, and graft's structural summary |
 | `footprint.landing` | Landing | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
 | `footprint.blast_radius` | Blast radius, What it adds | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
-| `footprint.overlap` | Intersecting work | The open pull requests that share a file with this one, each shared file compared at the symbol level, and proposed merge waves |
+| `footprint.overlap` | Intersecting work | Open pull requests sharing files, symbol comparisons, proposed merge waves, and pull requests stacked above or below this one |
 
 _Table 2. The four results of one run. Each states its own limits: a section that could not be computed says why, rather than disappearing._
 
