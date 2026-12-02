@@ -235,6 +235,17 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   // OUT-21o
+  test("a long language breakdown preserves the visible count and the analysis failure reason", () => {
+    const languages = Array.from({ length: 300 }, (_, index) => ({
+      extension: `.${"x".repeat(230)}${index}`, count: 1,
+    }));
+    const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable" } };
+    const markdown = blastRadius(unavailable, languages, 8192);
+    expect(markdown.length).toBeLessThanOrEqual(8192);
+    expect(markdown.split("<details>", 1)[0]).toContain("300 changed files in unanalysed languages");
+    expect(markdown).toContain("graft is unavailable");
+  });
+
   test("the additions section points to the complete result when the export table is omitted", () => {
     const surface = fixture({ added: 1, changed: 1, commonSites: 0, uniqueSites: 0 });
     const markdown = blastRadius(surface, [], REPORT_LIMIT, { ...BLAST_LIMITS, symbols: 0 });
