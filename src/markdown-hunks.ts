@@ -40,7 +40,7 @@ const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
 const BLANK = /^[ \t]*$/;
-const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\])+\]:[ \t]*(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*$/;
+const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r\n])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
@@ -77,13 +77,13 @@ function advanceColumn(column: number, character: string): number {
   return character === "\t" ? column + 4 - (column % 4) : column + 1;
 }
 
-function listItem(line: string, inParagraph: boolean): { readonly indent: number; readonly body: string } | null {
+function listItem(line: string, inParagraph: boolean, parentIndent = 0): { readonly indent: number; readonly body: string } | null {
   const match = LIST_MARKER.exec(line);
   const marker = match?.[1];
   if (match === null || marker === undefined) return null;
 
-  const prefix = match[0].length;
-  let index = prefix;
+  let index = match[0].length;
+  const prefix = parentIndent + index;
   let column = prefix;
   for (let character = line[index]; character === " " || character === "\t"; character = line[index]) {
     column = advanceColumn(column, character);
@@ -111,9 +111,10 @@ function withoutIndent(line: string, indent: number): string | null {
   return " ".repeat(column - indent) + line.slice(index);
 }
 
-function linkReference(line: string): boolean {
-  const destination = LINK_REFERENCE.exec(line)?.[1];
-  if (destination === undefined) return false;
+function linkReference(text: string): boolean {
+  const match = LINK_REFERENCE.exec(text);
+  const destination = match?.[1];
+  if (destination === undefined || match?.[0].length !== text.length) return false;
   if (destination.startsWith("<")) return true;
 
   let depth = 0;
@@ -129,6 +130,15 @@ function linkReference(line: string): boolean {
     }
   }
   return depth === 0;
+}
+
+/** The destination and title may each start on the next physical line. */
+function referenceLines(lines: readonly string[], index: number, line: string): number {
+  if (!/^ {0,3}\[/.test(line)) return 0;
+  for (let count = Math.min(3, lines.length - index); count > 0; count -= 1) {
+    if (linkReference(lines.slice(index, index + count).join("\n"))) return count;
+  }
+  return 0;
 }
 
 function openingFence(line: string): string | null {
@@ -190,7 +200,7 @@ function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
   const stack: Heading[] = [];
   let fence: { readonly marker: string; readonly indent: number } | null = null;
-  let listIndent = 0;
+  const listIndents: number[] = [];
   let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
   let quoted: QuoteLeaf | null = null;
   let quoteDepth = 0;
@@ -205,8 +215,9 @@ function headingsOf(text: string): readonly Heading[] {
     stack.push(heading);
   }
 
-  for (const [index, raw] of text.split("\n").entries()) {
-    const line = raw.replace(/\r$/, "");
+  const lines = text.split("\n").map((line) => line.replace(/\r$/, ""));
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
     const lineNo = index + 1;
     const blank = BLANK.test(line);
     if (fence !== null) {
@@ -228,7 +239,13 @@ function headingsOf(text: string): readonly Heading[] {
       html = null;
     }
 
-    if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
+    let listIndent = listIndents.at(-1) ?? 0;
+    let listBody = withoutIndent(line, listIndent);
+    while (!blank && listBody === null) {
+      listIndents.pop();
+      listIndent = listIndents.at(-1) ?? 0;
+      listBody = withoutIndent(line, listIndent);
+    }
     const quote = quoteLine(line);
     if (quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
@@ -247,13 +264,14 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const thematicBreak = THEMATIC_BREAK.test(line);
-    const item = thematicBreak ? null : listItem(line, paragraph !== null);
+    const thematicBreak = THEMATIC_BREAK.test(listBody ?? "");
+    const item = thematicBreak ? null : listItem(listBody ?? "", paragraph !== null, listIndent);
     if (item !== null) {
       listIndent = item.indent;
+      listIndents.push(listIndent);
       paragraph = null;
     }
-    const body = item?.body ?? withoutIndent(line, listIndent) ?? "";
+    const body = item?.body ?? listBody ?? "";
     const marker = openingFence(body);
     if (marker !== null) {
       fence = { marker, indent: listIndent };
@@ -281,7 +299,9 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    if (blank || underline !== undefined || thematicBreak || (paragraph === null && linkReference(line))) {
+    const reference = paragraph === null ? referenceLines(lines, index, line) : 0;
+    if (reference > 0) index += reference - 1;
+    if (blank || underline !== undefined || thematicBreak || reference > 0) {
       paragraph = null;
     } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };

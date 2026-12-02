@@ -249,3 +249,44 @@ test("balanced and escaped reference destinations stay out of the heading outlin
     ]);
   }
 });
+
+test("a nested list dedent preserves its enclosing item's indentation", async () => {
+  const text = ["## Real", "", "- Parent", "  - Child", "", "  ## Example", "", "Body"].join("\n");
+  const result = await places(text, [insertion(6), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+  ]);
+});
+
+test("a list dedent can leave every item before a document heading", async () => {
+  const text = ["## Old", "", "- Parent", "  - Child", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 6, newHeading: false },
+  ]);
+});
+
+test("a link reference destination on the next line is consumed before a break", async () => {
+  const text = ["## Real", "", "[guide]:", "  /guide", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a link reference title on its own line stays out of the heading outline", async () => {
+  const text = ["## Real", "", "[guide]: /guide", '  "A title"', "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("an invalid continuation remains text in a Setext heading", async () => {
+  const text = ["## Old", "", "[guide]:", "  /guide(", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[guide]: /guide("], line: 3, newHeading: false },
+  ]);
+});
