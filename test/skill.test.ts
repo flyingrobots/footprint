@@ -100,7 +100,8 @@ describe("the skill's commands", () => {
       // An empty range keeps the run short; its report opens by naming the range it read.
       const report = readFileSync(out, "utf8");
       expect(report).toStartWith("# Footprint\n\n## Status and facts\n\nNo changes in `HEAD..HEAD`.");
-      expect(report).toContain("### After merge");
+      const folds = [...report.matchAll(/^<details>\n[\s\S]*?^<\/details>$/gm)];
+      expect(folds.some((fold) => /^### After merge$/m.test(fold[0]))).toBe(true);
       const gh = s.ghState();
       expect(gh.comments).toHaveLength(1);
       expect(gh.comments[0]!.body.split("\n")[0]).toBe(MARKER);

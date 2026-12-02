@@ -175,6 +175,20 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(writes(state)[0]?.args).toContain("PATCH");
   });
 
+  test("adopting a report whose marker is missing preserves its Changelog", async () => {
+    const oldRow = rowLine({
+      timestamp: "2026-11-21T00:00:00Z", sha: "abcdef0", change: "Original report", reason: "First review", remarks: "none",
+    });
+    const body = ["# Footprint", "", "Previous report", "", CHANGELOG_OPEN, "", ...CHANGELOG_HEADER, oldRow, "", "</details>"].join("\n");
+    const w = world([{ id: 23, login: "me", body, created_at: "2026-11-21T00:00:00Z" }]);
+    const result = await comment(w, [...run1, "--report", w.report]);
+    expect(result.status).toBe(0);
+    const updated = w.state().comments.find((item) => item.id === 23);
+    const rows = changelogRows(updated?.body ?? "");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toBe(oldRow);
+  });
+
   // CM-1d
   test("never edits another user's comment: a marked comment by someone else is refused and nothing is written", async () => {
     const w = world([{ id: 20, login: "someone", body: `${MARKER}\n## Footprint\n\ntheirs`, created_at: "2026-11-20T00:00:00Z" }]);
