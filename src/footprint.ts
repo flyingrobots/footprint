@@ -6,6 +6,7 @@ import { classify, type Category } from "./classify.ts";
 
 export interface FileChange {
   readonly path: string;
+  readonly previousPath?: string;
   readonly added: number;
   readonly removed: number;
   /** Binary files report no line counts. */
