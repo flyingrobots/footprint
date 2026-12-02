@@ -196,7 +196,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, {
+    source: hunkPlacements,
+    markdown: markdownPlacements,
+    config: configPlacements,
+  });
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer

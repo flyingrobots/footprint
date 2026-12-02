@@ -158,16 +158,16 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   // OUT-21h
-  test("the Files list names how many files it omitted", () => {
+  test("the changed-file table states how many rows it omitted", () => {
     const changes: FileChange[] = Array.from({ length: 4000 }, (_, i) => ({ path: `data/part-${i}/file-${i}.json`, added: 1, removed: 0, binary: false }));
     const c = compose(changes);
     const md = render(c, changes, "a...b", null, 10_000);
     expect(md.length).toBeLessThanOrEqual(10_000);
-    const said = /(\d+) more files? omitted/.exec(md);
+    const said = /(\d+) placement rows? omitted/.exec(md);
     expect(said).not.toBeNull();
     const listed = md.split("\n").filter((l) => /^\| `data\//.test(l)).length;
     expect(listed + Number(said![1])).toBe(4000);
-    expect(md).toContain("the `files` field of the receipt carries every one");
+    expect(md).toContain("The receipt carries the full placement evidence and path list.");
   });
 
   // OUT-21i
@@ -358,7 +358,7 @@ describe("the --human report is bounded to the comment limit", () => {
       env: { ...process.env, PATH: `${dirname(process.execPath)}:${dirname(Bun.which("git")!)}`, XDG_STATE_HOME: bin, FOOTPRINT_GRAFT: "/nonexistent/graft" },
     });
     expect(out.length).toBeLessThanOrEqual(REPORT_LIMIT);
-    expect(out).toMatch(/\d+ more files? omitted/);
+    expect(out).toMatch(/\d+ placement rows? omitted/);
     expect(out).toMatch(/\d+ more steps? omitted/);
     expect(out).toContain("## Blast radius");
   });

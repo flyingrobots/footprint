@@ -227,8 +227,8 @@ describe("the human report section shape (#124)", () => {
     expect(status).toBe(0);
     const section = stdout.match(/^## Where it changed\n([\s\S]*?)(?=^## )/m)?.[1];
     const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
-    expect(fold).toContain("| File | Kind | Added | Removed |");
-    expect(fold).toMatch(/^_Table \d+\. Changed paths by file kind\._$/m);
+    expect(fold).toContain("| File | Where | + | − |");
+    expect(fold).toMatch(/^_Table \d+\. Changed paths and hunk placements\._$/m);
   });
 
   test("an empty file breakdown leaves a statement with no empty fold", async () => {
@@ -428,6 +428,120 @@ describe("declarations named by composition (#131)", () => {
     expect(bodyOnlyMarkdown).not.toContain("## What it adds");
     expect(bodyOnlyMarkdown).toContain("Added line `tests/report.test.ts:3` names `body only`.");
     expect(bodyOnlyMarkdown).toContain("Removed line `tests/report.test.ts:3` names `body only`.");
+  });
+});
+
+describe("Where it changed uses measured hunk placements (#132)", () => {
+  function comparison() {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "placement-report-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    git("init", "-q");
+    return { dir, git };
+  }
+
+  function whereSection(markdown: string): string | undefined {
+    return markdown.match(/^## Where it changed\n[\s\S]*?(?=^## |$(?![\s\S]))/m)?.[0];
+  }
+
+  test("places source, Markdown and configuration hunks in one folded table", async () => {
+    const { dir, git } = comparison();
+    mkdirSync(join(dir, "src"));
+    function write(removed: string, limit: number): void {
+      writeFileSync(join(dir, "README.md"), `## Configuration\n\nUse ${removed}.\n`);
+      writeFileSync(join(dir, "settings.yaml"), `limits:\n  max: ${limit}\n`);
+      writeFileSync(join(dir, "src", "service.ts"), `export function limit() {\n  return ${limit};\n}\n`);
+      writeFileSync(join(dir, "src", "unknown.unrecognised"), `${removed}\n`);
+      writeFileSync(join(dir, "CHANGELOG.md"), `${removed}\n`);
+    }
+    write("old", 1);
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "base placements");
+    write("new", 2);
+    git("commit", "--no-gpg-sign", "-qam", "change each placement kind");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    const where = whereSection(stdout);
+    expect(where).toContain("<details>");
+    expect(where).toContain("| File | Where | + | − |");
+    expect(where).toMatch(/\| `README\.md` \| [^\n]*Configuration[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `settings\.yaml` \| [^\n]*limits[^\n]*max[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `src\/service\.ts` \| [^\n]*limit[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `src\/unknown\.unrecognised` \| [^\n]*[Uu]nplaced[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `CHANGELOG\.md` \| [^\n]* \| 1 \| 1 \|/);
+    expect(where?.match(/^\| File \|/gm)).toHaveLength(1);
+    expect(where).toMatch(/^_Table \d+\..+_$/m);
+  });
+
+  test("gives an unplaced reason without exposing the runner's temporary path", async () => {
+    const { dir, git } = comparison();
+    const path = join(dir, "location.ts");
+    writeFileSync(path, "export function limit() { return 1; }\n");
+    git("add", "location.ts");
+    git("commit", "--no-gpg-sign", "-qm", "base function");
+    writeFileSync(path, "export function limit() { return 2; }\n");
+    git("commit", "--no-gpg-sign", "-qam", "change function");
+
+    const temp = join(dir, "missing-parent", "tmp");
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir, { TMPDIR: temp });
+    expect(status).toBe(0);
+    const where = whereSection(stdout);
+    expect(where).not.toContain(temp);
+    expect(where).toContain("Graft could not read the source outline.");
+    expect(where).toMatch(/\| `location\.ts` \| [^\n]*Unplaced[^\n]* \| 1 \| 1 \|/);
+  });
+
+  test("distinguishes a YAML string key from integer and float keys with the same spelling", async () => {
+    const { dir, git } = comparison();
+    const path = join(dir, "typed.yaml");
+    function document(value: string): string {
+      return `1: ${value}\n"1": ${value}\n1.0: ${value}\n`;
+    }
+    writeFileSync(path, document("old"));
+    git("add", "typed.yaml");
+    git("commit", "--no-gpg-sign", "-qm", "base typed keys");
+    writeFileSync(path, document("new"));
+    git("commit", "--no-gpg-sign", "-qam", "change each typed key");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    const where = whereSection(stdout);
+    const row = where?.match(/^\| `typed\.yaml` \| .+$/m)?.[0];
+    expect(row).toContain("`1` (YAML integer key)");
+    expect(row).toContain("`1` (YAML float key)");
+    expect(row).toContain("<br>`1`<br>");
+    expect(row).toMatch(/\| 3 \| 3 \|$/);
+  });
+
+  test("states how many hunk rows the report omits from a large measured file", async () => {
+    const { dir, git } = comparison();
+    const hunkCount = 240;
+    const path = join(dir, "bulk.md");
+    function document(value: string): string {
+      return Array.from({ length: hunkCount }, (_, index) => `## Hunk ${index + 1}\n\nA ${value} line.\n`).join("\n");
+    }
+    writeFileSync(path, document("former"));
+    git("add", "bulk.md");
+    git("commit", "--no-gpg-sign", "-qm", "base sections");
+    writeFileSync(path, document("revised"));
+    git("commit", "--no-gpg-sign", "-qam", "change each section");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--max-chars", "40960", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    expect(stdout.length).toBeLessThanOrEqual(40960);
+    const where = whereSection(stdout);
+    const shown = where?.match(/^\| `bulk\.md` \|/gm)?.length ?? 0;
+    const omitted = Number(where?.match(/(\d+) placement rows omitted/)?.[1]);
+    expect(shown).toBeGreaterThan(0);
+    expect(omitted).toBeGreaterThan(0);
+    expect(shown + omitted).toBe(hunkCount);
   });
 });
 
