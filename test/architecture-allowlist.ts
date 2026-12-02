@@ -12,7 +12,7 @@ export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, numb
   "src/bound.ts": { cast: 1 }, // Object.keys(start) as K[]: TypeScript types Object.keys as string[], so a generic record's keys need the cast
   "src/bounded.ts": { cast: 2, clock: 1, host: 1, process: 1 }, // #104: the bounded process runner, which the git and graft adapters both use, moves into src/adapters/
   "src/callsites.ts": { fs: 1, process: 2 }, // #104 (tracked files), #108 (reads)
-  "src/cli.ts": { decode: 2, env: 2, host: 1, process: 7, record: 1, unknown: 1 }, // #104 and #105 (git, and the environment it starts from); decode: JSON.stringify quoting arguments in an error message; host, record, unknown: process.exit and the receipt-head hook at the composition root
+  "src/cli.ts": { decode: 2, env: 2, host: 1, process: 5, record: 1, unknown: 1 }, // #104 and #105 (git, and the environment it starts from); decode: JSON.stringify quoting arguments in an error message; host, record, unknown: process.exit and the receipt-head hook at the composition root
   "src/comment.ts": { decode: 1 }, // JSON.stringify quoting the positional arguments in an error message
   "src/exports.ts": { process: 2 }, // #104 (the merge base)
   "src/impact.ts": { cast: 4, decode: 2, record: 1, unknown: 3 }, // #108: the impact file is decoded in its adapter

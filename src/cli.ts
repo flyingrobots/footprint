@@ -8,7 +8,7 @@ import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { GhPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
-import { computeOverlap, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
+import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, pullContext } from "./pulls.ts";
@@ -89,7 +89,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const ends = rangeEnds(range);
   const commitOf = async (ref: string) => (await $`git rev-parse --verify --quiet ${`${ref}^{commit}`}`.quiet().nothrow()).text().trim() || null;
   const baseId = await commitOf(ends.base);
-  const headId = await commitOf(ends.head);
+  const headRef = await runBounded(
+    ["git", "rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", ends.head],
+    ctx.cwd, 20_000, "resolve range head ref",
+  );
+  const symbolicHead = headRef.ok && headRef.code === 0 ? headRef.out.trim() : "";
+  const headId = await commitOf(symbolicHead || ends.head);
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -186,7 +191,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, changes.map((c) => c.path), { ref: ends.head, commit: headId }, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const overlap = await crossPullRequest(ctx, changes.map((c) => c.path), { ref: ends.head, commit: headId, symbolic: symbolicHead }, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
   out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
 }
 
@@ -198,7 +203,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 async function crossPullRequest(
   ctx: CommandContext,
   changed: readonly string[],
-  headRef: { readonly ref: string; readonly commit: string | null },
+  headRef: { readonly ref: string; readonly commit: string | null; readonly symbolic: string },
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
   mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
@@ -217,13 +222,15 @@ async function crossPullRequest(
     out.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedyTarget: gh.location });
     return unavailableOverlap(pulls.code, pulls.reason);
   }
-  const { self, stack } = pullContext(pulls, await rangeHead(headRef.ref, headRef.commit));
+  const source = await pullSource(gh, ctx.cwd);
+  const branch = await rangeBranch(headRef.symbolic, source, ctx.cwd);
+  const { self, stack } = pullContext(pulls, { commit: headRef.commit, branch });
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
   // level below borrows its objects, so the clone is never written.
   // Asked whether or not fetching is on: under --no-fetch the source still names the command to run.
-  const fetchFrom = await pullSource(gh, ctx.cwd);
+  const fetchFrom = source?.fetchFrom;
   if (fetchFrom === undefined) out.step("pull request heads would be fetched from origin", "gh repo view did not name the repository gh lists pull requests from, so origin stands in for it; in a fork, origin may be the wrong repository");
   const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch, ...(fetchFrom === undefined ? {} : { fetchFrom }) });
   // Refs of pull requests no longer open go; only from a complete list, or an open pull request
@@ -302,40 +309,52 @@ async function crossPullRequest(
   return overlap;
 }
 
-/**
- * The range's head as the pull-request match needs it: the commit id pinned at the start of the
- * run, and the branch name when the head is a branch (HEAD resolves to the checked-out branch;
- * `origin/x` is branch `x`; a commit id or a tag has no branch name).
- */
-/**
- * Where pull request heads are fetched from: the repository gh lists them from (`gh repo view`
- * resolves the same default repository `gh pr list` does), reached through the clone's own remote
- * for it when there is one. Undefined when gh cannot say, and the runner falls back to origin. In a
- * fork with an upstream remote, origin is the wrong repository (review of #98).
- */
-async function pullSource(gh: GhPort, cwd: string): Promise<string | undefined> {
+interface PullSource {
+  readonly fetchFrom: string;
+  readonly remotes: readonly string[];
+  readonly repositoryRemotes: readonly string[];
+}
+
+/** The repository gh lists pull requests from and the clone's remotes for it. */
+async function pullSource(gh: GhPort, cwd: string): Promise<PullSource | undefined> {
   const repo = await gh.repository();
   if ("code" in repo) return undefined;
   const remotes = await runBounded(["git", "remote", "-v"], cwd, 20_000, "git remote -v");
   const list = remotes.ok && remotes.code === 0
-    ? remotes.out.split("\n").flatMap((l) => { const m = /^(\S+)\t(\S+) \(fetch\)$/.exec(l); return m === null ? [] : [{ name: m[1]!, url: m[2]! }]; })
+    ? remotes.out.split("\n").flatMap((line) => {
+      const match = /^(\S+)\t(\S+) \(fetch\)$/.exec(line);
+      return match === null ? [] : [{ name: match[1]!, url: match[2]! }];
+    })
     : [];
-  return fetchSourceFor(list, repo.nameWithOwner, repo.url);
+  const repositoryRemotes = list.filter((remote) => {
+    const network = /^(?:https?|ssh|git):\/\/|^[^/:\s]+:(?!\/)/i.test(remote.url);
+    return network && fetchSourceFor([remote], repo.nameWithOwner, repo.url) === remote.url;
+  });
+  return {
+    fetchFrom: fetchSourceFor(list, repo.nameWithOwner, repo.url),
+    remotes: list.map((remote) => remote.name),
+    repositoryRemotes: repositoryRemotes.map((remote) => remote.name),
+  };
 }
 
-async function rangeHead(ref: string, commit: string | null): Promise<RangeHead> {
-  const text = async (...cmd: string[]) => (await $`${cmd}`.quiet().nothrow()).text().trim() || null;
-  let branch: string | null = null;
-  const exists = async (full: string) => (await $`git show-ref --verify --quiet ${full}`.quiet().nothrow()).exitCode === 0;
-  if (ref === "HEAD") {
-    branch = await text("git", "symbolic-ref", "--short", "--quiet", "HEAD");
-  } else {
-    const local = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
-    const tracked = ref.startsWith("refs/remotes/") ? ref.slice("refs/remotes/".length) : ref;
-    if (await exists(`refs/heads/${local}`)) branch = local;
-    else if (tracked.startsWith("origin/") && (await exists(`refs/remotes/${tracked}`))) branch = tracked.slice("origin/".length);
+/** A pinned branch name can identify a pull request only for the repository gh listed. */
+async function rangeBranch(symbolic: string, source: PullSource | undefined, cwd: string): Promise<string | null> {
+  if (source === undefined) return null;
+
+  const trackingPrefix = "refs/remotes/";
+  if (symbolic.startsWith(trackingPrefix)) {
+    const tracking = symbolic.slice(trackingPrefix.length);
+    const remote = [...source.remotes].sort((a, b) => b.length - a.length).find((name) => tracking.startsWith(`${name}/`));
+    return remote !== undefined && source.repositoryRemotes.includes(remote) ? tracking.slice(remote.length + 1) : null;
   }
-  return { commit, branch };
+
+  const branchPrefix = "refs/heads/";
+  if (!symbolic.startsWith(branchPrefix)) return null;
+  const branch = symbolic.slice(branchPrefix.length);
+  const configured = await runBounded(["git", "config", "--get", `branch.${branch}.remote`], cwd, 20_000, "read branch remote");
+  if (!configured.ok || (configured.code !== 0 && configured.code !== 1)) return null;
+  const remote = configured.code === 0 ? configured.out.trim() : "origin";
+  return source.repositoryRemotes.includes(remote) ? branch : null;
 }
 
 /**
