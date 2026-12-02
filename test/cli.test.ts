@@ -290,6 +290,24 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
     expect(where).toMatch(/^_Table \d+\..+_$/m);
   });
 
+  test("gives an unplaced reason without exposing the runner's temporary path", async () => {
+    const { dir, git } = comparison();
+    const path = join(dir, "location.ts");
+    writeFileSync(path, "export function limit() { return 1; }\n");
+    git("add", "location.ts");
+    git("commit", "--no-gpg-sign", "-qm", "base function");
+    writeFileSync(path, "export function limit() { return 2; }\n");
+    git("commit", "--no-gpg-sign", "-qam", "change function");
+
+    const temp = join(dir, "missing-parent", "tmp");
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir, { TMPDIR: temp });
+    expect(status).toBe(0);
+    const where = whereSection(stdout);
+    expect(where).not.toContain(temp);
+    expect(where).toContain("Graft could not read the source outline.");
+    expect(where).toMatch(/\| `location\.ts` \| [^\n]*Unplaced[^\n]* \| 1 \| 1 \|/);
+  });
+
   test("distinguishes a YAML string key from integer and float keys with the same spelling", async () => {
     const { dir, git } = comparison();
     const path = join(dir, "typed.yaml");
