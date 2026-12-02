@@ -27,5 +27,6 @@
 | [`RELEASE.md`](../RELEASE.md) | The after-merge steps footprint reads and reports |
 | [`skills/footprint/SKILL.md`](../skills/footprint/SKILL.md) | The agent skill |
 | [Dependency registry metadata study](research/dependency-registry-metadata.md) | Measured public npm, crates.io and PyPI responses for pinned dependency bumps |
+| [Persisted-format signal study](research/persisted-format-signals.md) | Trial results for annotation, path and name observations across ten merged changes |
 
 Living references describe behavior on `main`. Nothing is archived; git history is the archive.
