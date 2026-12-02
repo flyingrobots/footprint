@@ -263,6 +263,21 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(shortened).toContain("the blast-radius result line carries every one");
   });
 
+  test("source-like text in a diagnostic does not create a report citation", () => {
+    const unavailable: Exports = {
+      available: false,
+      reason: {
+        code: "graft.not_resolved",
+        detail: "Diagnostic output:\n_Table 0000. Provider message._\n" +
+          "<!-- footprint:source | Table 0000 | Provider message. | Provider text. | -->" + "\nEnd of diagnostic.",
+      },
+    };
+    const markdown = numberCaptions(blastRadius(unavailable, [], REPORT_LIMIT), true);
+    expect(markdown).toContain("Diagnostic output");
+    expect(markdown).not.toContain("## Appendix. Sources");
+    expect(markdown).not.toMatch(/^_Table \d+\. Provider message/m);
+  });
+
   test("an unfit finding is omitted with a notice when its qualifier cannot fit", () => {
     const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable. ".repeat(200) } };
     const markdown = blastRadius(unavailable, [], 300);
