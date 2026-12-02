@@ -174,6 +174,20 @@ describe("the human report section shape (#124)", () => {
     }
   });
 
+  test("Sources names each numbered item once, with its computation", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    const appendix = stdout.split("## Appendix. Sources\n")[1];
+    expect(appendix).toBeDefined();
+    expect(appendix).toContain("| Item | Shows | Computed by |");
+    expect(appendix).toMatch(/Changed lines and files by kind[^\n]+git diff --numstat/);
+    const cited = [...(appendix ?? "").matchAll(/^\| ((?:Table|Figure|Listing) \d+) \|/gm)].map((row) => row[1]);
+    const displayed = [...stdout.matchAll(/^_((?:Table|Figure|Listing) \d+)\. .+_$/gm)].map((row) => row[1]);
+    expect(cited).toEqual(displayed);
+    expect(stdout).not.toMatch(/^<summary>.*(?:Table|Figure|Listing) \d+/m);
+    expect(stdout).not.toContain("<sub>Exported symbols from");
+  });
+
   test("every subset of optional evidence keeps independent caption sequences", () => {
     const kinds = ["Table", "Figure", "Table", "Listing", "Figure", "Listing"] as const;
     const fixture = kinds.map((kind) => ["detail", `_${kind} 0000. Evidence._`].join("\n\n"));
