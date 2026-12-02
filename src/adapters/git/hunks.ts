@@ -1,6 +1,7 @@
 import { Buffer, isUtf8 } from "node:buffer";
 import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
+import { BINARY_SNIFF_BYTES, isBinary } from "../../callsites.ts";
 import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
 import type { CommitId, ContributionGitPort, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort, TargetIdentifierGitPort } from "../../ports/index.ts";
@@ -8,6 +9,7 @@ import type { Failure } from "../../symbols.ts";
 import { contributionHistory } from "./contributions.ts";
 
 const GIT_HUNK_TIMEOUT_MS = 20_000;
+type BlobDecoder = NonNullable<Parameters<typeof runBounded>[5]>;
 const COUNT_FLAGS = [
   "-c", "core.attributesFile=/dev/null", "-c", "core.bigFileThreshold=512m",
   "diff", "-U0", "--inter-hunk-context=0", "--diff-algorithm=myers",
@@ -74,10 +76,10 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
     ...gitEnv
   } = process.env;
   const env = { ...gitEnv, GIT_NO_LAZY_FETCH: "1" };
-  const run = (args: readonly string[], label: string, decoder?: TextDecoder) =>
+  const run = (args: readonly string[], label: string, decoder?: BlobDecoder) =>
     runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env, decoder);
 
-  async function readFile(commit: CommitId, path: string, decoder?: TextDecoder, maxBytes?: number): Promise<string | null | Failure> {
+  async function readFile(commit: CommitId, path: string, decoder?: BlobDecoder, maxBytes?: number): Promise<string | null | Failure> {
     const args = ["ls-tree", "--full-tree", "-z", "--format=%(objectmode) %(objecttype) %(objectname)", commit, "--", `:(top,literal)${path}`];
     const entry = await run(args, "find hunk source file");
     if (!entry.ok) return { code: "git.hunk_content_failed", reason: entry.reason };
@@ -109,7 +111,7 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
     ...contributionHistory(run),
     async targetCandidatePaths(commit, symbols) {
       const result = await run([
-        "grep", "-l", "-z", "-F", "-I", "--full-name", "--no-color",
+        "grep", "-l", "-z", "-F", "-a", "--no-textconv", "--full-name", "--no-color",
         ...symbols.flatMap((symbol) => ["-e", symbol]), commit, "--",
       ], "find target files containing identifier text");
       if (!result.ok) return { code: "git.target_identifiers_failed", reason: result.reason };
@@ -121,6 +123,23 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
         return { code: "git.target_identifiers_failed", reason: "Git did not return an unambiguous target path list." };
       }
       return records.map((record) => record.slice(prefix.length));
+    },
+    async readTargetText(commit, path, maxBytes) {
+      const utf8 = new TextDecoder();
+      let remaining = BINARY_SNIFF_BYTES;
+      let binary = false;
+      const text = await readFile(commit, path, {
+        decode(chunk, options) {
+          if (chunk !== undefined && remaining > 0) {
+            const prefix = chunk.subarray(0, remaining);
+            binary ||= isBinary(prefix);
+            remaining -= prefix.length;
+          }
+          return utf8.decode(chunk, options);
+        },
+      }, maxBytes);
+      if (text === null) return { code: "git.target_identifier_blob_missing", reason: "The target tree did not contain the selected file." };
+      return typeof text === "string" && binary ? { binary: true } : text;
     },
     async workingRenames(base) {
       const changes = await run([...COUNT_FLAGS, "-M", "-l1000", "--name-status", "-z", "--diff-filter=R", base, "--"], "find working-tree renames");

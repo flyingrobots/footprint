@@ -62,7 +62,10 @@ It uses the pinned target tree, the changed exports reported by Graft, and Footp
 whole-word matching rule. Both the target and the checkout can contain declarations,
 comments and other textual mentions. Each GitHub source link uses the target commit.
 When Git cannot tie the target to a GitHub repository, the report shows the commit,
-path and line. The result records scan limitations and any rows omitted from the report.
+path and line. Text eligibility comes from the pinned blob's bytes. The scan reads
+up to 64 candidate files, up to 1 MiB per file, and retains at most 2,000 matches.
+The result records a partial scan when it reaches a limit. The report separately
+identifies measured rows omitted from its display.
 
 ## Call-site contribution history
 

@@ -23,6 +23,7 @@ const MAX_TARGET_FILES = 64;
 const MAX_TARGET_BYTES = 1024 * 1024;
 const MAX_TARGET_SYMBOLS = 128;
 const MAX_PATTERN_LENGTH = 256;
+const MAX_TARGET_MATCHES = 2_000;
 
 async function targetRepository(git: GitIdentityPort, target: PinnedHead): Promise<string | null> {
   const ref = target.symbolic;
@@ -62,20 +63,41 @@ export async function readTargetIdentifiers(
 
   const matches = new Map<string, CallSite[]>();
   for (const symbol of wanted) matches.set(symbol, []);
-  let skippedFiles = Math.max(0, paths.length - MAX_TARGET_FILES);
-  for (const path of [...paths].sort().slice(0, MAX_TARGET_FILES)) {
-    const text = await scan.readFile(targetCommit, path, MAX_TARGET_BYTES);
+  const candidates = [...paths].sort().slice(0, MAX_TARGET_FILES);
+  let skippedFiles = paths.length - candidates.length;
+  let remaining = MAX_TARGET_MATCHES;
+  let matchBudgetSpent = false;
+  for (const [index, path] of candidates.entries()) {
+    if (remaining === 0) {
+      skippedFiles += candidates.length - index;
+      matchBudgetSpent = true;
+      break;
+    }
+    const text = await scan.readTargetText(targetCommit, path, MAX_TARGET_BYTES);
     if (typeof text !== "string") {
-      skippedFiles += 1;
+      if ("code" in text) skippedFiles += 1;
       continue;
     }
     for (const [symbol, lines] of matchLines(text, wanted)) {
       const sites = matches.get(symbol);
-      for (const line of lines) sites?.push({ file: path, line });
+      const kept = lines.slice(0, remaining);
+      for (const line of kept) sites?.push({ file: path, line });
+      remaining -= kept.length;
+      if (kept.length < lines.length) {
+        skippedFiles += candidates.length - index;
+        matchBudgetSpent = true;
+        break;
+      }
     }
+    if (matchBudgetSpent) break;
   }
   const symbols = Array.from(matches, ([symbol, found]) => ({ symbol, matches: found }));
   if (skippedFiles === 0) return { ...initial, status: "available", symbols };
+  if (matchBudgetSpent) {
+    return { ...initial, status: "partial", symbols, skippedFiles, reason: {
+      code: "git.target_identifiers_match_budget", reason: "The target scan stopped at its " + MAX_TARGET_MATCHES + "-match limit.",
+    } };
+  }
   return { ...initial, status: "partial", symbols, skippedFiles, reason: {
     code: "git.target_identifiers_partial", reason: "Some target candidate files exceeded the scan limits or could not be read.",
   } };

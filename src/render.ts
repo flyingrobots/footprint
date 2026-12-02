@@ -449,7 +449,7 @@ function renderTargetIdentifiers(result: TargetIdentifierMatches | undefined, li
     return details("See target identifier matches", basis + " " + evidenceText(result.reason?.reason ?? "The target scan was unavailable."));
   }
   const limitations = result.skippedFiles === 0 ? "" :
-    result.skippedFiles + " target candidate files were skipped. " + evidenceText(result.reason?.reason ?? "");
+    result.skippedFiles + " target candidate files were skipped or only partly measured. " + evidenceText(result.reason?.reason ?? "");
   const total = result.symbols.reduce((sum, entry) => sum + entry.matches.length, 0);
   if (total === 0) {
     return details("See target identifier matches", [basis, "The scan found no matches in the files it read.", limitations].filter(Boolean).join("\n\n"));
