@@ -88,6 +88,8 @@ anchor declaration. A path uses string keys, zero-based array indexes, and tagge
 distinguish them from integer keys with the same numeric value. A change in array length
 reports the whole array at its containing path under the hunks that change its items.
 Formatting and key order alone produce no edits.
+A changed YAML version directive carries the value edits that the alternate YAML
+version produces while reading the same document.
 
 Each side of an edit carries its value or an explicit `absent` state. JSON-compatible
 values use `kind: value` directly. Numbers that would lose precision as JSON numbers

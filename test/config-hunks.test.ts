@@ -266,3 +266,24 @@ test("an array edit keeps a collection-key rename on its own hunk", async () => 
   if (file?.status !== "parsed") return;
   expect(file.hunks.map(({ edits }) => edits.map(({ path }) => path))).toEqual([[["workers"]], [["workers"]]]);
 });
+
+test("a YAML version directive hunk reports values changed by its interpretation", async () => {
+  const before = "%YAML 1.1\n---\nenabled: on\nlabel: old\n";
+  const after = "%YAML 1.2\n---\nenabled: on\nlabel: new\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(1), replacement(4)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [
+    { edits: [{ path: ["enabled"], before: value(true), after: value("on") }] },
+    { edits: [{ path: ["label"], before: value("old"), after: value("new") }] },
+  ] });
+});
+
+test("a removed YAML directive retains its typed mapping-key changes", async () => {
+  const before = "%YAML 1.1\n---\non: active\n";
+  const after = "---\non: active\n";
+  const hunk = { base: { start: 1, count: 1 }, head: { start: 0, count: 0 } };
+  const file = (await compare("settings.yaml", before, after, [hunk])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [
+    { path: [{ kind: "yaml_key", value: true }], before: value("active"), after: absent },
+    { path: ["on"], before: absent, after: value("active") },
+  ] }] });
+});

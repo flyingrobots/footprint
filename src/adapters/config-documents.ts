@@ -201,8 +201,23 @@ export function configDocuments(files: Pick<FilesPort, "readText">): ConfigDocum
       const text = input.replace(/^\uFEFF/, "");
       const line = sourceLines(text);
       try {
-        const root = format === "json" ? readJson(text, line) : readYaml(text, line);
-        return { kind: "parsed", root };
+        if (format === "json") return { kind: "parsed", root: readJson(text, line) };
+        const root = readYaml(text, line);
+        const directive = /^%YAML[ \t]+(1\.[12])(?=[ \t\r\n]|$)/m.exec(text);
+        const version = directive?.[1];
+        if (directive === null || (version !== "1.1" && version !== "1.2")) return { kind: "parsed", root };
+
+        // The same document under the other schema isolates the edits caused by the directive.
+        const directiveLine = line(directive.index);
+        const span = { start: directiveLine, end: directiveLine };
+        const start = directive.index + directive[0].length - version.length;
+        const alternateVersion = version === "1.1" ? "1.2" : "1.1";
+        try {
+          const alternate = readYaml(text.slice(0, start) + alternateVersion + text.slice(start + version.length), line);
+          return { kind: "parsed", root, yamlDirective: { version, span, alternate } };
+        } catch {
+          return { kind: "parsed", root, yamlDirective: { version, span } };
+        }
       } catch (error) {
         const code = format === "json" ? "config.invalid_json" : "config.invalid_yaml";
         const reason = error instanceof Error ? error.message : "The document could not be decoded.";

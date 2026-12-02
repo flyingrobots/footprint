@@ -1,4 +1,5 @@
 import { configTree } from "./config-lockfiles.ts";
+import { configKeyIdentity } from "./config-keys.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
 import type { ConfigDocument, ConfigDocumentsPort, ConfigEntry, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber, YamlFloatKey } from "./ports/config.ts";
@@ -220,10 +221,42 @@ function dependencyBump(file: string, edit: PositionedEdit): boolean {
     edit.after?.kind === "scalar" && typeof edit.after.value === "string";
 }
 
-function parsedHunks(hunks: readonly DiffHunk[], edits: readonly PositionedEdit[], file: string): readonly ConfigHunk[] {
+interface DirectiveEdits {
+  readonly span: ConfigSpan;
+  readonly paths: readonly string[];
+}
+
+function pathIdentity(path: ConfigPath): string {
+  return path.map((segment) => {
+    const identity = typeof segment === "object"
+      ? `key:${segment.yaml_type ?? ""}:${configKeyIdentity(segment.value)}`
+      : typeof segment === "number" ? `index:${segment}` : `key:${configKeyIdentity(segment)}`;
+    return `${identity.length}:${identity}`;
+  }).join("");
+}
+
+function directiveEdits(document: ConfigDocument, other: ConfigDocument, file: string): DirectiveEdits | undefined {
+  if (document.kind !== "parsed" || other.kind !== "parsed") return undefined;
+  const directive = document.yamlDirective;
+  if (directive?.alternate === undefined || directive.version === (other.yamlDirective?.version ?? "1.2")) return undefined;
+  const edits = keyEdits(configTree(file, document.root), configTree(file, directive.alternate));
+  return { span: directive.span, paths: edits.map((edit) => pathIdentity(edit.path)) };
+}
+
+function directiveTouches(directive: DirectiveEdits | undefined, range: HunkRange, path: ConfigPath): boolean {
+  if (directive === undefined || !intersects(directive.span, range)) return false;
+  const identity = pathIdentity(path);
+  return directive.paths.some((candidate) => candidate.startsWith(identity) || identity.startsWith(candidate));
+}
+
+function parsedHunks(
+  hunks: readonly DiffHunk[], edits: readonly PositionedEdit[], file: string,
+  directives: { readonly base?: DirectiveEdits; readonly head?: DirectiveEdits },
+): readonly ConfigHunk[] {
   return hunks.map((hunk) => ({
     ...hunk,
-    edits: edits.filter((edit) => editTouches(edit, hunk)).map((edit) => ({
+    edits: edits.filter((edit) => editTouches(edit, hunk) || directiveTouches(directives.base, hunk.base, edit.path) ||
+      directiveTouches(directives.head, hunk.head, edit.path)).map((edit) => ({
       path: edit.path, before: snapshot(edit.before), after: snapshot(edit.after),
       dependencyBump: dependencyBump(file, edit),
     })),
@@ -289,7 +322,8 @@ export async function configHunkPlacements(
     const before = base.kind === "parsed" ? configTree(previousPath, base.root) : undefined;
     const after = head.kind === "parsed" ? configTree(change.path, head.root) : undefined;
     const edits = keyEdits(before, after);
-    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path) });
+    const directives = { base: directiveEdits(base, head, previousPath), head: directiveEdits(head, base, change.path) };
+    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path, directives) });
   }
   const commits = "code" in range
     ? { baseCommit: null, headCommit: null }

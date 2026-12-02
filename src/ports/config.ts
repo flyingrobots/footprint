@@ -35,8 +35,14 @@ export type ConfigNode = ConfigSpan & {
 
 export type ConfigFormat = "json" | "yaml";
 
+export interface YamlVersionDirective {
+  readonly version: "1.1" | "1.2";
+  readonly span: ConfigSpan;
+  readonly alternate?: ConfigNode;
+}
+
 export type ConfigDocument =
-  | { readonly kind: "parsed"; readonly root: ConfigNode }
+  | { readonly kind: "parsed"; readonly root: ConfigNode; readonly yamlDirective?: YamlVersionDirective }
   | { readonly kind: "absent" }
   | ({ readonly kind: "unparsed" } & Failure);
 
