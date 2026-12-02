@@ -196,7 +196,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, testDeclarations);
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -243,7 +243,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
-  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners);
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations);
   if (impact !== undefined) {
     const unmatched = unmatchedEntries(impact, sites);
     if (unmatched.length > 0) {

@@ -50,9 +50,11 @@ TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
 `#[test]` and `proptest!` functions, and Python `def test_…` declarations.
 JavaScript and TypeScript names retain source spelling inside the quotes, including escapes.
 The added side uses the head path and line numbers. The removed side uses the base.
-The evidence describes declarations in the diff. Test execution and coverage have their own
-evidence. The human report shows up to ten declarations and directs readers to the receipt
-for omitted entries and unavailable reads.
+A declaration whose body changed on the same line can appear on both sides. Test execution
+and coverage have their own evidence. The human report shows up to ten declarations and
+directs readers to the receipt for omitted entries and unavailable reads. It puts test names
+under **What it adds** when a name occurs only on the added side for its path or the export
+comparison reports additions. Otherwise it uses **Changed test declarations**.
 
 The target result reports `no_changes` for an empty range and `contained` when every path
 has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths

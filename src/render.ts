@@ -138,7 +138,6 @@ export function compositionSections(
   budget: number = COMPOSITION_BUDGET,
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
-  testDeclarations?: TestDeclarations,
 ): CompositionSections {
   const targetBadge = alreadyOn(containment);
   const headline = changes.length === 0
@@ -153,11 +152,7 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit(
-      { formatting: FORMATTING_SHOWN, tests: 10 },
-      (limits) => compositionEvidence(c, review, limits.formatting, testDeclarations, limits.tests),
-      available,
-    ).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
     available,
     "the composition and structural evidence",
     true,
@@ -176,9 +171,7 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
-  testDeclarations: TestDeclarations | undefined,
-  testLimit: number,
-): Rendered<"formatting" | "tests"> {
+): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
   if (review != null) {
@@ -211,12 +204,10 @@ function compositionEvidence(
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
   evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
-  const tests = renderTestDeclarations(testDeclarations, testLimit);
-  if (tests !== "") evidence.push(tests);
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),
-    sizes: { formatting: formattingSize, tests: tests.length },
+    sizes: { formatting: formattingSize },
   };
 }
 
@@ -230,17 +221,16 @@ function renderTestDeclarations(tests: TestDeclarations | undefined, limit: numb
   const shownAdded = added.filter(fitsRow).slice(0, limit);
   const shownRemoved = removed.filter(fitsRow).slice(0, limit - shownAdded.length);
   const lines = [
-    `**Test declarations** · ${added.length} added, ${removed.length} removed.`,
-    "Names come from changed lines in supported test files.",
-    ...shownAdded.map(({ name, path, line }) => `- Added ${codeSpan(name || '""')} in ${codeSpan(`${path}:${line}`)}.`),
-    ...shownRemoved.map(({ name, path, line }) => `- Removed ${codeSpan(name || '""')} in ${codeSpan(`${path}:${line}`)}.`),
+    `**Test declarations on changed lines** · ${added.length} on added lines, ${removed.length} on removed lines.`,
+    "Footprint quotes names from Git's zero-context diff in supported test files. A declaration can appear on both sides.",
+    ...shownAdded.map(({ name, path, line }) => `- Added line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
+    ...shownRemoved.map(({ name, path, line }) => `- Removed line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
   ];
   const omitted = total - shownAdded.length - shownRemoved.length;
   if (omitted > 0) lines.push(`The receipt lists ${omitted} more declaration${omitted === 1 ? "" : "s"}.`);
   if (unavailable.length > 0) lines.push("Some changed test paths could not be assessed. The receipt records the affected paths and reasons.");
   return lines.join("\n");
 }
-
 
 function compositionFiles(changes: readonly FileChange[], limit: number): Rendered<"files"> {
   if (changes.length === 0) return { text: section("Where it changed", "No files changed."), sizes: { files: 0 } };
@@ -345,9 +335,12 @@ export function blastRadius(
   limits: BlastLimits = BLAST_LIMITS,
   impact?: ImpactIndex,
   codeowners?: Codeowners,
+  testDeclarations?: TestDeclarations,
 ): string {
-  const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length };
-  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners), budget).text, budget, "the blast-radius section", true);
+  const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length, tests: 10 };
+  return clamp(shrinkToFit(start,
+    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations),
+    budget).text, budget, "the blast-radius section", true);
 }
 
 function codeownersNote(codeowners: Codeowners | undefined): string {
@@ -364,10 +357,25 @@ function codeownersNote(codeowners: Codeowners | undefined): string {
 }
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
-function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits & { readonly languages: number }, impact: ImpactIndex | undefined, codeowners: Codeowners | undefined): Rendered<"symbols" | "sites" | "languages"> {
+function blastSections(
+  exports: Exports,
+  unanalysed: readonly UnsupportedLanguage[],
+  limits: BlastLimits & { readonly languages: number; readonly tests: number },
+  impact: ImpactIndex | undefined,
+  codeowners: Codeowners | undefined,
+  testDeclarations: TestDeclarations | undefined,
+): Rendered<"symbols" | "sites" | "languages" | "tests"> {
   const out: string[] = [];
   const languages = languageCoverage(unanalysed, limits.languages);
-  const sizes = { symbols: 0, sites: 0, languages: languages.detail.length };
+  const tests = renderTestDeclarations(testDeclarations, limits.tests);
+  const exportCount = exports.available ? exports.surface.added.length : 0;
+  const exportAdditions = exportCount === 0 ? "" :
+    `Graft reported ${exportCount} addition${exportCount === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`;
+  const removedNames = new Set(testDeclarations?.removed.map(({ path, name }) => `${path}\0${name}`));
+  const newName = testDeclarations?.added.some(({ path, name }) => !removedNames.has(`${path}\0${name}`)) ?? false;
+  const title = exportCount > 0 || newName ? "What it adds" : "Changed test declarations";
+  const additions = exportAdditions === "" && tests === "" ? "" : section(title, exportAdditions, tests);
+  const sizes = { symbols: 0, sites: 0, languages: languages.detail.length, tests: tests.length };
   if (!exports.available) {
     out.push(
       `Export-surface diff unavailable (\`${exports.reason.code}\`): ${evidenceText(exports.reason.detail)}.`,
@@ -377,11 +385,11 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
       languages.detail,
     );
     return {
-      text: section("Blast radius", "The export-surface comparison could not run.",
+      text: [section("Blast radius", "The export-surface comparison could not run.",
         languages.summary,
         codeownersNote(codeowners),
         details("See the unavailable evidence and language coverage", out.join("\n")),
-        "The report cannot establish which exports changed."),
+        "The report cannot establish which exports changed."), additions].filter(Boolean).join("\n\n"),
       sizes,
     };
   }
@@ -455,8 +463,6 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
     languages.summary, codeownersNote(codeowners), out.join("\n"),
     "The export comparison lists structural evidence for the evaluated range.");
-  const additions = s.added.length === 0 ? "" : section("What it adds",
-    `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
   return { text: [text, additions].filter((part) => part !== "").join("\n\n"), sizes };
 }
 

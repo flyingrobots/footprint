@@ -31,11 +31,13 @@ const LEXICAL_START = {
 /** Keep positions while blanking strings and comments before looking for declaration syntax. */
 const REGEX_LITERAL = /^\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\[\\])+\/[a-z]*/i;
 const EXPRESSION_START = /(?:^|[=(:,!;?{}\[]|\breturn)\s*$/;
+const TEMPLATE_EXPRESSION_TOKEN = /\/\/|\/\*|["'`{}]|\//g;
 
 function codeLines(lines: readonly string[], language: Language): string[] {
   const start = new RegExp(LEXICAL_START[language]);
   let delimiter: Delimiter | undefined;
   let depth = 0;
+  const templates: { braces: number }[] = [];
   return lines.map((line) => {
     let code = "";
     let offset = 0;
@@ -66,19 +68,42 @@ function codeLines(lines: readonly string[], language: Language): string[] {
         offset += 1;
         continue;
       }
-      start.lastIndex = offset;
-      const match = start.exec(line);
-      if (match === null) return code + line.slice(offset);
-      const token = match[0];
-      code += line.slice(offset, match.index);
-      if (token === "//" || token === "#") return code + " ".repeat(line.length - match.index);
-      if (token === "/") {
-        const regex = EXPRESSION_START.test(code) ? REGEX_LITERAL.exec(line.slice(match.index)) : null;
-        code += regex === null ? token : " ".repeat(regex[0].length);
-        offset = match.index + (regex?.[0].length ?? 1);
+      const template = templates.at(-1);
+      if (template?.braces === 0) {
+        const character = line[offset];
+        const opensExpression = line.startsWith("${", offset);
+        const length = character === "\\" || opensExpression ? Math.min(2, line.length - offset) : 1;
+        if (opensExpression) template.braces = 1;
+        if (character === "`") templates.pop();
+        code += " ".repeat(length);
+        offset += length;
         continue;
       }
-      offset = start.lastIndex;
+
+      // Include braces when examining the code within a template interpolation.
+      const tokens = template === undefined ? start : TEMPLATE_EXPRESSION_TOKEN;
+      tokens.lastIndex = offset;
+      const match = tokens.exec(line);
+      if (match === null) return code + (template === undefined ? line.slice(offset) : " ".repeat(line.length - offset));
+      const token = match[0];
+      code += template === undefined ? line.slice(offset, match.index) : " ".repeat(match.index - offset);
+      if (token === "//" || token === "#") return code + " ".repeat(line.length - match.index);
+      if (token === "/") {
+        const before = line.slice(0, match.index);
+        const regex = EXPRESSION_START.test(before) ? REGEX_LITERAL.exec(line.slice(match.index)) : null;
+        const length = regex?.[0].length ?? 1;
+        code += regex === null && template === undefined ? token : " ".repeat(length);
+        offset = match.index + length;
+        continue;
+      }
+      if (token === "`" || token === "{" || token === "}") {
+        if (token === "`") templates.push({ braces: 0 });
+        else if (template !== undefined) template.braces += token === "{" ? 1 : -1;
+        code += " ";
+        offset = tokens.lastIndex;
+        continue;
+      }
+      offset = tokens.lastIndex;
       code += " ".repeat(token.length);
       if (token.startsWith("'") && token.length > 1 && language === "rust") continue;
       depth = 1;
@@ -92,41 +117,66 @@ function codeLines(lines: readonly string[], language: Language): string[] {
 
 const JS_CALL = /(?:^|[;{}])\s*(?:it|test|describe)\s*\(/g;
 const JS_LITERAL = /^[ \t]*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^\\`$]|\$(?!\{))*)`)[ \t]*(?:,|\))/;
+const RUST_ATTRIBUTES = /^(?:#\[[^\]]*\]\s*)*/;
+const RUST_TEST = /#\[\s*test\s*\]/;
+const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
 const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{ID_Start}_][\p{ID_Continue}]*)\b/u;
 const PYTHON_TEST = /^\s*(?:async\s+)?def\s+(test_[\p{ID_Continue}]*)\s*\(/u;
 
+function literalArgument(
+  original: readonly string[], code: readonly string[], index: number, offset: number,
+): Declaration | undefined {
+  for (let line = index; line < original.length; line += 1) {
+    const start = line === index ? offset : 0;
+    const text = original[line]?.slice(start) ?? "";
+    const literal = JS_LITERAL.exec(text);
+    const name = literal?.[1] ?? literal?.[2] ?? literal?.[3];
+    if (name !== undefined) return { name, line: line + 1 };
+    // A nonblank argument can span lines only where the scanner skips a comment.
+    if (text.trim() !== "" && !/^\s*(?:\/\/|\/\*)/.test(text)) return;
+    if (code[line]?.slice(start).trim()) return;
+  }
+}
+
 function* declarations(text: string, language: Language): Iterable<Declaration> {
   const original = text.split("\n");
+  const code = codeLines(original, language);
   let testAttribute = false;
   let braces = 0;
+  let opensProptest = false;
   let proptestDepth: number | undefined;
-  for (const [index, code] of codeLines(original, language).entries()) {
+  for (const [index, masked] of code.entries()) {
     const line = index + 1;
     if (language === "javascript") {
-      for (const call of code.matchAll(JS_CALL)) {
-        const literal = JS_LITERAL.exec(original[index]?.slice(call.index + call[0].length) ?? "");
-        const name = literal?.[1] ?? literal?.[2] ?? literal?.[3];
-        if (name !== undefined) yield { name, line };
+      for (const call of masked.matchAll(JS_CALL)) {
+        const result = literalArgument(original, code, index, call.index + call[0].length);
+        if (result !== undefined) yield result;
       }
       continue;
     }
     if (language === "python") {
-      const name = PYTHON_TEST.exec(code)?.[1];
+      const name = PYTHON_TEST.exec(masked)?.[1];
       if (name !== undefined) yield { name, line };
       continue;
     }
-    const trimmed = code.trim();
-    const attribute = /^#\[\s*test\s*\]/.exec(trimmed);
-    if (attribute !== null) testAttribute = true;
-    const item = trimmed.slice(attribute?.[0].length ?? 0).trimStart();
-    const name = RUST_FUNCTION.exec(item)?.[1];
-    if (name !== undefined && (testAttribute || proptestDepth === braces)) {
-      yield { name, line };
+    for (const part of masked.matchAll(/[^{};]+|[{};]/g)) {
+      const token = part[0].trim();
+      if (token === "") continue;
+      if (token === "{") {
+        braces += 1;
+        if (opensProptest && proptestDepth === undefined) proptestDepth = braces;
+      } else if (token === "}") {
+        braces -= 1;
+        if (proptestDepth !== undefined && braces < proptestDepth) proptestDepth = undefined;
+      }
+      opensProptest = RUST_PROPERTY_MACRO.test(token);
+      const attributes = RUST_ATTRIBUTES.exec(token)?.[0] ?? "";
+      testAttribute ||= RUST_TEST.test(attributes);
+      const item = token.slice(attributes.length);
+      const name = RUST_FUNCTION.exec(item)?.[1];
+      if (name !== undefined && (testAttribute || proptestDepth === braces)) yield { name, line };
+      if (item !== "") testAttribute = false;
     }
-    if (item !== "" && !item.startsWith("#[")) testAttribute = false;
-    if (/^proptest\s*!\s*\{/.test(item) && proptestDepth === undefined) proptestDepth = braces + 1;
-    for (const brace of code.matchAll(/[{}]/g)) braces += brace[0] === "{" ? 1 : -1;
-    if (proptestDepth !== undefined && braces < proptestDepth) proptestDepth = undefined;
   }
 }
 

@@ -242,7 +242,11 @@ describe("the human report section shape (#124)", () => {
 });
 
 describe("declarations named by composition (#131)", () => {
-  type Evidence = { readonly result: Line | undefined; readonly markdown: unknown };
+  type Evidence = {
+    readonly result: Line | undefined;
+    readonly markdown: unknown;
+    readonly bodyOnlyMarkdown: string;
+  };
   let fixture: Promise<Evidence> | undefined;
 
   function declarations(): Promise<Evidence> {
@@ -265,10 +269,19 @@ describe("declarations named by composition (#131)", () => {
     mkdirSync(join(dir, "tests"));
     mkdirSync(join(dir, "src"));
     const javascript = join(dir, "tests", "report.test.ts");
-    writeFileSync(javascript, "test('old name', () => {});\ntest('unchanged', () => {});\n");
+    writeFileSync(javascript, [
+      "test('old name', () => {});",
+      "test('unchanged', () => {});",
+      "test('body only', () => { return 1; });",
+      "",
+    ].join("\n"));
     git("add", ".");
     git("commit", "--no-gpg-sign", "-qm", "base declarations");
     const base = git("rev-parse", "HEAD");
+    const bodyOnly = readFileSync(javascript, "utf8").replace("return 1", "return 2");
+    writeFileSync(javascript, bodyOnly);
+    git("commit", "--no-gpg-sign", "-qam", "change a body on the declaration line");
+    const bodyHead = git("rev-parse", "HEAD");
     writeFileSync(javascript, [
       "test('new name', () => {});",
       "test('unchanged', () => {});",
@@ -295,6 +308,7 @@ describe("declarations named by composition (#131)", () => {
       "  'multiline real test',",
       "  () => {},",
       ");",
+      "test('body only', () => { return 2; });",
       "",
     ].join("\n"));
     writeFileSync(join(dir, "tests", "cases.rs"), [
@@ -323,12 +337,17 @@ describe("declarations named by composition (#131)", () => {
     git("add", ".");
     git("commit", "--no-gpg-sign", "-qm", "change declarations");
 
-    const run = await cli([`${base}..HEAD`, "--no-fetch"], dir);
+    const [run, bodyReport] = await Promise.all([
+      cli([`${base}..HEAD`, "--no-fetch"], dir),
+      cli([`${base}..${bodyHead}`, "--no-fetch", "--human"], dir),
+    ]);
     expect(run.status).toBe(0);
+    expect(bodyReport.status).toBe(0);
     const records = validateAll(run.stdout, "stdout");
     return {
       result: records.find((line) => line._schema.id === "footprint.composition"),
-      markdown: receiptOf(records).find((line) => line._schema.id === "footprint.composition")?.markdown,
+      markdown: receiptOf(records).find((line) => line._schema.id === "footprint.blast_radius")?.markdown,
+      bodyOnlyMarkdown: bodyReport.stdout,
     };
   }
 
@@ -347,6 +366,7 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/report.test.ts", name: "inline suite", line: 18 },
         { path: "tests/report.test.ts", name: "inline case", line: 18 },
         { path: "tests/report.test.ts", name: "multiline real test", line: 23 },
+        { path: "tests/report.test.ts", name: "body only", line: 26 },
         { path: "tests/test_report.py", name: "test_receipt", line: 1 },
       ],
     });
@@ -363,15 +383,28 @@ describe("declarations named by composition (#131)", () => {
 
   test("a renamed declaration appears on the removed side", async () => {
     expect((await declarations()).result?.test_declarations).toMatchObject({
-      removed: [{ path: "tests/report.test.ts", name: "old name", line: 1 }],
+      removed: [
+        { path: "tests/report.test.ts", name: "old name", line: 1 },
+        { path: "tests/report.test.ts", name: "body only", line: 3 },
+      ],
     });
   });
 
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
-    expect(markdown).toContain("**Test declarations** · 13 added, 1 removed.");
-    expect(markdown).toContain("Added `same_line` in `tests/cases.rs:1`.");
-    expect(markdown).toContain("The receipt lists 4 more declarations.");
+    expect(markdown).toContain("## What it adds");
+    expect(markdown).toContain("**Test declarations on changed lines** · 14 on added lines, 2 on removed lines.");
+    expect(markdown).toContain("A declaration can appear on both sides.");
+    expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
+    expect(markdown).toContain("The receipt lists 6 more declarations.");
+  });
+
+  test("a body-only edit describes both changed lines without an addition heading", async () => {
+    const { bodyOnlyMarkdown } = await declarations();
+    expect(bodyOnlyMarkdown).toContain("## Changed test declarations");
+    expect(bodyOnlyMarkdown).not.toContain("## What it adds");
+    expect(bodyOnlyMarkdown).toContain("Added line `tests/report.test.ts:3` names `body only`.");
+    expect(bodyOnlyMarkdown).toContain("Removed line `tests/report.test.ts:3` names `body only`.");
   });
 });
 
