@@ -326,6 +326,22 @@ describe("declarations named by composition (#131)", () => {
       "proptest! { #[test] fn compact_property(x in 0u8..9) { prop_assert!(x <= 9); } }",
       "#[test] fn test_café() {}",
       "#[test] fn 测试() {}",
+      'const EXAMPLE: &std::ffi::CStr = cr#"',
+      '"',
+      "#[test] fn phantom() {}",
+      '"',
+      '"#;',
+      "#[test]",
+      "#[allow(",
+      "    dead_code,",
+      ")]",
+      "fn attributed() {}",
+      "#[",
+      "    test",
+      "]",
+      "fn multiline_test_attribute() {}",
+      "#[cfg(any(windows, unix))]",
+      "fn ordinary_item() {}",
       "",
     ].join("\n"));
     writeFileSync(join(dir, "tests", "test_report.py"), [
@@ -379,6 +395,8 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/cases.rs", name: "compact_property", line: 9 },
         { path: "tests/cases.rs", name: "test_café", line: 10 },
         { path: "tests/cases.rs", name: "测试", line: 11 },
+        { path: "tests/cases.rs", name: "attributed", line: 21 },
+        { path: "tests/cases.rs", name: "multiline_test_attribute", line: 25 },
         { path: "tests/report.test.ts", name: "new name", line: 1 },
         { path: "tests/report.test.ts", name: "outer suite", line: 3 },
         { path: "tests/report.test.ts", name: "inner suite", line: 4 },
@@ -416,10 +434,10 @@ describe("declarations named by composition (#131)", () => {
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
     expect(markdown).toContain("## What it adds");
-    expect(markdown).toContain("**Test declarations on changed lines** · 18 on added lines, 3 on removed lines.");
+    expect(markdown).toContain("**Test declarations on changed lines** · 20 on added lines, 3 on removed lines.");
     expect(markdown).toContain("A declaration can appear on both sides.");
     expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
-    expect(markdown).toContain("The receipt lists 11 more declarations.");
+    expect(markdown).toContain("The receipt lists 13 more declarations.");
   });
 
   test("a body-only edit describes both changed lines without an addition heading", async () => {
