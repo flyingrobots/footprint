@@ -76,7 +76,7 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
   const run = (args: readonly string[], label: string, decoder?: TextDecoder) =>
     runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env, decoder);
 
-  async function readFile(commit: CommitId, path: string, decoder?: TextDecoder): Promise<string | null | Failure> {
+  async function readFile(commit: CommitId, path: string, decoder?: TextDecoder, maxBytes?: number): Promise<string | null | Failure> {
     const args = ["ls-tree", "--full-tree", "-z", "--format=%(objectmode) %(objecttype) %(objectname)", commit, "--", `:(top,literal)${path}`];
     const entry = await run(args, "find hunk source file");
     if (!entry.ok) return { code: "git.hunk_content_failed", reason: entry.reason };
@@ -85,6 +85,18 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
     const parsed = ContentEntry.safeParse(entry.out.split("\0"));
     if (!parsed.success) return { code: "git.hunk_content_unavailable", reason: "Git did not identify the path as one regular file." };
     const blob = parsed.data[0].slice("100644 blob ".length);
+    if (maxBytes !== undefined) {
+      const size = await run(["cat-file", "-s", blob], "read committed file size");
+      if (!size.ok) return { code: "git.hunk_content_failed", reason: size.reason };
+      const bytes = size.out.trim();
+      const count = Number(bytes);
+      if (size.code !== 0 || !/^\d+$/.test(bytes) || !Number.isSafeInteger(count)) {
+        return { code: "git.hunk_content_failed", reason: "Git did not return a valid committed file size." };
+      }
+      if (count > maxBytes) {
+        return { code: "git.hunk_content_too_large", reason: `The committed file exceeds the ${maxBytes}-byte read limit.` };
+      }
+    }
     const content = await run(["cat-file", "blob", blob], "read hunk source file", decoder);
     if (!content.ok) return { code: "git.hunk_content_failed", reason: content.reason };
     return content.code === 0
@@ -103,7 +115,7 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
       if (result.code !== 0) return { code: "git.hunks_failed", reason: result.err.trim().split("\n")[0] || "Git could not read the file's hunks." };
       return parseHunks(result.out, change);
     },
-    readFile,
+    readFile: (commit, path, maxBytes) => readFile(commit, path, undefined, maxBytes),
     readComparableFile(commit, path) {
       // Compare encoded bytes, including a BOM or malformed UTF-8, without folding distinct
       // bytes into the same replacement character. This single-byte decoder preserves LF.

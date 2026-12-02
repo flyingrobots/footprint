@@ -59,8 +59,9 @@ test("reads paths in precedence order and stops on an unreadable highest candida
   const base = "a".repeat(40);
   const checked: string[] = [];
   const owner = await readCodeowners({
-    async readFile(ref, path) {
+    async readFile(ref, path, maxBytes) {
       expect(ref).toBe(base);
+      expect(maxBytes).toBe(3 * 1024 * 1024 - 1);
       checked.push(path);
       if (path === ".github/CODEOWNERS") return null;
       return path === "CODEOWNERS" ? "* @root\n" : "* @docs\n";

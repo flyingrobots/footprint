@@ -23,7 +23,10 @@ function segment(raw: string): Segment | null {
   if (raw === "**") return "globstar";
   const matches = raw.match(/\\[\s\S]|[\s\S]/gu) ?? [];
   const tokens: Token[] = [];
+  let starRun = 0;
   for (const token of matches) {
+    starRun = token === "*" ? starRun + 1 : 0;
+    if (starRun >= 3) return null;
     if (token === "[" || token === "\\" || token === "\0") return null;
     if (token === "*") {
       if (tokens.at(-1)?.kind !== "star") tokens.push({ kind: "star" });
@@ -116,12 +119,9 @@ export async function readCodeowners(
     return { status: "unavailable", base, reason: { code: "codeowners.base_unresolved", reason: "The comparison base could not be pinned." } };
   }
   for (const source of FILES) {
-    const content = await git.readFile(base, source);
+    const content = await git.readFile(base, source, MAX_BYTES - 1);
     if (content === null) continue;
     if (typeof content !== "string") return { status: "unavailable", base, reason: content };
-    if (new TextEncoder().encode(content).length >= MAX_BYTES) {
-      return { status: "unavailable", base, reason: { code: "codeowners.file_too_large", reason: "The pinned CODEOWNERS file reaches the 3 MiB size limit." } };
-    }
     return { status: "available", base, source, files: declaredOwners(content, paths) };
   }
   return { status: "missing", base };
