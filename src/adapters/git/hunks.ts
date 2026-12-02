@@ -112,7 +112,7 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
     async targetCandidatePaths(commit, symbols) {
       const result = await run([
         "grep", "-l", "-z", "-F", "-a", "--no-textconv", "--full-name", "--no-color",
-        ...symbols.flatMap((symbol) => ["-e", symbol]), commit, "--",
+        ...symbols.flatMap((symbol) => ["-e", symbol]), commit, "--", ":/",
       ], "find target files containing identifier text");
       if (!result.ok) return { code: "git.target_identifiers_failed", reason: result.reason };
       if (result.code === 1 && result.out === "" && result.err === "") return [];
