@@ -11,7 +11,7 @@ The posted evidence surfaced no higher-priority status for this PR. Test results
 **Start here** · [CLI wiring](https://github.com/flyingrobots/wesley/blob/938f89fdc1b965b97b831a9c01b728a1df5ebe53/crates/wesley-cli/src/main.rs#L86) and [error formatting](https://github.com/flyingrobots/wesley/blob/938f89fdc1b965b97b831a9c01b728a1df5ebe53/crates/wesley-cli/src/error.rs#L59)\
 **Scope** · 7 files, +426/−116 · 4 source, 2 test, 1 docs\
 **Open PRs** · No shared paths with the 5 other open PRs checked\
-**Evaluated head** · `938f89fdc1b965b97b831a9c01b728a1df5ebe53` · 2026-12-02 10:23:45 UTC · Formal review of [Wesley #900](https://github.com/flyingrobots/wesley/pull/900)
+**Evaluated head** · `938f89fdc1b965b97b831a9c01b728a1df5ebe53` · Evaluation time unavailable in the source report · Formal review of [Wesley #900](https://github.com/flyingrobots/wesley/pull/900)
 
 ## Intersecting work
 
