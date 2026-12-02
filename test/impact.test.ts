@@ -221,10 +221,15 @@ describe("the impact columns through the CLI", () => {
   // that its report is past 40960 characters unbounded (graft is required for that: CI sets
   // FOOTPRINT_REQUIRE_GRAFT).
   test("--max-chars bounds the whole report", async () => {
-    const full = await cli(["base..docs", "--human"]);
+    const annotations = scratchFile("large-impact.jsonl", ["src", "crates", "adapter", "tests"].map((system) =>
+      JSON.stringify({ symbol: "render", system, impact: "Example impact. ".repeat(25), dataFlow: "Example data flow. ".repeat(25) }),
+    ).join("\n"));
+    const args = ["base..docs", "--human", "--impact", annotations];
+    const full = await cli(args);
     expect(full.status).toBe(0);
     expect(full.stdout.length).toBeGreaterThan(40960);
-    const bounded = await cli(["base..docs", "--human", "--max-chars", "40960"]);
+    expect(full.stdout).toContain("Example impact.");
+    const bounded = await cli([...args, "--max-chars", "40960"]);
     expect(bounded.status).toBe(0);
     expect(bounded.stdout.length).toBeLessThanOrEqual(40960);
     expect(bounded.stdout).toContain("## Blast radius");

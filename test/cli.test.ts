@@ -154,11 +154,12 @@ describe("the human report section shape (#124)", () => {
     expect(stdout).not.toMatch(/^#{5,} /m);
     const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
     expect(sections.map((section) => section[1])).toEqual([
-      "Status and facts", "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing",
+      "Status and facts", "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
       const closing = section[3]?.trim().split("\n").at(-1) || section[2];
+      if (section[1] === "Evidence" || section[1] === "Appendix. Sources") continue;
       expect(closing).toMatch(/[.!?]$/);
       expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
     }
@@ -172,6 +173,20 @@ describe("the human report section shape (#124)", () => {
       expect(found.get("Table")?.length ?? 0).toBeGreaterThan(0);
       for (const numbers of found.values()) expect(numbers).toEqual(numbers.map((_, index) => index + 1));
     }
+  });
+
+  test("Sources names each numbered item once, with its computation", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    const appendix = stdout.split("## Appendix. Sources\n")[1];
+    expect(appendix).toBeDefined();
+    expect(appendix).toContain("| Item | Shows | Computed by |");
+    expect(appendix).toMatch(/Changed lines and files by kind[^\n]+git diff --numstat/);
+    const cited = [...(appendix ?? "").matchAll(/^\| ((?:Table|Figure|Listing) \d+) \|/gm)].map((row) => row[1]);
+    const displayed = [...stdout.matchAll(/^_((?:Table|Figure|Listing) \d+)\. .+_$/gm)].map((row) => row[1]);
+    expect(cited).toEqual(displayed);
+    expect(stdout).not.toMatch(/^<summary>.*(?:Table|Figure|Listing) \d+/m);
+    expect(stdout).not.toContain("<sub>Exported symbols from");
   });
 
   test("every subset of optional evidence keeps independent caption sequences", () => {
@@ -960,7 +975,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("# Footprint");
-    expect(r.stdout).toContain("Figures computed from `git diff --numstat`");
+    expect(r.stdout).toMatch(/^\| Table \d+ \| Changed lines and files by kind\. \| `git diff --numstat`/m);
   });
 
 
