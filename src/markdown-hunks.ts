@@ -35,12 +35,66 @@ interface Heading {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
-const LIST_PREFIX = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=[^ ]|$)/;
+const LIST_MARKER = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const INTERRUPTS_PARAGRAPH = /^ {0,3}(?:>|<(?:[A-Za-z!?/]))/;
-const HTML_COMMENT = /^ {0,3}<!--/;
+const BLOCK_QUOTE = /^ {0,3}>/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
+const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
+const HTML_NAME = /^ {0,3}<\/?([A-Za-z][A-Za-z0-9-]*)(?=[ \t]|\/?>|$)/;
+const HTML_BLOCK_TAGS = new Set([
+  "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption",
+  "center", "col", "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt",
+  "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset", "h1", "h2",
+  "h3", "h4", "h5", "h6", "head", "header", "hr", "html", "iframe", "legend", "li",
+  "link", "main", "menu", "menuitem", "nav", "noframes", "ol", "optgroup", "option",
+  "p", "param", "search", "section", "summary", "table", "tbody", "td", "tfoot", "th",
+  "thead", "title", "tr", "track", "ul",
+]);
+const HTML_TAG_LINE = /^ {0,3}(?:<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>|<(?!pre(?=[ \t/>])|script(?=[ \t/>])|style(?=[ \t/>])|textarea(?=[ \t/>]))[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^ \t"'=`<>]+))?)*[ \t]*\/?>)[ \t]*$/i;
+const HTML_DELIMITERS = [
+  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<\?/, /\?>/],
+  [/^ {0,3}<![A-Za-z]/, />/],
+  [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+] as const;
+
+type HtmlEnd = RegExp | "blank";
+
+function htmlEnd(line: string, inParagraph: boolean): HtmlEnd | null {
+  if (RAW_HTML_OPEN.test(line)) return RAW_HTML_END;
+  const delimited = HTML_DELIMITERS.find(([start]) => start.test(line));
+  if (delimited !== undefined) return delimited[1];
+  const name = HTML_NAME.exec(line)?.[1]?.toLowerCase();
+  if (name !== undefined && HTML_BLOCK_TAGS.has(name)) return "blank";
+  return !inParagraph && HTML_TAG_LINE.test(line) ? "blank" : null;
+}
+
+function advanceColumn(column: number, character: string): number {
+  return character === "\t" ? column + 4 - (column % 4) : column + 1;
+}
+
+function listItem(line: string, inParagraph: boolean): { readonly indent: number; readonly body: string } | null {
+  const match = LIST_MARKER.exec(line);
+  const marker = match?.[1];
+  if (match === null || marker === undefined) return null;
+
+  const prefix = match[0].length;
+  let index = prefix;
+  let column = prefix;
+  for (let character = line[index]; character === " " || character === "\t"; character = line[index]) {
+    column = advanceColumn(column, character);
+    index += 1;
+  }
+  const empty = index === line.length;
+  const ordered = marker.length > 1;
+  if (inParagraph && (empty || (ordered && Number(marker.slice(0, -1)) !== 1))) return null;
+
+  const padding = column - prefix;
+  if (empty || padding > 4) return { indent: prefix + 1, body: " ".repeat(Math.max(0, padding - 1)) + line.slice(index) };
+  return { indent: column, body: line.slice(index) };
+}
 
 /** Remove indentation by columns, using Markdown's four-column tab stops. */
 function withoutIndent(line: string, indent: number): string | null {
@@ -48,9 +102,8 @@ function withoutIndent(line: string, indent: number): string | null {
   let index = 0;
   while (column < indent) {
     const character = line[index];
-    if (character === " ") column += 1;
-    else if (character === "\t") column += 4 - (column % 4);
-    else return null;
+    if (character !== " " && character !== "\t") return null;
+    column = advanceColumn(column, character);
     index += 1;
   }
   return " ".repeat(column - indent) + line.slice(index);
@@ -62,7 +115,7 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   let fence: { readonly marker: string; readonly indent: number } | null = null;
   let listIndent = 0;
-  let commentIndent: number | null = null;
+  let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -91,14 +144,13 @@ function headingsOf(text: string): readonly Heading[] {
       // A fenced block in a list ends when the list item's indentation ends.
       fence = null;
     }
-    if (commentIndent !== null) {
-      if (blank) continue;
-      const body = withoutIndent(line, commentIndent);
-      if (body !== null) {
-        if (body.includes("-->")) commentIndent = null;
+    if (html !== null) {
+      const body = withoutIndent(line, html.indent);
+      if (blank || body !== null) {
+        if (html.end === "blank" ? blank : body !== null && html.end.test(body)) html = null;
         continue;
       }
-      commentIndent = null;
+      html = null;
     }
 
     if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
@@ -110,9 +162,12 @@ function headingsOf(text: string): readonly Heading[] {
     }
 
     const thematicBreak = THEMATIC_BREAK.test(line);
-    const listPrefix = thematicBreak ? undefined : LIST_PREFIX.exec(line)?.[0];
-    if (listPrefix !== undefined) listIndent = listPrefix.length;
-    const body = listPrefix === undefined ? withoutIndent(line, listIndent) ?? "" : line.slice(listPrefix.length);
+    const item = thematicBreak ? null : listItem(line, paragraph !== null);
+    if (item !== null) {
+      listIndent = item.indent;
+      paragraph = null;
+    }
+    const body = item?.body ?? withoutIndent(line, listIndent) ?? "";
     const fenceMatch = FENCE.exec(body);
     const marker = fenceMatch?.[1];
     if (marker !== undefined && (marker[0] === "~" || !(fenceMatch?.[2] ?? "").includes("`"))) {
@@ -120,8 +175,9 @@ function headingsOf(text: string): readonly Heading[] {
       paragraph = null;
       continue;
     }
-    if (HTML_COMMENT.test(body)) {
-      commentIndent = body.includes("-->") ? null : listIndent;
+    const closingHtml = htmlEnd(body, paragraph !== null);
+    if (closingHtml !== null) {
+      if (closingHtml === "blank" || !closingHtml.test(body)) html = { end: closingHtml, indent: listIndent };
       paragraph = null;
       continue;
     }
@@ -140,7 +196,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    if (blank || underline !== undefined || INTERRUPTS_PARAGRAPH.test(line) || thematicBreak) {
+    if (blank || underline !== undefined || BLOCK_QUOTE.test(line) || thematicBreak) {
       paragraph = null;
     } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };

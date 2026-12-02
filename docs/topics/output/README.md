@@ -71,7 +71,7 @@ heading declaration. Nested paths omit the document title when its first heading
 The `new` field is true when the hunk includes added lines from the heading declaration,
 including a Setext underline. A deletion with no head lines uses Git's head anchor.
 
-The heading scanner recognizes ATX and Setext headings and skips fenced code and HTML comments. A hunk
+The heading scanner recognizes ATX and Setext headings and skips fenced code and HTML blocks. It retains the heading text as written in Markdown. A hunk
 can reach multiple heading paths. The part before any heading is `outside`. Unavailable
 head text leaves the Git ranges and an `unplaced` reason. If Git cannot provide a file's
 ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.

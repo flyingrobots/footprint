@@ -147,3 +147,46 @@ test("an indented continuation can be part of a Setext heading", async () => {
     { kind: "heading", path: ["Release notes"], line: 1, newHeading: false },
   ]);
 });
+
+test("a tab after a list marker introduces its fenced example", async () => {
+  const text = ["## Real", "", "-\t~~~", "\t# Fake", "\t~~~", "---", "", "Changed prose"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+  ]);
+});
+
+test("a non-one ordered marker cannot start a list fence in a paragraph", async () => {
+  const text = ["## Old", "", "Paragraph", "2. ~~~", "   ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("a non-one ordered marker can continue a Setext title", async () => {
+  const text = ["Release", "2. notes", "===", "", "Changed prose"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release 2. notes"], line: 1, newHeading: false },
+  ]);
+});
+
+test("inline HTML is retained in a Setext heading", async () => {
+  const text = ["<em>Overview</em>", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["<em>Overview</em>"], line: 1, newHeading: false },
+  ]);
+});
+
+test("HTML blocks cannot supply fake headings or start a Markdown fence", async () => {
+  const text = ["## Old", "", "<pre>", "### Fake", "~~~", "</pre>", "", "<div>", "### Fictitious", "</div>", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(9), insertion(13)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 12, newHeading: false }],
+  ]);
+});
