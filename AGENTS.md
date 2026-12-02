@@ -90,8 +90,8 @@ domain values, validated with `zod`, and back. Application logic never holds a J
 `as const`.
 
 `test/architecture.test.ts` enforces this. It walks each module's TypeScript syntax tree, so
-comments, strings and regular expressions are never read as code. That is why `typescript` is a
-dev dependency. The modules that still break a rule are listed in `test/architecture-allowlist.ts`
+comments, strings and regular expressions are never read as code. The modules that still break a
+rule are listed in `test/architecture-allowlist.ts`
 with how many times they break it, and the task that removes each entry. The counts must match the
 source exactly: a new offence fails, and a fixed one fails until its count is lowered. So the list
 only shrinks, and a new module never joins it. Tests of the logic move onto the in-memory fakes at

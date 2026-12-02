@@ -48,7 +48,7 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 Test declaration detection applies to paths classified as test files. It scans JavaScript and
 TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
 `#[test]` and `proptest!` functions, and Python `def test_…` declarations.
-JavaScript and TypeScript names retain source spelling inside the quotes, including escapes.
+The JavaScript and TypeScript parser identifies call expressions with literal names. Names retain source spelling inside the quotes, including escapes.
 The added side uses the head path and line numbers. The removed side uses the base.
 A declaration whose body changed on the same line can appear on both sides. Test execution
 and coverage have their own evidence. The human report shows up to ten declarations and

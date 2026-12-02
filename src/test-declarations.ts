@@ -1,3 +1,4 @@
+import type { Node } from "typescript";
 import { classify } from "./classify.ts";
 import type { FileChange } from "./footprint.ts";
 import type { HunkRange } from "./hunks.ts";
@@ -5,7 +6,7 @@ import type { CommitId, HunkGitPort } from "./ports/index.ts";
 import type { Failure } from "./symbols.ts";
 
 type Language = "javascript" | "rust" | "python";
-type Declaration = { readonly name: string; readonly line: number };
+type Declaration = { readonly name: string; readonly line: number; readonly endLine?: number };
 type LocatedDeclaration = { readonly path: string; readonly name: string; readonly line: number };
 
 export interface TestDeclarations {
@@ -21,37 +22,54 @@ function languageOf(path: string): Language | undefined {
   if (/\.py$/i.test(path)) return "python";
 }
 
+async function javascriptDeclarations(text: string, path: string): Promise<readonly Declaration[]> {
+  const { default: ts } = await import("typescript");
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  const found: Declaration[] = [];
+  const testCalls = new Set(["it", "test", "describe"]);
+  function visit(node: Node): void {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && testCalls.has(node.expression.text)) {
+      const literal = node.arguments[0];
+      if (literal !== undefined && (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal))) {
+        const start = literal.getStart(source);
+        const end = literal.getEnd();
+        const delimiter = text[start];
+        if (end > start + 1 && text[end - 1] === delimiter) {
+          const line = source.getLineAndCharacterOfPosition(start).line + 1;
+          const endLine = source.getLineAndCharacterOfPosition(end - 1).line + 1;
+          found.push({ name: text.slice(start + 1, end - 1), line, endLine });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return found;
+}
+
 type Delimiter = { readonly end: string; readonly escaped: boolean; readonly block: boolean };
 const LEXICAL_START = {
-  javascript: /\/\/|\/\*|["'`]|\//g,
   rust: /\/\/|\/\*|\b(?:br|r)(#*)"|"|'(?:\\.|[^'\\])'/g,
   python: /#|"""|'''|"|'/g,
 } as const;
 
 /** Keep positions while blanking strings and comments before looking for declaration syntax. */
-const REGEX_LITERAL = /^\/(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\[\\])+\/[a-z]*/i;
-const EXPRESSION_START = /(?:^|[=(:,!;?{}\[]|\breturn)\s*$/;
-const TEMPLATE_EXPRESSION_TOKEN = /\/\/|\/\*|["'`{}]|\//g;
-
-function codeLines(lines: readonly string[], language: Language): string[] {
+function codeLines(text: string, language: Exclude<Language, "javascript">): string[] {
   const start = new RegExp(LEXICAL_START[language]);
   let delimiter: Delimiter | undefined;
   let depth = 0;
-  const templates: { braces: number }[] = [];
-  return lines.map((line) => {
+  return text.split("\n").map((line) => {
     let code = "";
     let offset = 0;
-    start.lastIndex = 0;
     while (offset < line.length) {
       if (delimiter !== undefined) {
-        const character = line[offset];
-        if (delimiter.escaped && character === "\\") {
+        if (delimiter.escaped && line[offset] === "\\") {
           const length = Math.min(2, line.length - offset);
           code += " ".repeat(length);
           offset += length;
           continue;
         }
-        if (delimiter.block && language === "rust" && line.startsWith("/*", offset)) {
+        if (delimiter.block && line.startsWith("/*", offset)) {
           depth += 1;
           code += "  ";
           offset += 2;
@@ -68,44 +86,16 @@ function codeLines(lines: readonly string[], language: Language): string[] {
         offset += 1;
         continue;
       }
-      const template = templates.at(-1);
-      if (template?.braces === 0) {
-        const character = line[offset];
-        const opensExpression = line.startsWith("${", offset);
-        const length = character === "\\" || opensExpression ? Math.min(2, line.length - offset) : 1;
-        if (opensExpression) template.braces = 1;
-        if (character === "`") templates.pop();
-        code += " ".repeat(length);
-        offset += length;
-        continue;
-      }
 
-      // Include braces when examining the code within a template interpolation.
-      const tokens = template === undefined ? start : TEMPLATE_EXPRESSION_TOKEN;
-      tokens.lastIndex = offset;
-      const match = tokens.exec(line);
-      if (match === null) return code + (template === undefined ? line.slice(offset) : " ".repeat(line.length - offset));
+      start.lastIndex = offset;
+      const match = start.exec(line);
+      if (match === null) return code + line.slice(offset);
       const token = match[0];
-      code += template === undefined ? line.slice(offset, match.index) : " ".repeat(match.index - offset);
+      code += line.slice(offset, match.index);
       if (token === "//" || token === "#") return code + " ".repeat(line.length - match.index);
-      if (token === "/") {
-        const before = line.slice(0, match.index);
-        const regex = EXPRESSION_START.test(before) ? REGEX_LITERAL.exec(line.slice(match.index)) : null;
-        const length = regex?.[0].length ?? 1;
-        code += regex === null && template === undefined ? token : " ".repeat(length);
-        offset = match.index + length;
-        continue;
-      }
-      if (token === "`" || token === "{" || token === "}") {
-        if (token === "`") templates.push({ braces: 0 });
-        else if (template !== undefined) template.braces += token === "{" ? 1 : -1;
-        code += " ";
-        offset = tokens.lastIndex;
-        continue;
-      }
-      offset = tokens.lastIndex;
+      offset = start.lastIndex;
       code += " ".repeat(token.length);
-      if (token.startsWith("'") && token.length > 1 && language === "rust") continue;
+      if (language === "rust" && token.startsWith("'")) continue;
       depth = 1;
       delimiter = token === "/*"
         ? { end: "*/", escaped: false, block: true }
@@ -115,45 +105,19 @@ function codeLines(lines: readonly string[], language: Language): string[] {
   });
 }
 
-const JS_CALL = /(?:^|[;{}])\s*(?:it|test|describe)\s*\(/g;
-const JS_LITERAL = /^[ \t]*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^\\`$]|\$(?!\{))*)`)[ \t]*(?:,|\))/;
 const RUST_ATTRIBUTES = /^(?:#\[[^\]]*\]\s*)*/;
 const RUST_TEST = /#\[\s*test\s*\]/;
 const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
 const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{ID_Start}_][\p{ID_Continue}]*)\b/u;
 const PYTHON_TEST = /^\s*(?:async\s+)?def\s+(test_[\p{ID_Continue}]*)\s*\(/u;
 
-function literalArgument(
-  original: readonly string[], code: readonly string[], index: number, offset: number,
-): Declaration | undefined {
-  for (let line = index; line < original.length; line += 1) {
-    const start = line === index ? offset : 0;
-    const text = original[line]?.slice(start) ?? "";
-    const literal = JS_LITERAL.exec(text);
-    const name = literal?.[1] ?? literal?.[2] ?? literal?.[3];
-    if (name !== undefined) return { name, line: line + 1 };
-    // A nonblank argument can span lines only where the scanner skips a comment.
-    if (text.trim() !== "" && !/^\s*(?:\/\/|\/\*)/.test(text)) return;
-    if (code[line]?.slice(start).trim()) return;
-  }
-}
-
-function* declarations(text: string, language: Language): Iterable<Declaration> {
-  const original = text.split("\n");
-  const code = codeLines(original, language);
+function* declarations(text: string, language: Exclude<Language, "javascript">): Iterable<Declaration> {
   let testAttribute = false;
   let braces = 0;
   let opensProptest = false;
   let proptestDepth: number | undefined;
-  for (const [index, masked] of code.entries()) {
+  for (const [index, masked] of codeLines(text, language).entries()) {
     const line = index + 1;
-    if (language === "javascript") {
-      for (const call of masked.matchAll(JS_CALL)) {
-        const result = literalArgument(original, code, index, call.index + call[0].length);
-        if (result !== undefined) yield result;
-      }
-      continue;
-    }
     if (language === "python") {
       const name = PYTHON_TEST.exec(masked)?.[1];
       if (name !== undefined) yield { name, line };
@@ -180,8 +144,8 @@ function* declarations(text: string, language: Language): Iterable<Declaration> 
   }
 }
 
-function includesLine(ranges: readonly HunkRange[], line: number): boolean {
-  return ranges.some(({ start, count }) => line >= start && line < start + count);
+function overlapsLines(ranges: readonly HunkRange[], line: number, end: number): boolean {
+  return ranges.some(({ start, count }) => end >= start && line < start + count);
 }
 
 export async function collectTestDeclarations(
@@ -222,8 +186,9 @@ export async function collectTestDeclarations(
         continue;
       }
       const output = side === "base" ? removed : added;
-      for (const { name, line } of declarations(text, language)) {
-        if (includesLine(ranges, line)) {
+      const candidates = language === "javascript" ? await javascriptDeclarations(text, sidePath) : declarations(text, language);
+      for (const { name, line, endLine = line } of candidates) {
+        if (overlapsLines(ranges, line, endLine)) {
           output.push({ path: sidePath, name, line });
         }
       }
