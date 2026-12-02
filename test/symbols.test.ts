@@ -356,7 +356,12 @@ describe("the overlap section with symbol levels", () => {
 describe("symbol-level overlap through the CLI", () => {
   // A stand-in `gh` that answers the two read-only calls footprint makes, so the end-to-end run
   // needs no network; `git` and `node` are the real ones, and graft is the installed one.
-  async function fakeGh(dir: string, base: string, prs: Array<{ number: number; head: string; branch: string; files: string[] }>): Promise<string> {
+  async function fakeGh(
+    dir: string,
+    base: string,
+    prs: Array<{ number: number; head: string; branch: string; files: string[] }>,
+    options: { readonly repository?: boolean; readonly switchHead?: string } = {},
+  ): Promise<string> {
     const bin = scratch("bin-");
     for (const exe of ["git", "node"]) {
       const found = Bun.which(exe);
@@ -369,8 +374,14 @@ describe("symbol-level overlap through the CLI", () => {
     const gh = [
       "#!/bin/sh",
       `D=${JSON.stringify(join(dir, ".git"))}`,
+      ...(options.switchHead === undefined ? [] : [
+        `if [ "$1 $2" = "pr list" ]; then git symbolic-ref HEAD refs/heads/${options.switchHead}; fi`,
+      ]),
       'if [ "$1 $2" = "pr list" ]; then /bin/cat "$D/fake-gh-list.json"; exit 0; fi',
       'if [ "$1 $2" = "pr diff" ]; then /bin/cat "$D/fake-gh-diff-$3.txt"; exit 0; fi',
+      ...(options.repository ? [
+        `if [ "$1 $2" = "repo view" ]; then printf '%s\n' '{"nameWithOwner":"upstream/project","url":"https://github.com/upstream/project"}'; exit 0; fi`,
+      ] : []),
       'echo "unexpected gh $*" >&2; exit 1',
     ].join("\n");
     writeFileSync(join(bin, "gh"), `${gh}\n`);
@@ -378,27 +389,62 @@ describe("symbol-level overlap through the CLI", () => {
     return bin;
   }
 
+  async function readOverlap(dir: string, bin: string, range: string) {
+    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), range, "--no-fetch"], {
+      cwd: dir, env, stdout: "pipe", stderr: "pipe",
+    });
+    const [output, errors, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect({ range, status, errors: status === 0 ? "" : errors }).toEqual({ range, status: 0, errors: "" });
+    return output.trim().split("\n").map((line) => JSON.parse(line) as {
+      _schema?: { id: string };
+      overlap?: { self: number | null; stack: { base: { branch: string } } | null };
+    }).find((line) => line._schema?.id === "footprint.overlap")?.overlap;
+  }
+
   test("qualified local and tracking refs preserve branch identity through the CLI", async () => {
     const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
     const commit = heads.current!;
+    await git(dir, "remote", "add", "origin", "https://github.com/upstream/project");
     await git(dir, "update-ref", "refs/remotes/origin/current", commit);
     const bin = await fakeGh(dir, main, [
       { number: 7, head: commit, branch: "other", files: ["lib.ts"] },
       { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
-    ]);
-    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    ], { repository: true });
     for (const ref of ["current", "refs/heads/current", "origin/current", "refs/remotes/origin/current"]) {
-      const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), `main...${ref}`, "--no-fetch"], {
-        cwd: dir, env, stdout: "pipe", stderr: "pipe",
-      });
-      const [output, errors, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      expect({ ref, status, errors: status === 0 ? "" : errors }).toEqual({ ref, status: 0, errors: "" });
-      const result = output.trim().split("\n").map((line) => JSON.parse(line) as {
-        _schema?: { id: string };
-        overlap?: { self: number; stack: { base: { branch: string } } };
-      }).find((line) => line._schema?.id === "footprint.overlap");
-      expect({ ref, self: result?.overlap?.self, base: result?.overlap?.stack?.base?.branch }).toEqual({ ref, self: 8, base: "main" });
+      const overlap = await readOverlap(dir, bin, `main...${ref}`);
+      expect({ ref, self: overlap?.self, base: overlap?.stack?.base?.branch }).toEqual({ ref, self: 8, base: "main" });
     }
+  });
+
+  test("the CLI uses only tracking refs belonging to the repository GitHub listed", async () => {
+    const { dir, heads, main } = await fixture({ current: { lib: alphaBody }, fork: { readme: true } });
+    await git(dir, "remote", "add", "origin", "https://github.com/a-fork/project");
+    await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
+    await git(dir, "update-ref", "refs/remotes/origin/current", heads.fork!);
+    await git(dir, "update-ref", "refs/remotes/upstream/current", heads.current!);
+    const bin = await fakeGh(dir, main, [
+      { number: 7, head: heads.current!, branch: "other", files: ["lib.ts"] },
+      { number: 8, head: heads.current!, branch: "current", files: ["lib.ts"] },
+    ], { repository: true });
+
+    expect(await readOverlap(dir, bin, "main...refs/remotes/origin/current")).toMatchObject({ self: null, stack: null });
+    expect(await readOverlap(dir, bin, "main...refs/remotes/upstream/current")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+  });
+
+  test("the CLI pins HEAD's branch when a checkout changes during the GitHub listing", async () => {
+    const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
+    const commit = heads.current!;
+    await git(dir, "remote", "add", "origin", "https://github.com/upstream/project");
+    await git(dir, "branch", "different", commit);
+    await git(dir, "checkout", "-q", "current");
+    const bin = await fakeGh(dir, main, [
+      { number: 7, head: commit, branch: "different", files: ["lib.ts"] },
+      { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
+    ], { repository: true, switchHead: "different" });
+
+    expect(await readOverlap(dir, bin, "main...HEAD")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+    expect(await git(dir, "symbolic-ref", "--short", "HEAD")).toBe("different");
   });
 
   withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.4.0", async () => {
