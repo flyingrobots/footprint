@@ -45,8 +45,9 @@ export function gitHunks(cwd: string): HunkGitPort {
 
   return {
     async diffHunks(base, head, change) {
+      // A literal pathspec can match descendants when one side uses the path as a directory.
       const paths = change.previousPath === undefined
-        ? [base, head, "--", `:(top,literal)${change.path}`]
+        ? [base, head, "--", `:(top,literal)${change.path}`, `:(top,literal,exclude)${change.path}/`]
         : [`${base}:${change.previousPath}`, `${head}:${change.path}`, "--"];
       const result = await run([...COUNT_FLAGS, ...paths], "read zero-context hunks");
       if (!result.ok) return { code: "git.hunks_failed", reason: result.reason };

@@ -1,8 +1,8 @@
 // The CLI against a real git history: every stream of a real run validates line by line. The
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
-import { describe, expect, test, setDefaultTimeout } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, symlinkSync } from "node:fs";
+import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -65,13 +65,17 @@ function validateAll(text: string, stream: string): Line[] {
   });
 }
 
-type Run = { stdout: string; stderr: string; status: number };
+const OUTLINE_SCRATCH = mkdtempSync(join(tmpdir(), "footprint-cli-outlines-"));
+afterAll(() => rmSync(OUTLINE_SCRATCH, { recursive: true, force: true }));
 
-async function cli(args: string[], cwd = REPO): Promise<Run> {
-  const env = { ...process.env, PATH: BIN, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")) };
+type Run = { stdout: string; stderr: string; status: number; tempDir: string };
+
+async function cli(args: string[], cwd = REPO, environment: Readonly<Record<string, string>> = {}): Promise<Run> {
+  const tempDir = mkdtempSync(join(OUTLINE_SCRATCH, "run-"));
+  const env = { ...process.env, PATH: BIN, TMPDIR: tempDir, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")), ...environment };
   const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { stdout, stderr, status };
+  return { stdout, stderr, status, tempDir };
 }
 
 const runsByArgs = new Map<string, Promise<Run>>();
@@ -241,12 +245,59 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(renderHunks).toMatchObject([hunk]);
     if (process.env.FOOTPRINT_REQUIRE_GRAFT === "1") {
       expect(renderHunks).toEqual([{ ...hunk, placement: { kind: "symbol", name: "render", symbol_kind: "function" } }]);
+      expect(readdirSync(r.tempDir).filter((name) => name.startsWith("footprint-outline-"))).toEqual([]);
     }
     const receipt = receiptOf(out);
     expect(receipt[0]!.event).toBe("receipt.head");
     expect(receipt.at(-1)).toMatchObject({ event: "end", status: 0 });
     expect(receipt.some((o) => o.event === "receipt.step" && /compare/.test(String(o.decision)))).toBe(true);
     expect(receipt.some((o) => o.event === "result" && Array.isArray(o.files))).toBe(true);
+  });
+
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("removes source outlines when gh cannot list pull requests", async () => {
+    const bin = mkdtempSync(join(OUTLINE_SCRATCH, "bin-"));
+    symlinkSync(join(BIN, "git"), join(bin, "git"));
+    symlinkSync(join(BIN, "node"), join(bin, "node"));
+    const gh = join(bin, "gh");
+    writeFileSync(gh, "#!/bin/sh\nexit 1\n");
+    chmodSync(gh, 0o755);
+    const r = await cli([RANGE], REPO, { PATH: bin });
+    expect(r.status).toBe(0);
+    const records = validateAll(r.stdout, "stdout");
+    expect(records.find((record) => record._schema.id === "footprint.composition")?.hunk_placements).toMatchObject({ outlines_run: 3 });
+    expect(records.find((record) => record._schema.id === "footprint.overlap")?.overlap).toMatchObject({ available: false });
+    expect(readdirSync(r.tempDir).filter((name) => name.startsWith("footprint-outline-"))).toEqual([]);
+  });
+
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("keeps Git hunk ranges when Graft cannot create its temporary directory", async () => {
+    const tmpFile = join(OUTLINE_SCRATCH, "not-a-directory");
+    writeFileSync(tmpFile, "");
+    const r = await cli([RANGE], REPO, { TMPDIR: tmpFile });
+    expect(r.status).toBe(0);
+    const records = validateAll(r.stdout, "stdout");
+    const composition = records.find((record) => record._schema.id === "footprint.composition");
+    const placements = composition?.hunk_placements as { files: Array<{ path: string; hunks: unknown }> };
+    expect(placements.files.find((file) => file.path === "src/render.ts")?.hunks).toMatchObject([{
+      base: { start: 2, count: 2 },
+      head: { start: 2, count: 2 },
+      side: "base",
+      placement: { kind: "unplaced", code: "graft.outline_failed" },
+    }]);
+  });
+
+  test("pins the omitted base to HEAD for two-dot and three-dot ranges", async () => {
+    const [explicit, omitted] = await Promise.all([shared(["HEAD..base"]), shared(["..base"])]);
+    const readComposition = (r: Run) => {
+      expect(r.status).toBe(0);
+      return validateAll(r.stdout, "stdout").find((record) => record._schema.id === "footprint.composition")?.hunk_placements;
+    };
+    expect(readComposition(omitted)).toEqual(readComposition(explicit));
+    const triple = await shared(["...signature"]);
+    expect(readComposition(triple)).toMatchObject({ files: [] });
+    const resolved = receiptOf(validateAll(triple.stdout, "stdout"))[0]?.resolved;
+    const explicitHead = receiptOf(validateAll(explicit.stdout, "stdout"))[0]?.resolved as { base_commit: string };
+    expect(explicitHead.base_commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(resolved).toMatchObject({ range: "...signature", base_commit: explicitHead.base_commit });
   });
 
   test("the blast-radius result follows the composition result in the same run", async () => {

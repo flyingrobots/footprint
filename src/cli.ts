@@ -133,7 +133,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const hunkRange = baseRef.ok && baseId !== null && headId !== null
     ? { base: baseRef.ref, head: headId }
     : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
-  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, gitHunks(ctx.cwd), graft);
+  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, gitHunks(ctx.cwd), graft).finally(() => {
+    const cleanup = graft?.dispose() ?? null;
+    if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
+  });
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -329,10 +332,10 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const given = (parsed.ok ? parsed.positionals[0] : args.find((a) => !a.startsWith("-"))) ?? null;
   const spec = given ?? (await defaultBase());
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
-  const ends = range === null ? [null, null] : range.split(/\.{2,3}/);
+  const ends = range === null ? null : rangeEnds(range);
   const rev = async (ref: string | null) => (ref === null ? null : (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow()).text().trim() || null);
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends[0] ?? null), head_commit: await rev(ends[1] || "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends?.base ?? null), head_commit: await rev(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),

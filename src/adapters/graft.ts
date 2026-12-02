@@ -302,12 +302,17 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
   let root: string | null = null;
   let n = 0;
   const outline = async (content: string, path: string): Promise<readonly Span[] | Failure> => {
-    root ??= mkdtempSync(join(tmpdir(), "footprint-outline-"));
-    n += 1;
-    const dir = join(root, String(n));
-    mkdirSync(dir);
     const name = basename(path);
-    writeFileSync(join(dir, name), content);
+    let dir: string;
+    try {
+      root ??= mkdtempSync(join(tmpdir(), "footprint-outline-"));
+      n += 1;
+      dir = join(root, String(n));
+      mkdirSync(dir);
+      writeFileSync(join(dir, name), content);
+    } catch (e) {
+      return { code: "graft.outline_failed", reason: `graft read outline could not prepare its temporary file: ${e instanceof Error ? e.message : String(e)}` };
+    }
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn([graft, "--cwd", dir, "read", "outline", name, "--json"], { cwd: dir, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });

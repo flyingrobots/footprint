@@ -1,5 +1,5 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitHunks } from "../src/adapters/git/hunks.ts";
@@ -76,4 +76,26 @@ test("Git compares the two file blobs of a rename and preserves their paths for 
   expect(await port.readFile(base, previousPath)).toBe(before);
   expect(await port.readFile(head, path)).toBe(after);
   expect(await port.readFile(head, previousPath)).toBeNull();
+});
+
+test("an exact file receives only its own hunk when it becomes a directory or the reverse", async () => {
+  const { dir, commit } = fixture();
+  const path = "unit.ts";
+  const nested = path + "/nested.ts";
+  writeFileSync(join(dir, path), "export const flat = 1;\n");
+  const flat = commit("flat");
+  rmSync(join(dir, path));
+  mkdirSync(join(dir, path));
+  writeFileSync(join(dir, nested), "export class Nested {}\n");
+  const tree = commit("nested");
+
+  const port = gitHunks(dir);
+  const deletion = { path, added: 0, removed: 1, binary: false };
+  const addition = { path, added: 1, removed: 0, binary: false };
+  expect(await port.diffHunks(flat, tree, deletion)).toEqual([
+    { base: { start: 1, count: 1 }, head: { start: 0, count: 0 } },
+  ]);
+  expect(await port.diffHunks(tree, flat, addition)).toEqual([
+    { base: { start: 0, count: 0 }, head: { start: 1, count: 1 } },
+  ]);
 });

@@ -45,7 +45,9 @@ Each entry in `hunk_placements.files` names the source file and, for a rename or
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
 `git diff -U0`. Line ranges start at one. A side with no changed lines has a zero count and keeps
 Git's anchor, which can be zero. Placement uses the base outline for a hunk with removals,
-including replacements, and the head outline for an insertion.
+including replacements, and the head outline for an insertion. For `A...B`, the base ranges
+refer to the merge base of the resolved commits. The receipt's `base_commit` holds the
+resolved value of `A`. For `A..B`, the base ranges refer directly to the resolved `A`.
 
 Placement has three outcomes. `symbol` names the single top-level symbol that encloses the
 entire hunk and gives its `symbol_kind`. `outside` means the range intersects no top-level
