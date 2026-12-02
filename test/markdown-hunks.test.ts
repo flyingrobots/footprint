@@ -290,3 +290,27 @@ test("an invalid continuation remains text in a Setext heading", async () => {
     { kind: "heading", path: ["[guide]: /guide("], line: 3, newHeading: false },
   ]);
 });
+
+test("a reference destination cannot consume the Setext underline of its own paragraph", async () => {
+  const text = ["## Old", "", "[guide]:", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[guide]:"], line: 3, newHeading: false },
+  ]);
+});
+
+test("a reference destination cannot consume an empty ATX heading", async () => {
+  const text = ["## Old", "", "[guide]:", "##", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [""], line: 4, newHeading: false },
+  ]);
+});
+
+test("a reference destination can start with a hash when it is a fragment", async () => {
+  const text = ["## Old", "", "[guide]:", "#fragment", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});

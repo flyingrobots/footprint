@@ -135,7 +135,13 @@ function linkReference(text: string): boolean {
 /** The destination and title may each start on the next physical line. */
 function referenceLines(lines: readonly string[], index: number, line: string): number {
   if (!/^ {0,3}\[/.test(line)) return 0;
-  for (let count = Math.min(3, lines.length - index); count > 0; count -= 1) {
+  let count = 1;
+  while (count < 3) {
+    const next = lines[index + count];
+    if (next === undefined || SETEXT.test(next) || QUOTE_MARKER.test(next) || interruptsParagraph(next)) break;
+    count += 1;
+  }
+  for (; count > 0; count -= 1) {
     if (linkReference(lines.slice(index, index + count).join("\n"))) return count;
   }
   return 0;
@@ -190,7 +196,7 @@ function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
   return continues || withoutIndent(body, 4) === null ? { kind: "paragraph" } : null;
 }
 
-function interruptsQuotedParagraph(line: string): boolean {
+function interruptsParagraph(line: string): boolean {
   return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
     openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, true) !== null;
 }
@@ -253,7 +259,7 @@ function headingsOf(text: string): readonly Heading[] {
       paragraph = null;
       continue;
     }
-    if (quoted?.kind === "paragraph" && !interruptsQuotedParagraph(line)) continue;
+    if (quoted?.kind === "paragraph" && !interruptsParagraph(line)) continue;
     quoted = null;
     quoteDepth = 0;
 
