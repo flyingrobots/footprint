@@ -290,6 +290,28 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
     expect(where).toMatch(/^_Table \d+\..+_$/m);
   });
 
+  test("distinguishes a YAML string key from integer and float keys with the same spelling", async () => {
+    const { dir, git } = comparison();
+    const path = join(dir, "typed.yaml");
+    function document(value: string): string {
+      return `1: ${value}\n"1": ${value}\n1.0: ${value}\n`;
+    }
+    writeFileSync(path, document("old"));
+    git("add", "typed.yaml");
+    git("commit", "--no-gpg-sign", "-qm", "base typed keys");
+    writeFileSync(path, document("new"));
+    git("commit", "--no-gpg-sign", "-qam", "change each typed key");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    const where = whereSection(stdout);
+    const row = where?.match(/^\| `typed\.yaml` \| .+$/m)?.[0];
+    expect(row).toContain("`1` (YAML integer key)");
+    expect(row).toContain("`1` (YAML float key)");
+    expect(row).toContain("<br>`1`<br>");
+    expect(row).toMatch(/\| 3 \| 3 \|$/);
+  });
+
   test("states how many hunk rows the report omits from a large measured file", async () => {
     const { dir, git } = comparison();
     const hunkCount = 240;
