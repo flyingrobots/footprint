@@ -40,7 +40,7 @@ const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
 const BLANK = /^[ \t]*$/;
-const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\])+\]:[ \t]*(?:<[^<>\r\n]*>|[^ \t<>\r\n]+)(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*$/;
+const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\])+\]:[ \t]*(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
@@ -111,6 +111,26 @@ function withoutIndent(line: string, indent: number): string | null {
   return " ".repeat(column - indent) + line.slice(index);
 }
 
+function linkReference(line: string): boolean {
+  const destination = LINK_REFERENCE.exec(line)?.[1];
+  if (destination === undefined) return false;
+  if (destination.startsWith("<")) return true;
+
+  let depth = 0;
+  for (let index = 0; index < destination.length; index += 1) {
+    const character = destination[index];
+    if (character === "\\" && /[\\()]/.test(destination[index + 1] ?? "")) {
+      index += 1;
+    } else if (character === "(") {
+      depth += 1;
+    } else if (character === ")") {
+      if (depth === 0) return false;
+      depth -= 1;
+    }
+  }
+  return depth === 0;
+}
+
 function openingFence(line: string): string | null {
   const match = FENCE.exec(line);
   const marker = match?.[1];
@@ -156,7 +176,7 @@ function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
   const html = htmlEnd(body, continues);
   if (html !== null) return closesHtml(body, html) ? null : { kind: "html", end: html };
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body) ||
-      (continues ? SETEXT.test(body) : LINK_REFERENCE.test(body))) return null;
+      (continues ? SETEXT.test(body) : linkReference(body))) return null;
   return continues || withoutIndent(body, 4) === null ? { kind: "paragraph" } : null;
 }
 
@@ -208,6 +228,7 @@ function headingsOf(text: string): readonly Heading[] {
       html = null;
     }
 
+    if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
     const quote = quoteLine(line);
     if (quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
@@ -219,7 +240,6 @@ function headingsOf(text: string): readonly Heading[] {
     quoted = null;
     quoteDepth = 0;
 
-    if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
     const underline = SETEXT.exec(line)?.[1];
     if (listIndent === 0 && underline !== undefined && paragraph !== null) {
       add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
@@ -261,7 +281,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    if (blank || underline !== undefined || thematicBreak || (paragraph === null && LINK_REFERENCE.test(line))) {
+    if (blank || underline !== undefined || thematicBreak || (paragraph === null && linkReference(line))) {
       paragraph = null;
     } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };

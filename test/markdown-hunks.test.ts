@@ -223,3 +223,29 @@ test("reference-like text can stay in a Setext heading paragraph", async () => {
     { kind: "heading", path: ["Heading [ref]: /guide"], line: 1, newHeading: false },
   ]);
 });
+
+test("a top-level quote ends the preceding list indentation", async () => {
+  const text = ["## Old", "", "- Item", "> Quoted prose", "  ## New", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("an invalid bare reference destination can be the text of a Setext heading", async () => {
+  const text = ["## Old", "", "[ref]: /guide(", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[ref]: /guide("], line: 3, newHeading: false },
+  ]);
+});
+
+test("balanced and escaped reference destinations stay out of the heading outline", async () => {
+  for (const destination of ["/guide(a)", "/guide\\("]) {
+    const text = ["## Old", "", "[ref]: " + destination, "---", "", "Changed"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+    ]);
+  }
+});
