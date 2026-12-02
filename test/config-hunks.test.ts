@@ -246,3 +246,13 @@ test("YAML float and integer mapping keys have distinct typed paths", async () =
     path: [{ kind: "yaml_key", value: 1, yaml_type: "float" }], before: value("old"), after: value("new"),
   }] }] });
 });
+
+test("nested array item formatting does not inherit a different hunk's edits", async () => {
+  const before = '{"workers":[\n  {\n    "retry":\n\n\n      3\n  },\n  "b",\n  "c",\n  "d"\n]}\n';
+  const after = before.replace('"retry":\n\n', '"retry":\n\t\n').replace("      3", "      4").replace('  "d"', '  "new",\n  "d"');
+  const insertion = { base: { start: 9, count: 0 }, head: { start: 10, count: 1 } };
+  const file = (await compare("settings.json", before, after, [replacement(4), replacement(6), insertion])).files[0];
+  expect(file?.status).toBe("parsed");
+  if (file?.status !== "parsed") return;
+  expect(file.hunks.map(({ edits }) => edits.map(({ path }) => path))).toEqual([[], [["workers"]], [["workers"]]]);
+});

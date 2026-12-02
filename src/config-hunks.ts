@@ -1,7 +1,7 @@
 import { configTree } from "./config-lockfiles.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber, YamlFloatKey } from "./ports/config.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigEntry, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber, YamlFloatKey } from "./ports/config.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -169,12 +169,39 @@ function sameItems(left: readonly ConfigNode[], right: readonly ConfigNode[]): b
   });
 }
 
+/** Compare just the resolved values whose own source appears in the hunk. */
+function overlappingValue(node: ConfigNode, range: HunkRange): ConfigNode | undefined {
+  if (!touches(node, range)) return undefined;
+  if (node.kind === "array" && node.items.length > 0) {
+    const items = overlappingItems(node.items, range);
+    return items.length === 0 ? undefined : { ...node, items };
+  }
+  if (node.kind === "object" && node.entries.size > 0) {
+    const entries = new Map<string, ConfigEntry>();
+    for (const [identity, entry] of node.entries) {
+      const value = overlappingValue(entry.node, range);
+      if (value !== undefined) entries.set(identity, { key: entry.key, node: value });
+    }
+    return entries.size === 0 ? undefined : { ...node, entries };
+  }
+  return node;
+}
+
+function overlappingItems(items: readonly ConfigNode[], range: HunkRange): ConfigNode[] {
+  const matching: ConfigNode[] = [];
+  for (const item of items) {
+    const value = overlappingValue(item, range);
+    if (value !== undefined) matching.push(value);
+  }
+  return matching;
+}
+
 function editTouches(edit: PositionedEdit, hunk: DiffHunk): boolean {
   const { before, after } = edit;
   if (before?.kind === "array" && after?.kind === "array" && before.items.length !== after.items.length) {
     // Report a whole-array snapshot at each hunk that actually changes its overlapping items.
-    const oldItems = before.items.filter((item) => touches(item, hunk.base));
-    const newItems = after.items.filter((item) => touches(item, hunk.head));
+    const oldItems = overlappingItems(before.items, hunk.base);
+    const newItems = overlappingItems(after.items, hunk.head);
     return !sameItems(oldItems, newItems);
   }
   return touches(before, hunk.base) || touches(after, hunk.head);
