@@ -174,15 +174,15 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.4.0
+### `footprint.overlap` 2.5.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.4.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.5.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
 | Field | Meaning |
 | --- | --- |
-| `range` | The git range whose files were compared against the open pull requests |
+| `range` | The Git range whose files were compared with open and merged pull requests |
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
@@ -198,7 +198,14 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
-| `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |
+| `merged_since_base` | Pinned `merge_base` and `target_commit`, the supplied `target_ref`, the GitHub `repository` and `target_branch` when identified, and `pull_requests` with their `number`, `base_branch`, `integration_commit` and `shared_files`. Incomplete evidence includes `reason` |
+| `digest` | SHA-256 over the canonical JSON of `range`, `overlap` and `merged_since_base` |
+
+With `merged_since_base.status` of `complete`, all relevant first-parent candidates were
+checked within the stated budget. `partial` preserves verified rows and explains where
+coverage stopped or a read failed. `unavailable` describes an unresolved range or an
+unavailable tool. An empty array accompanied by a limitation does not establish that
+no merged pull request shared a path.
 
 `isDraft` is an observation, like every flag footprint emits. The receipt copy of this line also
 carries `markdown` for **Intersecting work**.
@@ -309,7 +316,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.4.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

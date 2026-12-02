@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Merged pull requests on the target** (flyingrobots/footprint#144). Overlap 2.5.0
+  lists confirmed merged pull requests sharing paths with the candidate after the target merge
+  base and reports gaps in the history or GitHub evidence.
+
 - **Target containment** (flyingrobots/footprint#141). Composition 1.4.0 identifies
   added lines already on the target, lists the contained paths, and names their introducing
   merge pull requests where local history supports it. `--target` allows a separate integration

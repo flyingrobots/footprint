@@ -2,7 +2,7 @@
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
@@ -31,7 +31,7 @@ for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema
 byPair.set("footprint.composition@1.4.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.1.0", ajv.compile(BLAST_RADIUS));
-byPair.set("footprint.overlap@2.4.0", ajv.compile(OVERLAP));
+byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -377,6 +377,192 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receiptOf(lines).find((record) => record._schema.id === "footprint.composition")?.markdown).toContain("⬆️ Dependency bump");
   });
 
+
+  describe("merged target overlap", () => {
+    let history: ReturnType<typeof mergedHistory> | undefined;
+
+    function mergedHistory() {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, "merged-target-"));
+      function git(...args: string[]): string {
+        const result = Bun.spawnSync(
+          ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
+          { env: ISOLATED_GIT_ENV },
+        );
+        if (!result.success) throw Error(result.stderr.toString());
+        return result.stdout.toString().trim();
+      }
+      function commit(message: string, files: Readonly<Record<string, string>>): string {
+        for (const [file, content] of Object.entries(files)) writeFileSync(join(dir, file), content);
+        git("add", "--", ...Object.keys(files));
+        git("commit", "-qm", message);
+        return git("rev-parse", "HEAD");
+      }
+      git("init", "-qb", "main");
+      git("remote", "add", "origin", "https://github.com/example/project.git");
+      const base = commit("initial", { "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n", "module.ts": "export const value = 0;\n" });
+      git("switch", "-qc", "candidate");
+      const head = commit("candidate", { "a.txt": "candidate a\n", "b.txt": "candidate b\n", "module.ts": "export const value = 1;\n" });
+      git("switch", "-qc", "ordinary", base);
+      commit("ordinary branch", { "a.txt": "main a\n" });
+      git("switch", "-q", "main");
+      git("merge", "--no-ff", "-qm", "merge ordinary", "ordinary");
+      const ordinary = git("rev-parse", "HEAD");
+      git("switch", "-qc", "irrelevant");
+      commit("unrelated branch", { "other.txt": "unrelated\n" });
+      git("switch", "-q", "main");
+      git("merge", "--no-ff", "-qm", "merge unrelated", "irrelevant");
+      const unrelated = git("rev-parse", "HEAD");
+      git("switch", "-qc", "squashed");
+      commit("squash source", { "b.txt": "main b\n" });
+      git("switch", "-q", "main");
+      git("merge", "-q", "--squash", "squashed");
+      git("commit", "-qm", "squash without a PR number in the subject");
+      const squash = git("rev-parse", "HEAD");
+      const direct = commit("direct push", { "b.txt": "direct push\n" });
+      git("update-ref", "refs/remotes/origin/main", direct);
+      git("branch", "--track", "integration", "origin/main");
+      git("remote", "add", "foreign", "https://github.com/other/project.git");
+      git("update-ref", "refs/remotes/foreign/release", direct);
+
+      git("switch", "-qc", "crowded", base);
+      git("rm", "-q", "a.txt");
+      mkdirSync(join(dir, "a.txt"));
+      const crowded = commit("replace the file with a directory", { "a.txt/child": "first\n" });
+      for (let index = 0; index < 66; index++) commit("child-only change", { "a.txt/child": `${index}\n` });
+      git("switch", "-q", "main");
+      return { dir, base, head, ordinary, unrelated, squash, direct, crowded };
+    }
+
+    function association(commit: string | null, number: number, branch = "main") {
+      return { number, merged_at: "2026-11-01T12:00:00Z", merge_commit_sha: commit,
+        base: { ref: branch, repo: { full_name: "example/project" } } };
+    }
+
+    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean } = {}) {
+      const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      const endpoint = (commit: string) => `repos/{owner}/{repo}/commits/${commit}/pulls?per_page=100`;
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head: repo.head, pr: 100, comments: [], calls: [], pulls: [],
+        ...(options.secondListRate ? { limitOpenListingAt: 2 } : {}),
+        ...(options.repoRate ? {
+          pulls: [{ number: 80, title: "missing local head", isDraft: false, headRefOid: "c".repeat(40), headRefName: "peer", baseRefName: "main", baseRefOid: repo.base, isCrossRepository: false }],
+          files: { 80: ["module.ts"] },
+          fail: { "repo view --json nameWithOwner,url": { err: "API rate limit exceeded" } },
+        } : {}),
+        ...(options.moveCheckout ? { checkoutOnFirstList: "candidate" } : {}),
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+        api: {
+          [endpoint(repo.ordinary)]: options.ordinaryRate ? { err: "API rate limit exceeded", code: 1 } :
+            { out: JSON.stringify([association(repo.ordinary, 41)]) },
+          [endpoint(repo.unrelated)]: { out: JSON.stringify([association(repo.unrelated, 42)]) },
+          [endpoint(repo.squash)]: options.rateLimited ? { err: "API rate limit exceeded", code: 1 } :
+            { out: JSON.stringify([association(options.missingIntegration ? null : repo.squash, 43)]) },
+          [endpoint(repo.direct)]: { out: "[]" },
+          [endpoint(repo.crowded)]: { out: JSON.stringify([association(repo.crowded, 44, "crowded")]) },
+        },
+      }));
+      const run = await cli([`${repo.base}..${repo.head}`, "--target", options.target ?? "main", "--no-fetch"], repo.dir, { PATH: tools, FAKE_GH_STATE: state });
+      expect(run.status).toBe(0);
+      const lines = validateAll(run.stdout, "stdout");
+      const record = lines.find((line) => line._schema.id === "footprint.overlap");
+      const markdown = receiptOf(lines).find((line) => line._schema.id === "footprint.overlap")?.markdown;
+      const calls = (JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] }).calls;
+      const commitCalls = calls.flatMap(({ args }) => args.filter((arg) => arg.includes("/commits/")));
+      return { repo, record, markdown, calls: commitCalls, apiCalls: calls.filter(({ args }) => args[0] === "api"), endpoint };
+    }
+
+    test("lists shared paths for merges and squash merges without including unrelated work or direct pushes", async () => {
+      const { repo, record, markdown, calls, endpoint } = await measure();
+      expect(record?.merged_since_base).toMatchObject({
+        status: "complete", merge_base: repo.base, target_commit: repo.direct,
+        pull_requests: [{ number: 43, shared_files: ["b.txt"] }, { number: 41, shared_files: ["a.txt"] }],
+      });
+      expect(calls).toEqual([endpoint(repo.direct), endpoint(repo.squash), endpoint(repo.ordinary)]);
+      expect(markdown).toContain("#43");
+      expect(markdown).toContain("#41");
+      expect(markdown).not.toContain("#42");
+    });
+
+    test("states a rate limit and makes no further commit lookups", async () => {
+      const { repo, record, markdown, calls, endpoint } = await measure({ rateLimited: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "partial", pull_requests: [], reason: { code: "gh.rate_limited" },
+      });
+      expect(calls).toEqual([endpoint(repo.direct), endpoint(repo.squash)]);
+      expect(markdown).toContain("rate limit");
+    });
+
+    test("uses the verified upstream branch of a configured local target alias", async () => {
+      const { repo, record, markdown } = await measure({ target: "integration" });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "complete", target_branch: "main", target_commit: repo.direct,
+        pull_requests: [{ number: 43 }, { number: 41 }],
+      });
+      expect(markdown).toContain("integration");
+      expect(markdown).toContain(repo.direct);
+    });
+
+    test("does not attribute a foreign named target to the current GitHub repository", async () => {
+      const { record, calls } = await measure({ target: "refs/remotes/foreign/release" });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "unavailable", pull_requests: [], reason: { code: "gh.target_unconfirmed" },
+      });
+      expect(calls).toEqual([]);
+    });
+
+    test("pins the symbolic target before the checkout changes during GitHub reads", async () => {
+      const { repo, record } = await measure({ target: "HEAD", moveCheckout: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "complete", target_branch: "main", target_commit: repo.direct,
+        pull_requests: [{ number: 43 }, { number: 41 }],
+      });
+    });
+
+    test("does not hide an exact shared path below unrelated descendant-only history", async () => {
+      const { repo, record, calls, endpoint } = await measure({ target: "crowded" });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "complete", pull_requests: [{ number: 44, shared_files: ["a.txt"] }],
+      });
+      expect(calls).toEqual([endpoint(repo.crowded)]);
+    });
+
+    test("carries the second open listing rate limit into merged overlap", async () => {
+      const { record, calls } = await measure({ secondListRate: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "unavailable", pull_requests: [], reason: { code: "gh.rate_limited" },
+      });
+      expect(calls).toEqual([]);
+    });
+
+    test("a metadata rate limit stops symbol and merged REST calls in one run", async () => {
+      const { record, apiCalls } = await measure({ repoRate: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "unavailable", reason: { code: "gh.rate_limited" },
+      });
+      expect(apiCalls).toEqual([]);
+    });
+
+    test("states an earlier integration limitation and the rate limit that stops the scan", async () => {
+      const { record, markdown } = await measure({ missingIntegration: true, ordinaryRate: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "partial", pull_requests: [], reason: { code: "gh.rate_limited" },
+      });
+      expect(markdown).toContain("rate limit");
+      expect(markdown).toContain("GitHub did not give a verified integration commit for #43.");
+    });
+
+    test("states that a merged association has no verified integration commit", async () => {
+      const { record } = await measure({ missingIntegration: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "partial", pull_requests: [{ number: 41 }], reason: { code: "gh.integration_unavailable" },
+      });
+    });
+  });
 
   describe("target containment", () => {
     let fixture: ReturnType<typeof targetHistory> | undefined;
@@ -783,7 +969,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -814,7 +1000,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -827,7 +1013,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const overlap = out.filter((o) => o.event === "result")[3] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
-    expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.4.0" });
+    expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.5.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
     expect(overlap.overlap.reason).toContain("gh");

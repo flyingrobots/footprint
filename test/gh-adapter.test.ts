@@ -86,7 +86,7 @@ interface Scenario {
   readonly lists?: boolean;
   readonly repository?: boolean;
   /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
-  readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"] };
+  readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"]; readonly commitPulls?: GhWorld["commitPulls"] };
   /** A call that fails: the stand-in's argument list and stderr, and the fake's answer for it. */
   readonly fail?: { readonly args: string; readonly err: string; readonly code?: number; readonly world: GhWorld };
   readonly remoteBudget?: number;
@@ -126,7 +126,7 @@ function fake(s: Scenario): GhPort {
     comments: s.comments ?? [],
     ...(s.lists === true ? { listings: [LISTED], files: FILES } : {}),
     ...(s.repository === true ? { repository: REPOSITORY } : {}),
-    ...(s.api === undefined ? {} : { compares: s.api.compares ?? {}, contents: s.api.contents ?? {} }),
+    ...(s.api === undefined ? {} : { compares: s.api.compares ?? {}, contents: s.api.contents ?? {}, commitPulls: s.api.commitPulls ?? {} }),
     ...(s.remoteBudget === undefined ? {} : { remoteBudget: s.remoteBudget }),
     ...s.fail?.world,
   });
@@ -231,6 +231,23 @@ for (const [name, make] of PORTS) {
       expect(port.remote.stats()).toEqual({ calls: 1, budget: 32, timeoutMs: 20_000 });
     });
 
+    test("commit associations retain merged destinations and share the compare budget", async () => {
+      const expected = [{ number: 7, baseRepository: "o/r", baseBranch: "main", mergeCommit: TIP }];
+      const target = { ref: "main", repo: { full_name: "o/r" } };
+      const api = { ...GOLDEN_API, raw: {
+        ...GOLDEN_API.raw,
+        [`repos/{owner}/{repo}/commits/${TIP}/pulls?per_page=100`]: { out: JSON.stringify([
+          { number: 7, merged_at: "2026-11-01T00:00:00Z", merge_commit_sha: TIP, base: target },
+          { number: 8, merged_at: null, merge_commit_sha: null, base: target },
+        ]) },
+      }, commitPulls: { [TIP]: expected } };
+      const port = make({ api, remoteBudget: 1 });
+      expect(await port.remote.commitPullRequests(TIP)).toEqual(expected);
+      expect(await port.remote.commitPullRequests(TIP)).toEqual(expected);
+      expect(await port.remote.compare(BASE, TIP)).toMatchObject({ code: "gh.budget_spent" });
+      expect(port.remote.stats().calls).toBe(1);
+    });
+
     test("a compare GitHub does not have is gh.remote_failed, with its 404", async () => {
       expect(await make({ api: { raw: {} } }).remote.compare(BASE, TIP)).toEqual({ code: "gh.remote_failed", reason: `gh api for the compare ${BASE.slice(0, 12)}...${TIP.slice(0, 12)} failed: gh: Not Found (HTTP 404)` });
     });
@@ -248,6 +265,18 @@ for (const [name, make] of PORTS) {
       expect(await port.remote.compare(BASE, TIP)).toEqual(failure);
       expect(await port.remote.content(TIP, "src/a.ts")).toEqual(failure);
       expect(port.remote.stats().calls).toBe(1);
+    });
+
+    test("a repository metadata rate limit also refuses the uncached symbol reader", async () => {
+      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const port = make({
+        api: GOLDEN_API,
+        fail: { args: "repo view --json nameWithOwner,url", err: RATE_LIMIT, world: { repository: failure } },
+      });
+      expect(await port.repository()).toEqual(failure);
+      expect(await port.remote.compare(BASE, TIP)).toEqual(failure);
+      expect(await port.remote.commitPullRequests(TIP)).toEqual(failure);
+      expect(port.remote.stats().calls).toBe(0);
     });
 
     test("past the budget a read is gh.budget_spent, and makes no call", async () => {
