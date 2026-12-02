@@ -24,6 +24,7 @@ import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import type { Codeowners } from "../codeowners.ts";
 import type { Contributions } from "../contributions.ts";
+import type { TargetIdentifierMatches } from "../target-identifiers.ts";
 import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE, WORKSPACE_SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
@@ -34,7 +35,7 @@ export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.5.0" 
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.4.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.5.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -202,11 +203,15 @@ function contributionsPayload(contributions: Contributions) {
   };
 }
 
-export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[], codeowners?: Codeowners, contributions?: Contributions) {
+export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[], codeowners?: Codeowners, contributions?: Contributions, target?: TargetIdentifierMatches) {
   const semantic = {
     range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })),
     ...(codeowners === undefined ? {} : { codeowners: codeownersPayload(codeowners) }),
     ...(contributions === undefined ? {} : { contributions: contributionsPayload(contributions) }),
+    ...(target === undefined ? {} : { target_identifier_matches: {
+      target_commit: target.targetCommit, repository: target.repository, status: target.status, symbols: target.symbols,
+      skipped_candidate_files: target.skippedFiles, ...(target.reason === undefined ? {} : { reason: target.reason }),
+    } }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -371,7 +376,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "blast_radius":
           human.blast = r.markdown;
-          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           human.overlap = r.markdown;

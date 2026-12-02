@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Identifier matches on the pinned target** (flyingrobots/footprint#142). Blast radius
+  1.5.0 adds target-tree matches after complete added-line evidence.
+
 - **Call-site contribution history** (flyingrobots/footprint#139). Blast radius 1.4.0
   reports file introductions and last line contributors from Git history at the merge
   base, with names separate from declared CODEOWNERS.

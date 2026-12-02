@@ -65,6 +65,11 @@ export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchT
 /** Git reads needed to place source hunks against an outline. */
 export type HunkGitPort = Pick<GitPort, "diffHunks" | "readFile">;
 
+export interface TargetIdentifierGitPort extends Pick<GitPort, "readFile"> {
+  /** Pinned tree files that contain any requested literal, before whole-word filtering. */
+  targetCandidatePaths(commit: CommitId, symbols: readonly string[]): Promise<readonly string[] | Failure>;
+}
+
 export interface GitContributor {
   readonly commit: CommitId;
   readonly name: string;

@@ -30,7 +30,7 @@ const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
 byPair.set("footprint.composition@1.5.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
-byPair.set("footprint.blast_radius@1.4.0", ajv.compile(BLAST_RADIUS));
+byPair.set("footprint.blast_radius@1.5.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -1047,7 +1047,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     writeFileSync(join(dir, "src/worktree.ts"), 'import { decode } from "./decoder";\nexport const worktree = decode("from checkout");\n');
     commit("add a checkout-only use");
 
-    const run = await cli([`${base}..${candidate}`, "--target", target, "--no-fetch"], dir);
+    const run = await cli([`${base}..${candidate}`, "--target", "main", "--no-fetch"], dir);
     expect(run.status).toBe(0);
     const records = validateAll(run.stdout, "stdout");
     const blast = records.find((record) => record._schema.id === "footprint.blast_radius");
@@ -1071,6 +1071,25 @@ describe("the CLI speaks the Parley output protocol", () => {
     const partial = await cli([`${base}..${candidate}`, "--target", base, "--no-fetch"], dir);
     expect(partial.status).toBe(0);
     expect(validateAll(partial.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+
+    git("switch", "-qc", "no-identifier", base);
+    writeFileSync(decoder, "// replacement marker\n");
+    const replacement = commit("remove the export and add a marker");
+    const zero = await cli([`${base}..${replacement}`, "--target", replacement, "--no-fetch"], dir);
+    expect(zero.status).toBe(0);
+    const zeroRecords = validateAll(zero.stdout, "stdout");
+    expect(zeroRecords.find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toMatchObject({
+      target_commit: replacement, status: "available", symbols: [{ symbol: "decode", matches: [] }],
+    });
+
+    git("switch", "-qc", "deletion-only", base);
+    git("rm", "src/decoder.ts");
+    const deletion = commit("delete decoder without adding lines");
+    const deletionRun = await cli([`${base}..${deletion}`, "--target", deletion, "--no-fetch"], dir);
+    expect(deletionRun.status).toBe(0);
+    const deletionRecords = validateAll(deletionRun.stdout, "stdout");
+    expect(deletionRecords.find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+    expect(receiptOf(deletionRecords).find((record) => record._schema.id === "footprint.composition")?.markdown).not.toContain("Added lines found on target");
   });
 
   describe("target containment", () => {
@@ -1192,7 +1211,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         contained_files: ["a.txt", "b.txt"],
         merged_pull_requests: [42],
       });
-      expect(markdown).toContain("🔁 Already on");
+      expect(markdown).toContain("🔁 Added lines found on target");
       expect(markdown).toContain("#42");
       expect(markdown).not.toContain("#88");
     });
@@ -1212,10 +1231,10 @@ describe("the CLI speaks the Parley output protocol", () => {
       });
     });
 
-    test("keeps the Already on badge in the human report", async () => {
+    test("keeps the added lines found badge in the human report", async () => {
       const { result, markdown } = await fromRange("main...candidate");
-      expect(markdown).toContain("🔁 Already on");
-      expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Already on");
+      expect(markdown).toContain("🔁 Added lines found on target");
+      expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Added lines found on target");
     });
 
     test("recognizes an empty tracked file deletion also present on the target", async () => {
@@ -1286,7 +1305,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(result?.target_containment).toMatchObject({
         target_ref: branch, status: "not_contained", contained_files: paths,
       });
-      expect(markdown).not.toContain("🔁 Already on");
+      expect(markdown).not.toContain("🔁 Added lines found on target");
       expect(markdown).toContain(paths[0]);
     });
   });
@@ -1455,7 +1474,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const results = out.filter((o) => o.event === "result");
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
-    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.4.0" });
+    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.5.0" });
     expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
@@ -1634,7 +1653,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.5.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1665,7 +1684,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

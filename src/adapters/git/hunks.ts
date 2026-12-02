@@ -3,7 +3,7 @@ import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
 import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
-import type { CommitId, ContributionGitPort, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
+import type { CommitId, ContributionGitPort, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort, TargetIdentifierGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
 import { contributionHistory } from "./contributions.ts";
 
@@ -63,7 +63,7 @@ function pathHistory(text: string): readonly PathHistoryEntry[] | Failure {
   return entries;
 }
 
-export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & ContributionGitPort {
+export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & ContributionGitPort & TargetIdentifierGitPort {
   // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
   const {
     GIT_DIFF_OPTS: _diff,
@@ -107,6 +107,21 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
 
   return {
     ...contributionHistory(run),
+    async targetCandidatePaths(commit, symbols) {
+      const result = await run([
+        "grep", "-l", "-z", "-F", "-I", "--full-name", "--no-color",
+        ...symbols.flatMap((symbol) => ["-e", symbol]), commit, "--",
+      ], "find target files containing identifier text");
+      if (!result.ok) return { code: "git.target_identifiers_failed", reason: result.reason };
+      if (result.code === 1 && result.out === "" && result.err === "") return [];
+      const prefix = commit + ":";
+      const records = result.out.split("\0");
+      if (result.code !== 0 || result.err !== "" || records.pop() !== "" ||
+          records.some((record) => !record.startsWith(prefix) || record.length === prefix.length || record.includes("\uFFFD"))) {
+        return { code: "git.target_identifiers_failed", reason: "Git did not return an unambiguous target path list." };
+      }
+      return records.map((record) => record.slice(prefix.length));
+    },
     async workingRenames(base) {
       const changes = await run([...COUNT_FLAGS, "-M", "-l1000", "--name-status", "-z", "--diff-filter=R", base, "--"], "find working-tree renames");
       if (!changes.ok) return { code: "git.contribution_renames_failed", reason: changes.reason };

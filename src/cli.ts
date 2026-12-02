@@ -19,7 +19,8 @@ import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
 import { mergedTarget } from "./merged-target.ts";
 import { mergedHistoryGit } from "./adapters/git/merged-history.ts";
-import { targetContainment } from "./target-containment.ts";
+import { hasTargetAdditions, targetContainment } from "./target-containment.ts";
+import { readTargetIdentifiers } from "./target-identifiers.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -262,7 +263,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
         code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
       } };
   }
-  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions);
+  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment, composition.added)
+    ? await readTargetIdentifiers(hunkGit, git, { ...targetPin, commit: targetCommit }, graftSurface)
+    : undefined;
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions, targetIdentifiers);
   if (impact !== undefined) {
     const unmatched = unmatchedEntries(impact, sites);
     if (unmatched.length > 0) {
@@ -274,7 +278,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     }
   }
   out.result({ kind: "blast_radius", range, exports: surface, unanalysed, codeowners,
-    ...(contributions === undefined ? {} : { contributions }), markdown: blastMarkdown });
+    ...(contributions === undefined ? {} : { contributions }),
+    ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
