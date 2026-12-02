@@ -2,8 +2,8 @@
 
 A declared flag name in an enclosing function supports the observation “flag named nearby.”
 It cannot establish that a change takes effect only under one flag value. In a sample of
-eleven one-line hunks across five repositories, five matched functions contained a hunk
-that could run with either flag value. One guarded hunk had no match because its flag name
+eleven one-line hunks across five repositories, the heuristic matched five hunks that
+could run with either flag value. One guarded hunk had no match because its flag name
 lived in a helper. This answers [#136](https://github.com/flyingrobots/footprint/issues/136)
 and supplies evidence for [#137](https://github.com/flyingrobots/footprint/issues/137).
 
