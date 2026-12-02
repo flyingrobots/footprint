@@ -62,7 +62,7 @@ export function gitIdentity(cwd: string): GitIdentityPort {
       const result = await run(["remote", "-v"], "git remote -v");
       if (!result.ok || result.code !== 0) return [];
       return result.out.split("\n").flatMap((line) => {
-        const match = /^([^\t]+)\t(.+) \(fetch\)$/.exec(line);
+        const match = /^([^\t]+)\t([^\0\r\n]+) \(fetch\)$/.exec(line);
         const remote = FetchRemote.safeParse({ name: match?.[1], url: match?.[2] });
         return remote.success ? [remote.data] : [];
       });
@@ -93,7 +93,7 @@ function fetchSource(config: string, destination: string): TrackingBranch {
   const byRemote = new Map<string, string[]>();
   for (const entry of config.split("\0")) {
     if (entry === "") continue;
-    const match = /^remote\.(.+)\.fetch\n([^\r\n]+)$/.exec(entry);
+    const match = /^remote\.([^\0\r\n]+)\.fetch\n([^\r\n]+)$/.exec(entry);
     const parsed = FetchSetting.safeParse({ remote: match?.[1], spec: match?.[2] });
     if (!parsed.success) return { kind: "unconfirmed" };
     const { remote, spec } = parsed.data;
