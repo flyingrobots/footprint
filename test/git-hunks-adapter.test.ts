@@ -1,0 +1,70 @@
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gitHunks } from "../src/adapters/git/hunks.ts";
+
+setDefaultTimeout(0);
+
+const scratch = mkdtempSync(join(tmpdir(), "footprint-git-hunks-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+function fixture() {
+  const dir = mkdtempSync(join(scratch, "repo-"));
+  const git = (...args: string[]): string => {
+    const result = Bun.spawnSync(["git", ...args], { cwd: dir, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    if (!result.success) throw Error(`git ${args.join(" ")}: ${result.stderr.toString()}`);
+    return result.stdout.toString().trim();
+  };
+  git("init", "-q", "-b", "main");
+  const commit = (message: string) => {
+    git("add", "--all");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", message);
+    return git("rev-parse", "HEAD");
+  };
+  return { dir, git, commit };
+}
+
+test("Git supplies separate zero-context insertion and removal ranges for a literal path", async () => {
+  const { dir, git, commit } = fixture();
+  const path = "[literal]\tname.ts";
+  const before = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+  const after = "one\ntwo\ninserted\nthree\nfour\nfive\nsix\neight\n";
+  writeFileSync(join(dir, path), before);
+  const base = commit("base");
+  writeFileSync(join(dir, path), after);
+  const head = commit("head");
+  git("config", "diff.interHunkContext", "100");
+
+  const port = gitHunks(dir);
+  const change = { path, added: 1, removed: 1, binary: false };
+  expect(await port.diffHunks(base, head, change)).toEqual([
+    { base: { start: 2, count: 0 }, head: { start: 3, count: 1 } },
+    { base: { start: 7, count: 1 }, head: { start: 7, count: 0 } },
+  ]);
+  expect(await port.readFile(base, path)).toBe(before);
+  expect(await port.readFile(head, path)).toBe(after);
+  expect(await port.readFile(base, "not tracked.ts")).toBeNull();
+  expect(await port.diffHunks(base, head, { ...change, added: 2 })).toMatchObject({ code: "git.hunks_unreadable" });
+});
+
+test("Git compares the two file blobs of a rename and preserves their paths for content reads", async () => {
+  const { dir, git, commit } = fixture();
+  const previousPath = "old [file].ts";
+  const path = "new [file].ts";
+  const before = "one\ntwo\nthree\nfour\nfive\n";
+  const after = "one\ntwo\nreplacement\nfour\nfive\n";
+  writeFileSync(join(dir, previousPath), before);
+  const base = commit("old");
+  git("mv", "--", previousPath, path);
+  writeFileSync(join(dir, path), after);
+  const head = commit("renamed");
+
+  const port = gitHunks(dir);
+  expect(await port.diffHunks(base, head, { previousPath, path, added: 1, removed: 1, binary: false })).toEqual([
+    { base: { start: 3, count: 1 }, head: { start: 3, count: 1 } },
+  ]);
+  expect(await port.readFile(base, previousPath)).toBe(before);
+  expect(await port.readFile(head, path)).toBe(after);
+  expect(await port.readFile(head, previousPath)).toBeNull();
+});

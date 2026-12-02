@@ -251,7 +251,12 @@ const OutlineAnswer = z.object({
   jumpTable: z.unknown().optional(),
 });
 const JumpTable = z.array(z.unknown());
-const JumpEntries = z.array(z.object({ symbol: z.string(), start: z.number(), end: z.number() }));
+const JumpEntries = z.array(z.object({
+  symbol: z.string().min(1),
+  kind: z.unknown().optional(),
+  start: z.int().positive(),
+  end: z.int().positive(),
+}).refine(({ start, end }) => start <= end));
 
 /** `graft read outline --json` (`graft.cli.read_outline` 3.x) as spans, or why not. Pure. */
 export function parseOutline(answer: string): readonly Span[] | Failure {
@@ -275,7 +280,12 @@ export function parseOutline(answer: string): readonly Span[] | Failure {
   if (!table.success) return unreadable("graft read outline carried no jump table");
   const spans = JumpEntries.safeParse(table.data);
   if (!spans.success) return unreadable("graft read outline carried a jump-table entry without a symbol and a line span");
-  return spans.data.map((e) => ({ symbol: e.symbol, start: e.start, end: e.end }));
+  return spans.data.map((entry) => ({
+    symbol: entry.symbol,
+    ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+    start: entry.start,
+    end: entry.end,
+  }));
 }
 
 /**

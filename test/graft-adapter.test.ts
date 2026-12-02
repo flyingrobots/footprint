@@ -63,7 +63,7 @@ const REVIEW_FILES: StructuralFile[] = [
   { path: "src/render.ts", category: "structural", added: 0, removed: 0, changed: 1 },
 ];
 const RENDER_CHANGE = { symbol: "render", file: "src/render.ts", kind: "function", signature: "render(title: string, level = 1): string", previousSignature: "render(title: string): string" };
-const RENDER_SPANS: readonly Span[] = [{ symbol: "render", start: 2, end: 4 }];
+const RENDER_SPANS: readonly Span[] = [{ symbol: "render", kind: "function", start: 2, end: 4 }];
 const NOT_RUN = { available: false, reason: { code: "scan.not_run", detail: "the export surface was parsed without a call-site scan, so no tree was read; this is not an empty call-site list" } } as const;
 
 // Real graft's struct review of the signature range, captured with its run receipt (timing and ids)

@@ -6,6 +6,7 @@ import { classify, type Category } from "./classify.ts";
 
 export interface FileChange {
   readonly path: string;
+  /** The base-side path of a rename or copy. */
   readonly previousPath?: string;
   readonly added: number;
   readonly removed: number;
@@ -86,15 +87,18 @@ export function parseNumstat(numstat: string): FileChange[] {
     const a = record.slice(0, tab);
     const r = record.slice(tab + 1, second);
     let path = record.slice(second + 1);
+    let previousPath: string | undefined;
     if (path === "") {
       // A rename or copy: the old path and the new path are the next two fields.
+      previousPath = fields[i + 1];
       path = fields[i + 2] ?? "";
       i += 2;
-      if (path === "") continue;
+      if (path === "" || previousPath === undefined || previousPath === "") continue;
     }
     const binary = a === "-" || r === "-";
     out.push({
       path,
+      ...(previousPath === undefined ? {} : { previousPath }),
       added: binary ? 0 : Number.parseInt(a, 10),
       removed: binary ? 0 : Number.parseInt(r, 10),
       binary,

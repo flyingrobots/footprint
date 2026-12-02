@@ -131,13 +131,13 @@ describe("parseNumstat", () => {
 
   test("a rename is reported under its new path, not git's {old => new} text", () => {
     expect(parseNumstat("3\t1\t\0src/auth.ts\0src/auth/index.ts\0")).toEqual([
-      { path: "src/auth/index.ts", added: 3, removed: 1, binary: false },
+      { path: "src/auth/index.ts", previousPath: "src/auth.ts", added: 3, removed: 1, binary: false },
     ]);
   });
 
   test("a binary rename is reported under its new path", () => {
     expect(parseNumstat("-\t-\t\0img/a.png\0assets/a.png\0")).toEqual([
-      { path: "assets/a.png", added: 0, removed: 0, binary: true },
+      { path: "assets/a.png", previousPath: "img/a.png", added: 0, removed: 0, binary: true },
     ]);
   });
 
@@ -351,7 +351,7 @@ describe("a test fixture with a lockfile or generated-source name stays a test (
 describe("a copy is reported under its new path (flyingrobots/footprint#66)", () => {
   test("a copy record, like a rename, names the copy's path", () => {
     expect(parseNumstat("5\t0\t\0src/a.ts\0src/a-copy.ts\0")).toEqual([
-      { path: "src/a-copy.ts", added: 5, removed: 0, binary: false },
+      { path: "src/a-copy.ts", previousPath: "src/a.ts", added: 5, removed: 0, binary: false },
     ]);
   });
 });
