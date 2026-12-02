@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { overlapRecord, OVERLAP_SCHEMA, OVERLAP_TYPE } from "../src/adapters/output.ts";
-import { computeOverlap } from "../src/overlap.ts";
+import { computeOverlap, underReview, type RangeHead } from "../src/overlap.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import { renderOverlap } from "../src/render.ts";
 import { memoryGh } from "./fakes/gh.ts";
+
+setDefaultTimeout(0);
 
 function listed(number: number, headBranch: string, baseBranch: string, crossRepository = false): ListedPullRequest {
   return {
@@ -18,12 +20,18 @@ function listed(number: number, headBranch: string, baseBranch: string, crossRep
   };
 }
 
-async function overlapFor(self: number, rows: readonly ListedPullRequest[], limit?: number) {
+async function overlapFor(
+  evaluated: number | RangeHead,
+  rows: readonly ListedPullRequest[],
+  limit?: number,
+  latest: readonly ListedPullRequest[] = rows,
+) {
   const result = await listOpenPullRequests(memoryGh({
-    listings: [rows],
+    listings: [rows, latest],
     files: Object.fromEntries(rows.map((row) => [row.number, []])),
   }), limit);
   if ("code" in result) throw Error(result.reason);
+  const self = typeof evaluated === "number" ? evaluated : underReview(result.pullRequests, evaluated);
   return computeOverlap([], result.pullRequests, { self, limit: result.limit });
 }
 
@@ -132,4 +140,60 @@ test("a matching head with no repository identity leaves the base unconfirmed", 
   expect(overlap.stack?.below).toEqual([]);
   expect(overlap.stack?.base).toEqual({ branch: "possible-parent", match: "unconfirmed" });
   expect(renderOverlap(overlap)).not.toContain("⏳ Waits on");
+});
+
+test("a known branch cannot establish a parent when a same-name candidate has unknown identity", async () => {
+  const { crossRepository: _unknown, ...other } = listed(8, "shared", "release");
+  const rows = [listed(7, "shared", "main"), other, listed(9, "next", "shared")];
+  const overlap = await overlapFor(9, rows);
+  expect(overlap.stack?.below).toEqual([]);
+  expect(overlap.stack?.base).toEqual({ branch: "shared", match: "unconfirmed" });
+  expect((await overlapFor(7, rows)).stack?.above).toEqual([]);
+  expect(renderOverlap(overlap)).not.toContain("⏳ Waits on");
+});
+
+test("a branch ref disambiguates pull requests with the same head commit", async () => {
+  const current = listed(8, "current", "parent");
+  const rows = [
+    { ...listed(7, "forked", "main", true), headCommit: current.headCommit },
+    current,
+    listed(9, "parent", "main"),
+  ];
+  const head = { branch: "current", commit: current.headCommit ?? null };
+  const overlap = await overlapFor(head, rows);
+  expect(overlap.self).toBe(8);
+  expect(overlap.stack?.below).toEqual([9]);
+  expect(renderOverlap(overlap)).toContain("⏳ Waits on #9");
+
+  const detached = await overlapFor({ ...head, branch: null }, rows);
+  expect(detached.stack).toBeNull();
+  expect(renderOverlap(detached)).toContain("could not identify a unique open pull request for the stack");
+});
+
+test("the latest listing supplies the base branches when a pull request is retargeted", async () => {
+  const old = listed(8, "current", "parent");
+  const parent = listed(7, "parent", "main");
+  const head = { branch: "current", commit: old.headCommit ?? null };
+  const overlap = await overlapFor(head, [parent, old], undefined, [
+    parent, { ...old, baseBranch: "release" },
+  ]);
+  expect(overlap.stack?.below).toEqual([]);
+  expect(overlap.stack?.base).toEqual({ branch: "release", match: "none" });
+  expect(renderOverlap(overlap)).not.toContain("⏳ Waits on");
+});
+
+test("the report names unavailable base metadata for a matched pull request", async () => {
+  const { baseBranch: _unknown, ...unknownBase } = listed(8, "current", "main");
+  const overlap = await overlapFor(8, [unknownBase]);
+  expect(overlap.stack?.base).toBeNull();
+  expect(renderOverlap(overlap)).toContain("GitHub did not report the stack's base branch");
+});
+
+test("file-overlap waves explain where stack prerequisites take precedence", () => {
+  const rows = [listed(7, "child", "parent"), listed(9, "parent", "main")];
+  const overlap = computeOverlap(["x.ts"], rows.map((row) => ({ ...row, files: ["x.ts"] })), { self: 7 });
+  const report = renderOverlap(overlap);
+  expect(report).toContain("⏳ Waits on #9");
+  expect(report).toContain("File-overlap waves");
+  expect(report).toContain("Follow the stack prerequisites before applying the file-overlap waves.");
 });
