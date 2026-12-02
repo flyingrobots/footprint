@@ -15,7 +15,7 @@ export type Bounded =
   | { readonly ok: true; readonly code: number; readonly out: string; readonly err: string }
   | { readonly ok: false; readonly kind: "start" | "timeout" | "signal"; readonly reason: string };
 
-export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>, stdoutDecoder?: TextDecoder): Promise<Bounded> {
+export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>, stdoutDecoder?: PipeDecoder): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // Its own process group, so the deadline can stop the grandchildren too.
@@ -68,7 +68,11 @@ export interface ByteReader {
 }
 
 /** A stream read to its end as text; cancelling the reader ends it early. */
-export async function drain(reader: ByteReader, decoder = new TextDecoder()): Promise<string> {
+interface PipeDecoder {
+  decode(chunk?: Uint8Array, options?: { readonly stream?: boolean }): string;
+}
+
+export async function drain(reader: ByteReader, decoder: PipeDecoder = new TextDecoder()): Promise<string> {
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();
