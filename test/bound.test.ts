@@ -235,6 +235,14 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   // OUT-21o
+  test("the additions section points to the complete result when the export table is omitted", () => {
+    const surface = fixture({ added: 1, changed: 1, commonSites: 0, uniqueSites: 0 });
+    const markdown = blastRadius(surface, [], REPORT_LIMIT, { ...BLAST_LIMITS, symbols: 0 });
+    expect(markdown).not.toContain("| Change | Symbol |");
+    const additions = markdown.slice(markdown.indexOf("## What it adds"));
+    expect(additions).toContain("The blast-radius result carries the full list");
+  });
+
   test("the last resort cuts any text to the bound, closes what it opened and states what it cut", () => {
     const text = `## S\n\n<details>\n<summary>x</summary>\n\n${"a line of text\n".repeat(5000)}\n</details>`;
     const out = clamp(text, 2000, "the composition section");

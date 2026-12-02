@@ -195,6 +195,14 @@ describe("the human report section shape (#124)", () => {
     expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0]).toContain("> [!WARNING]");
   });
 
+  test("status observations with details are folded", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    const section = stdout.match(/^## Status and facts\n([\s\S]*?)(?=^## )/m)?.[1];
+    const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
+    expect(fold).toContain("Source changed, no tests changed");
+  });
+
   test("an empty file breakdown leaves a statement with no empty fold", async () => {
     const { status, stdout } = await shared(["base..base", "--human"]);
     expect(status).toBe(0);
