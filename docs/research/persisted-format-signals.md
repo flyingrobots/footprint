@@ -27,7 +27,7 @@ evidence for manual inspection. A format or migration heading needs its own evid
 | [echo #1071](https://github.com/flyingrobots/echo/pull/1071) · [`2e11d01a…2ab3f741`](https://github.com/flyingrobots/echo/compare/2e11d01a2e6cdf5e61f2e004a25ac607b2d5afa6...2ab3f741a0bf833158ab02f4631d403a96bdd0e8) | Control. Changes architecture Markdown and its Changelog entry. [File](https://github.com/flyingrobots/echo/blob/2ab3f741a0bf833158ab02f4631d403a96bdd0e8/CHANGELOG.md) | 0 | 0 | 0 | 0 of 0 |
 | [keep #162](https://github.com/flyingrobots/keep/pull/162) · [`80d23f51…5179ed78`](https://github.com/flyingrobots/keep/compare/80d23f51897085bac34bb5c4db067d0627748e13...5179ed78a74d19a3c24f300acbc5228144e6628a) | Control. Adds compatibility tests and fuzz seeds. The production adapter change registers a test module. [File](https://github.com/flyingrobots/keep/blob/5179ed78a74d19a3c24f300acbc5228144e6628a/src/adapters/store_migration.rs) | 0 | 0 | 1 | 0 of 9 |
 | [graft #56](https://github.com/flyingrobots/graft/pull/56) · [`5a1c8a05…9f83c4fd`](https://github.com/flyingrobots/graft/compare/5a1c8a059babb6f6452424e6e2635dab4fdfc6b1...9f83c4fdcfaef3bc8a8edc34167ca4709444da5a) | Control. Describes the storage migration in design documents. The diff changes documentation and DAG assets. [File](https://github.com/flyingrobots/graft/blob/9f83c4fdcfaef3bc8a8edc34167ca4709444da5a/docs/design/CORE_structural-history-schema-and-echo-migration.md) | 0 | 0 | 0 | 0 of 0 |
-| [footprint #150](https://github.com/flyingrobots/footprint/pull/150) · [`336e7b98…ee881a3f`](https://github.com/flyingrobots/footprint/compare/336e7b986e88175e52bf24e37d022fa151f0c413...ee881a3f6ae826dbfab09fbdc0047f9088a83472) | Control. Changes human Markdown layout and headings. The Parley result schemas are unchanged. [File](https://github.com/flyingrobots/footprint/blob/ee881a3f6ae826dbfab09fbdc0047f9088a83472/src/render.ts) | 0 | 0 | 0 | 0 of 25 |
+| [footprint #150](https://github.com/flyingrobots/footprint/pull/150) · [`336e7b98…ee881a3f`](https://github.com/flyingrobots/footprint/compare/336e7b986e88175e52bf24e37d022fa151f0c413...ee881a3f6ae826dbfab09fbdc0047f9088a83472) | Control. Changes human Markdown and widens legacy heading recognition. Marked comments keep the same marker and Changelog format, and Parley result schemas are unchanged. [File](https://github.com/flyingrobots/footprint/blob/ee881a3f6ae826dbfab09fbdc0047f9088a83472/src/render.ts) | 0 | 0 | 0 | 0 of 25 |
 
 _Table 1. A count is an observed candidate count on the retained evidence. An unavailable outline leaves that file side unassessed._
 
@@ -69,7 +69,7 @@ graft --cwd "$scratch" read outline "$(basename "$path")" --json
 git grep -n -I -w -F -e "$name" "$ref" --
 ```
 
-Use the `graft.cli.read_outline` 3.x jump table. The trial checked `.rs`, `.ts`,
+The trial used Graft 0.14.0 and the `graft.cli.read_outline` 3.x jump table. The trial checked `.rs`, `.ts`,
 `.tsx`, `.js`, `.jsx`, `.py` and `.proto` file sides. Intersect hunk lines with
 a struct, enum, type, interface, class or record span. The annotation lookup examined
 the five lines before the span start and up to two lines after it inside the span
