@@ -172,7 +172,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const containment = await targetContainment(
-    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout, changes),
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout),
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);

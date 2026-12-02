@@ -1,7 +1,7 @@
-import { isUtf8 } from "node:buffer";
+import { Buffer, isUtf8 } from "node:buffer";
 import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
-import type { FileChange } from "../../footprint.ts";
+import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
 import type { CommitId, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
@@ -136,8 +136,16 @@ export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: C
 }
 
 /** A lossy Git pathname must not be measured by looking up another path with its display name. */
-export function ambiguousNumstatPaths(bytes: Uint8Array, files: readonly FileChange[]): ReadonlySet<string> {
-  if (isUtf8(bytes)) return new Set();
-  return new Set(files.filter(({ path, previousPath }) =>
-    path.includes("\uFFFD") || previousPath?.includes("\uFFFD")).map(({ path }) => path));
+export function ambiguousNumstatPaths(bytes: Uint8Array): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (isUtf8(bytes)) return names;
+
+  // Parse the ASCII framing in a one-byte encoding, then check each raw name independently.
+  // Git may include both a valid name containing U+FFFD and a different malformed name.
+  for (const { path, previousPath } of parseNumstat(Buffer.from(bytes).toString("latin1"))) {
+    const current = Buffer.from(path, "latin1");
+    const previous = previousPath === undefined ? current : Buffer.from(previousPath, "latin1");
+    if (!isUtf8(current) || !isUtf8(previous)) names.add(current.toString("utf8"));
+  }
+  return names;
 }
