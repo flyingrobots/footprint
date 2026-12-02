@@ -103,7 +103,7 @@ The landing scan found no source change that would trigger its guard rule. It fo
 The figures and tables carry both historical diff evidence and live observations sampled during the replay.
 
 <details>
-<summary>Table 3 identifies the source of each numbered item.</summary>
+<summary>See the evaluated refs and sources behind the replay</summary>
 
 | Item | Shows | Computed by |
 | --- | --- | --- |

@@ -14,9 +14,8 @@ No build step; `bun run typecheck` runs `tsc` over `src/`, `test/` and `scripts/
 
 ## The rule that matters
 
-**Never report a figure that was not computed.** Every number in the output derives from
-`git diff --numstat`. A footprint that estimates is worse than no footprint, because it is
-believed. There is a test asserting the category rows sum to the reported total; do not delete it.
+**Never report a figure that was not computed.** Composition counts derive from
+`git diff --numstat`. Identify the computation or source for each other measured figure. There is a test asserting the category rows sum to the reported total; do not delete it.
 
 **Evidence, not authority.** footprint is informational. It is not a gate, and it never says
 whether a change may merge: it lays out what the change touches and what else is moving, and the
@@ -77,7 +76,7 @@ Render these statuses and badges in `--human` only. The first observed condition
 
 | Order | Status | Evidence required |
 | --- | --- | --- |
-| 1 | 🔁 Already on `<target>` | Display **Merged into** when GitHub confirms the merge and its commit is an ancestor of the observed target. Otherwise, display **Already on** when the target contains the change under the ordered-line rule. Name the bringing pull request when known. |
+| 1 | 🔁 Merged into `<target>` or Added lines found on target | Use **Merged into** when GitHub confirms this PR’s merge and its commit is an ancestor of the pinned target. Otherwise use **Added lines found on target** when the nonempty added-line comparison is fully measured and every added line occurs in order per path. State the scope beside the heading. Name an introducing PR only with evidence linking that introduction to the PR. |
 | 2 | ㊙️ Possible secret | A redacted detector finding for material added in the diff, with path and detector only |
 | 3 | 🥊 Conflicts | A recorded `git merge-tree` conflict involving this change, with tested heads and paths |
 | 4 | 💔 Breaks tests | Comparable base and head runs record a test passing at base and failing at head |
@@ -85,7 +84,7 @@ Render these statuses and badges in `--human` only. The first observed condition
 | 6 | 🛑 Unguarded | The adopted source-hunk analysis finds an unguarded change in its supported scope |
 | 7 | 🐘 Extra large | The diff changes at least 40 files, the existing composition display rule. |
 | 8 | ⏳ Waits on #N | A verified open prerequisite PR sits below this one in its stack |
-| 9 | 😱 No tests | The composition has source changes and no changed test files; describe the observation as diff composition |
+| 9 | 😱 No test files changed | The composition has source changes and no changed test-classified files. State the classification scope. |
 | 10 | 🕳️ Has gaps | A validated evidence source identifies a specific unexercised branch or refusal; research first |
 | 11 | 🦶 Treads lightly | Fallback when no earlier observed condition matches. State material limits beside the heading, including unavailable test results or target mergeability when relevant. |
 
