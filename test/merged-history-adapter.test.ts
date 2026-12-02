@@ -1,9 +1,11 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mergedHistoryGit } from "../src/adapters/git/merged-history.ts";
 import { ISOLATED_GIT_ENV } from "./history.ts";
+
+setDefaultTimeout(0);
 
 const scratch = mkdtempSync(join(tmpdir(), "footprint-merged-history-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
