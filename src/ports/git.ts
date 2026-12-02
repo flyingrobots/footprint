@@ -48,8 +48,8 @@ export interface GitPort {
   changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure>;
   /** The zero-context hunks of one file change, with ranges on both sides. */
   diffHunks(base: CommitId, head: CommitId, change: FileChange): Promise<readonly DiffHunk[] | Failure>;
-  /** A file's content at a commit; null when the commit has no such file. */
-  readFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  /** A committed file, optionally refused before content is read when it exceeds maxBytes. */
+  readFile(commit: CommitId, path: string, maxBytes?: number): Promise<string | null | Failure>;
   /** Every tracked path of the working tree, or null when the index cannot be read. */
   trackedFiles(): Promise<readonly string[] | null>;
   /** The branch HEAD is on, or null when it is detached. */

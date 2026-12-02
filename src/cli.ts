@@ -26,6 +26,7 @@ import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRo
 import { unsupportedLanguages } from "./languages.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
+import { readCodeowners } from "./codeowners.ts";
 import { parseArgs } from "./args.ts";
 import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./impact.ts";
 import { commentCommand } from "./comment.ts";
@@ -238,10 +239,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
   const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET);
-  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact);
+  const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
+  const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners);
   if (impact !== undefined) {
-    const rows = surface.available && surface.surface.callSiteScan.available ? surfaceCallSiteRows(surface.surface) : [];
-    const unmatched = unmatchedEntries(impact, rows);
+    const unmatched = unmatchedEntries(impact, sites);
     if (unmatched.length > 0) {
       out.warning({
         code: "impact.unmatched",
@@ -250,7 +252,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       });
     }
   }
-  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, markdown: blastMarkdown });
+  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, codeowners, markdown: blastMarkdown });
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;

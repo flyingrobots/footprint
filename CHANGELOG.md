@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Declared CODEOWNERS for call-site files** (flyingrobots/footprint#85). Blast radius
+  1.2.0 records ownership declarations from the pinned comparison base and reports when
+  the chosen source is missing or unavailable.
+
 - **Merged pull requests on the target** (flyingrobots/footprint#144). Overlap 2.5.0
   lists confirmed merged pull requests sharing paths with the candidate after the target merge
   base and reports gaps in the history or GitHub evidence.

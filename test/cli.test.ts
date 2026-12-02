@@ -30,7 +30,7 @@ const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
 byPair.set("footprint.composition@1.4.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
-byPair.set("footprint.blast_radius@1.1.0", ajv.compile(BLAST_RADIUS));
+byPair.set("footprint.blast_radius@1.2.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -819,6 +819,52 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receiptOf(lines)[0]?.resolved).toMatchObject({ base_commit: base, head_commit: head });
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("call-site owners come from the pinned comparison base", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "codeowners-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { env: ISOLATED_GIT_ENV });
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    git("init", "-qb", "main");
+    for (const folder of ["src", "apps", ".github"]) mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, "src/render.ts"), "export function render(text: string): string { return text; }\n");
+    writeFileSync(join(dir, "apps/view.ts"), 'import { render } from "../src/render";\nexport const view = render("page");\n');
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @fork-point\n");
+    git("add", "."); git("commit", "-qm", "initial");
+    git("switch", "-qc", "candidate");
+    writeFileSync(join(dir, "src/render.ts"), "export function render(text: string, width?: number): string { return text.slice(0, width); }\n");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @candidate\n");
+    git("add", "."); git("commit", "-qm", "candidate");
+    git("switch", "-q", "main");
+    writeFileSync(join(dir, "CODEOWNERS"), "* @root-copy\n");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "# base rules\n\n* @default\napps/ @apps\n/apps/view.ts @web/team @reviewer # final match\n");
+    git("add", "."); git("commit", "-qm", "target owner updates");
+    const base = git("rev-parse", "HEAD");
+    git("switch", "-q", "candidate");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @worktree\n");
+
+    const run = await cli(["main...candidate"], dir);
+    expect(run.status).toBe(0);
+    const blast = validateAll(run.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius");
+    expect(blast?.exports).toMatchObject({ available: true, call_site_scan: { available: true } });
+    expect(blast?.codeowners).toMatchObject({
+      status: "available", base_commit: base, source: ".github/CODEOWNERS",
+      files: expect.arrayContaining([{ path: "apps/view.ts", owners: ["@web/team", "@reviewer"] }]),
+    });
+    const rendered = receiptOf(validateAll(run.stdout, "stdout")).find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
+    expect(rendered).toContain("`@\u200bweb/team`");
+    expect(rendered).toContain("`@\u200breviewer`");
+    expect(rendered).not.toContain("@root-copy");
+  });
+
+  test("a base without CODEOWNERS reports the missing file once", async () => {
+    const r = await shared([RANGE, "--human"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout.match(/No CODEOWNERS file at the pinned base/g)).toHaveLength(1);
+    expect(r.stdout).not.toContain("| Declared owners |");
+  });
+
   test("the blast-radius result follows the composition result in the same run", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
@@ -827,7 +873,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const results = out.filter((o) => o.event === "result");
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
-    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.1.0" });
+    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.2.0" });
     expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
@@ -984,7 +1030,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.5.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1015,7 +1061,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

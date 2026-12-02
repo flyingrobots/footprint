@@ -15,8 +15,12 @@ export function memoryHunkGit(world: HunkWorld): HunkGitPort {
       const answer = base === world.base && head === world.head ? world.hunks.get(change.path) : undefined;
       return answer ?? { code: "git.hunks_failed", reason: "The fixture does not contain the requested diff." };
     },
-    async readFile(commit, path) {
-      return world.files.get(`${commit}\0${path}`) ?? null;
+    async readFile(commit, path, maxBytes) {
+      const content = world.files.get(`${commit}\0${path}`) ?? null;
+      if (maxBytes !== undefined && typeof content === "string" && new TextEncoder().encode(content).length > maxBytes) {
+        return { code: "git.hunk_content_too_large", reason: `The committed file exceeds the ${maxBytes}-byte read limit.` };
+      }
+      return content;
     },
   };
 }
