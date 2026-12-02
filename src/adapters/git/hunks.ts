@@ -1,0 +1,151 @@
+import { Buffer, isUtf8 } from "node:buffer";
+import { z } from "zod";
+import { runBounded } from "../../bounded.ts";
+import { parseNumstat, type FileChange } from "../../footprint.ts";
+import type { DiffHunk } from "../../hunks.ts";
+import type { CommitId, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
+import type { Failure } from "../../symbols.ts";
+
+const GIT_HUNK_TIMEOUT_MS = 20_000;
+const COUNT_FLAGS = [
+  "-c", "core.attributesFile=/dev/null", "-c", "core.bigFileThreshold=512m",
+  "diff", "-U0", "--inter-hunk-context=0", "--diff-algorithm=myers",
+  "--no-color", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none",
+] as const;
+const LineRange = z.object({ start: z.int().nonnegative(), count: z.int().nonnegative() }).refine(
+  ({ start, count }) => count === 0 || (start > 0 && Number.isSafeInteger(start + count - 1)),
+);
+const Hunk = z.object({ base: LineRange, head: LineRange }).refine(({ base, head }) => base.count > 0 || head.count > 0);
+const ContentEntry = z.tuple([z.string().regex(/^100(?:644|755) blob (?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.literal("")]);
+
+function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Failure {
+  const hunks: DiffHunk[] = [];
+  let added = 0;
+  let removed = 0;
+  for (const line of patch.split("\n")) {
+    if (!line.startsWith("@@ ")) continue;
+    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: |$)/.exec(line);
+    const hunk = Hunk.safeParse({
+      base: { start: Number(match?.[1]), count: Number(match?.[2] ?? 1) },
+      head: { start: Number(match?.[3]), count: Number(match?.[4] ?? 1) },
+    });
+    if (!hunk.success) return { code: "git.hunks_unreadable", reason: "Git returned an invalid hunk header." };
+    hunks.push(hunk.data);
+    added += hunk.data.head.count;
+    removed += hunk.data.base.count;
+  }
+  if (added !== change.added || removed !== change.removed) {
+    return { code: "git.hunks_unreadable", reason: "The hunk ranges do not account for Git's numstat totals for this file." };
+  }
+  return hunks;
+}
+
+const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const historyFields = z.tuple([commitId, z.string(), z.string()]);
+const historyParents = z.array(commitId);
+
+function pathHistory(text: string): readonly PathHistoryEntry[] | Failure {
+  const entries: PathHistoryEntry[] = [];
+  const rows = text.split("\n");
+  if (rows.at(-1) === "") rows.pop();
+  for (const row of rows) {
+    const fields = historyFields.safeParse(row.split("\0"));
+    if (!fields.success) return { code: "git.target_history_unreadable", reason: "Git returned an invalid history row." };
+    const [commit, parentsText, subject] = fields.data;
+    const parents = historyParents.safeParse(parentsText === "" ? [] : parentsText.split(" "));
+    if (!parents.success) return { code: "git.target_history_unreadable", reason: "Git returned invalid commit parents." };
+    const number = /^Merge pull request #([1-9][0-9]*) from /.exec(subject)?.[1];
+    const pullRequest = number === undefined ? null : Number(number);
+    entries.push({ commit, firstParent: parents.data[0] ?? null,
+      pullRequest: parents.data.length > 1 && Number.isSafeInteger(pullRequest) ? pullRequest : null });
+  }
+  return entries;
+}
+
+export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
+  // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
+  const {
+    GIT_DIFF_OPTS: _diff,
+    GIT_LITERAL_PATHSPECS: _literal,
+    GIT_GLOB_PATHSPECS: _glob,
+    GIT_NOGLOB_PATHSPECS: _noGlob,
+    GIT_ICASE_PATHSPECS: _ignoreCase,
+    ...gitEnv
+  } = process.env;
+  const env = { ...gitEnv, GIT_NO_LAZY_FETCH: "1" };
+  const run = (args: readonly string[], label: string, decoder?: TextDecoder) =>
+    runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env, decoder);
+
+  async function readFile(commit: CommitId, path: string, decoder?: TextDecoder): Promise<string | null | Failure> {
+    const args = ["ls-tree", "--full-tree", "-z", "--format=%(objectmode) %(objecttype) %(objectname)", commit, "--", `:(top,literal)${path}`];
+    const entry = await run(args, "find hunk source file");
+    if (!entry.ok) return { code: "git.hunk_content_failed", reason: entry.reason };
+    if (entry.code !== 0) return { code: "git.hunk_content_failed", reason: entry.err.trim().split("\n")[0] || "Git could not resolve the file's content." };
+    if (entry.out === "") return null;
+    const parsed = ContentEntry.safeParse(entry.out.split("\0"));
+    if (!parsed.success) return { code: "git.hunk_content_unavailable", reason: "Git did not identify the path as one regular file." };
+    const blob = parsed.data[0].slice("100644 blob ".length);
+    const content = await run(["cat-file", "blob", blob], "read hunk source file", decoder);
+    if (!content.ok) return { code: "git.hunk_content_failed", reason: content.reason };
+    return content.code === 0
+      ? content.out
+      : { code: "git.hunk_content_failed", reason: content.err.trim().split("\n")[0] || "Git could not read the file's content." };
+  }
+
+  return {
+    async diffHunks(base, head, change) {
+      // A literal pathspec can match descendants when one side uses the path as a directory.
+      const paths = change.previousPath === undefined
+        ? [base, head, "--", `:(top,literal)${change.path}`, `:(top,literal,exclude)${change.path}/`]
+        : [`${base}:${change.previousPath}`, `${head}:${change.path}`, "--"];
+      const result = await run([...COUNT_FLAGS, ...paths], "read zero-context hunks");
+      if (!result.ok) return { code: "git.hunks_failed", reason: result.reason };
+      if (result.code !== 0) return { code: "git.hunks_failed", reason: result.err.trim().split("\n")[0] || "Git could not read the file's hunks." };
+      return parseHunks(result.out, change);
+    },
+    readFile,
+    readComparableFile(commit, path) {
+      // Compare encoded bytes, including a BOM or malformed UTF-8, without folding distinct
+      // bytes into the same replacement character. This single-byte decoder preserves LF.
+      return readFile(commit, path, new TextDecoder("windows-1252", { ignoreBOM: true }));
+    },
+    async recentPathHistory(commit, file, limit) {
+      const paths = file.previousPath === undefined ? [file.path] : [file.path, file.previousPath];
+      const pathspecs = paths.flatMap((path) => [`:(top,literal)${path}`, `:(top,literal,exclude)${path}/`]);
+      const history = await run([
+        "log", "--first-parent", "--full-history", "--no-notes", "--no-show-signature",
+        `--max-count=${limit}`, "--format=tformat:%H%x00%P%x00%s", commit, "--", ...pathspecs,
+      ], "read target path history");
+      if (!history.ok) return { code: "git.target_history_failed", reason: history.reason };
+      if (history.code !== 0) return { code: "git.target_history_failed", reason: history.err.trim().split("\n")[0] || "Git could not read the target history." };
+      return pathHistory(history.out);
+    },
+  };
+}
+
+/** Read text at a fixed commit through the FilesPort. */
+export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: CommitId): Pick<FilesPort, "readText"> {
+  return {
+    async readText(path) {
+      const text = await git.readFile(commit, path);
+      if (typeof text === "string") return text;
+      if (text === null) return { code: "file.missing", reason: "The selected commit does not contain the file." };
+      return { code: "file.unreadable", reason: text.reason };
+    },
+  };
+}
+
+/** A lossy Git pathname must not be measured by looking up another path with its display name. */
+export function ambiguousNumstatPaths(bytes: Uint8Array): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (isUtf8(bytes)) return names;
+
+  // Parse the ASCII framing in a one-byte encoding, then check each raw name independently.
+  // Git may include both a valid name containing U+FFFD and a different malformed name.
+  for (const { path, previousPath } of parseNumstat(Buffer.from(bytes).toString("latin1"))) {
+    const current = Buffer.from(path, "latin1");
+    const previous = previousPath === undefined ? current : Buffer.from(previousPath, "latin1");
+    if (!isUtf8(current) || !isUtf8(previous)) names.add(current.toString("utf8"));
+  }
+  return names;
+}

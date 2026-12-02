@@ -1,12 +1,13 @@
 # Cross-pull-request overlap
 
 Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. footprint answers two questions in one run, as the fourth result beside the
+merge fails. footprint answers three questions in one run, as the fourth result beside the
 composition, the landing plan and the blast radius:
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
+3. **What is stacked above and below this pull request?** From the listed branch links.
 
 It reports. It does not change a branch, does not rebase anything, and is not a gate. It never
 writes to the clone: the merges it runs, and the pull request heads it fetches for them, live in a
@@ -16,7 +17,7 @@ scratch repository footprint owns ([where merges run](#where-merges-run)).
 
 | Fact | Command |
 | --- | --- |
-| The open pull requests, their head commits, base branches and base commits | `gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100` |
+| The open pull requests, their head and base branches and commits, and whether their heads come from forks | `gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100` |
 | What each one changes | `gh pr diff <number> --name-only` |
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
@@ -35,6 +36,35 @@ heads ([merge results](#merge-results)), and the edge is compared at the
 [symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to look; a
 symbol-level one is a sharper reason; a conflicted merge says git will stop on those paths. A
 clean merge is textual evidence only: it does not say the two changes work together.
+
+## Stacked pull requests
+
+Footprint reads the base and head names from the second GitHub listing. It
+uses a unique branch from the repository that GitHub listed to distinguish
+pull requests at a shared commit. It pins the symbolic ref with the range
+commit before listing pull requests. It reads the configured fetch mapping
+for a named ref, including a fetch destination under local heads, and
+checks that the mapped remote belongs to the listed repository. A local branch can be published under its own name or can track
+a different branch. An exact commit match can corroborate either name. When
+Git cannot confirm the mapping or read the upstream, only the commit can
+identify the pull request. The later listing must identify one pull request before the
+report attributes its stack. It puts the nearest open prerequisite first among the pull
+requests below and retains each parent link for the pull requests above.
+A fork can target a branch in the repository. A similarly named branch in the
+fork does not supply a parent for other pull requests in the repository.
+
+The human report shows ⏳ Waits on #N when it finds a direct open prerequisite,
+and 🧱 Stacked when it observes a branch link above or below. If it detects a
+cycle, it reports the repeated pull request. When GitHub supplies a terminal
+base branch, the report names it. A listing at the limit, a head without a
+name, or a same-name head of unknown repository identity can leave a parent
+unconfirmed. Two confirmed candidates leave the parent ambiguous. The report
+also shows when pull requests target the evaluated head branch while the
+parent link remains unconfirmed.
+
+Stack evidence comes from the pull request listing. The proposed waves report
+file and symbol overlap separately. Read the branch links before applying those
+waves to a stack.
 
 ## The conflict graph
 
@@ -312,7 +342,7 @@ append a different function at the end of one file are symbol-disjoint, and git 
 textual conflict between them. Predicting textual conflicts is out of scope.
 
 The waves invariant changed from "no two in a wave share a file" to "... unless the edge is
-symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed. 2.3.0 adds `merge` on every edge and every overlapping pull request, `baseMerge` and `mergeAnalysis` (flyingrobots/footprint#80); a merge result now decides an edge's waves, and the symbol level decides only without one.
+symbol-disjoint", so the result's schema moved to a new major version: `footprint.overlap` 2.0.0. 2.1.0 adds the undetermined codes `gh.head_moved`, `gh.base_unknown` and `symbols.file_unchanged` (flyingrobots/footprint#56). 2.2.0 adds the `github` field, the eight `gh.*` codes of the API fallback and the `remote*` fields of `symbolAnalysis` (flyingrobots/footprint#55); nothing else in the record changed. 2.3.0 adds `merge` on every edge and every overlapping pull request, `baseMerge` and `mergeAnalysis` (flyingrobots/footprint#80); a merge result now decides an edge's waves, and the symbol level decides only without one. 2.4.0 adds the branch-link stack around the evaluated pull request (flyingrobots/footprint#143).
 
 ### On a real pair
 
@@ -372,12 +402,13 @@ the number of the open pull request whose **head commit equals the range's resol
 `overlapping`, and from the count in `summary` ("1 of 2 other open pull requests"), and kept in
 the waves, because it still has to land somewhere in the order. `--human` runs print a step naming it.
 
-Only when no pull request's head commit matches does the head **branch name** decide, and only for
-a same-repository pull request (`isCrossRepository` false): a fork's branch that happens to share
-the name is a different change and stays listed. The range's head has a branch name when it is
-`HEAD` on a branch, a local branch, or `origin/<branch>`; a commit id or a tag has none, so only
-the commit comparison applies. If several pull requests share the deciding fact the lowest number
-is named.
+When a commit matches multiple pull requests, a unique branch verified in
+the listed repository can break the tie. The branch can also identify a
+same-repository pull request when no commit matches. Branch identity can
+come from `HEAD` on a branch, a local branch, or a mapped remote-tracking
+ref. A raw commit or an unmapped tag supplies only the commit. If several pull requests
+remain indistinguishable, `self` uses the lowest number and the stack is
+withheld.
 
 `self` is always present on an available result and is null when no pull request matches: the
 branch has none yet, or the range is not an open pull request's head.
@@ -410,4 +441,4 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.3.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-230).
+The JSON Lines result is `footprint.overlap` 2.4.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-240).

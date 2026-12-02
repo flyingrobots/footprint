@@ -10,6 +10,8 @@ import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { Overlap } from "./overlap.ts";
+import type { PullStack } from "./stack.ts";
+import type { TargetContainment } from "./target-containment.ts";
 import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
@@ -24,7 +26,11 @@ export interface GutCheck {
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-export function gutCheck(c: Composition, largeFileCount = 40): GutCheck {
+function alreadyOn(target: TargetContainment | undefined): string | undefined {
+  return target?.status === "contained" ? `🔁 Already on ${codeSpan(target.targetRef)}` : undefined;
+}
+
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -49,6 +55,7 @@ export function gutCheck(c: Composition, largeFileCount = 40): GutCheck {
   if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs") {
     flags.push("Documentation only. No executable surface touched.");
   }
+  if (dependencyBump) flags.push("⬆️ Dependency bump");
   return { headline, flags };
 }
 
@@ -107,20 +114,39 @@ const FORMATTING_SHOWN = 20;
 const FILES_SHOWN = 200;
 const COMPOSITION_SEPARATORS = 4;
 
+function renderTargetContainment(result: TargetContainment | undefined): string {
+  if (result === undefined || (result.containedFiles.length === 0 && result.unavailableFiles.length === 0)) return "";
+  const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
+  if (result.containedFiles.length > 0) {
+    lines.push("Paths whose added lines occur in order on the target, or whose file deletion is present:");
+    lines.push(result.containedFiles.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (result.containedFiles.length > 12) lines.push(`${result.containedFiles.length - 12} more contained paths in the result.`);
+  }
+  if (result.unavailableFiles.length > 0) {
+    lines.push(`Containment could not be measured for ${result.unavailableFiles.length} changed ${result.unavailableFiles.length === 1 ? "path" : "paths"}.`);
+  }
+  if (result.mergedPullRequests.length > 0) {
+    lines.push(`Target history attributes some or all of this evidence to ${result.mergedPullRequests.map((number) => `#${number}`).join(", ")}.`);
+  }
+  return details("See target containment", lines.join("\n\n"));
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
   range: string,
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
+  gut: GutCheck = gutCheck(c),
+  containment?: TargetContainment,
 ): CompositionSections {
-  const gut = gutCheck(c);
+  const targetBadge = alreadyOn(containment);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
-    : `**${gut.headline}** · ${codeSpan(range)}`;
+    : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
   const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
   const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), "The sections below show the evidence for this range.")}`,
+    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
   );
@@ -649,6 +675,36 @@ function mergeText(m: MergeResult, limit: number): string {
   return `merge result unavailable (\`${m.code}\`): ${noMentions(m.reason)}`;
 }
 
+function stackLines(stack: PullStack | null, limit: number): readonly string[] {
+  if (stack === null) return [];
+  const related = stack.below.length + stack.above.length;
+  const parent = stack.below[0];
+  const tags: string[] = [];
+  if (stack.cycleAt === null && parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
+  if (stack.cycleAt === null && related > 0) tags.push("🧱 Stacked");
+
+  const lines = tags.length === 0 ? [] : [`**${tags.join(" · ")}**`];
+  const below = stack.below.slice(0, limit).map((number) => `#${number}`);
+  const above = stack.above.slice(0, limit).map(({ number, parent }) => `#${number} (based on #${parent})`);
+  if (below.length > 0) lines.push(`${below.join(", ")} below this pull request, nearest first.`);
+  if (above.length > 0) lines.push(`${above.join(", ")} above this pull request.`);
+  const omitted = related - below.length - above.length;
+  if (omitted > 0) lines.push(`The overlap result carries ${omitted} more stack entries.`);
+
+  if (stack.aboveUnconfirmed) lines.push("Listed pull requests target this head branch, with their stack parent unconfirmed.");
+  if (stack.truncated) lines.push("The stack's branch listing reached its limit.");
+  if (stack.cycleAt !== null) lines.push(`The listed base branches form a cycle at #${stack.cycleAt}.`);
+  if (stack.base !== null) {
+    const branch = codeSpan(stack.base.branch);
+    if (stack.base.match === "none") lines.push(`${branch} has no open pull request in the listing.`);
+    if (stack.base.match === "ambiguous") lines.push(`Several listed pull requests use ${branch} as their head.`);
+    if (stack.base.match === "unconfirmed") lines.push(`The incomplete listing does not confirm a pull request for ${branch}.`);
+  } else if (stack.cycleAt === null) {
+    lines.push("GitHub did not report the stack's base branch.");
+  }
+  return lines;
+}
+
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
@@ -660,6 +716,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
 
 
 
+  const stack = o.stack;
+  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
+  const cyclic = stack?.cycleAt != null;
+  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
+  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
+    : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
+    : unconfirmed ? "Stack order is unconfirmed." : "";
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -686,7 +749,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
       .join("\n\n");
     const edges = o.conflicts.length === 0
-      ? "No two open pull requests change the same file, so they can land in any order."
+      ? "No two open pull requests change the same file."
       : o.conflicts.slice(0, limit).map((c) => [`- ${noMentions(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
@@ -694,11 +757,11 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    const label = o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
+    const label = o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
     out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  const method = "<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method = "<sub>The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
     ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
   out.push(details("See how the overlaps and waves were measured", method));
@@ -708,6 +771,9 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
+    ...stackLines(o.stack, limit),
+    o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
+    stackNote,
     `**${o.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",

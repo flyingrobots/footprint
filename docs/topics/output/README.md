@@ -28,7 +28,7 @@ Four result lines, in this order and in the same run: the composition, then the 
 the blast radius, then the cross-pull-request overlap. One result type per message, each with its
 own schema and its own version.
 
-### `footprint.composition` 1.0.0
+### `footprint.composition` 1.4.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -38,7 +38,77 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `composition` | `files`, `added`, `removed`, `binaryFiles`, and `byCategory` rows that sum to the totals (the invariant under test) |
 | `gut_check` | The `headline` and the `flags`, observations and never verdicts |
 | `structural` | `available: false` when graft could not be resolved or failed; otherwise the counts and `breakingChanges`, which is `graft struct review`'s list (the `--human` line says so; the blast radius's `semver_impact` is `graft struct exports`'s reading, a separate measure). The section is stated, never omitted. |
-| `digest` | SHA-256 over the canonical JSON of the four fields above, so two runs compare with one string |
+| `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
+| `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
+| `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
+| `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
+| `digest` | SHA-256 over the canonical JSON of the eight fields above, so two runs compare with one string |
+
+The target result reports `no_changes` for an empty range and `contained` when every path
+has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
+remain in `unavailable_files`. If evidence is missing and no measured path misses, the
+status is `unavailable`. The 🔁 Already on badge appears in the human report.
+
+Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
+`previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
+`git diff -U0`. Line ranges start at one. A side with no changed lines has a zero count and keeps
+Git's anchor, which can be zero. Placement uses the base outline for a hunk with removals,
+including replacements, and the head outline for an insertion. Use `hunk_placements.base_commit`
+and `head_commit` to open the exact revisions for the ranges. For `A...B`, the base is the
+merge base. For `A..B`, the base is the resolved `A`. The receipt head separately records the
+resolved endpoints at startup. Both placement commit IDs are null when the comparison
+could not be pinned.
+
+Placement has three outcomes. `symbol` names the single top-level symbol that encloses the
+entire hunk and gives its `symbol_kind`. `outside` means the range intersects no top-level
+symbol in a usable outline. `unplaced` includes a code and reason, such as a hunk crossing
+a symbol boundary or a file Graft cannot outline. A file with no text changes has an empty
+`hunks` array. If Git cannot supply ranges, including for a binary file, `hunks` is null
+and the file has its own reason.
+
+The placement pass uses at most 24 Graft outlines per run and records the count in
+`outlines_run`. It reads at most one outline per selected file side. The composition field
+is available in JSON Lines and the receipt. Rendering the placements is tracked separately.
+[Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
+
+The Markdown placement pass reads each changed document from the compared head commit.
+It records `base_commit` and `head_commit`, the original Git ranges, and the head-side locations
+reached by each hunk. Locations contain the heading path and the one-based line of the
+heading declaration. Nested paths omit the document title when its first heading is level one.
+The `new` field is true when the hunk includes added lines from the heading declaration,
+including a Setext underline. A deletion with no head lines uses Git's head anchor.
+
+The scanner recognizes document-level ATX and Setext headings. It skips fenced code, HTML
+blocks and leading YAML or TOML front matter with a recognizable field and closing delimiter.
+It retains the heading text as written in Markdown. A hunk can reach multiple heading paths.
+The part before any heading is `outside`. Unavailable head text leaves the Git ranges and an
+`unplaced` reason. A whole-file text deletion uses `git.hunk_file_deleted`. If Git cannot
+provide a file's ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.
+[Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
+
+The configuration placement pass reads the committed documents on both sides. Each parsed
+file includes Git's original hunk ranges and the changed key paths whose declarations
+or values overlap those ranges. YAML alias values also carry the source of the resolved
+anchor declaration. A path uses string keys, zero-based array indexes, and tagged
+`yaml_key` values for non-string scalar keys. Float keys include `yaml_type: float` to
+distinguish them from integer keys with the same numeric value. A change in array length
+reports the whole array at its containing path under the hunks that change its items.
+Formatting and key order alone produce no edits.
+A changed YAML version directive carries the value edits that the alternate YAML
+version produces while reading the same document.
+
+Each side of an edit carries its value or an explicit `absent` state. JSON-compatible
+values use `kind: value` directly. Numbers that would lose precision as JSON numbers
+carry their exact decimal text. A mapping or sequence containing a value that needs a
+tag retains that value's tag in its entries or items. The YAML reader handles a single
+document with scalar mapping keys. An unparsed document retains its ranges and reports
+the affected side and reason. A file whose Git ranges are unavailable has `hunks: null`
+and its own reason.
+
+A changed string version in a recognized manifest dependency produces `dependency_bump`
+on the edit and ⬆️ Dependency bump in the composition observations. The npm, pnpm, and
+NuGet lockfile readers report package paths and versions. Rendering the hunk details is
+tracked separately. [Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
 
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
 `markdown` (the composition's Markdown evidence, with its own caption numbering).
@@ -104,9 +174,9 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.3.0
+### `footprint.overlap` 2.4.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.3.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.4.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -116,7 +186,8 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
-| `overlap.self` | This change's own pull request, excluded from `overlapping` and kept in `waves`; null when the branch has none |
+| `overlap.self` | Open PR matching the range commit. A unique same-repository branch breaks commit ties or supplies a match when there is no commit match. Overlap uses the lowest number if several candidates still match |
+| `overlap.stack` | Open PR ancestors in `below`, nearest first, and descendants in `above` as `{number, parent}`. The terminal `base` gives the branch and whether its open PR match is `none`, `ambiguous`, or `unconfirmed`. `cycleAt` is the first repeated PR in a cycle. `aboveUnconfirmed` records a listed branch target whose parent remains unconfirmed. `truncated` describes the second listing. `stack` is null when the latest listing does not uniquely identify the evaluated PR |
 | `overlap.openPullRequests`, `limit`, `truncated` | How many open pull requests were listed, the `gh pr list --limit` used, and whether the list came back at it |
 | `overlap.overlapping` | Open pull requests changing a file this change changes: `number`, `title`, `isDraft`, `sharedFiles`, `symbolLevel` with this change as side `a`, and `merge`, git merge-tree on this change's head and that pull request's. Ascending by number |
 | `overlap.conflicts` | One edge per pair of open pull requests sharing a file: `a`, `b`, `sharedFiles`, a `reason` naming them, `symbolLevel`, and `merge`, git merge-tree on the two heads |
@@ -124,7 +195,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `…merge` | `result`: `clean`; `conflicted` with the conflicted `paths`; or `unavailable` with a `code` and a `reason`. See [the overlap reference](../overlap/README.md#merge-results) |
 | `overlap.baseMerge` | A `merge`: git merge-tree on this change's head and its base's tip |
 | `overlap.mergeAnalysis` | `fetch` (false with `--no-fetch`), `mergesRun`, `mergeBudget`, `mergeTimeoutMs`, `fetched`, `fetchBudget` and `fetchTimeoutMs`: how the merges and the read-only fetches of missing heads were bounded |
-| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; wave N+1 lands after wave N |
+| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
 | `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |
@@ -237,8 +308,8 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.0.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.3.0, `parley.error` 2.0.0 and
+default command, `footprint`, and carries `footprint.composition` 1.4.0, `footprint.landing`
+1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

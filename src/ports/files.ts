@@ -1,6 +1,5 @@
-// Files footprint reads that are not git objects: the landing documents, the impact file, the
-// report, and the working tree's tracked files for the call-site scan. The adapter
-// (flyingrobots/footprint#108) owns the paths and the reads.
+// File content over the working tree or a fixed revision. The caller chooses the adapter for
+// documents, impact input, reports, call-site scanning, or Markdown hunk placement.
 import type { Failure } from "../symbols.ts";
 
 /**

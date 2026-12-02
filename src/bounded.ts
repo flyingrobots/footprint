@@ -15,7 +15,7 @@ export type Bounded =
   | { readonly ok: true; readonly code: number; readonly out: string; readonly err: string }
   | { readonly ok: false; readonly kind: "start" | "timeout" | "signal"; readonly reason: string };
 
-export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>): Promise<Bounded> {
+export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>, stdoutDecoder?: TextDecoder): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // Its own process group, so the deadline can stop the grandchildren too.
@@ -28,7 +28,7 @@ export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs:
   const timedOut: Bounded = { ok: false, kind: "timeout", reason: `${label} did not answer within ${timeoutMs} ms and was stopped` };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
-  const done = Promise.all([proc.exited, drain(outReader), drain(errReader)]);
+  const done = Promise.all([proc.exited, drain(outReader, stdoutDecoder), drain(errReader)]);
   const settled = await Promise.race([done, deadline]);
   clearTimeout(timer);
   if (settled === "timeout") {
@@ -68,8 +68,7 @@ export interface ByteReader {
 }
 
 /** A stream read to its end as text; cancelling the reader ends it early. */
-export async function drain(reader: ByteReader): Promise<string> {
-  const decoder = new TextDecoder();
+export async function drain(reader: ByteReader, decoder = new TextDecoder()): Promise<string> {
   let text = "";
   for (;;) {
     const { done, value } = await reader.read();

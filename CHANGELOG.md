@@ -7,6 +7,33 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Target containment** (flyingrobots/footprint#141). Composition 1.4.0 identifies
+  added lines already on the target, lists the contained paths, and names their introducing
+  merge pull requests where local history supports it. `--target` allows a separate integration
+  target for a stacked comparison.
+
+- **Configuration hunk key paths** (flyingrobots/footprint#130). Composition 1.3.0
+  reports typed before-and-after values for JSON and YAML hunks. It preserves ranges
+  when one side cannot be parsed and adds a ⬆️ Dependency bump observation for
+  changed dependency versions in recognized manifests.
+
+- **Markdown hunk headings** (flyingrobots/footprint#129). Composition 1.2.0 reports the
+  compared head's heading paths for Markdown hunks and marks headings introduced by the
+  hunk. It preserves outside and unplaced ranges and ignores fenced code.
+- **`.markdown` file classification** (flyingrobots/footprint#129). The documentation
+  extension rules now include `.markdown`, including in `spec/`. Under `skills/`, the
+  extension follows the existing configuration rule for Markdown instructions.
+
+- **Source hunk placements** (flyingrobots/footprint#128). Composition names the top-level
+  symbol and kind that enclose each source hunk, or records when a hunk is outside or why it is unplaced.
+  Hunks with removals use the base outline. The versioned result carries both line ranges and commit IDs in
+  `footprint.composition` 1.1.0.
+
+- **Pull request stacks** (flyingrobots/footprint#143). Intersecting work shows open pull requests
+  below and above the evaluated change and names the base branch. A direct open parent adds
+  ⏳ Waits on #N, and an observed stack adds 🧱 Stacked. Fork branch names, incomplete listings,
+  ambiguous parents, and cycles are handled explicitly. `footprint.overlap` moves to 2.4.0.
+
 - **A `git-footprint` binary** (flyingrobots/footprint#74), beside `footprint`, so an installed
   package runs as `git footprint <range>` and macOS's unrelated `/usr/bin/footprint` no longer
   matters. `bunx @flyingrobots/footprint` still runs `footprint` (checked against a packed
