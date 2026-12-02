@@ -14,7 +14,7 @@
 
 import { z } from "zod";
 import type { ByteReader } from "../bounded.ts";
-import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type Remote, type RemoteApi, type RemoteCompare } from "../remote.ts";
+import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 import { classifyFailure } from "./gh.ts";
 
@@ -106,6 +106,26 @@ async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number,
 }
 
 /** The two reads over `gh api`, unbounded: each call runs, under its deadline, when asked. */
+const CommitPulls = z.array(z.object({
+  number: z.int().positive(),
+  merged_at: z.string().nullable(),
+  merge_commit_sha: z.string().regex(FULL_COMMIT).nullable(),
+  base: z.object({ ref: z.string().min(1), repo: z.object({ full_name: z.string().min(1) }) }),
+}));
+
+function decodeCommitPulls(text: string): readonly CommitPullRequest[] | Failure {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch {
+    return { code: "gh.response_invalid", reason: "GitHub's commit pull request response was not JSON." };
+  }
+  const pulls = CommitPulls.safeParse(data);
+  if (!pulls.success) return { code: "gh.response_invalid", reason: "GitHub returned invalid commit pull request associations." };
+  if (pulls.data.length >= 100) return { code: "gh.commit_pulls_truncated", reason: "GitHub reached the commit pull request response limit." };
+  return pulls.data.filter((pull) => pull.merged_at !== null).map((pull) => ({
+    number: pull.number, baseRepository: pull.base.repo.full_name, baseBranch: pull.base.ref, mergeCommit: pull.merge_commit_sha,
+  }));
+}
+
 export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
   const read = async (args: string[], what: string, maxBytes: number): Promise<string | Failure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
@@ -122,6 +142,10 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
     async compare(base, head) {
       const out = await read(["api", `repos/{owner}/{repo}/compare/${base}...${head}`], compareLabel(base, head), 64 * MAX_CONTENT_BYTES);
       return typeof out === "string" ? parseCompare(out) : out;
+    },
+    async commitPullRequests(commit) {
+      const out = await read(["api", `repos/{owner}/{repo}/commits/${commit}/pulls?per_page=100`], `pull requests associated with ${commit.slice(0, 12)}`, 8 * MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeCommitPulls(out) : out;
     },
     content: (sha, path) => read(["api", "-H", "Accept: application/vnd.github.raw", contentsPath(sha, path)], contentLabel(sha, path), MAX_CONTENT_BYTES),
   };

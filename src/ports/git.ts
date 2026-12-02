@@ -78,3 +78,9 @@ export interface TargetGitPort extends Pick<HunkGitPort, "diffHunks"> {
   /** At most limit first-parent path changes, most recent first. */
   recentPathHistory(commit: CommitId, file: FileChange, limit: number): Promise<readonly PathHistoryEntry[] | Failure>;
 }
+
+export interface MergedHistoryGit {
+  relevantCommits(base: CommitId, target: CommitId, paths: readonly string[], limit: number): Promise<readonly CommitId[] | Failure>;
+  sharedPaths(commit: CommitId, paths: readonly string[]): Promise<readonly string[] | Failure>;
+  hasIntegrationCommit(base: CommitId, target: CommitId, integration: CommitId): Promise<boolean | Failure>;
+}

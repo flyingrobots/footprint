@@ -35,9 +35,17 @@ export interface RemoteCompare {
   readonly patches: ReadonlyMap<string, string | Failure>;
 }
 
+export interface CommitPullRequest {
+  readonly number: number;
+  readonly baseRepository: string;
+  readonly baseBranch: string;
+  readonly mergeCommit: string | null;
+}
+
 export interface Remote {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
+  commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
 }
 
@@ -45,6 +53,7 @@ export interface Remote {
 export interface RemoteApi {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
+  commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   readonly timeoutMs: number;
 }
 
@@ -69,6 +78,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
   let limited: Failure | null = null;
   const compares = new Map<string, Promise<RemoteCompare | Failure>>();
   const contents = new Map<string, Promise<string | Failure>>();
+  const pullRequests = new Map<string, Promise<readonly CommitPullRequest[] | Failure>>();
 
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
   const refused = (what: string): Failure | null => {
@@ -112,6 +122,20 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
         contents.set(key, p);
       }
       return p;
+    },
+    commitPullRequests: (commit) => {
+      if (!FULL_COMMIT.test(commit)) return Promise.resolve({ code: "gh.commit_unpinned", reason: "The commit is not pinned to a full object ID." });
+      let request = pullRequests.get(commit);
+      if (request === undefined) {
+        request = (async () => {
+          const no = refused(`pull requests associated with ${commit.slice(0, 12)}`);
+          if (no !== null) return no;
+          const result = await api.commitPullRequests(commit);
+          return "code" in result ? note(result) : result;
+        })();
+        pullRequests.set(commit, request);
+      }
+      return request;
     },
     stats: () => ({ calls, budget, timeoutMs: api.timeoutMs }),
   };

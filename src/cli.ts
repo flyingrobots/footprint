@@ -15,6 +15,8 @@ import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
+import { mergedTarget } from "./merged-target.ts";
+import { mergedHistoryGit } from "./adapters/git/merged-history.ts";
 import { targetContainment } from "./target-containment.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
@@ -171,8 +173,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
+  const ambiguous = ambiguousNumstatPaths(diff.stdout);
   const containment = await targetContainment(
-    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout),
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
@@ -235,8 +238,18 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
-  out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
+  const gh = ghFor(ctx.cwd);
+  const overlap = await crossPullRequest(ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
+  const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
+    .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
+  const merged = await mergedTarget(
+    mergedHistoryGit(ctx.cwd), gh, targetBase?.ok ? targetBase.ref : null, targetCommit, paths,
+    async () => gh === null ? null : (await rangeBranch(await git.symbolicRef(targetRef), await pullSource(gh, git), git)).branch,
+    ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
+    !overlap.available && overlap.code === "gh.rate_limited" ? { code: overlap.code, reason: overlap.reason } : undefined,
+  );
+  out.result({ kind: "overlap", range, overlap, merged, markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged) });
 }
 
 /**
@@ -247,6 +260,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 async function crossPullRequest(
   ctx: CommandContext,
   git: GitIdentityPort,
+  gh: GhPort | null,
   changed: readonly string[],
   headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
@@ -255,12 +269,10 @@ async function crossPullRequest(
 ): Promise<Overlap> {
   const out = ctx.out;
   // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
-  const ghAt = resolveGh();
-  if (ghAt === null) {
+  if (gh === null) {
     out.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
     return unavailableOverlap("gh.not_found", "gh is not installed or not on PATH");
   }
-  const gh = ghCli(ghAt, ctx.cwd);
   const pulls = await listOpenPullRequests(gh);
   if (isFailure(pulls)) {
     out.step("cross-pull-request overlap unavailable", `gh resolved but could not list the open pull requests (${pulls.code}); the result states the limitation rather than omitting the section`);

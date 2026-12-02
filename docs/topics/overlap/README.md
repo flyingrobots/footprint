@@ -1,13 +1,14 @@
 # Cross-pull-request overlap
 
 Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. footprint answers three questions in one run, as the fourth result beside the
+merge fails. footprint answers four questions in one run, as the fourth result beside the
 composition, the landing plan and the blast radius:
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
 3. **What is stacked above and below this pull request?** From the listed branch links.
+4. **Which merged pull requests touched the same paths on the target?** From Git history and GitHub associations.
 
 It reports. It does not change a branch, does not rebase anything, and is not a gate. It never
 writes to the clone: the merges it runs, and the pull request heads it fetches for them, live in a
@@ -36,6 +37,29 @@ heads ([merge results](#merge-results)), and the edge is compared at the
 [symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to look; a
 symbol-level one is a sharper reason; a conflicted merge says git will stop on those paths. A
 clean merge is textual evidence only: it does not say the two changes work together.
+
+## Merged pull requests on the target
+
+Footprint pins the target to the left endpoint of the range or to the separate
+`--target` ref. It finds the merge base of that commit and the candidate head.
+A first-parent Git log after that base supplies commits touching candidate paths.
+The diff against each commit's first parent confirms its shared paths. Both names
+of a candidate rename can match. The path lookup includes only literal names.
+
+The GitHub commit association supplies the pull request number. Footprint retains
+merged associations for the selected repository and checks the destination branch
+when it can confirm the branch name. The integration commit must be on the same
+first-parent history after the merge base. A rebase can associate several commits
+with the same pull request, so their paths combine in one row. A direct push with
+an empty association contributes no row.
+[GitHub commit associations](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
+
+Footprint considers up to 64 path-relevant target commits and uses the same
+32-call GitHub budget as the open-PR symbol analysis. That analysis runs first.
+A rate limit ends further API requests. Verifying a rebase integration point
+checks at most the first 1025 entries in the target's first-parent range.
+When a limit or failure leaves evidence incomplete, the report keeps the verified
+rows and shows the limitation.
 
 ## Stacked pull requests
 
@@ -441,4 +465,4 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.4.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-240).
+The JSON Lines result is `footprint.overlap` 2.5.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-250).

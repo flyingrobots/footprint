@@ -60,6 +60,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
     },
     remote: boundedRemote({
       timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
+      async commitPullRequests() { return []; },
       async compare(base, head) {
         return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
       },
