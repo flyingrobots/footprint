@@ -10,6 +10,7 @@ import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
 import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
@@ -189,12 +190,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const ambiguous = ambiguousNumstatPaths(diff.stdout);
+  const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, containment, files: changes, sections });
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, testDeclarations);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.

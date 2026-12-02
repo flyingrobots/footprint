@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Changed test declarations** (flyingrobots/footprint#131). Composition 1.5.0
+  records added and removed names found in changed test files for JavaScript, TypeScript,
+  Rust and Python. The human report shows a bounded list of declarations.
+
 - **Merged pull requests on the target** (flyingrobots/footprint#144). Overlap 2.5.0
   lists confirmed merged pull requests sharing paths with the candidate after the target merge
   base and reports gaps in the history or GitHub evidence.

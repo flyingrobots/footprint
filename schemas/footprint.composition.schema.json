@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.4.0",
-  "title": "footprint.composition 1.4.0",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.5.0",
+  "title": "footprint.composition 1.5.0",
   "description": "The result of a footprint run: what the change touches, by file kind, with the gut check, structural summary, source, Markdown and configuration hunk placements, and target containment evidence. Composition totals are computed from git diff --numstat.",
   "type": "object",
-  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "markdown_placements", "config_placements", "target_containment", "digest", "_schema"],
+  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "markdown_placements", "config_placements", "test_declarations", "target_containment", "digest", "_schema"],
   "properties": {
     "event": { "const": "result" },
     "t": { "type": "integer", "minimum": 0 },
@@ -88,6 +88,29 @@
         "files": { "type": "array", "items": { "$ref": "#/$defs/configFile" } }
       }
     },
+    "test_declarations": {
+      "type": "object",
+      "required": ["added", "removed", "unavailable"],
+      "additionalProperties": false,
+      "properties": {
+        "added": { "type": "array", "items": { "$ref": "#/$defs/testDeclaration" } },
+        "removed": { "type": "array", "items": { "$ref": "#/$defs/testDeclaration" } },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "side", "code", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "side": { "enum": ["base", "head", "both"] },
+              "code": { "type": "string", "minLength": 1 },
+              "reason": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "target_containment": {
       "type": "object",
       "required": ["target_ref", "target_commit", "status", "contained_files", "unavailable_files", "merged_pull_requests"],
@@ -101,15 +124,25 @@
         "merged_pull_requests": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true }
       }
     },
-    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements, markdown_placements, config_placements and target_containment (spec §7.1)" },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements, markdown_placements, config_placements, test_declarations and target_containment (spec §7.1)" },
     "_schema": {
       "type": "object",
       "required": ["id", "version"],
       "additionalProperties": false,
-      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.4.0" } }
+      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.5.0" } }
     }
   },
   "$defs": {
+    "testDeclaration": {
+      "type": "object",
+      "required": ["path", "name", "line"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "name": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    },
     "commit": {
       "type": ["string", "null"],
       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"

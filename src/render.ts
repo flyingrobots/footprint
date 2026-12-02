@@ -12,6 +12,7 @@ import type { UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { PullStack } from "./stack.ts";
+import type { TestDeclarations } from "./test-declarations.ts";
 import type { TargetContainment } from "./target-containment.ts";
 import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
@@ -136,6 +137,7 @@ export function compositionSections(
   budget: number = COMPOSITION_BUDGET,
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
+  testDeclarations?: TestDeclarations,
 ): CompositionSections {
   const targetBadge = alreadyOn(containment);
   const headline = changes.length === 0
@@ -150,7 +152,11 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    shrinkToFit(
+      { formatting: FORMATTING_SHOWN, tests: 10 },
+      (limits) => compositionEvidence(c, review, limits.formatting, testDeclarations, limits.tests),
+      available,
+    ).text,
     available,
     "the composition and structural evidence",
     true,
@@ -169,7 +175,9 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
-): Rendered<"formatting"> {
+  testDeclarations: TestDeclarations | undefined,
+  testLimit: number,
+): Rendered<"formatting" | "tests"> {
   const evidence: string[] = [];
   let formattingSize = 0;
   if (review != null) {
@@ -202,12 +210,36 @@ function compositionEvidence(
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
   evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
+  const tests = renderTestDeclarations(testDeclarations, testLimit);
+  if (tests !== "") evidence.push(tests);
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),
-    sizes: { formatting: formattingSize },
+    sizes: { formatting: formattingSize, tests: tests.length },
   };
 }
+
+function renderTestDeclarations(tests: TestDeclarations | undefined, limit: number): string {
+  if (tests === undefined) return "";
+  const { added, removed, unavailable } = tests;
+  const total = added.length + removed.length;
+  if (total === 0 && unavailable.length === 0) return "";
+  const fitsRow = ({ name, path }: { readonly name: string; readonly path: string }): boolean =>
+    name.length + path.length <= 512;
+  const shownAdded = added.filter(fitsRow).slice(0, limit);
+  const shownRemoved = removed.filter(fitsRow).slice(0, limit - shownAdded.length);
+  const lines = [
+    `**Test declarations** · ${added.length} added, ${removed.length} removed.`,
+    "Names come from changed lines in supported test files.",
+    ...shownAdded.map(({ name, path, line }) => `- Added ${codeSpan(name || '""')} in ${codeSpan(`${path}:${line}`)}.`),
+    ...shownRemoved.map(({ name, path, line }) => `- Removed ${codeSpan(name || '""')} in ${codeSpan(`${path}:${line}`)}.`),
+  ];
+  const omitted = total - shownAdded.length - shownRemoved.length;
+  if (omitted > 0) lines.push(`The receipt lists ${omitted} more declaration${omitted === 1 ? "" : "s"}.`);
+  if (unavailable.length > 0) lines.push("Some changed test paths could not be assessed. The receipt records the affected paths and reasons.");
+  return lines.join("\n");
+}
+
 
 function compositionFiles(changes: readonly FileChange[], limit: number): Rendered<"files"> {
   if (changes.length === 0) return { text: section("Where it changed", "No files changed."), sizes: { files: 0 } };

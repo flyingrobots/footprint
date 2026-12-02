@@ -28,7 +28,7 @@ Four result lines, in this order and in the same run: the composition, then the 
 the blast radius, then the cross-pull-request overlap. One result type per message, each with its
 own schema and its own version.
 
-### `footprint.composition` 1.4.0
+### `footprint.composition` 1.5.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -41,8 +41,18 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
 | `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
+| `test_declarations` | Literal names found on changed lines of supported test files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
-| `digest` | SHA-256 over the canonical JSON of the eight fields above, so two runs compare with one string |
+| `digest` | SHA-256 over the canonical JSON of the nine fields above, so two runs compare with one string |
+
+Test declaration detection applies to paths classified as test files. It scans JavaScript and
+TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
+`#[test]` and `proptest!` functions, and Python `def test_…` declarations.
+JavaScript and TypeScript names retain source spelling inside the quotes, including escapes.
+The added side uses the head path and line numbers. The removed side uses the base.
+The evidence describes declarations in the diff. Test execution and coverage have their own
+evidence. The human report shows up to ten declarations and directs readers to the receipt
+for omitted entries and unavailable reads.
 
 The target result reports `no_changes` for an empty range and `contained` when every path
 has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
@@ -322,7 +332,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.4.0, `footprint.landing`
+default command, `footprint`, and carries `footprint.composition` 1.5.0, `footprint.landing`
 1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
