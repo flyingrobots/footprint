@@ -43,8 +43,9 @@ Footprint reads the base and head names from the second GitHub listing. It
 uses a unique branch from the repository that GitHub listed to distinguish
 pull requests at a shared commit. It pins the symbolic ref with the range
 commit before listing pull requests and checks that the tracking remote
-belongs to that repository. It reports stack evidence when the later listing
-identifies the evaluated pull request uniquely. It puts the nearest open prerequisite first among the pull
+belongs to that repository. A local branch that tracks an upstream branch uses
+the configured upstream name. The later listing must identify one pull
+request, and its head branch must agree with any verified branch name. It puts the nearest open prerequisite first among the pull
 requests below and retains each parent link for the pull requests above.
 A fork can target a branch in the repository. A similarly named branch in the
 fork does not supply a parent for other pull requests in the repository.

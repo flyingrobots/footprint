@@ -353,8 +353,12 @@ async function rangeBranch(symbolic: string, source: PullSource | undefined, cwd
   const branch = symbolic.slice(branchPrefix.length);
   const configured = await runBounded(["git", "config", "--get", `branch.${branch}.remote`], cwd, 20_000, "read branch remote");
   if (!configured.ok || (configured.code !== 0 && configured.code !== 1)) return null;
-  const remote = configured.code === 0 ? configured.out.trim() : "origin";
-  return source.repositoryRemotes.includes(remote) ? branch : null;
+  if (configured.code === 1) return source.repositoryRemotes.includes("origin") ? branch : null;
+  if (!source.repositoryRemotes.includes(configured.out.trim())) return null;
+
+  const upstream = await runBounded(["git", "config", "--get-all", `branch.${branch}.merge`], cwd, 20_000, "read upstream branch");
+  if (!upstream.ok || upstream.code !== 0) return null;
+  return /^refs\/heads\/([^\r\n]+)$/.exec(upstream.out.trim())?.[1] ?? null;
 }
 
 /**

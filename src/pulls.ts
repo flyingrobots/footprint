@@ -80,6 +80,10 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
   if (self === null || latest === null) return { self, stack: null };
 
   const matches = rangeMatches(latest, head);
-  const stack = matches.length === 1 && matches[0] === self ? pullStack(latest, self, latest.length >= pulls.limit) : null;
+  const match = latest.find((pull) => pull.number === self);
+  const branchAgrees = head.branch === null || (match?.crossRepository === false && match.headBranch === head.branch);
+  const stack = matches.length === 1 && matches[0] === self && branchAgrees
+    ? pullStack(latest, self, latest.length >= pulls.limit)
+    : null;
   return { self, stack };
 }
