@@ -216,6 +216,13 @@ overlap, and the `digest` is what moves when they do.
 
 The JSON Lines result order follows evaluation. The Markdown report follows reading order and numbers its captions across the assembled report. Receipt fragments number captions within each result.
 
+### Sources in the human report
+
+The folded Sources appendix pairs each displayed caption with the command or computation behind
+it. Caption numbers follow the final reading order. When the size limit removes a table, its
+citation is removed too. Omitted rows are available in the corresponding result record. A detector
+that could only measure part of its input states that limitation separately.
+
 ### The size of the `--human` report
 
 GitHub rejects a comment body over **65536 characters**, and the report is one comment, so

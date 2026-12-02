@@ -410,7 +410,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n")));
+      return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n"), true));
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.
