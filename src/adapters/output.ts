@@ -23,7 +23,7 @@ import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import type { Codeowners } from "../codeowners.ts";
-import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
+import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE, WORKSPACE_SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
@@ -33,7 +33,7 @@ export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.5.0" 
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.2.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.3.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.5.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -227,11 +227,14 @@ function exportsPayload(exports: Exports) {
  * system of each individual call site rides the call site itself rather than being listed twice.
  */
 function systemsPayload(surface: ExportSurface) {
+  const workspace = surface.workspace;
+  const grouped = (workspace?.packages.length ?? 0) > 0;
   return {
-    rule: SYSTEM_RULE,
-    rule_detail: SYSTEM_RULE_DETAIL,
+    rule: grouped ? WORKSPACE_SYSTEM_RULE : SYSTEM_RULE,
+    rule_detail: grouped ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL,
     mitigation_rule: MITIGATION_RULE,
     unassigned: UNASSIGNED_SYSTEM,
+    ...((workspace?.unavailable.length ?? 0) > 0 ? { unavailable_workspace_manifests: workspace?.unavailable } : {}),
     systems: systemCounts(surfaceCallSiteRows(surface).map((r) => r.site)).map((c) => ({ system: c.system, call_sites: c.callSites })),
   };
 }

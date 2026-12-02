@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Workspace call-site systems** (flyingrobots/footprint#138). Blast radius
+  1.3.0 groups call sites by declared Cargo, npm, and pnpm workspace packages.
+  Paths outside packages use their first directory.
+
+
 - **Changed test declarations** (flyingrobots/footprint#131). Composition 1.5.0
   records added and removed names found in changed test files for JavaScript, TypeScript,
   Rust and Python. The human report shows a bounded list of declarations.
