@@ -374,3 +374,22 @@ test("a deleted Markdown file preserves its hunk and reports the deletion", asyn
     hunks: [{ ...hunk, locations: [{ kind: "unplaced", code: "git.hunk_file_deleted", reason: "The Markdown file was deleted in the evaluated range." }] }],
   }]);
 });
+
+test("ordinary prose with an equals sign between plus rules keeps its heading", async () => {
+  const text = ["+++", "One plus one = two", "", "## Real", "Changed text", "+++", "", "More"].join("\n");
+  const result = await places(text, [insertion(8)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 4, newHeading: false },
+  ]);
+});
+
+test("TOML metadata can begin with dotted quoted keys or an array of tables", async () => {
+  for (const field of ['config . "some key" = "Guide"', '[[config."some key"]]']) {
+    const text = ["+++", field, "# Metadata", "+++", "", "## Real", "Changed"].join("\n");
+    const result = await places(text, [insertion(3), insertion(7)]);
+    expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+      [{ kind: "outside" }],
+      [{ kind: "heading", path: ["Real"], line: 6, newHeading: false }],
+    ]);
+  }
+});

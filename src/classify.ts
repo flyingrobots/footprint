@@ -10,6 +10,9 @@ export type Category =
   | "generated"
   | "assets";
 
+const MARKDOWN_EXTENSIONS = "mdx?|markdown";
+const PROSE_EXTENSIONS = `${MARKDOWN_EXTENSIONS}|rst|adoc|txt`;
+
 /** Ordered: the first matching rule wins, so a test fixture counts as a test, not a source file. */
 const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   ["generated", /(^|\/)(dist|build|out|target|node_modules)\//],
@@ -21,7 +24,7 @@ const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   ["test", /(^|\/)(tests?|__tests__|fixtures?|testdata)\//],
   // `spec/` holds RSpec-style test code, and also a specification-first repository's prose
   // (flyingrobots/footprint#42): a documentation extension there falls through to the docs rules.
-  ["test", /(^|\/)spec\/(?!.*\.(md|mdx|markdown|rst|adoc|txt)$)/i],
+  ["test", new RegExp(String.raw`(^|/)spec/(?!.*\.(?:${PROSE_EXTENSIONS})$)`, "i")],
   ["test", /\.(test|spec)\.[cm]?[jt]sx?$/],
   ["test", /_test\.(go|py|rs)$/],
   // Lockfiles and generated-source names are name rules, so they come after the test rules: a test
@@ -39,13 +42,13 @@ const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   // path component, and any SKILL.md. `config` rather than a new category, which would change the
   // shipped footprint.composition schema's enum (flyingrobots/footprint#34). Before the docs rules,
   // after the test rules, so a skill fixture stays a test.
-  ["config", /(^|\/)skills\/(.+\/)?[^/]+\.mdx?$/i],
+  ["config", new RegExp(String.raw`(^|/)skills/(.+/)?[^/]+\.(?:${MARKDOWN_EXTENSIONS})$`, "i")],
   ["config", /(^|\/)SKILL\.md$/],
   // Licence and notice texts, by whole file name: extensionless, so without this they fall through
   // to source and read as code in an unanalysed language (flyingrobots/footprint#36).
   ["docs", /(^|\/)(LICENSE(\.[^/]+)?|NOTICE|COPYING)$/],
   ["docs", /(^|\/)docs?\//],
-  ["docs", /\.(md|mdx|markdown|rst|adoc|txt)$/i],
+  ["docs", new RegExp(String.raw`\.(?:${PROSE_EXTENSIONS})$`, "i")],
   ["assets", /\.(png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|otf|mp4|webm|pdf)$/i],
   ["config", /\.(json|ya?ml|toml|ini|env|conf|cfg)$/i],
   ["config", /(^|\/)\.[^/]+rc(\.[a-z]+)?$/],

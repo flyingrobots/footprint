@@ -427,3 +427,7 @@ describe("a code span shows a path with spaces at both ends exactly (flyingrobot
     expect(codeSpan("   ")).toBe("`   `");
   });
 });
+
+test("the .markdown extension follows the skills configuration rule", () => {
+  expect(classify("skills/x/notes.markdown")).toBe("config");
+});

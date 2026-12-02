@@ -40,6 +40,10 @@ const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
 const BLANK = /^[ \t]*$/;
+const YAML_FIELD = /^[\w"'-][^:]*:(?:[ \t]|$)/;
+const TOML_KEY_SEGMENT = /(?:[A-Za-z0-9_-]+|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*')/;
+const TOML_KEY = String.raw`${TOML_KEY_SEGMENT.source}(?:[ \t]*\.[ \t]*${TOML_KEY_SEGMENT.source})*`;
+const TOML_FIELD = new RegExp(String.raw`^(?:${TOML_KEY}[ \t]*=[ \t]*[^# \t]|\[[ \t]*${TOML_KEY}[ \t]*\][ \t]*(?:#.*)?$|\[\[[ \t]*${TOML_KEY}[ \t]*\]\][ \t]*(?:#.*)?$)`);
 const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r\n])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
@@ -206,13 +210,12 @@ function frontMatterEnd(lines: readonly string[]): number {
   const opener = lines[0]?.trimEnd();
   if (opener !== "---" && opener !== "+++") return 0;
   const yaml = opener === "---";
-  const field = yaml ? /^[\w"'-][^:]*:(?:[ \t]|$)/ : /^(?:[\w"'-][^=]*=|\[\[?[^\]]+\]\]?)/;
   let foundField = false;
   for (let index = 1; index < lines.length; index += 1) {
     const line = lines[index]?.trimEnd() ?? "";
     if (line === opener || (yaml && line === "...")) return foundField ? index + 1 : 0;
     if (foundField || BLANK.test(line) || line.trimStart().startsWith("#")) continue;
-    if (!field.test(line)) return 0;
+    if (!(yaml ? YAML_FIELD.test(line) : TOML_FIELD.test(line.trimStart()))) return 0;
     foundField = true;
   }
   return 0;
