@@ -11,15 +11,16 @@ export const SOURCES_FRAME_BUDGET = APPENDIX_OPEN.length + APPENDIX_CLOSE.length
 /** Keep a source record beside its caption until the bounded sections have been assembled. */
 export function caption(kind: CaptionKind, description: string, method: string): string {
   // The source record reserves at least as much space as its eventual Sources row.
-  return `_${kind} 0000. ${description}_\n<!-- footprint:source | ${kind} 0000 | ${description} | ${method} | -->`;
+  return `_${kind} 0000. ${description}_\n\u001f | ${kind} 0000 | ${description} | ${method} |`;
 }
 
 export function numberCaptions(markdown: string, includeSources = false): string {
   const next: Record<CaptionKind, number> = { Figure: 0, Table: 0, Listing: 0 };
   const sources: string[] = [];
   const body = markdown.replace(
-    /^_(Figure|Table|Listing) 0000\. ([^\n]+)_$(?:\n<!-- footprint:source (\| [^\n]+ \|) -->$)?/gm,
-    (_, kind: CaptionKind, description: string, source: string | undefined) => {
+    /^_(Figure|Table|Listing) 0000\. ([^\n]+)_$(?:\n\u001f (\| [^\n]+ \|)$)?/gm,
+    (block: string, kind: CaptionKind, description: string, source: string | undefined) => {
+      if (includeSources && source === undefined) return block;
       const number = ++next[kind];
       if (includeSources && source !== undefined) sources.push(source.replace(`| ${kind} 0000 |`, `| ${kind} ${number} |`));
       return `_${kind} ${number}. ${description}_`;

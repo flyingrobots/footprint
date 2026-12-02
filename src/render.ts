@@ -84,6 +84,11 @@ export interface CompositionSections {
 }
 
 /** Render each report section around its evidence. A section can be a single statement. */
+/** Provider text stays on its own line and cannot contain an internal citation record. */
+function evidenceText(text: string): string {
+  return noMentions(text.replace(/\r\n|[\u0000-\u001f\u007f]/g, " "));
+}
+
 function section(title: string, opening: string, ...parts: string[]): string {
   return [`## ${title}`, opening, ...parts].filter((part) => part !== "").join("\n\n");
 }
@@ -198,8 +203,7 @@ function compositionEvidence(
   evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
   return {
     text: section("Evidence", opening,
-      details("See composition and structural evidence", evidence.join("\n\n")),
-      "Figures computed from \`git diff --numstat\`."),
+      details("See composition and structural evidence", evidence.join("\n\n"))),
     sizes: { formatting: formattingSize },
   };
 }
@@ -257,16 +261,16 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const before = l.before_merge;
   const after = l.after_merge;
   const alert = before.unguarded
-    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${noMentions(before.unguarded_because)}`
+    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${evidenceText(before.unguarded_because)}`
     : "";
-  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${noMentions(item.says)}`);
+  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`);
   const itemsLeft = before.items.length - rows.length;
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
-  if (!before.unguarded && before.items.length === 0) rows.push(`- ${noMentions(before.unguarded_because)}`);
+  if (!before.unguarded && before.items.length === 0) rows.push(`- ${evidenceText(before.unguarded_because)}`);
   const steps = after.steps.slice(0, limit).map((step) =>
-    `- [ ] ${noMentions(step.step)} <sub>— \`${step.file}\` › ${noMentions(step.heading)}</sub>`);
+    `- [ ] ${evidenceText(step.step)} <sub>— ${codeSpan(step.file)} › ${evidenceText(step.heading)}</sub>`);
   const left = after.steps.slice(limit);
   if (left.length > 0) {
     const files = [...new Set(left.map((step) => step.file))].map((file) => codeSpan(file)).join(", ");
@@ -274,7 +278,7 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   }
   const body = [
     rows.length === 0 ? "" : `### Before merge\n\n${rows.join("\n")}`,
-    `### After merge\n\n${noMentions(after.statement)}`,
+    `### After merge\n\n${evidenceText(after.statement)}`,
     steps.join("\n"),
   ].filter((part) => part !== "").join("\n\n");
   return {
@@ -318,7 +322,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   const languages = languageCoverage(unanalysed);
   if (!exports.available) {
     out.push(
-      `Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.`,
+      `Export-surface diff unavailable (\`${exports.reason.code}\`): ${evidenceText(exports.reason.detail)}.`,
       "",
       FROM_GRAFT,
       "",
@@ -342,7 +346,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   const scan = s.callSiteScan;
   const opening = `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
     ` · \`${s.base}\` → \`${s.head}\`` +
-    (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${s.semverImpact}** change.`);
+    (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${evidenceText(s.semverImpact)}** change.`);
   if (rows.length === 0) {
     out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
   } else {
@@ -353,7 +357,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     // then removed, then added -- and prints them in the order the full table would.
     const kept = keepFirst(rows, limits.symbols, ([change]) => (change === "signature-changed" ? 0 : change === "removed" ? 1 : 2));
     const body = kept.map(([change, x]) =>
-      `| ${change} | \`${x.symbol}\` | ${pipes(codeSpan(x.file))} | ${x.kind ?? ""} | ` +
+      `| ${change} | ${pipes(codeSpan(x.symbol))} | ${pipes(codeSpan(x.file))} | ${x.kind === undefined ? "" : pipes(evidenceText(x.kind))} | ` +
       (scan.available ? `${x.callSites === undefined ? "—" : x.callSites.length} | ` : "") +
       `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`,
     );
@@ -374,7 +378,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   // (flyingrobots/footprint#11). Collapsed, because this is the longest part of the comment, and
   // stated when the scan could not run: an absent list would read as a symbol nothing calls.
   if (!scan.available) {
-    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.`), "");
+    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${evidenceText(scan.reason.detail)}.`), "");
   } else if (rows.length > 0) {
     const siteRows = surfaceCallSiteRows(s);
     const groups = groupBySystem(siteRows);
@@ -460,7 +464,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
     // A summarised symbol is assessed per system: one line per system it is called in.
     const assessed = (pick: "impact" | "dataFlow") =>
       systems.map(([sys]) => `${pipes(codeSpan(sys))}: ${cellText(impact?.forSystem(h.symbol, sys)?.[pick] ?? NOT_ASSESSED)}`).join("<br>");
-    return `| \`${h.symbol}\` | ${h.total} | ${per} | ${h.needLook} |` + (impact === undefined ? "" : ` ${assessed("impact")} | ${assessed("dataFlow")} |`);
+    return `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |` + (impact === undefined ? "" : ` ${assessed("impact")} | ${assessed("dataFlow")} |`);
   });
   const out = [
     `**Symbols with more than ${above} call sites** — counted by system instead of listed, because a name that common matches whole-word almost anywhere. The result line carries every site.`,
@@ -521,14 +525,14 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
     const a = impact.forRow(row.symbol, row.site.system, row.site.file);
     return ` ${cellText(a?.impact ?? NOT_ASSESSED)} | ${cellText(a?.dataFlow ?? NOT_ASSESSED)} |`;
   };
-  const body = kept.map((row) => `| \`${row.symbol}\` | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${assessed(row)}`);
+  const body = kept.map((row) => `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${assessed(row)}`);
   const title = `**${codeSpan(group.system)}** — ${group.rows.length} call site${group.rows.length === 1 ? "" : "s"}`;
   const notes: string[] = [];
   // One note per capped symbol, up to NOTES_SHOWN of them and never more than the row limit; the
   // symbols past that are counted together, so the total of omitted sites stays exact.
   const all = [...elided.entries()];
   const noted = all.slice(0, Math.max(0, Math.min(limit, NOTES_SHOWN)));
-  const rest = noted.map(([sym, n]) => `…and ${n} more for \`${sym}\``);
+  const rest = noted.map(([sym, n]) => `…and ${n} more for ${codeSpan(sym)}`);
   const more = all.slice(noted.length);
   if (more.length > 0) {
     const sites = more.reduce((n, [, c]) => n + c, 0);
@@ -553,8 +557,8 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
  * from one nothing references.
  */
 function unreferenced(symbols: readonly ExportedSymbol[], limit: number): string[] {
-  const none = symbols.filter((x) => x.callSites !== undefined && x.callSites.length === 0).map((x) => `\`${x.symbol}\``);
-  const missing = symbols.filter((x) => x.callSites === undefined).map((x) => `\`${x.symbol}\``);
+  const none = symbols.filter((x) => x.callSites !== undefined && x.callSites.length === 0).map((x) => codeSpan(x.symbol));
+  const missing = symbols.filter((x) => x.callSites === undefined).map((x) => codeSpan(x.symbol));
   const names = (all: readonly string[]): string => {
     const shown = all.slice(0, Math.max(0, limit));
     const left = all.length - shown.length;
@@ -646,13 +650,13 @@ function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, in
     if (xs.length === 0) return "no symbol";
     const shown = xs.slice(0, Math.min(limit, SYMBOLS_SHOWN));
     const left = xs.length - shown.length;
-    return shown.map((x) => `\`${x}\``).join(", ") + (left > 0 ? ` and ${left} more` : "");
+    return shown.map((x) => codeSpan(x)).join(", ") + (left > 0 ? ` and ${left} more` : "");
   };
   const out = level.files.slice(0, cap).map((f) => {
     const via = f.github === undefined ? "" : ` <sub>(${f.github.map((x) => (x === "a" ? a : b)).join(" and ")} read over the GitHub API)</sub>`;
     if (f.level === "symbol-disjoint") return `${indent}- ${codeSpan(f.path)}: different symbols — ${a} ${names(f.a!.symbols)}; ${b} ${names(f.b!.symbols)}${via}`;
     if (f.level === "symbol-overlapping") return `${indent}- ${codeSpan(f.path)}: the same symbols — ${names(f.shared!)}${via}`;
-    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${noMentions(f.reason ?? "no reason given")}`;
+    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${evidenceText(f.reason ?? "no reason given")}`;
   });
   const left = level.files.length - Math.min(level.files.length, cap);
   if (left > 0) out.push(`${indent}- <sub>${left} more shared file${left === 1 ? "" : "s"} at the symbol level omitted; the overlap result line carries every one.</sub>`);
@@ -668,7 +672,7 @@ function mergeText(m: MergeResult, limit: number): string {
     if (m.paths.length === 0) return "git merge-tree conflicts but names no single file (a directory-rename split, for one)";
     return `git merge-tree conflicts in ${shown.map((f) => codeSpan(f)).join(", ")}${left > 0 ? ` and ${left} more file${left === 1 ? "" : "s"}` : ""}`;
   }
-  return `merge result unavailable (\`${m.code}\`): ${noMentions(m.reason)}`;
+  return `merge result unavailable (\`${m.code}\`): ${evidenceText(m.reason)}`;
 }
 
 function stackLines(stack: PullStack | null, limit: number): readonly string[] {
@@ -707,7 +711,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
 
   if (!o.available) {
-    return { text: section("Intersecting work", noMentions(o.summary)), sizes: { pulls: 0 } };
+    return { text: section("Intersecting work", evidenceText(o.summary)), sizes: { pulls: 0 } };
   }
 
 
@@ -726,13 +730,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
   for (const p of o.overlapping.slice(0, limit)) {
-    out.push(`- **#${p.number}** ${noMentions(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
+    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
     out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  "));
   }
   if (o.overlapping.length > limit) out.push("", omitted(o.overlapping.length - limit, `pull request${o.overlapping.length - limit === 1 ? "" : "s"}`));
   if (o.overlapping.length > 0) out.push("");
 
-  for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${noMentions(u.title)} — files unknown: ${noMentions(u.reason)}`);
+  for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${evidenceText(u.title)} — files unknown: ${evidenceText(u.reason)}`);
   if (o.undetermined.length > limit) out.push("", omitted(o.undetermined.length - limit, `pull requests whose files are unknown`));
   if (o.undetermined.length > 0) out.push("");
 
@@ -746,7 +750,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
       .join("\n\n");
     const edges = o.conflicts.length === 0
       ? "No two open pull requests change the same file."
-      : o.conflicts.slice(0, limit).map((c) => [`- ${noMentions(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
+      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
       ...(o.conflicts.length > limit ? [omitted(o.conflicts.length - limit, `conflict${o.conflicts.length - limit === 1 ? "" : "s"}`)] : []),

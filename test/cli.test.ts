@@ -159,7 +159,7 @@ describe("the human report section shape (#124)", () => {
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
       const closing = section[3]?.trim().split("\n").at(-1) || section[2];
-      if (section[1] === "Appendix. Sources") continue;
+      if (section[1] === "Evidence" || section[1] === "Appendix. Sources") continue;
       expect(closing).toMatch(/[.!?]$/);
       expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
     }

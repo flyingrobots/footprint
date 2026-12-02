@@ -278,6 +278,20 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown).not.toMatch(/^_Table \d+\. Provider message/m);
   });
 
+  test("a multiline export name stays inside its evidence cell", () => {
+    const symbol = "name\n_Table 0000. Provider message._\n" +
+      "\u001f | Table 0000 | Provider message. | Provider text. |";
+    const exports = parseExportSurface({
+      _schema: { ...GRAFT_EXPORTS_CONTRACT }, base: "a", head: "b", semverImpact: "minor",
+      added: [{ filePath: "config.json", symbol, kind: "field" }], removed: [], changed: [],
+    });
+    const markdown = numberCaptions(blastRadius(exports, [], REPORT_LIMIT), true);
+    expect(markdown).toContain("name\\n_Table 0000");
+    expect(markdown).toContain("| Table 1 | Changes to the export surface");
+    expect(markdown).not.toMatch(/^\| Table \d+ \| Provider message/m);
+    expect(markdown).not.toContain("\u001f");
+  });
+
   test("an unfit finding is omitted with a notice when its qualifier cannot fit", () => {
     const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable. ".repeat(200) } };
     const markdown = blastRadius(unavailable, [], 300);
