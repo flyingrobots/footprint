@@ -311,15 +311,15 @@ export function blastRadius(
   limits: BlastLimits = BLAST_LIMITS,
   impact?: ImpactIndex,
 ): string {
-  const start = { symbols: limits.symbols, sites: limits.sites };
+  const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length };
   return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact), budget).text, budget, "the blast-radius section", true);
 }
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
-function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites"> {
+function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits & { readonly languages: number }, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites" | "languages"> {
   const out: string[] = [];
-  const sizes = { symbols: 0, sites: 0 };
-  const languages = languageCoverage(unanalysed);
+  const languages = languageCoverage(unanalysed, limits.languages);
+  const sizes = { symbols: 0, sites: 0, languages: languages.detail.length };
   if (!exports.available) {
     out.push(
       `Export-surface diff unavailable (\`${exports.reason.code}\`): ${evidenceText(exports.reason.detail)}.`,
@@ -597,7 +597,7 @@ const FROM_SCAN =
  * itself ran: present whether the exports section above succeeded, failed, or was unavailable
  * (flyingrobots/footprint#12).
  */
-function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary: string; detail: string } {
+function languageCoverage(unanalysed: readonly UnsupportedLanguage[], limit: number): { summary: string; detail: string } {
   if (unanalysed.length === 0) {
     return {
       summary: "",
@@ -606,8 +606,11 @@ function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary
   }
   const total = unanalysed.reduce((n, u) => n + u.count, 0);
   const count = `${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}`;
-  const byExtension = unanalysed.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
-  return { summary: `${count}.`, detail: `**${count}:** ${byExtension}.` };
+  const shown = unanalysed.slice(0, limit);
+  const left = unanalysed.length - shown.length;
+  const byExtension = shown.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
+  const omission = left === 0 ? "" : `${left} more language group${left === 1 ? "" : "s"} omitted. The blast-radius result carries them all.`;
+  return { summary: `${count}.`, detail: [byExtension === "" ? "" : `**${count}:** ${byExtension}.`, omission].filter((line) => line !== "").join(" ") };
 }
 
 const FROM_GRAFT =

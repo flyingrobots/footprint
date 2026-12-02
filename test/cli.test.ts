@@ -789,7 +789,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("# Footprint");
-    expect(r.stdout).toContain("Figures computed from `git diff --numstat`");
+    expect(r.stdout).toMatch(/^\| Table \d+ \| Changed lines and files by kind\. \| `git diff --numstat`/m);
   });
 
 

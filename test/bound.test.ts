@@ -244,6 +244,7 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown.length).toBeLessThanOrEqual(8192);
     expect(markdown.split("<details>", 1)[0]).toContain("300 changed files in unanalysed languages");
     expect(markdown).toContain("graft is unavailable");
+    expect(markdown).toMatch(/\d+ more language groups omitted/);
   });
 
   test("the additions section points to the complete result when the export table is omitted", () => {
