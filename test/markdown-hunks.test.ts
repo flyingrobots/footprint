@@ -190,3 +190,36 @@ test("HTML blocks cannot supply fake headings or start a Markdown fence", async 
     [{ kind: "heading", path: ["Real"], line: 12, newHeading: false }],
   ]);
 });
+
+test("a quoted paragraph can continue lazily before the next top-level heading", async () => {
+  const text = ["## Old", "", "> Quoted prose", "2. ~~~", "   ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("leaving a quoted fence does not continue the quote as a paragraph", async () => {
+  const text = ["## Old", "", "> ~~~", "> fenced", "2. ~~~", "   ## Fake", "   ~~~", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(6), insertion(10)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 9, newHeading: false }],
+  ]);
+});
+
+test("a link reference definition before a break does not become a heading", async () => {
+  const text = ["## Old", "", "[ref]: /guide", "---", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});
+
+test("reference-like text can stay in a Setext heading paragraph", async () => {
+  const text = ["Heading", "[ref]: /guide", "---", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Heading [ref]: /guide"], line: 1, newHeading: false },
+  ]);
+});

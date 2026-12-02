@@ -38,7 +38,9 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 const LIST_MARKER = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const BLOCK_QUOTE = /^ {0,3}>/;
+const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
+const BLANK = /^[ \t]*$/;
+const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\])+\]:[ \t]*(?:<[^<>\r\n]*>|[^ \t<>\r\n]+)(?:[ \t]+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
@@ -109,6 +111,60 @@ function withoutIndent(line: string, indent: number): string | null {
   return " ".repeat(column - indent) + line.slice(index);
 }
 
+function openingFence(line: string): string | null {
+  const match = FENCE.exec(line);
+  const marker = match?.[1];
+  if (marker === undefined || (marker[0] === "`" && (match?.[2] ?? "").includes("`"))) return null;
+  return marker;
+}
+
+function closesFence(line: string, opener: string): boolean {
+  const match = FENCE.exec(line);
+  const marker = match?.[1];
+  return marker !== undefined && marker[0] === opener[0] && marker.length >= opener.length && BLANK.test(match?.[2] ?? "");
+}
+
+function closesHtml(line: string, end: HtmlEnd): boolean {
+  return end === "blank" ? BLANK.test(line) : end.test(line);
+}
+
+type QuoteLeaf =
+  | { readonly kind: "paragraph" }
+  | { readonly kind: "fence"; readonly marker: string }
+  | { readonly kind: "html"; readonly end: HtmlEnd };
+
+function quoteLine(line: string): { readonly depth: number; readonly body: string } {
+  let depth = 0;
+  let body = line;
+  for (let match = QUOTE_MARKER.exec(body); match !== null; match = QUOTE_MARKER.exec(body)) {
+    depth += 1;
+    body = body.slice(match[0].length);
+  }
+  return { depth, body };
+}
+
+function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
+  if (previous?.kind === "fence") return closesFence(line, previous.marker) ? null : previous;
+  if (previous?.kind === "html") return closesHtml(line, previous.end) ? null : previous;
+
+  const inParagraph = previous?.kind === "paragraph";
+  const item = listItem(line, inParagraph);
+  const body = item?.body ?? line;
+  const continues = inParagraph && item === null;
+  const fence = openingFence(body);
+  if (fence !== null) return { kind: "fence", marker: fence };
+  const html = htmlEnd(body, continues);
+  if (html !== null) return closesHtml(body, html) ? null : { kind: "html", end: html };
+  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body) ||
+      (continues ? SETEXT.test(body) : LINK_REFERENCE.test(body))) return null;
+  return continues || withoutIndent(body, 4) === null ? { kind: "paragraph" } : null;
+}
+
+function interruptsQuotedParagraph(line: string): boolean {
+  return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
+    openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, true) !== null;
+}
+
 /** Scan document headings, keeping the original Git line numbers. */
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
@@ -116,6 +172,8 @@ function headingsOf(text: string): readonly Heading[] {
   let fence: { readonly marker: string; readonly indent: number } | null = null;
   let listIndent = 0;
   let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
+  let quoted: QuoteLeaf | null = null;
+  let quoteDepth = 0;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -130,15 +188,12 @@ function headingsOf(text: string): readonly Heading[] {
   for (const [index, raw] of text.split("\n").entries()) {
     const line = raw.replace(/\r$/, "");
     const lineNo = index + 1;
-    const blank = /^[ \t]*$/.test(line);
+    const blank = BLANK.test(line);
     if (fence !== null) {
       if (blank) continue;
       const body = withoutIndent(line, fence.indent);
       if (body !== null) {
-        const close = FENCE.exec(body);
-        const marker = close?.[1];
-        if (marker !== undefined && marker[0] === fence.marker[0] && marker.length >= fence.marker.length &&
-            /^[ \t]*$/.test(close?.[2] ?? "")) fence = null;
+        if (closesFence(body, fence.marker)) fence = null;
         continue;
       }
       // A fenced block in a list ends when the list item's indentation ends.
@@ -147,11 +202,22 @@ function headingsOf(text: string): readonly Heading[] {
     if (html !== null) {
       const body = withoutIndent(line, html.indent);
       if (blank || body !== null) {
-        if (html.end === "blank" ? blank : body !== null && html.end.test(body)) html = null;
+        if (closesHtml(body ?? "", html.end)) html = null;
         continue;
       }
       html = null;
     }
+
+    const quote = quoteLine(line);
+    if (quote.depth > 0) {
+      quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
+      quoteDepth = quote.depth;
+      paragraph = null;
+      continue;
+    }
+    if (quoted?.kind === "paragraph" && !interruptsQuotedParagraph(line)) continue;
+    quoted = null;
+    quoteDepth = 0;
 
     if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
     const underline = SETEXT.exec(line)?.[1];
@@ -168,16 +234,15 @@ function headingsOf(text: string): readonly Heading[] {
       paragraph = null;
     }
     const body = item?.body ?? withoutIndent(line, listIndent) ?? "";
-    const fenceMatch = FENCE.exec(body);
-    const marker = fenceMatch?.[1];
-    if (marker !== undefined && (marker[0] === "~" || !(fenceMatch?.[2] ?? "").includes("`"))) {
+    const marker = openingFence(body);
+    if (marker !== null) {
       fence = { marker, indent: listIndent };
       paragraph = null;
       continue;
     }
     const closingHtml = htmlEnd(body, paragraph !== null);
     if (closingHtml !== null) {
-      if (closingHtml === "blank" || !closingHtml.test(body)) html = { end: closingHtml, indent: listIndent };
+      if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent };
       paragraph = null;
       continue;
     }
@@ -196,7 +261,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    if (blank || underline !== undefined || BLOCK_QUOTE.test(line) || thematicBreak) {
+    if (blank || underline !== undefined || thematicBreak || (paragraph === null && LINK_REFERENCE.test(line))) {
       paragraph = null;
     } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };
