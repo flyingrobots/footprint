@@ -333,6 +333,18 @@ describe("declarations named by composition (#131)", () => {
       "    '''",
       "",
     ].join("\n"));
+    writeFileSync(join(dir, "tests", "syntax.test.tsx"), [
+      "const example = <pre>",
+      'test("JSX prose", () => {});',
+      "</pre>;",
+      "test(",
+      "  /* first argument",
+      "     with a documentation comment */",
+      "  'comment before literal',",
+      "  () => {},",
+      ");",
+      "",
+    ].join("\n"));
     writeFileSync(join(dir, "src", "inline.ts"), "test('source file', () => {});\n");
     git("add", ".");
     git("commit", "--no-gpg-sign", "-qm", "change declarations");
@@ -367,6 +379,7 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/report.test.ts", name: "inline case", line: 18 },
         { path: "tests/report.test.ts", name: "multiline real test", line: 23 },
         { path: "tests/report.test.ts", name: "body only", line: 26 },
+        { path: "tests/syntax.test.tsx", name: "comment before literal", line: 7 },
         { path: "tests/test_report.py", name: "test_receipt", line: 1 },
       ],
     });
@@ -393,10 +406,10 @@ describe("declarations named by composition (#131)", () => {
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
     expect(markdown).toContain("## What it adds");
-    expect(markdown).toContain("**Test declarations on changed lines** · 14 on added lines, 2 on removed lines.");
+    expect(markdown).toContain("**Test declarations on changed lines** · 15 on added lines, 2 on removed lines.");
     expect(markdown).toContain("A declaration can appear on both sides.");
     expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
-    expect(markdown).toContain("The receipt lists 6 more declarations.");
+    expect(markdown).toContain("The receipt lists 7 more declarations.");
   });
 
   test("a body-only edit describes both changed lines without an addition heading", async () => {
