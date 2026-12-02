@@ -11,6 +11,7 @@ import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
+import { gitHunks } from "../src/adapters/git/hunks.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -1041,7 +1042,9 @@ describe("the CLI speaks the Parley output protocol", () => {
     writeFileSync(decoder, obsolete + newLine);
     writeFileSync(join(dir, "src/recovery.ts"), 'import { decode } from "./decoder";\nexport const recovery = decode("from target");\n');
     writeFileSync(join(dir, "src/target.dat"), "\0decode\n");
+    writeFileSync(join(dir, "target-note.txt"), "decode appears outside the invocation directory\n");
     const target = commit("add the signature and target-only recovery");
+    expect(await gitHunks(join(dir, "src")).targetCandidatePaths(target, ["decode"])).toContain("target-note.txt");
     git("update-ref", "refs/remotes/origin/main", target);
 
     git("switch", "-q", "candidate");
@@ -1060,6 +1063,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         { file: "src/decoder.ts", line: 2 },
         { file: "src/recovery.ts", line: 1 },
         { file: "src/recovery.ts", line: 2 },
+        { file: "target-note.txt", line: 1 },
       ] }],
     });
     const receipts = receiptOf(records);
