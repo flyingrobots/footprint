@@ -30,6 +30,7 @@ interface Comment { id: number; login: string; body: string; created_at: string 
 interface Answer { out?: string; err?: string; code?: number; sleep?: number }
 interface State {
   login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number;
+  limitOpenListingAt?: number; checkoutOnFirstList?: string;
   pulls?: unknown; files?: Record<string, string[]>; repository?: unknown; api?: Record<string, Answer>; fail?: Record<string, { err: string; code?: number }>;
 }
 
@@ -51,6 +52,12 @@ const failing = state.fail?.[args.join(" ")];
 if (failing !== undefined) fail(failing.err, failing.code ?? 1);
 
 if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
+  const lists = state.calls.filter(({ args: request }) => request[0] === "pr" && request[1] === "list").length;
+  if (state.limitOpenListingAt === lists) fail("API rate limit exceeded");
+  if (lists === 1 && state.checkoutOnFirstList !== undefined) {
+    const moved = Bun.spawnSync(["git", "switch", "-q", state.checkoutOnFirstList]);
+    if (!moved.success) fail(moved.stderr.toString());
+  }
   out(state.pulls);
 } else if (args[0] === "pr" && args[1] === "diff" && state.files !== undefined) {
   const files = state.files[String(args[2])];
