@@ -83,7 +83,8 @@ test("uses rendered issue links in place of raw hash text", () => {
   const decoded = decodePullIssueLinks(JSON.stringify({
     data: { repository: { pullRequest: {
       body: "See #12. An HTML comment mentions #13 and a code span mentions #14.",
-      bodyHTML: '<p>See <a href="https://github.com/example/footprint/issues/12">#12</a> and <code>#14</code>.</p>',
+      bodyHTML: '<p>See <a href="https://github.com/example/footprint/issues/12">#12</a> and <code>#14</code>.</p>'
+        + "<a title=\"An example showing href='/example/footprint/issues/145'\" href=\"https://example.org/docs\">Documentation</a>",
       closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
     } } },
   }));
