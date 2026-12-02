@@ -28,7 +28,7 @@ Four result lines, in this order and in the same run: the composition, then the 
 the blast radius, then the cross-pull-request overlap. One result type per message, each with its
 own schema and its own version.
 
-### `footprint.composition` 1.3.0
+### `footprint.composition` 1.4.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -41,7 +41,8 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
 | `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
-| `digest` | SHA-256 over the canonical JSON of the seven fields above, so two runs compare with one string |
+| `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
+| `digest` | SHA-256 over the canonical JSON of the eight fields above, so two runs compare with one string |
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
@@ -302,7 +303,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.3.0, `footprint.landing`
+default command, `footprint`, and carries `footprint.composition` 1.4.0, `footprint.landing`
 1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
