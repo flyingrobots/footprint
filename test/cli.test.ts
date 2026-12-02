@@ -438,7 +438,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         base: { ref: branch, repo: { full_name: "example/project" } } };
     }
 
-    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean } = {}) {
+    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean } = {}) {
       const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
@@ -457,7 +457,8 @@ describe("the CLI speaks the Parley output protocol", () => {
         ...(options.moveCheckout ? { checkoutOnFirstList: "candidate" } : {}),
         repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
         api: {
-          [endpoint(repo.ordinary)]: { out: JSON.stringify([association(repo.ordinary, 41)]) },
+          [endpoint(repo.ordinary)]: options.ordinaryRate ? { err: "API rate limit exceeded", code: 1 } :
+            { out: JSON.stringify([association(repo.ordinary, 41)]) },
           [endpoint(repo.unrelated)]: { out: JSON.stringify([association(repo.unrelated, 42)]) },
           [endpoint(repo.squash)]: options.rateLimited ? { err: "API rate limit exceeded", code: 1 } :
             { out: JSON.stringify([association(options.missingIntegration ? null : repo.squash, 43)]) },
@@ -544,6 +545,15 @@ describe("the CLI speaks the Parley output protocol", () => {
         status: "unavailable", reason: { code: "gh.rate_limited" },
       });
       expect(apiCalls).toEqual([]);
+    });
+
+    test("states an earlier integration limitation and the rate limit that stops the scan", async () => {
+      const { record, markdown } = await measure({ missingIntegration: true, ordinaryRate: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "partial", pull_requests: [], reason: { code: "gh.rate_limited" },
+      });
+      expect(markdown).toContain("rate limit");
+      expect(markdown).toContain("GitHub did not give a verified integration commit for #43.");
     });
 
     test("states that a merged association has no verified integration commit", async () => {
