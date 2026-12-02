@@ -3,6 +3,7 @@ import type { FileChange } from "../src/footprint.ts";
 import { sourceHunkPlacements, type DiffHunk } from "../src/hunks.ts";
 import type { HunkGitPort } from "../src/ports/git.ts";
 import { memoryGraft } from "./fakes/graft.ts";
+import { memoryHunkGit } from "./fakes/git-hunks.ts";
 
 setDefaultTimeout(0);
 
@@ -14,11 +15,12 @@ function hunk(baseStart: number, baseCount: number, headStart: number, headCount
   return { base: { start: baseStart, count: baseCount }, head: { start: headStart, count: headCount } };
 }
 
-function memoryGit(hunks: readonly DiffHunk[]): HunkGitPort {
-  return {
-    async diffHunks() { return hunks; },
-    async readFile(commit, file) { return `${commit}:${file}`; },
-  };
+function memoryGit(hunks: readonly DiffHunk[], paths: readonly string[] = [path]): HunkGitPort {
+  return memoryHunkGit({
+    ...range,
+    hunks: new Map(paths.map((file) => [file, hunks])),
+    files: new Map(paths.flatMap((file) => Object.values(range).map((commit) => [`${commit}\0${file}`, `${commit}:${file}`]))),
+  });
 }
 
 test("places each source hunk against the correct outline and includes the end of a symbol", async () => {
@@ -53,7 +55,7 @@ test("keeps spanning hunks and missing outline evidence visibly unplaced", async
     ],
   } } });
 
-  const result = await sourceHunkPlacements([change, unsupported], range, memoryGit([spanning]), outline);
+  const result = await sourceHunkPlacements([change, unsupported], range, memoryGit([spanning], [path, unsupported.path]), outline);
   expect(result.files).toMatchObject([
     { path, hunks: [{ ...spanning, side: "head", placement: { kind: "unplaced", code: "hunk.crosses_symbol_boundary" } }] },
     { path: unsupported.path, hunks: [{ ...spanning, side: "head", placement: { kind: "unplaced", code: "graft.outline_failed" } }] },
@@ -69,7 +71,7 @@ test("reads a rename's base outline under the former path and states the outline
     ["base:" + before]: [{ symbol: "original", kind: "function", start: 2, end: 6 }],
   } } });
 
-  const result = await sourceHunkPlacements([renamed], range, memoryGit([removal, addition]), outline, 1);
+  const result = await sourceHunkPlacements([renamed], range, memoryGit([removal, addition], [path, before]), outline, 1);
   expect(result).toMatchObject({
     outlinesRun: 1,
     outlineBudget: 1,
@@ -108,4 +110,16 @@ test("seeded random hunk ranges only name symbols enclosing their full range", a
     if (enclosing === undefined) expect(placement.kind).not.toBe("symbol");
     else expect(placement).toEqual({ kind: "symbol", name: enclosing.symbol, symbolKind: enclosing.kind });
   }
+});
+
+test("keeps unavailable Git ranges distinct from a file without changed lines", async () => {
+  const binary = { path: "src/binary.ts", added: 0, removed: 0, binary: true };
+  const mode = { path: "src/mode.ts", added: 0, removed: 0, binary: false };
+  const result = await sourceHunkPlacements([binary, mode, change], range, memoryGit([], []), null);
+  expect(result.outlinesRun).toBe(0);
+  expect(result.files).toMatchObject([
+    { path: binary.path, hunks: null, reason: { code: "git.hunks_binary" } },
+    { path: mode.path, hunks: [] },
+    { path, hunks: null, reason: { code: "git.hunks_failed" } },
+  ]);
 });

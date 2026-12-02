@@ -28,7 +28,7 @@ Four result lines, in this order and in the same run: the composition, then the 
 the blast radius, then the cross-pull-request overlap. One result type per message, each with its
 own schema and its own version.
 
-### `footprint.composition` 1.0.0
+### `footprint.composition` 1.1.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -38,7 +38,26 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `composition` | `files`, `added`, `removed`, `binaryFiles`, and `byCategory` rows that sum to the totals (the invariant under test) |
 | `gut_check` | The `headline` and the `flags`, observations and never verdicts |
 | `structural` | `available: false` when graft could not be resolved or failed; otherwise the counts and `breakingChanges`, which is `graft struct review`'s list (the `--human` line says so; the blast radius's `semver_impact` is `graft struct exports`'s reading, a separate measure). The section is stated, never omitted. |
-| `digest` | SHA-256 over the canonical JSON of the four fields above, so two runs compare with one string |
+| `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
+| `digest` | SHA-256 over the canonical JSON of the five fields above, so two runs compare with one string |
+
+Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
+`previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
+`git diff -U0`. Line ranges start at one. A side with no changed lines has a zero count and keeps
+Git's anchor, which can be zero. Placement uses the base outline for a hunk with removals,
+including replacements, and the head outline for an insertion.
+
+Placement has three outcomes. `symbol` names the single top-level symbol that encloses the
+entire hunk and gives its `symbol_kind`. `outside` means the range intersects no top-level
+symbol in a usable outline. `unplaced` includes a code and reason, such as a hunk crossing
+a symbol boundary or a file Graft cannot outline. A file with no text changes has an empty
+`hunks` array. If Git cannot supply ranges, including for a binary file, `hunks` is null
+and the file has its own reason.
+
+The placement pass uses at most 24 Graft outlines per run and records the count in
+`outlines_run`. It reads at most one outline per selected file side. The composition field
+is available in JSON Lines and the receipt. Rendering the placements is tracked separately.
+[Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
 
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
 `markdown` (the composition's Markdown evidence, with its own caption numbering).
@@ -238,7 +257,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.0.0, `footprint.landing`
+default command, `footprint`, and carries `footprint.composition` 1.1.0, `footprint.landing`
 1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`

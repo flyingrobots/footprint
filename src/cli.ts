@@ -10,6 +10,8 @@ import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { sourceHunkPlacements } from "./hunks.ts";
+import { gitHunks } from "./adapters/git/hunks.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -128,7 +130,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const composition = compose(changes);
   const gut = gutCheck(composition);
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET);
-  out.result({ kind: "composition", range, composition, gut, review, files: changes, sections });
+  const hunkRange = baseRef.ok && baseId !== null && headId !== null
+    ? { base: baseRef.ref, head: headId }
+    : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
+  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, gitHunks(ctx.cwd), graft);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.

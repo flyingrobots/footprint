@@ -28,7 +28,7 @@ const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
 const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
-byPair.set("footprint.composition@1.0.0", ajv.compile(COMPOSITION));
+byPair.set("footprint.composition@1.1.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.1.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.4.0", ajv.compile(OVERLAP));
@@ -231,9 +231,17 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(out[0]).toMatchObject({ event: "run", seq: 0, tool: "footprint" });
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
     const result = out.find((o) => o.event === "result") as Line & { composition: { files: number; byCategory: { added: number; removed: number }[]; added: number; removed: number }; structural: { available: boolean }; digest: string };
-    expect(result._schema).toEqual({ id: "footprint.composition", version: "1.0.0" });
+    expect(result._schema).toEqual({ id: "footprint.composition", version: "1.1.0" });
     expect(result.composition.byCategory.reduce((n, c) => n + c.added + c.removed, 0)).toBe(result.composition.added + result.composition.removed);
     expect(typeof result.structural.available).toBe("boolean");
+    const hunk = { base: { start: 2, count: 2 }, head: { start: 2, count: 2 }, side: "base" };
+    const placements = result.hunk_placements as { outline_budget: number; files: Array<{ path: string; hunks: unknown }> };
+    expect(placements.outline_budget).toBe(24);
+    const renderHunks = placements.files.find((file) => file.path === "src/render.ts")?.hunks;
+    expect(renderHunks).toMatchObject([hunk]);
+    if (process.env.FOOTPRINT_REQUIRE_GRAFT === "1") {
+      expect(renderHunks).toEqual([{ ...hunk, placement: { kind: "symbol", name: "render", symbol_kind: "function" } }]);
+    }
     const receipt = receiptOf(out);
     expect(receipt[0]!.event).toBe("receipt.head");
     expect(receipt.at(-1)).toMatchObject({ event: "end", status: 0 });
@@ -406,7 +414,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.0.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.1.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -437,7 +445,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.0.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.1.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.1.0", "footprint.overlap@2.4.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

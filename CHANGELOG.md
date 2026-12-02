@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Source hunk placements** (flyingrobots/footprint#128). Composition names the top-level
+  symbol and kind that enclose each source hunk, or records when a hunk is outside or why it is unplaced.
+  Hunks with removals use the base outline. The versioned result carries both line ranges in
+  `footprint.composition` 1.1.0.
+
 - **Pull request stacks** (flyingrobots/footprint#143). Intersecting work shows open pull requests
   below and above the evaluated change and names the base branch. A direct open parent adds
   ⏳ Waits on #N, and an observed stack adds 🧱 Stacked. Fork branch names, incomplete listings,

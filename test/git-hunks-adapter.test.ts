@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitHunks } from "../src/adapters/git/hunks.ts";
+import { memoryHunkGit } from "./fakes/git-hunks.ts";
 
 setDefaultTimeout(0);
 
@@ -36,16 +37,24 @@ test("Git supplies separate zero-context insertion and removal ranges for a lite
   const head = commit("head");
   git("config", "diff.interHunkContext", "100");
 
-  const port = gitHunks(dir);
   const change = { path, added: 1, removed: 1, binary: false };
-  expect(await port.diffHunks(base, head, change)).toEqual([
+  const hunks = [
     { base: { start: 2, count: 0 }, head: { start: 3, count: 1 } },
     { base: { start: 7, count: 1 }, head: { start: 7, count: 0 } },
-  ]);
-  expect(await port.readFile(base, path)).toBe(before);
-  expect(await port.readFile(head, path)).toBe(after);
-  expect(await port.readFile(base, "not tracked.ts")).toBeNull();
-  expect(await port.diffHunks(base, head, { ...change, added: 2 })).toMatchObject({ code: "git.hunks_unreadable" });
+  ];
+  const adapter = gitHunks(dir);
+  const fake = memoryHunkGit({
+    base, head, hunks: new Map([[path, hunks]]),
+    files: new Map([[`${base}\0${path}`, before], [`${head}\0${path}`, after]]),
+  });
+
+  for (const port of [adapter, fake]) {
+    expect(await port.diffHunks(base, head, change)).toEqual(hunks);
+    expect(await port.readFile(base, path)).toBe(before);
+    expect(await port.readFile(head, path)).toBe(after);
+    expect(await port.readFile(base, "not tracked.ts")).toBeNull();
+  }
+  expect(await adapter.diffHunks(base, head, { ...change, added: 2 })).toMatchObject({ code: "git.hunks_unreadable" });
 });
 
 test("Git compares the two file blobs of a rename and preserves their paths for content reads", async () => {
