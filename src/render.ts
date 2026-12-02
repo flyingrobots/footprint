@@ -168,15 +168,16 @@ function compositionEvidence(
     if (s.symbolsAdded + s.symbolsRemoved + s.symbolsChanged === 0 && s.structural === 0) {
       evidence.push("- No symbol was added, removed or changed. Nothing's public shape moved.");
     }
-  } else {
-    evidence.push(c.files === 0
-      ? "Structural analysis was unnecessary for an empty diff."
-      : "Structural analysis unavailable: graft could not be resolved.");
   }
 
+  const opening = review != null
+    ? "Git measures the line counts, and graft supplies the structural observations."
+    : c.files === 0
+      ? "Git measured an empty diff. Structural analysis was unnecessary."
+      : "Git measured the line counts. Structural analysis unavailable.";
   evidence.push(table(c), caption("Table", "Changed lines and files by kind."));
   return {
-    text: section("Evidence", "Git measures the line counts, and graft supplies the structural observations.",
+    text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n")),
       "Figures computed from \`git diff --numstat\`."),
     sizes: { formatting: formattingSize },
@@ -190,19 +191,20 @@ function compositionFiles(changes: readonly FileChange[], limit: number): Render
     const kind = classify(file.path);
     byCategory.set(kind, [...(byCategory.get(kind) ?? []), file]);
   }
-  let room = limit;
-  const groups: string[] = [];
-  for (const [kind, files] of byCategory) {
-    const shown = files.slice(0, room);
-    room -= shown.length;
-    if (shown.length === 0) continue;
-    groups.push(`**${kind}**\n\n${shown.map((file) => `- ${codeSpan(file.path)} ${file.binary ? "(binary)" : `+${file.added}/-${file.removed}`}`).join("\n")}`);
+  const ordered = [...byCategory.entries()].flatMap(([kind, files]) =>
+    files.map((file) => ({ kind, file })));
+  const visible = ordered.slice(0, limit);
+  const parts: string[] = [];
+  if (visible.length > 0) {
+    const rows = visible.map(({ kind, file }) => `| ${pipes(codeSpan(file.path))} | ${file.binary ? `${kind} (binary)` : kind} | ${file.binary ? "—" : file.added} | ${file.binary ? "—" : file.removed} |`);
+    parts.push(["| File | Kind | Added | Removed |", "| --- | --- | ---: | ---: |", ...rows].join("\n"),
+      caption("Table", "Changed paths by file kind."));
   }
-  const omitted = Math.max(0, changes.length - limit);
+  const omitted = changes.length - visible.length;
   if (omitted > 0) {
-    groups.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
+    parts.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
   }
-  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, groups.join("\n\n"));
+  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, parts.join("\n\n"));
   return {
     text: section("Where it changed", "The changed paths are grouped by file kind.",
       listing, "The receipt carries the complete list with a line count for each path."),
@@ -649,7 +651,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
-    return shown.map((f) => codeSpan(f)).join(", ") + (left > 0 ? ` and ${left} more file${left === 1 ? "" : "s"}` : "");
+    const paths = shown.map((f) => codeSpan(f)).join(", ");
+    return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
   for (const p of o.overlapping.slice(0, limit)) {
     out.push(`- **#${p.number}** ${noMentions(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
@@ -683,13 +686,17 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  const method: string[] = [];
-  if (o.truncated) method.push(`The pull-request list came back at the ${o.limit}-request limit; there may be more.`);
-  method.push("<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method = "<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`);
-  out.push(details("See how the overlaps and waves were measured", method.join("\n\n")));
-  const text = section("Intersecting work", `**${o.summary}**`, out.join("\n").trim(),
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
+  out.push(details("See how the overlaps and waves were measured", method));
+  const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
+  const opening = [
+    `**${o.summary}**`,
+    sharedPaths.length === 0 ? "" : `Shared paths: ${files(sharedPaths)}.`,
+    o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
+  ].filter((part) => part !== "").join("\n\n");
+  const text = section("Intersecting work", opening, out.join("\n").trim(),
     `This change against its base: ${mergeText(o.baseMerge, limit)}.`);
   return { text, sizes: { pulls: text.length } };
 }

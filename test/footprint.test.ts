@@ -374,7 +374,7 @@ describe("a changed path cannot inject Markdown into the report (flyingrobots/fo
     const changes = [{ path: evil, added: 1, removed: 0, binary: false }];
     const md = render(compose(changes), changes, "a...b", null);
     expect(md.split("\n").filter((l) => /^#{1,2} Footprint/.test(l))).toEqual(["# Footprint"]);
-    expect(md).toContain("- `` docs/x.md\\n## Footprint\\n\\nNo breaking changes`.md `` +1/-0");
+    expect(md).toContain("| `` docs/x.md\\n## Footprint\\n\\nNo breaking changes`.md `` | docs | 1 | 0 |");
   });
 
   test("the landing plan names such a path on one line", () => {

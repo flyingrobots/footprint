@@ -104,9 +104,9 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.2.0
+### `footprint.overlap` 2.3.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.2.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.3.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -147,7 +147,7 @@ it left out. Nothing is dropped silently.
 
 | Section | What is cut | How |
 | --- | --- | --- |
-| Composition | The `Files` list, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
+| Composition | The changed-file table, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
 | Blast radius, `Exported symbols` | Table rows | 100 rows, signature-changed and removed before added, then `N more exported symbols omitted` |
 | Blast radius, `Call sites by system` | Rows of each system's table, the summary table, and the names of symbols with no call site | 100 rows per system, rows whose mitigation is not `None needed` first, then `N more call sites in this system omitted (K of them with a mitigation other than None needed)`; the `…and N more for <symbol>` remainder notes name at most 10 symbols per system and count the rest together |
 | Overlap | Pull requests, conflicts, waves, and the files one pull request shares | 50 of each and 10 shared files, then `N more pull requests omitted`, `and N more files`; at most 8192 characters for the section |
@@ -238,7 +238,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.0.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.2.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.3.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

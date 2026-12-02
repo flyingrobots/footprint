@@ -164,7 +164,7 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(md.length).toBeLessThanOrEqual(10_000);
     const said = /(\d+) more files? omitted/.exec(md);
     expect(said).not.toBeNull();
-    const listed = md.split("\n").filter((l) => /^- `data\//.test(l)).length;
+    const listed = md.split("\n").filter((l) => /^\| `data\//.test(l)).length;
     expect(listed + Number(said![1])).toBe(4000);
     expect(md).toContain("the `files` field of the receipt carries every one");
   });
