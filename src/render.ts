@@ -207,7 +207,7 @@ function compositionFiles(changes: readonly FileChange[], limit: number): Render
   const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, parts.join("\n\n"));
   return {
     text: section("Where it changed", "The changed paths are grouped by file kind.",
-      listing, "The receipt carries the complete list with a line count for each path."),
+      listing, "The receipt carries the complete path list and the available line counts."),
     sizes: { files: listing.length },
   };
 }
@@ -293,16 +293,17 @@ export function blastRadius(
 function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites"> {
   const out: string[] = [];
   const sizes = { symbols: 0, sites: 0 };
+  const languages = unanalysedSection(unanalysed);
   if (!exports.available) {
     out.push(
       `Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.`,
       "",
       FROM_GRAFT,
-      "",
-      unanalysedSection(unanalysed),
     );
+    if (unanalysed.length === 0) out.push("", languages);
     return {
       text: section("Blast radius", "The export-surface comparison could not run.",
+        unanalysed.length > 0 ? languages : "",
         details("See the unavailable evidence and language coverage", out.join("\n")),
         "The report cannot establish which exports changed."),
       sizes,
@@ -372,9 +373,11 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   const method = [FROM_GRAFT];
   if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
   if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
-  method.push(unanalysedSection(unanalysed));
+  if (unanalysed.length === 0) method.push(languages);
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
-  const text = section("Blast radius", opening, out.join("\n"),
+  const text = section("Blast radius", opening,
+    scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
+    unanalysed.length > 0 ? languages : "", out.join("\n"),
     "The export comparison lists structural evidence for the evaluated range.");
   const additions = s.added.length === 0 ? "" : section("What it adds",
     `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
