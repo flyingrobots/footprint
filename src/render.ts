@@ -176,8 +176,9 @@ function compositionEvidence(
   if (review != null) {
     const s = structuralSummary(review);
     evidence.push(
-      `**Structural**, as \`graft struct review\` reads it: ${s.structural} file${s.structural === 1 ? "" : "s"} changed shape` +
-        ` (+${s.symbolsAdded}/-${s.symbolsRemoved}/~${s.symbolsChanged} symbols), ${s.formatting} labelled \`formatting\`.`,
+      `**Structural**, from \`graft struct review\`: ${s.structural} file${s.structural === 1 ? "" : "s"} labelled \`structural\`` +
+        ` (${s.symbolsAdded} added, ${s.symbolsRemoved} removed, ${s.symbolsChanged} changed symbols), ${s.formatting} labelled \`formatting\`. ` +
+        "Graft compares method names and parameters. Bodies and modifiers are outside that signature comparison.",
     );
     const formatting = review.files.filter((file) => file.category === "formatting");
     if (formatting.length > 0) {
@@ -185,15 +186,12 @@ function compositionEvidence(
       const left = formatting.length - shown.length;
       const paths = shown.map((file) => codeSpan(file.path)).join(", ");
       const omitted = left === 0 ? "" : `${paths === "" ? "" : ", and "}${left} more formatting-labelled file${left === 1 ? "" : "s"} omitted (the \`files\` field of the receipt and graft's own output name every one)`;
-      const note = `- graft's label, not footprint's claim: it saw no symbol added, removed or changed in ${paths}${omitted}. A changed value inside an existing symbol (a rule table, a constant) can carry that label, so read the diff.`;
+      const note = `- Graft labelled these files \`formatting\`: ${paths}${omitted}. A change to a body, modifier or initializer can carry graft's label.`;
       formattingSize = note.length;
       evidence.push(note);
     }
     if (review.breakingChanges.length > 0) {
       evidence.push(`> :warning: **${review.breakingChanges.length} breaking change(s)**, as \`graft struct review\` lists them.`);
-    }
-    if (s.symbolsAdded + s.symbolsRemoved + s.symbolsChanged === 0 && s.structural === 0) {
-      evidence.push("- No symbol was added, removed or changed. Nothing's public shape moved.");
     }
   }
 
@@ -361,7 +359,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ...s.signatureChanged.map((x) => ["signature-changed", x] as const),
   ];
   const scan = s.callSiteScan;
-  const opening = `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
+  const opening = `**${s.added.length} added, ${s.removed.length} removed, ${s.signatureChanged.length} signature-changed exported symbols**` +
     ` · ${codeSpan(s.base)} → ${codeSpan(s.head)}` +
     (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${evidenceText(s.semverImpact)}** change.`);
   if (rows.length === 0) {
