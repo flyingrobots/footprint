@@ -275,6 +275,9 @@ describe("declarations named by composition (#131)", () => {
       "test('body only', () => { return 1; });",
       "",
     ].join("\n"));
+    const unicode = join(dir, "tests", "unicode.test.ts");
+    const unicodeBase = "const example = `one\u2028two`;\ntest('unchanged coordinate', () => {});\ntest('old coordinate', () => {});\n";
+    writeFileSync(unicode, unicodeBase);
     git("add", ".");
     git("commit", "--no-gpg-sign", "-qm", "base declarations");
     const base = git("rev-parse", "HEAD");
@@ -345,6 +348,7 @@ describe("declarations named by composition (#131)", () => {
       ");",
       "",
     ].join("\n"));
+    writeFileSync(unicode, unicodeBase.replace("old coordinate", "new coordinate"));
     writeFileSync(join(dir, "src", "inline.ts"), "test('source file', () => {});\n");
     git("add", ".");
     git("commit", "--no-gpg-sign", "-qm", "change declarations");
@@ -381,6 +385,7 @@ describe("declarations named by composition (#131)", () => {
         { path: "tests/report.test.ts", name: "body only", line: 26 },
         { path: "tests/syntax.test.tsx", name: "comment before literal", line: 7 },
         { path: "tests/test_report.py", name: "test_receipt", line: 1 },
+        { path: "tests/unicode.test.ts", name: "new coordinate", line: 3 },
       ],
     });
   });
@@ -399,6 +404,7 @@ describe("declarations named by composition (#131)", () => {
       removed: [
         { path: "tests/report.test.ts", name: "old name", line: 1 },
         { path: "tests/report.test.ts", name: "body only", line: 3 },
+        { path: "tests/unicode.test.ts", name: "old coordinate", line: 3 },
       ],
     });
   });
@@ -406,10 +412,10 @@ describe("declarations named by composition (#131)", () => {
   test("reports recognized declarations with the receipt as the source of omitted rows", async () => {
     const { markdown } = await declarations();
     expect(markdown).toContain("## What it adds");
-    expect(markdown).toContain("**Test declarations on changed lines** · 15 on added lines, 2 on removed lines.");
+    expect(markdown).toContain("**Test declarations on changed lines** · 16 on added lines, 3 on removed lines.");
     expect(markdown).toContain("A declaration can appear on both sides.");
     expect(markdown).toContain("Added line `tests/cases.rs:1` names `same_line`.");
-    expect(markdown).toContain("The receipt lists 7 more declarations.");
+    expect(markdown).toContain("The receipt lists 9 more declarations.");
   });
 
   test("a body-only edit describes both changed lines without an addition heading", async () => {
