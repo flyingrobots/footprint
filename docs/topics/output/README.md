@@ -67,9 +67,11 @@ is available in JSON Lines and the receipt. Rendering the placements is tracked 
 The configuration placement pass reads the committed documents on both sides. Each parsed
 file includes Git's original hunk ranges and the changed key paths whose declarations
 or values overlap those ranges. YAML alias values also carry the source of the resolved
-anchor. A path uses string keys, zero-based array indexes, and tagged `yaml_key` values
-for non-string scalar keys. A change in array length reports the whole array at its
-containing path. Formatting and key order alone produce no edits.
+anchor declaration. A path uses string keys, zero-based array indexes, and tagged
+`yaml_key` values for non-string scalar keys. Float keys include `yaml_type: float` to
+distinguish them from integer keys with the same numeric value. A change in array length
+reports the whole array at its containing path under the hunks that change its items.
+Formatting and key order alone produce no edits.
 
 Each side of an edit carries its value or an explicit `absent` state. JSON-compatible
 values use `kind: value` directly. Numbers that would lose precision as JSON numbers

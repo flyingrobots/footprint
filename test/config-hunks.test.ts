@@ -218,3 +218,31 @@ test("fractional YAML mapping keys keep their exact decimal identity", async () 
     before: value("off"), after: value("on"),
   }] }] });
 });
+
+test("rebinding mapping anchors attributes a nested alias change to both declarations", async () => {
+  const before = "first: &pick\n  answer: 42\nsecond: &other\n  answer: 43\nchoice: *pick\n";
+  const after = "first: &other\n  answer: 42\nsecond: &pick\n  answer: 43\nchoice: *pick\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(1), replacement(3)])).files[0];
+  const edits = [{ path: ["choice", "answer"], before: value(42), after: value(43) }];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits }, { edits }] });
+});
+
+test("an array insertion stays out of a formatting-only hunk elsewhere in the array", async () => {
+  const before = '{"workers":[\n  "a",\n  "b",\n  "c",\n  "d"\n]}';
+  const after = '{"workers":[\n  "a" ,\n  "b",\n  "c",\n  "new",\n  "d"\n]}';
+  const insertion = { base: { start: 4, count: 0 }, head: { start: 5, count: 1 } };
+  const file = (await compare("settings.json", before, after, [replacement(2), insertion])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [] }, { edits: [{
+    path: ["workers"], before: { kind: "value", value: ["a", "b", "c", "d"] },
+    after: { kind: "value", value: ["a", "b", "c", "new", "d"] },
+  }] }] });
+});
+
+test("YAML float and integer mapping keys have distinct typed paths", async () => {
+  const before = "1: integer\n1.0: old\n";
+  const after = "1: integer\n1.0: new\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(2)])).files[0];
+  expect(file).toMatchObject({ status: "parsed", hunks: [{ edits: [{
+    path: [{ kind: "yaml_key", value: 1, yaml_type: "float" }], before: value("old"), after: value("new"),
+  }] }] });
+});

@@ -1,5 +1,5 @@
 import { parseTree, printParseErrorCode, type Node as JsonNode, type ParseError } from "jsonc-parser";
-import { isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Node as YamlNode } from "yaml";
+import { CST, isAlias, isMap, isNode, isScalar, isSeq, parseDocument, type Node as YamlNode } from "yaml";
 import { configKeyIdentity } from "../config-keys.ts";
 import type { ConfigDocument, ConfigDocumentsPort, ConfigEntry, ConfigMapKey, ConfigNode, ConfigSpan } from "../ports/config.ts";
 import type { FilesPort } from "../ports/files.ts";
@@ -102,9 +102,24 @@ function readJson(text: string, line: (offset: number) => number): ConfigNode {
 
 function readYaml(text: string, line: (offset: number) => number): ConfigNode {
   // Compare decoded key identities after preserving the exact numeric lexemes.
-  const document = parseDocument(text, { prettyErrors: false, uniqueKeys: false, merge: false, intAsBigInt: true });
+  const document = parseDocument(text, {
+    prettyErrors: false, uniqueKeys: false, merge: false, intAsBigInt: true, keepSourceTokens: true,
+  });
   const error = document.errors[0] ?? document.warnings[0];
   if (error !== undefined) throw new Error(`${error.code} at line ${line(error.pos[0])}.`);
+
+  const anchorLines = new Map<number, number>();
+  function indexAnchor(token: CST.Token | null | undefined, properties: readonly CST.SourceToken[]): void {
+    const anchor = properties.find((property) => property.type === "anchor");
+    if (token !== null && token !== undefined && anchor !== undefined) anchorLines.set(token.offset, line(anchor.offset));
+  }
+  const rootToken = document.contents?.srcToken;
+  if (rootToken !== undefined) {
+    CST.visit({ start: [], value: rootToken }, (item) => {
+      indexAnchor(item.key, item.start);
+      indexAnchor(item.value, item.sep ?? (item.key === undefined ? item.start : []));
+    });
+  }
 
   const active = new Set<YamlNode>();
   let expansions = 0;
@@ -119,8 +134,14 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
     if (node === null) return null;
     if (!isScalar(node)) throw new Error(`Complex mapping key at line ${nodeSpan(node).start}.`);
     const value = scalar(node.value, nodeSpan(node), node.source?.replaceAll("_", ""));
-    if (value.kind === "scalar") return value.value;
-    if (value.kind === "number") return { kind: "number", decimal: value.decimal };
+    if (value.kind === "scalar") {
+      if (typeof node.value === "number" && typeof value.value === "number") return { kind: "yaml_float", value: value.value };
+      return value.value;
+    }
+    if (value.kind === "number") {
+      const exact = { kind: "number", decimal: value.decimal } as const;
+      return typeof node.value === "number" ? { kind: "yaml_float", value: exact } : exact;
+    }
     throw new Error(`Nonrepresentable mapping key at line ${value.start}.`);
   }
 
@@ -140,7 +161,11 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
       if (isAlias(node)) {
         const target = node.resolve(document);
         if (target === undefined) throw new Error(`Alias has no target at line ${span.start}.`);
-        return convert(target, undefined, [...(aliasSpans ?? []), nodeSpan(node), ...(keySpan === undefined ? [] : [keySpan])]);
+        const references = [...(aliasSpans ?? []), nodeSpan(node)];
+        if (keySpan !== undefined) references.push(keySpan);
+        const anchor = target.srcToken === undefined ? undefined : anchorLines.get(target.srcToken.offset);
+        if (anchor !== undefined) references.push({ start: anchor, end: anchor });
+        return convert(target, undefined, references);
       }
       if (isScalar(node)) return scalar(node.value, span, node.source?.replaceAll("_", ""));
       if (isSeq(node)) {

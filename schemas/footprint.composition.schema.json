@@ -277,7 +277,7 @@
                 "required": ["key", "value"],
                 "additionalProperties": false,
                 "properties": {
-                  "key": { "anyOf": [{ "type": ["string", "number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }] },
+                  "key": { "anyOf": [{ "type": ["string", "number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }, { "$ref": "#/$defs/configYamlFloatKey" }] },
                   "value": { "$ref": "#/$defs/configPresentValue" }
                 }
               }
@@ -310,7 +310,17 @@
       "additionalProperties": false,
       "properties": {
         "kind": { "const": "yaml_key" },
-        "value": { "anyOf": [{ "type": ["number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }] }
+        "value": { "anyOf": [{ "type": ["number", "boolean", "null"] }, { "$ref": "#/$defs/configExactNumber" }] },
+        "yaml_type": { "const": "float" }
+      }
+    },
+    "configYamlFloatKey": {
+      "type": "object",
+      "required": ["kind", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "yaml_float" },
+        "value": { "anyOf": [{ "type": "number" }, { "$ref": "#/$defs/configExactNumber" }] }
       }
     }
   }

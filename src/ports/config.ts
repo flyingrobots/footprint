@@ -6,7 +6,12 @@ export interface ExactConfigNumber {
   readonly decimal: string;
 }
 
-export type ConfigMapKey = string | number | boolean | null | ExactConfigNumber;
+export interface YamlFloatKey {
+  readonly kind: "yaml_float";
+  readonly value: number | ExactConfigNumber;
+}
+
+export type ConfigMapKey = string | number | boolean | null | ExactConfigNumber | YamlFloatKey;
 
 export interface ConfigEntry {
   readonly key: ConfigMapKey;

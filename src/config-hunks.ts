@@ -1,7 +1,7 @@
 import { configTree } from "./config-lockfiles.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
-import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber } from "./ports/config.ts";
+import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber, YamlFloatKey } from "./ports/config.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -47,7 +47,11 @@ export function hasDependencyBump(placements: ConfigHunkPlacements): boolean {
 type ConfigRange = { readonly base: CommitId; readonly head: CommitId } | Failure;
 type DocumentSides = { readonly base: ConfigDocumentsPort; readonly head: ConfigDocumentsPort };
 
-type ConfigPath = readonly (string | number | { readonly kind: "yaml_key"; readonly value: Exclude<ConfigMapKey, string> })[];
+type ConfigPath = readonly (string | number | {
+  readonly kind: "yaml_key";
+  readonly value: Exclude<ConfigMapKey, string | YamlFloatKey>;
+  readonly yaml_type?: "float";
+})[];
 
 interface PositionedEdit {
   readonly path: ConfigPath;
@@ -67,6 +71,9 @@ function fileFormat(path: string): ConfigFormat | null {
 }
 
 function pathKey(key: ConfigMapKey): ConfigPath[number] {
+  if (key !== null && typeof key === "object" && key.kind === "yaml_float") {
+    return { kind: "yaml_key", value: key.value, yaml_type: "float" };
+  }
   return typeof key === "string" ? key : { kind: "yaml_key", value: key };
 }
 
@@ -141,6 +148,38 @@ function touches(node: ConfigNode | undefined, range: HunkRange): boolean {
     (node.aliasSpans?.some(intersects) ?? false);
 }
 
+function sameValue(left: ConfigNode, right: ConfigNode): boolean {
+  if (left.kind === "scalar" && right.kind === "scalar") return left.value === right.value;
+  if (left.kind === "number" && right.kind === "number") return left.decimal === right.decimal;
+  if (left.kind === "array" && right.kind === "array") return sameItems(left.items, right.items);
+  if (left.kind === "object" && right.kind === "object") {
+    if (left.entries.size !== right.entries.size) return false;
+    return Array.from(left.entries).every(([identity, entry]) => {
+      const other = right.entries.get(identity);
+      return other !== undefined && sameValue(entry.node, other.node);
+    });
+  }
+  return false;
+}
+
+function sameItems(left: readonly ConfigNode[], right: readonly ConfigNode[]): boolean {
+  return left.length === right.length && left.every((item, index) => {
+    const other = right[index];
+    return other !== undefined && sameValue(item, other);
+  });
+}
+
+function editTouches(edit: PositionedEdit, hunk: DiffHunk): boolean {
+  const { before, after } = edit;
+  if (before?.kind === "array" && after?.kind === "array" && before.items.length !== after.items.length) {
+    // Report a whole-array snapshot at each hunk that actually changes its overlapping items.
+    const oldItems = before.items.filter((item) => touches(item, hunk.base));
+    const newItems = after.items.filter((item) => touches(item, hunk.head));
+    return !sameItems(oldItems, newItems);
+  }
+  return touches(before, hunk.base) || touches(after, hunk.head);
+}
+
 function dependencyBump(file: string, edit: PositionedEdit): boolean {
   const [section, key] = edit.path;
   const filename = file.split("/").at(-1) ?? "";
@@ -153,7 +192,7 @@ function dependencyBump(file: string, edit: PositionedEdit): boolean {
 function parsedHunks(hunks: readonly DiffHunk[], edits: readonly PositionedEdit[], file: string): readonly ConfigHunk[] {
   return hunks.map((hunk) => ({
     ...hunk,
-    edits: edits.filter((edit) => touches(edit.before, hunk.base) || touches(edit.after, hunk.head)).map((edit) => ({
+    edits: edits.filter((edit) => editTouches(edit, hunk)).map((edit) => ({
       path: edit.path, before: snapshot(edit.before), after: snapshot(edit.after),
       dependencyBump: dependencyBump(file, edit),
     })),
