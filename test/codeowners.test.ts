@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { declaredOwners, readCodeowners } from "../src/codeowners.ts";
+import type { HunkGitPort } from "../src/ports/index.ts";
 
 setDefaultTimeout(0);
 
@@ -58,7 +59,7 @@ test("ignores GitHub's documented invalid triple-star example", () => {
 test("reads paths in precedence order and stops on an unreadable highest candidate", async () => {
   const base = "a".repeat(40);
   const checked: string[] = [];
-  const owner = await readCodeowners({
+  const preferredReader: Pick<HunkGitPort, "readFile"> = {
     async readFile(ref, path, maxBytes) {
       expect(ref).toBe(base);
       expect(maxBytes).toBe(3 * 1024 * 1024 - 1);
@@ -66,18 +67,20 @@ test("reads paths in precedence order and stops on an unreadable highest candida
       if (path === ".github/CODEOWNERS") return null;
       return path === "CODEOWNERS" ? "* @root\n" : "* @docs\n";
     },
-  }, base, ["src/app.ts", "src/app.ts"]);
+  };
+  const owner = await readCodeowners(preferredReader, base, ["src/app.ts", "src/app.ts"]);
   expect(checked).toEqual([".github/CODEOWNERS", "CODEOWNERS"]);
   expect(owner).toEqual({ status: "available", base, source: "CODEOWNERS", files: new Map([["src/app.ts", ["@root"]]]) });
 
   const failure = { code: "git.unreadable", reason: "The pinned file was unavailable." };
   checked.length = 0;
-  const unavailable = await readCodeowners({
+  const refusingReader: Pick<HunkGitPort, "readFile"> = {
     async readFile(_ref, path) {
       checked.push(path);
       return failure;
     },
-  }, base, []);
+  };
+  const unavailable = await readCodeowners(refusingReader, base, []);
   expect(checked).toEqual([".github/CODEOWNERS"]);
   expect(unavailable).toEqual({ status: "unavailable", base, reason: failure });
 });
