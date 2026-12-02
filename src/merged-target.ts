@@ -38,14 +38,25 @@ export async function mergedTarget(
 
   const history = await git.history(base, target, paths);
   if ("code" in history) return { ...fixed, status: "unavailable", reason: history };
-  let reason = inputLimitation;
+  const limitations = new Map<string, Failure>();
+  function record(failure: Failure): void {
+    if (!limitations.has(failure.code)) limitations.set(failure.code, failure);
+  }
+  function coverageReason(primary: Failure | undefined): Failure | undefined {
+    if (primary === undefined) return undefined;
+    const notes = [...limitations.values()].filter((failure) => failure.reason !== primary.reason);
+    if (notes.length === 0) return primary;
+    return { ...primary, reason: [primary.reason, ...notes.map((failure) => failure.reason)].join(" ") };
+  }
+  if (inputLimitation !== undefined) record(inputLimitation);
   if (history.scanLimited) {
-    reason ??= { code: "git.target_scan_limit", reason: "Git reached its limit for path-matched history before exact pathname filtering was complete." };
+    record({ code: "git.target_scan_limit", reason: "Git reached its limit for path-matched history before exact pathname filtering was complete." });
   }
   if (history.entries.length > MERGED_HISTORY_LIMIT) {
-    reason ??= { code: "git.target_history_limit", reason: `Only the newest ${MERGED_HISTORY_LIMIT} target commits with exact shared paths were considered.` };
+    record({ code: "git.target_history_limit", reason: `Only the newest ${MERGED_HISTORY_LIMIT} target commits with exact shared paths were considered.` });
   }
   if (history.entries.length === 0) {
+    const reason = coverageReason(limitations.values().next().value);
     return reason === undefined ? { ...fixed, status: "complete" } :
       { ...fixed, status: "partial", reason };
   }
@@ -59,26 +70,27 @@ export async function mergedTarget(
   if (branch !== null && typeof branch !== "string") return { ...scoped, status: "unavailable", reason: branch };
 
   const found = new Map<number, { baseBranch: string; integrationCommit: CommitId; sharedFiles: Set<string> }>();
+  let stopped: Failure | undefined;
   for (const { commit, sharedFiles } of history.entries.slice(0, MERGED_HISTORY_LIMIT)) {
     const pulls = await gh.remote.commitPullRequests(commit);
-    if ("code" in pulls) { reason = pulls; break; }
+    if ("code" in pulls) { stopped = pulls; break; }
     for (const pull of pulls) {
       if (pull.baseRepository.toLowerCase() !== repo.nameWithOwner.toLowerCase() ||
         (branch !== null && pull.baseBranch !== branch)) continue;
       const integration = pull.mergeCommit;
       if (integration === null) {
-        reason ??= { code: "gh.integration_unavailable", reason: `GitHub did not give a verified integration commit for #${pull.number}.` };
+        record({ code: "gh.integration_unavailable", reason: `GitHub did not give a verified integration commit for #${pull.number}.` });
         continue;
       }
       if (integration !== commit) {
         // A rebase merge's last commit can differ from the commit touching a shared path.
         const present = await git.hasIntegrationCommit(base, target, commit, integration);
-        if (typeof present !== "boolean") { reason ??= present; continue; }
+        if (typeof present !== "boolean") { record(present); continue; }
         if (!present) continue;
       }
       const existing = found.get(pull.number);
       if (existing !== undefined && (existing.integrationCommit !== integration || existing.baseBranch !== pull.baseBranch)) {
-        reason ??= { code: "gh.inconsistent_integration", reason: "GitHub returned inconsistent integration data for the same pull request." };
+        record({ code: "gh.inconsistent_integration", reason: "GitHub returned inconsistent integration data for the same pull request." });
         continue;
       }
       const row = existing ?? { baseBranch: pull.baseBranch, integrationCommit: integration, sharedFiles: new Set<string>() };
@@ -89,6 +101,7 @@ export async function mergedTarget(
   const pullRequests = [...found].map(([number, row]) => ({
     number, baseBranch: row.baseBranch, integrationCommit: row.integrationCommit, sharedFiles: [...row.sharedFiles].sort(),
   }));
+  const reason = coverageReason(stopped ?? limitations.values().next().value);
   return { ...scoped, targetBranch: branch, pullRequests, status: reason === undefined ? "complete" : "partial",
     ...(reason === undefined ? {} : { reason }) };
 }
