@@ -30,7 +30,7 @@ const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
 byPair.set("footprint.composition@1.4.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
-byPair.set("footprint.blast_radius@1.2.0", ajv.compile(BLAST_RADIUS));
+byPair.set("footprint.blast_radius@1.3.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.5.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -360,12 +360,15 @@ describe("workspace package call-site grouping (#138)", () => {
     {
       label: "Cargo members and excludes",
       manifests: {
-        "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/ignored"]\n',
-        "crates/a/Cargo.toml": '[package]\nname = "alpha-core"\nversion = "0.1.0"\n',
+        "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/ignored"]\n'
+          + '[workspace.dependencies]\nshared = { path = "support/shared" }\n',
+        "crates/a/Cargo.toml": '[package]\nname = "alpha-core"\nversion = "0.1.0"\n'
+          + '[dependencies]\nshared.workspace = true\n',
         "crates/b/Cargo.toml": '[package]\nname = "beta-core"\nversion = "0.1.0"\n',
         "crates/ignored/Cargo.toml": '[package]\nname = "ignored-crate"\nversion = "0.1.0"\n',
+        "support/shared/Cargo.toml": '[package]\nname = "shared"\nversion = "0.1.0"\n',
       },
-      files: { "crates/a/use.ts": "alpha-core", "crates/b/use.ts": "beta-core", "crates/ignored/use.ts": "crates" },
+      files: { "crates/a/use.ts": "alpha-core", "crates/b/use.ts": "beta-core", "crates/ignored/use.ts": "crates", "support/shared/use.ts": "shared" },
       rule: "workspace_package_or_path_prefix",
     },
     {
@@ -399,7 +402,14 @@ describe("workspace package call-site grouping (#138)", () => {
       files: { "root-use.ts": "(unassigned)", "src/use.ts": "src" },
       rule: "path_prefix",
     },
-  ])("places lexical matches by package under $label", async ({ manifests, files, rule }) => {
+    {
+      label: "unreadable workspace layout keeps fallback evidence",
+      manifests: { "Cargo.toml": "[workspace\n" },
+      files: { "crates/a/use.ts": "crates" },
+      rule: "path_prefix",
+      unavailable: [{ path: "Cargo.toml", reason: "The manifest's workspace fields could not be decoded." }],
+    },
+  ])("places lexical matches by package under $label", async ({ manifests, files, rule, unavailable }) => {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "workspace-systems-"));
     function git(...args: string[]): void {
       const result = Bun.spawnSync(
@@ -426,7 +436,7 @@ describe("workspace package call-site grouping (#138)", () => {
     expect(status).toBe(0);
     const result = validateAll(stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius");
     expect(result?.exports).toMatchObject({
-      call_site_systems: { rule },
+      call_site_systems: { rule, ...(unavailable === undefined ? {} : { unavailable_workspace_manifests: unavailable }) },
       added: [
         {
           symbol: "workspaceMarker",
@@ -1070,7 +1080,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const results = out.filter((o) => o.event === "result");
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
-    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.2.0" });
+    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.3.0" });
     expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
@@ -1249,7 +1259,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.3.0", "footprint.overlap@2.5.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1280,7 +1290,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.2.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.4.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.3.0", "footprint.overlap@2.5.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

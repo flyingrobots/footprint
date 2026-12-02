@@ -5,17 +5,8 @@
 // containment mitigation, allowing "None needed" so a row is never padded. Two things have to be
 // defined precisely for that to be a report rather than an opinion, and both are here.
 //
-// 1. WHAT A SYSTEM IS. The first path segment of a call site's repository-relative path -- the
-//    directory immediately under the repository root. A path with no directory component, a file
-//    at the repository root, belongs to no system and is grouped under `(unassigned)`: present and
-//    named, never dropped.
-//
-//    This is the simplest rule that groups anything, and it needs no configuration and no list to
-//    keep. `src/` descending one more level was considered and rejected: `src/` in this repository
-//    is flat, so the branch would have no effect on the run that proves the feature, and a rule
-//    whose extra clause never fires is a rule nobody can check. A configurable list was rejected
-//    for the same reason -- it would make the grouping depend on a setting rather than on the
-//    tree, and a reviewer could not tell from the output which systems were even considered.
+// 1. WHAT A SYSTEM IS. A declared workspace package where one contains the
+//    file. Otherwise use its first directory, or (unassigned) at the root.
 //
 // 2. WHAT A MITIGATION IS. `AGENTS.md`: report, never judge. So a mitigation here is not advice.
 //    It is one of three sentences, chosen by two facts about the call site and nothing else:
@@ -45,6 +36,20 @@ import type { CallSite } from "./callsites.ts";
 
 /** What the grouping calls itself on the wire, so a reader knows which rule produced it. */
 export const SYSTEM_RULE = "path_prefix" as const;
+export const WORKSPACE_SYSTEM_RULE = "workspace_package_or_path_prefix" as const;
+
+export interface WorkspacePackage {
+  readonly directory: string;
+  readonly name: string;
+}
+
+export interface WorkspaceLayout {
+  readonly packages: readonly WorkspacePackage[];
+  readonly unavailable: readonly { readonly path: string; readonly reason: string }[];
+}
+
+export const WORKSPACE_SYSTEM_RULE_DETAIL =
+  "A call site belongs to the deepest declared workspace package containing its file. Paths outside those packages use their first directory, or (unassigned) for a repository-root file. Systems are ordered by name, with (unassigned) last.";
 
 /** The system of a call site that is in no system. A name, not a null: a group, not a gap. */
 export const UNASSIGNED_SYSTEM = "(unassigned)" as const;
@@ -87,10 +92,10 @@ export function systemOf(path: string): string {
  * declaration, and `classify()` wins over the system, because a test fixture at the repository
  * root is a test file before it is a file in no system.
  */
-export function mitigationBasis(symbolFile: string, siteFile: string): MitigationBasis {
+export function mitigationBasis(symbolFile: string, siteFile: string, system = systemOf(siteFile)): MitigationBasis {
   if (siteFile === symbolFile) return "declaring_file";
   if (classify(siteFile) === "test") return "test_file";
-  return systemOf(siteFile) === UNASSIGNED_SYSTEM ? "unassigned" : "other_system";
+  return system === UNASSIGNED_SYSTEM ? "unassigned" : "other_system";
 }
 
 /** The sentence for a basis. Three forms, and no fourth: see OUT-14e. */
@@ -107,9 +112,12 @@ export function mitigationFor(basis: MitigationBasis, system: string): string {
 }
 
 /** A call site, placed in its system and given its row's mitigation. */
-export function assignCallSite(symbolFile: string, site: CallSite): AssignedCallSite {
-  const system = systemOf(site.file);
-  const basis = mitigationBasis(symbolFile, site.file);
+export function assignCallSite(
+  symbolFile: string, site: CallSite, packages: readonly WorkspacePackage[] = [],
+): AssignedCallSite {
+  const member = packages.find(({ directory }) => directory === "" || site.file.startsWith(`${directory}/`));
+  const system = member?.name ?? systemOf(site.file);
+  const basis = mitigationBasis(symbolFile, site.file, system);
   return { file: site.file, line: site.line, system, mitigation: mitigationFor(basis, system), mitigationBasis: basis };
 }
 

@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.2.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.3.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -137,27 +137,29 @@ carries it, under `exports.call_site_systems`.
 
 ### What a system is
 
-> A **system** is the first path segment of a call site's repository-relative path: the directory
-> immediately under the repository root, however deep the file sits inside it. A file at the
-> repository root has no such segment and is grouped under **`(unassigned)`**.
+A **system** is the deepest workspace package containing the call-site file.
+Footprint uses the package's declared name, such as `alpha-core` or `@flight/web`.
+It reads tracked workspace manifests from the same working tree as the identifier
+scan. Package membership is resolved from the repository root.
 
-On the wire that rule is named `path_prefix`, and `rule_detail` carries it in words so the output
-explains its own grouping. `src/render.ts` and `src/nested/deep/thing.ts` are both `src`;
-`.github/workflows/ci.yml` is `.github`; `CHANGELOG.md` and `package.json` are `(unassigned)`.
+- Cargo uses `Cargo.toml` workspace members and exclusions, including local path
+  dependencies of workspace packages. A named root package supplies a root system.
+  [Cargo workspace membership](https://doc.rust-lang.org/stable/cargo/reference/workspaces.html)
+- npm uses the root `package.json` workspace array or its `workspaces.packages`
+  array. pnpm uses `pnpm-workspace.yaml` when present, with positive and negative
+  member patterns. A named root package is included.
+  [pnpm workspace settings](https://pnpm.io/settings)
 
-`(unassigned)` is a group, not a gap. It is named, listed **last**, and carries its call sites like
-any other — the edge flyingrobots/footprint#11 names, "a call site outside every known system",
-is a table, not a silence. Systems are otherwise ordered by name, so the grouping follows the tree
-rather than the order the scan happened to find the sites in; that is what lets it sit inside the
-digest.
+Membership expands patterns over tracked member manifest paths. If a directory
+declares both a Cargo and a JavaScript workspace package, the Cargo name takes
+precedence. Paths outside every resolved package use their first directory.
+Repository-root files outside a root package use `(unassigned)`.
 
-Two rules were considered and rejected, and the owner may overrule either:
-
-- **`src/` descending one more level.** `src/` in this repository is flat, so the extra clause
-  would never fire on the run that proves the feature. A rule whose extra clause nobody can check
-  is worse than no extra clause.
-- **A configurable list of systems.** It would make the grouping depend on a setting rather than on
-  the tree, and a reviewer reading the output could not tell which systems were even considered.
+The wire rule is `workspace_package_or_path_prefix` when a workspace package
+was resolved. It is `path_prefix` when the run uses directory grouping alone.
+`rule_detail` explains the selected rule and `unavailable_workspace_manifests`
+records tracked manifests that could not be used. Systems are ordered by name
+with `(unassigned)` last.
 
 The per-system `call_sites` counts sum to `counts.call_sites`, because every call site is in
 exactly one system, `(unassigned)` included. That sum is asserted, not assumed: OUT-14f and

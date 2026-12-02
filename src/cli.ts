@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { readWorkspaces } from "./adapters/workspaces.ts";
 import { $ } from "bun";
 import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
@@ -216,7 +217,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
   const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
-  const surface = await attachCallSites(graftSurface, ctx.cwd);
+  const surface = await attachCallSites(graftSurface, ctx.cwd, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
     const symbols = surfaceSymbols(surface.surface).length;

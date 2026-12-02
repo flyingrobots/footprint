@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Workspace call-site systems** (flyingrobots/footprint#138). Blast radius
+  1.3.0 groups call sites by declared Cargo, npm, and pnpm workspace packages.
+  Paths outside packages use their first directory.
+
+
 - **Declared CODEOWNERS for call-site files** (flyingrobots/footprint#85). Blast radius
   1.2.0 records ownership declarations from the pinned comparison base and reports when
   the chosen source is missing or unavailable.

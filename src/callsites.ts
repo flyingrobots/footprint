@@ -158,13 +158,15 @@ export async function trackedFiles(repo: string): Promise<readonly string[] | nu
  * in front of them. With no symbol to look up, nothing is read at all -- an empty surface costs no
  * git call and the scan honestly reports zero files scanned.
  */
-export async function scanCallSites(repo: string, symbols: readonly string[]): Promise<CallSiteScan> {
+export async function scanCallSites(
+  repo: string, symbols: readonly string[], knownPaths?: readonly string[] | null,
+): Promise<CallSiteScan> {
   const wanted = [...new Set(symbols)].filter((s) => s !== "");
   if (wanted.length === 0) {
     return { available: true, sites: new Map(), filesScanned: 0, skipped: { binary: 0, unreadable: 0 } };
   }
 
-  const files = await trackedFiles(repo);
+  const files = knownPaths === undefined ? await trackedFiles(repo) : knownPaths;
   if (files === null) {
     return unavailableScan(
       "scan.ls_files_failed",
