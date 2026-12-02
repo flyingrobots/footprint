@@ -140,12 +140,14 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
   return edits;
 }
 
+function intersects(source: ConfigSpan, range: HunkRange): boolean {
+  return range.count > 0 && source.start <= range.start + range.count - 1 && source.end >= range.start;
+}
+
 function touches(node: ConfigNode | undefined, range: HunkRange): boolean {
-  if (node === undefined || range.count === 0) return false;
-  const end = range.start + range.count - 1;
-  const intersects = (source: ConfigSpan) => source.start <= end && source.end >= range.start;
-  return intersects(node) || (node.keySpan !== undefined && intersects(node.keySpan)) ||
-    (node.aliasSpans?.some(intersects) ?? false);
+  return node !== undefined && (intersects(node, range) ||
+    (node.keySpan !== undefined && intersects(node.keySpan, range)) ||
+    (node.aliasSpans?.some((source) => intersects(source, range)) ?? false));
 }
 
 function sameValue(left: ConfigNode, right: ConfigNode): boolean {
@@ -172,9 +174,10 @@ function sameItems(left: readonly ConfigNode[], right: readonly ConfigNode[]): b
 /** Compare just the resolved values whose own source appears in the hunk. */
 function overlappingValue(node: ConfigNode, range: HunkRange): ConfigNode | undefined {
   if (!touches(node, range)) return undefined;
+  const keyTouches = node.keySpan !== undefined && intersects(node.keySpan, range);
   if (node.kind === "array" && node.items.length > 0) {
     const items = overlappingItems(node.items, range);
-    return items.length === 0 ? undefined : { ...node, items };
+    return items.length > 0 || keyTouches ? { ...node, items } : undefined;
   }
   if (node.kind === "object" && node.entries.size > 0) {
     const entries = new Map<string, ConfigEntry>();
@@ -182,7 +185,8 @@ function overlappingValue(node: ConfigNode, range: HunkRange): ConfigNode | unde
       const value = overlappingValue(entry.node, range);
       if (value !== undefined) entries.set(identity, { key: entry.key, node: value });
     }
-    return entries.size === 0 ? undefined : { ...node, entries };
+    // Keep a touched collection key even when its children are on other lines.
+    return entries.size > 0 || keyTouches ? { ...node, entries } : undefined;
   }
   return node;
 }

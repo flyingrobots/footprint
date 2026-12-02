@@ -256,3 +256,13 @@ test("nested array item formatting does not inherit a different hunk's edits", a
   if (file?.status !== "parsed") return;
   expect(file.hunks.map(({ edits }) => edits.map(({ path }) => path))).toEqual([[], [["workers"]], [["workers"]]]);
 });
+
+test("an array edit keeps a collection-key rename on its own hunk", async () => {
+  const before = '{"workers":[\n  {\n    "limits": {\n      "retry": 3\n    }\n  },\n  "b",\n  "c",\n  "d"\n]}\n';
+  const after = before.replace('"limits"', '"policy"').replace('  "d"', '  "new",\n  "d"');
+  const insertion = { base: { start: 8, count: 0 }, head: { start: 9, count: 1 } };
+  const file = (await compare("settings.json", before, after, [replacement(3), insertion])).files[0];
+  expect(file?.status).toBe("parsed");
+  if (file?.status !== "parsed") return;
+  expect(file.hunks.map(({ edits }) => edits.map(({ path }) => path))).toEqual([[["workers"]], [["workers"]]]);
+});
