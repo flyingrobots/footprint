@@ -1,8 +1,9 @@
+import { Buffer, isUtf8 } from "node:buffer";
 import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
-import type { FileChange } from "../../footprint.ts";
+import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
-import type { CommitId, FilesPort, HunkGitPort } from "../../ports/index.ts";
+import type { CommitId, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
 
 const GIT_HUNK_TIMEOUT_MS = 20_000;
@@ -39,7 +40,29 @@ function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Fa
   return hunks;
 }
 
-export function gitHunks(cwd: string): HunkGitPort {
+const commitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+const historyFields = z.tuple([commitId, z.string(), z.string()]);
+const historyParents = z.array(commitId);
+
+function pathHistory(text: string): readonly PathHistoryEntry[] | Failure {
+  const entries: PathHistoryEntry[] = [];
+  const rows = text.split("\n");
+  if (rows.at(-1) === "") rows.pop();
+  for (const row of rows) {
+    const fields = historyFields.safeParse(row.split("\0"));
+    if (!fields.success) return { code: "git.target_history_unreadable", reason: "Git returned an invalid history row." };
+    const [commit, parentsText, subject] = fields.data;
+    const parents = historyParents.safeParse(parentsText === "" ? [] : parentsText.split(" "));
+    if (!parents.success) return { code: "git.target_history_unreadable", reason: "Git returned invalid commit parents." };
+    const number = /^Merge pull request #([1-9][0-9]*) from /.exec(subject)?.[1];
+    const pullRequest = number === undefined ? null : Number(number);
+    entries.push({ commit, firstParent: parents.data[0] ?? null,
+      pullRequest: parents.data.length > 1 && Number.isSafeInteger(pullRequest) ? pullRequest : null });
+  }
+  return entries;
+}
+
+export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
   // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
   const {
     GIT_DIFF_OPTS: _diff,
@@ -50,8 +73,24 @@ export function gitHunks(cwd: string): HunkGitPort {
     ...gitEnv
   } = process.env;
   const env = { ...gitEnv, GIT_NO_LAZY_FETCH: "1" };
-  const run = (args: readonly string[], label: string) =>
-    runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env);
+  const run = (args: readonly string[], label: string, decoder?: TextDecoder) =>
+    runBounded(["git", ...args], cwd, GIT_HUNK_TIMEOUT_MS, label, env, decoder);
+
+  async function readFile(commit: CommitId, path: string, decoder?: TextDecoder): Promise<string | null | Failure> {
+    const args = ["ls-tree", "--full-tree", "-z", "--format=%(objectmode) %(objecttype) %(objectname)", commit, "--", `:(top,literal)${path}`];
+    const entry = await run(args, "find hunk source file");
+    if (!entry.ok) return { code: "git.hunk_content_failed", reason: entry.reason };
+    if (entry.code !== 0) return { code: "git.hunk_content_failed", reason: entry.err.trim().split("\n")[0] || "Git could not resolve the file's content." };
+    if (entry.out === "") return null;
+    const parsed = ContentEntry.safeParse(entry.out.split("\0"));
+    if (!parsed.success) return { code: "git.hunk_content_unavailable", reason: "Git did not identify the path as one regular file." };
+    const blob = parsed.data[0].slice("100644 blob ".length);
+    const content = await run(["cat-file", "blob", blob], "read hunk source file", decoder);
+    if (!content.ok) return { code: "git.hunk_content_failed", reason: content.reason };
+    return content.code === 0
+      ? content.out
+      : { code: "git.hunk_content_failed", reason: content.err.trim().split("\n")[0] || "Git could not read the file's content." };
+  }
 
   return {
     async diffHunks(base, head, change) {
@@ -64,20 +103,22 @@ export function gitHunks(cwd: string): HunkGitPort {
       if (result.code !== 0) return { code: "git.hunks_failed", reason: result.err.trim().split("\n")[0] || "Git could not read the file's hunks." };
       return parseHunks(result.out, change);
     },
-    async readFile(commit, path) {
-      const args = ["ls-tree", "--full-tree", "-z", "--format=%(objectmode) %(objecttype) %(objectname)", commit, "--", `:(top,literal)${path}`];
-      const entry = await run(args, "find hunk source file");
-      if (!entry.ok) return { code: "git.hunk_content_failed", reason: entry.reason };
-      if (entry.code !== 0) return { code: "git.hunk_content_failed", reason: entry.err.trim().split("\n")[0] || "Git could not resolve the file's content." };
-      if (entry.out === "") return null;
-      const parsed = ContentEntry.safeParse(entry.out.split("\0"));
-      if (!parsed.success) return { code: "git.hunk_content_unavailable", reason: "Git did not identify the path as one regular file." };
-      const blob = parsed.data[0].slice("100644 blob ".length);
-      const content = await run(["cat-file", "blob", blob], "read hunk source file");
-      if (!content.ok) return { code: "git.hunk_content_failed", reason: content.reason };
-      return content.code === 0
-        ? content.out
-        : { code: "git.hunk_content_failed", reason: content.err.trim().split("\n")[0] || "Git could not read the file's content." };
+    readFile,
+    readComparableFile(commit, path) {
+      // Compare encoded bytes, including a BOM or malformed UTF-8, without folding distinct
+      // bytes into the same replacement character. This single-byte decoder preserves LF.
+      return readFile(commit, path, new TextDecoder("windows-1252", { ignoreBOM: true }));
+    },
+    async recentPathHistory(commit, file, limit) {
+      const paths = file.previousPath === undefined ? [file.path] : [file.path, file.previousPath];
+      const pathspecs = paths.flatMap((path) => [`:(top,literal)${path}`, `:(top,literal,exclude)${path}/`]);
+      const history = await run([
+        "log", "--first-parent", "--full-history", "--no-notes", "--no-show-signature",
+        `--max-count=${limit}`, "--format=tformat:%H%x00%P%x00%s", commit, "--", ...pathspecs,
+      ], "read target path history");
+      if (!history.ok) return { code: "git.target_history_failed", reason: history.reason };
+      if (history.code !== 0) return { code: "git.target_history_failed", reason: history.err.trim().split("\n")[0] || "Git could not read the target history." };
+      return pathHistory(history.out);
     },
   };
 }
@@ -92,4 +133,19 @@ export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: C
       return { code: "file.unreadable", reason: text.reason };
     },
   };
+}
+
+/** A lossy Git pathname must not be measured by looking up another path with its display name. */
+export function ambiguousNumstatPaths(bytes: Uint8Array): ReadonlySet<string> {
+  const names = new Set<string>();
+  if (isUtf8(bytes)) return names;
+
+  // Parse the ASCII framing in a one-byte encoding, then check each raw name independently.
+  // Git may include both a valid name containing U+FFFD and a different malformed name.
+  for (const { path, previousPath } of parseNumstat(Buffer.from(bytes).toString("latin1"))) {
+    const current = Buffer.from(path, "latin1");
+    const previous = previousPath === undefined ? current : Buffer.from(previousPath, "latin1");
+    if (!isUtf8(current) || !isUtf8(previous)) names.add(current.toString("utf8"));
+  }
+  return names;
 }

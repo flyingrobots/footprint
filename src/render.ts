@@ -11,6 +11,7 @@ import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, groupBySystem, mitiga
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { Overlap } from "./overlap.ts";
 import type { PullStack } from "./stack.ts";
+import type { TargetContainment } from "./target-containment.ts";
 import type { SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
@@ -25,6 +26,10 @@ export interface GutCheck {
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
+function alreadyOn(target: TargetContainment | undefined): string | undefined {
+  return target?.status === "contained" ? `🔁 Already on ${codeSpan(target.targetRef)}` : undefined;
+}
+
 export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
@@ -109,6 +114,23 @@ const FORMATTING_SHOWN = 20;
 const FILES_SHOWN = 200;
 const COMPOSITION_SEPARATORS = 4;
 
+function renderTargetContainment(result: TargetContainment | undefined): string {
+  if (result === undefined || (result.containedFiles.length === 0 && result.unavailableFiles.length === 0)) return "";
+  const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
+  if (result.containedFiles.length > 0) {
+    lines.push("Paths whose added lines occur in order on the target, or whose file deletion is present:");
+    lines.push(result.containedFiles.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (result.containedFiles.length > 12) lines.push(`${result.containedFiles.length - 12} more contained paths in the result.`);
+  }
+  if (result.unavailableFiles.length > 0) {
+    lines.push(`Containment could not be measured for ${result.unavailableFiles.length} changed ${result.unavailableFiles.length === 1 ? "path" : "paths"}.`);
+  }
+  if (result.mergedPullRequests.length > 0) {
+    lines.push(`Target history attributes some or all of this evidence to ${result.mergedPullRequests.map((number) => `#${number}`).join(", ")}.`);
+  }
+  return details("See target containment", lines.join("\n\n"));
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -116,13 +138,15 @@ export function compositionSections(
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
   gut: GutCheck = gutCheck(c),
+  containment?: TargetContainment,
 ): CompositionSections {
+  const targetBadge = alreadyOn(containment);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
-    : `**${gut.headline}** · ${codeSpan(range)}`;
+    : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
   const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
   const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), "The sections below show the evidence for this range.")}`,
+    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
   );

@@ -6,15 +6,16 @@ import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
-import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
+import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
-import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
+import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
+import { targetContainment } from "./target-containment.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -34,20 +35,42 @@ import { systemClock, systemEnvironment, systemFiles } from "./adapters/system.t
 /** The host's files, clock and environment: the one place footprint builds these adapters. */
 const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: systemEnvironment() };
 
-async function defaultBase(): Promise<string | null> {
+// Parley resolves the invocation before running its handler. Share the pinned base and
+// target so a ref moving between those phases cannot make the receipt describe another tree.
+const comparisonPins = new Map<string, Promise<CommitId | null>>();
+
+function pinComparisonRef(git: GitIdentityPort, ref: string): Promise<CommitId | null> {
+  const pinned = comparisonPins.get(ref);
+  if (pinned !== undefined) return pinned;
+  const next = git.resolve(ref);
+  comparisonPins.set(ref, next);
+  return next;
+}
+
+let defaultBaseChoice: Promise<string | null> | undefined;
+
+function defaultBase(): Promise<string | null> {
+  return defaultBaseChoice ??= detectDefaultBase();
+}
+
+async function detectDefaultBase(): Promise<string | null> {
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
     if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
   }
   return null;
 }
 
-const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--no-fetch]";
+const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch]";
 
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
-  const parsed = parseArgs(args, ["--max-chars", "--impact"], ["--no-fetch"]);
+  const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
+    return;
+  }
+  if (parsed.flags["--target"] === "") {
+    out.error({ code: "args.invalid", problem: "--target needs a nonempty revision", remedy: `usage: ${USAGE}` });
     return;
   }
   // The bound on the --human report (flyingrobots/footprint#59): GitHub's 65536 unless a caller
@@ -93,9 +116,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // below fails with git's own message.
   const ends = rangeEnds(range);
   const git = gitIdentity(ctx.cwd);
-  const baseId = await git.resolve(ends.base);
+  const baseId = await pinComparisonRef(git, ends.base);
   const pinnedHead = await pinHead(git, ends.head);
   const headId = pinnedHead.commit;
+  const targetRef = parsed.flags["--target"] ?? ends.base;
+  const targetCommit = targetRef === ends.base ? baseId : await pinComparisonRef(git, targetRef);
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
@@ -146,9 +171,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
+  const containment = await targetContainment(
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout),
+  );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut);
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, files: changes, sections });
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, containment, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
@@ -335,7 +363,7 @@ async function crossPullRequest(
 async function resolved(args: string[], command: string): Promise<Record<string, unknown>> {
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch"]);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
     return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null };
@@ -345,8 +373,11 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
   const ends = range === null ? null : rangeEnds(range);
   const git = gitIdentity(".");
+  const baseCommit = ends === null ? null : await pinComparisonRef(git, ends.base);
+  const targetRef = flags["--target"] ?? ends?.base ?? null;
+  const targetCommit = targetRef === null || targetRef === ends?.base ? baseCommit : await pinComparisonRef(git, targetRef);
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: ends === null ? null : await git.resolve(ends.base), head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
@@ -356,7 +387,7 @@ async function resolved(args: string[], command: string): Promise<Record<string,
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch"]);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
   return path === undefined ? [] : [{ path }];

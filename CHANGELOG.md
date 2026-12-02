@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Target containment** (flyingrobots/footprint#141). Composition 1.4.0 identifies
+  added lines already on the target, lists the contained paths, and names their introducing
+  merge pull requests where local history supports it. `--target` allows a separate integration
+  target for a stacked comparison.
+
 - **Configuration hunk key paths** (flyingrobots/footprint#130). Composition 1.3.0
   reports typed before-and-after values for JSON and YAML hunks. It preserves ranges
   when one side cannot be parsed and adds a ⬆️ Dependency bump observation for

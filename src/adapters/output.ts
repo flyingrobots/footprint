@@ -18,6 +18,7 @@ import type { HunkPlacements } from "../hunks.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
 import type { Overlap } from "../overlap.ts";
+import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
@@ -25,7 +26,7 @@ import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail }
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
 
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
-export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.3.0" } as const;
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.4.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
@@ -120,12 +121,21 @@ export function compositionRecord(
   hunkPlacements: HunkPlacements,
   markdownPlacements: MarkdownHunkPlacements,
   configPlacements: ConfigHunkPlacements,
+  containment: TargetContainment,
 ) {
   const semantic = {
     range, composition, gut_check: gut, structural: structuralOf(review),
     hunk_placements: hunkPlacementsPayload(hunkPlacements),
     markdown_placements: markdownPlacementsPayload(markdownPlacements),
     config_placements: configPlacementsPayload(configPlacements),
+    target_containment: {
+      target_ref: containment.targetRef,
+      target_commit: containment.targetCommit,
+      status: containment.status,
+      contained_files: containment.containedFiles,
+      unavailable_files: containment.unavailableFiles,
+      merged_pull_requests: containment.mergedPullRequests,
+    },
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -297,7 +307,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements), COMPOSITION_TYPE, {
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.containment), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });
@@ -352,7 +362,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     version: pkg.version,
     commands: {
       footprint: {
-        intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
+        intent: "Report what a change touches: its composition by file kind, which files are already on the target, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
         // The network is read-only and optional: `gh` for the open pull requests and the repository
         // they belong to, and a `git fetch` of a pull request head the clone lacks, into footprint's
         // scratch repository (flyingrobots/footprint#80).
@@ -390,7 +400,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n")));
     },
   });
-  const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
+  // Parley dispatches on the first argument left after stripping these writer flags.
+  // Stop at a Footprint option, even if its value is a branch named "comment".
+  const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
+  const named = argv.find((arg) => !writerFlags.has(arg)) === "comment" ? "comment" : "footprint";
   const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human), cwd: run.cwd, dryRun: run.dryRun });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
 }

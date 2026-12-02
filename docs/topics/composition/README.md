@@ -17,9 +17,37 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `N files changed` | 40 or more files, the threshold where a branch has usually grown past its intent |
 | `Source changed, no tests changed` | a `source` row exists and a `test` row does not |
 | `% generated or vendored` | `generated` is at least half the changed lines, so most of the diff needs skimming rather than reading |
+| `🔁 Already on <target>` | every changed path has containment evidence at the pinned target commit |
 | `Documentation only` | exactly one category, and it is `docs` |
 
 Flags are observations, not verdicts. A large change is not automatically risky.
+
+## Changes already on the target
+
+For `A...B`, footprint reads added lines from the merge-base-to-`B` diff and compares
+them with the committed file at `A`. For `A..B`, the diff starts at `A` directly.
+For a stacked change, set a different integration target while preserving the range
+that isolates the change under review.
+
+```bash
+bun src/cli.ts candidate-parent..candidate --target origin/main --human
+```
+
+The target may have extra lines before, between or after the additions. Footprint looks
+for the added lines in their original order and compares their bytes, including spaces,
+line endings and repeated lines. A deleted file counts as contained when the target also
+lacks the path. For a renamed file with text additions, the old path must be absent too.
+Binary paths, mode-only changes, deletions within an existing file that add no text, and
+unreadable or ambiguously decoded paths have unavailable evidence. The report shows contained paths independently
+in a partial change. The badge describes the checked lines and paths. A replacement's old
+lines and the behavior of the program are outside the comparison.
+
+When all paths are contained, footprint checks up to 24 paths and 24 first-parent changes
+per path in local history. It attributes a path to a merge with a GitHub pull-request
+subject when the merge contains its evidence and the first parent lacks it. History
+lookups cover the pinned target, and attribution can be absent in a shallow clone, after
+a squash merge, or when the relevant merge falls outside the examined history.
+[Target containment issue](https://github.com/flyingrobots/footprint/issues/141)
 
 ## Categories
 

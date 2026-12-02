@@ -64,3 +64,17 @@ export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchT
 
 /** Git reads needed to place source hunks against an outline. */
 export type HunkGitPort = Pick<GitPort, "diffHunks" | "readFile">;
+
+/** One commit on the target's first-parent history that changed the path. */
+export interface PathHistoryEntry {
+  readonly commit: CommitId;
+  readonly firstParent: CommitId | null;
+  readonly pullRequest: number | null;
+}
+
+export interface TargetGitPort extends Pick<HunkGitPort, "diffHunks"> {
+  /** A regular file as byte-preserving text for line comparison, or null for an absent path. */
+  readComparableFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  /** At most limit first-parent path changes, most recent first. */
+  recentPathHistory(commit: CommitId, file: FileChange, limit: number): Promise<readonly PathHistoryEntry[] | Failure>;
+}
