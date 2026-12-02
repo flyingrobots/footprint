@@ -819,6 +819,52 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receiptOf(lines)[0]?.resolved).toMatchObject({ base_commit: base, head_commit: head });
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("call-site owners come from the pinned comparison base", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "codeowners-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args], { env: ISOLATED_GIT_ENV });
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    git("init", "-qb", "main");
+    for (const folder of ["src", "apps", ".github"]) mkdirSync(join(dir, folder));
+    writeFileSync(join(dir, "src/render.ts"), "export function render(text: string): string { return text; }\n");
+    writeFileSync(join(dir, "apps/view.ts"), 'import { render } from "../src/render";\nexport const view = render("page");\n');
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @fork-point\n");
+    git("add", "."); git("commit", "-qm", "initial");
+    git("switch", "-qc", "candidate");
+    writeFileSync(join(dir, "src/render.ts"), "export function render(text: string, width?: number): string { return text.slice(0, width); }\n");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @candidate\n");
+    git("add", "."); git("commit", "-qm", "candidate");
+    git("switch", "-q", "main");
+    writeFileSync(join(dir, "CODEOWNERS"), "* @root-copy\n");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "# base rules\n\n* @default\napps/ @apps\n/apps/view.ts @web/team @reviewer # final match\n");
+    git("add", "."); git("commit", "-qm", "target owner updates");
+    const base = git("rev-parse", "HEAD");
+    git("switch", "-q", "candidate");
+    writeFileSync(join(dir, ".github/CODEOWNERS"), "* @worktree\n");
+
+    const run = await cli(["main...candidate"], dir);
+    expect(run.status).toBe(0);
+    const blast = validateAll(run.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius");
+    expect(blast?.exports).toMatchObject({ available: true, call_site_scan: { available: true } });
+    expect(blast?.codeowners).toMatchObject({
+      status: "available", base_commit: base, source: ".github/CODEOWNERS",
+      files: expect.arrayContaining([{ path: "apps/view.ts", owners: ["@web/team", "@reviewer"] }]),
+    });
+    const rendered = receiptOf(validateAll(run.stdout, "stdout")).find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
+    expect(rendered).toContain("`@\u200bweb/team`");
+    expect(rendered).toContain("`@\u200breviewer`");
+    expect(rendered).not.toContain("@root-copy");
+  });
+
+  test("a base without CODEOWNERS reports the missing file once", async () => {
+    const r = await shared([RANGE, "--human"]);
+    expect(r.status).toBe(0);
+    expect(r.stdout.match(/No CODEOWNERS file at the pinned base/g)).toHaveLength(1);
+    expect(r.stdout).not.toContain("| Declared owners |");
+  });
+
   test("the blast-radius result follows the composition result in the same run", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
