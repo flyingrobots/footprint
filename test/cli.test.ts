@@ -355,6 +355,89 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
   });
 });
 
+describe("workspace package call-site grouping (#138)", () => {
+  test.each([
+    {
+      label: "Cargo members and excludes",
+      manifests: {
+        "Cargo.toml": '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/ignored"]\n',
+        "crates/a/Cargo.toml": '[package]\nname = "alpha-core"\nversion = "0.1.0"\n',
+        "crates/b/Cargo.toml": '[package]\nname = "beta-core"\nversion = "0.1.0"\n',
+        "crates/ignored/Cargo.toml": '[package]\nname = "ignored-crate"\nversion = "0.1.0"\n',
+      },
+      files: { "crates/a/use.ts": "alpha-core", "crates/b/use.ts": "beta-core", "crates/ignored/use.ts": "crates" },
+      rule: "workspace_package_or_path_prefix",
+    },
+    {
+      label: "pnpm globs and negative patterns",
+      manifests: {
+        "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "!apps/excluded"\n',
+        "apps/web/package.json": '{"name":"@flight/web"}\n',
+        "apps/docs/package.json": '{"name":"@flight/docs"}\n',
+        "apps/excluded/package.json": '{"name":"@flight/excluded"}\n',
+      },
+      files: { "apps/web/use.ts": "@flight/web", "apps/docs/use.ts": "@flight/docs", "apps/excluded/use.ts": "apps" },
+      rule: "workspace_package_or_path_prefix",
+    },
+    {
+      label: "npm nested membership and a named root package",
+      manifests: {
+        "package.json": '{"name":"flight-root","workspaces":{"packages":["packages/*","packages/a/plugins/*"]}}\n',
+        "packages/a/package.json": '{"name":"flight-a"}\n',
+        "packages/a/plugins/b/package.json": '{"name":"flight-plugin"}\n',
+      },
+      files: {
+        "root-use.ts": "flight-root",
+        "packages/a/use.ts": "flight-a",
+        "packages/a/plugins/b/use.ts": "flight-plugin",
+      },
+      rule: "workspace_package_or_path_prefix",
+    },
+    {
+      label: "no workspace falls back even when a root manifest names a package",
+      manifests: { "package.json": '{"name":"plain-project"}\n' },
+      files: { "root-use.ts": "(unassigned)", "src/use.ts": "src" },
+      rule: "path_prefix",
+    },
+  ])("places lexical matches by package under $label", async ({ manifests, files, rule }) => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "workspace-systems-"));
+    function git(...args: string[]): void {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+    }
+    function write(path: string, text: string): void {
+      const file = join(dir, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    }
+    git("init", "-q");
+    for (const [path, text] of Object.entries(manifests)) write(path, text);
+    for (const path of Object.keys(files)) write(path, "workspaceMarker();\n");
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "base workspace");
+    write("src/api.ts", "export function workspaceMarker() {}\n");
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "export marker");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    const result = validateAll(stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius");
+    expect(result?.exports).toMatchObject({
+      call_site_systems: { rule },
+      added: [
+        {
+          symbol: "workspaceMarker",
+          call_sites: expect.arrayContaining(Object.entries(files).map(([file, system]) =>
+            expect.objectContaining({ file, system }))),
+        },
+      ],
+    });
+  });
+});
+
 describe("the CLI speaks the Parley output protocol", () => {
   test("a real range validates line by line and closes with end", async () => {
     const r = await shared([RANGE]);
