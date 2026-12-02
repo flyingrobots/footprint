@@ -37,7 +37,7 @@ done.
    comment, and posting a second one would break the one-comment rule.
 3. Failing that, the most recent comment by the current user whose first line is `# Footprint` or `## Footprint` is **adopted**. It is edited in place, given the marker,
    and the new row's Remarks end `Adopted an earlier Footprint comment that carried no marker.`
-   Any existing Changelog rows are kept. If there are none, the Changelog starts with the new row.
+   Existing Changelog rows are kept within the comment size bound. If there are none, the Changelog starts with the new row.
 4. Failing that, a new comment.
 
 When the current user has more than one marked (or, in case 3, more than one unmarked) Footprint
@@ -61,8 +61,7 @@ They are never deleted.
 
 <sub>Illustrative: the row is an example of the form, not output captured from a run.</sub>
 
-- The marker is an HTML comment, so it does not render. It is the comment's only identity: a
-  comment that loses its first line is no longer found, and the next run creates a new one.
+- The marker is an HTML comment, so it stays out of the rendered report. If it is removed, the current user's report can still be adopted through either recognised title.
 - The Changelog is always the last thing in the comment. Its summary line and its two header lines
   are the owner's, byte for byte. The blank line after the summary is not in the owner's shape and
   is needed: without it GitHub renders the table as raw text, as checked with `gh api markdown`.
