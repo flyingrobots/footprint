@@ -185,7 +185,7 @@ function compositionEvidence(
       const left = formatting.length - shown.length;
       const paths = shown.map((file) => codeSpan(file.path)).join(", ");
       const omitted = left === 0 ? "" : `${paths === "" ? "" : ", and "}${left} more formatting-labelled file${left === 1 ? "" : "s"} omitted (the \`files\` field of the receipt and graft's own output name every one)`;
-      const note = `- Graft labelled these files \`formatting\`: ${paths}${omitted}. A change to a body, modifier or initializer can carry that label.`;
+      const note = `- Graft labelled these files \`formatting\`: ${paths}${omitted}. A change to a body, modifier or initializer can carry graft's label.`;
       formattingSize = note.length;
       evidence.push(note);
     }
