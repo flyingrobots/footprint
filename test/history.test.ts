@@ -15,6 +15,27 @@ const sha256 = (path: string) => createHash("sha256").update(readFileSync(path))
 const git = (...args: string[]) => execFileSync("git", ["-C", historyClone(), ...args], { env: ISOLATED_GIT_ENV, encoding: "utf8" }).trim();
 
 describe("the history fixture", () => {
+  test("isolates fixture Git from inherited repository paths", () => {
+    const fixture = mkdtempSync(join(tmpdir(), "footprint-fixture-location-"));
+    const inherited = mkdtempSync(join(tmpdir(), "footprint-inherited-location-"));
+    for (const directory of [fixture, inherited]) {
+      execFileSync("git", ["-C", directory, "init", "-q"], { env: { PATH: process.env.PATH } });
+    }
+    const source = [
+      "import { ISOLATED_GIT_ENV } from " + JSON.stringify(join(ROOT, "test/history.ts")) + ";",
+      "const result = Bun.spawnSync(['git', '-C', Bun.argv[1], 'rev-parse', '--show-toplevel'], { env: ISOLATED_GIT_ENV });",
+      "if (!result.success) throw Error(result.stderr.toString());",
+      "console.log(result.stdout.toString().trim());",
+    ].join("\n");
+    const inheritedLocation = execFileSync(process.execPath, ["-e", source, fixture], {
+      env: { ...process.env, GIT_DIR: join(inherited, ".git"), GIT_WORK_TREE: inherited }, encoding: "utf8",
+    }).trim();
+    const expected = execFileSync("git", ["-C", fixture, "rev-parse", "--show-toplevel"], {
+      env: { PATH: process.env.PATH }, encoding: "utf8",
+    }).trim();
+    expect(inheritedLocation).toBe(expected);
+  });
+
   test("the script rebuilds the committed bundle byte for byte", () => {
     const out = join(mkdtempSync(join(tmpdir(), "footprint-history-build-")), "history.bundle");
     execFileSync(process.execPath, [join(ROOT, "scripts/make-history-fixture.ts"), "--out", out], { stdio: "ignore" });
