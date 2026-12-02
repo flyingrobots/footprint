@@ -19,6 +19,7 @@
 // commits is a failure with a code, never an empty answer.
 
 import type { Failure } from "./symbols.ts";
+import type { IssueSearchPage, IssueSearchPort } from "./open-issue-mentions.ts";
 
 /** At most this many `gh api` calls per run: a compare per pull request and a contents read per end of each shared file. */
 export const REMOTE_BUDGET = 32;
@@ -42,7 +43,7 @@ export interface CommitPullRequest {
   readonly mergeCommit: string | null;
 }
 
-export interface Remote {
+export interface Remote extends IssueSearchPort {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
@@ -56,6 +57,7 @@ export interface RemoteApi {
   compare(base: string, head: string): Promise<RemoteCompare | Failure>;
   content(sha: string, path: string): Promise<string | Failure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
+  searchOpenIssues?(repository: string, term: string): Promise<IssueSearchPage | Failure>;
   readonly timeoutMs: number;
 }
 
@@ -81,6 +83,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
   const compares = new Map<string, Promise<RemoteCompare | Failure>>();
   const contents = new Map<string, Promise<string | Failure>>();
   const pullRequests = new Map<string, Promise<readonly CommitPullRequest[] | Failure>>();
+  const issueSearches = new Map<string, Promise<IssueSearchPage | Failure>>();
 
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
   const refused = (what: string): Failure | null => {
@@ -141,6 +144,20 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
         })();
         pullRequests.set(commit, request);
       }
+      return request;
+    },
+    searchOpenIssues(repository, term) {
+      const key = repository.toLowerCase() + "\0" + term;
+      const existing = issueSearches.get(key);
+      if (existing !== undefined) return existing;
+      const request = (async () => {
+        if (api.searchOpenIssues === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot search open issues." };
+        const no = refused("open issue search in " + repository);
+        if (no !== null) return no;
+        const result = await api.searchOpenIssues(repository, term);
+        return "code" in result ? note(result) : result;
+      })();
+      issueSearches.set(key, request);
       return request;
     },
     rateLimit: () => limited,

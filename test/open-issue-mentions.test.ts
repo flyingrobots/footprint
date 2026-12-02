@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { searchIssueMentions, type IssueSearchPort } from "../src/open-issue-mentions.ts";
+import { decodeOpenIssueSearch, openIssueQuery } from "../src/adapters/gh-issue-search.ts";
 
 setDefaultTimeout(0);
 
@@ -20,6 +21,7 @@ test("verifies changed paths and reports a common symbol as a search candidate c
   const result = await searchIssueMentions(search, "example/footprint", ["src/decoder.ts", "src/decoder.ts"], ["parse"]);
   expect(result).toEqual({
     status: "available",
+    repository: "example/footprint",
     terms: [
       { name: "src/decoder.ts", kind: "path", status: "available", candidates: 2, issues: [{ number: 12, title: "Repair decoder" }] },
       { name: "parse", kind: "symbol", status: "common", candidates: 81, issues: [] },
@@ -44,4 +46,32 @@ test("stops search calls after a rate limit and keeps the unqueried terms visibl
     { name: "src/write.ts", status: "unavailable", candidates: null, reason: { code: "gh.rate_limited" } },
   ] });
   expect(calls).toEqual(["src/main.ts", "src/read.ts"]);
+});
+
+test("reports paths beyond the query limit without sending additional searches", async () => {
+  const paths = Array.from({ length: 13 }, (_, index) => "src/fixture-" + String(index).padStart(2, "0"));
+  const queried: string[] = [];
+  const search: IssueSearchPort = {
+    async searchOpenIssues(_repository, term) {
+      queried.push(term);
+      return { candidates: 0, incomplete: false, issues: [] };
+    },
+  };
+  const result = await searchIssueMentions(search, "example/footprint", paths, []);
+  expect(queried).toEqual(paths.slice(0, 12));
+  expect(result).toMatchObject({ status: "partial" });
+  expect(result.terms.at(-1)).toMatchObject({
+    name: paths.at(-1), status: "unavailable", reason: { code: "gh.issue_search_budget_spent" },
+  });
+});
+
+test("encodes a literal search and rejects results outside open issues", () => {
+  expect(openIssueQuery("example/footprint", "src/view.ts")).toBe('repo:example/footprint is:issue is:open in:title,body "src/view.ts"');
+  expect(openIssueQuery("example/footprint", 'x" is:closed')).toMatchObject({ code: "gh.remote_failed" });
+  const item = { number: 8, title: "Read src/view.ts", body: null, state: "open" };
+  const page = { total_count: 1, incomplete_results: false, items: [item] };
+  expect(decodeOpenIssueSearch(JSON.stringify(page))).toEqual({
+    candidates: 1, incomplete: false, issues: [{ number: 8, title: item.title, body: "" }],
+  });
+  expect(decodeOpenIssueSearch(JSON.stringify({ ...page, items: [{ ...item, pull_request: {} }] }))).toMatchObject({ code: "gh.remote_failed" });
 });

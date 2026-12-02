@@ -26,6 +26,7 @@ import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
+import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -295,7 +296,23 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     },
     ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
   );
-  out.result({ kind: "overlap", range, overlap, merged, markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged) });
+  let issueMentions: IssueMentionSearch | undefined;
+  if (gh !== null && changes.length > 0) {
+    const repo = await gh.repository();
+    if ("code" in repo) {
+      issueMentions = { status: "unavailable", terms: [], reason: repo };
+    } else {
+      const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
+        ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
+        reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
+      };
+    }
+  }
+  out.result({ kind: "overlap", range, overlap, merged,
+    ...(issueMentions === undefined ? {} : { issueMentions }),
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, issueMentions) });
 }
 
 /**

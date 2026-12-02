@@ -469,4 +469,9 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.5.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-250).
+The open issue search looks for changed paths and changed exported names in GitHub Search.
+Footprint checks each returned candidate's title and body for the literal path or the whole-word
+identifier. Common symbols show GitHub's candidate count. The scan uses at most 12 searches
+and shares the run's remote budget. Search rate limits and incomplete results remain visible.
+
+The JSON Lines result is `footprint.overlap` 2.7.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-270).

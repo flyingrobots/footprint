@@ -14,6 +14,7 @@ import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
+import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import type { TargetContainment } from "./target-containment.ts";
@@ -829,7 +830,12 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, issueMentions?: IssueMentionSearch): string {
+  const issueBudget = Math.floor(budget / 4);
+  const issueText = issueMentions === undefined ? "" : clamp(
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), issueBudget).text,
+    issueBudget, "open issue mentions", true,
+  );
   const mergedBudget = Math.floor(budget / 3);
   const mergedText = merged === undefined ? "" : clamp(
     shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
@@ -837,9 +843,41 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const remaining = Math.max(0, budget - mergedText.length - (mergedText === "" ? 0 : 2));
+  const remaining = Math.max(0, budget - mergedText.length - (mergedText === "" ? 0 : 2) - issueText.length - (issueText === "" ? 0 : 2));
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, issueText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {
+  const shown = search.terms.filter((term) => term.issues.length > 0 || term.status === "common");
+  let issueSize = 0;
+  const rows = shown.slice(0, termLimit).map((term) => {
+    const links = term.issues.slice(0, issueLimit).map(({ number }) => search.repository === undefined ? "#" + number :
+      "[#" + number + "](https://github.com/" + search.repository + "/issues/" + number + ")").join(", ");
+    const omitted = term.issues.length - Math.min(issueLimit, term.issues.length);
+    issueSize += links.length;
+    const matches = term.status === "common" ? term.candidates + " GitHub search candidates. Common symbol." :
+      links + (omitted === 0 ? "" : " and " + omitted + " more verified matches");
+    return "| " + term.kind + " | " + pipes(codeSpan(term.name)) + " | " + matches + " |";
+  });
+  const text: string[] = [];
+  const reason = search.reason ?? search.terms.find(({ reason }) => reason !== undefined)?.reason;
+  if (search.status !== "available") {
+    text.push((search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.") +
+      (reason === undefined ? "" : " " + evidenceText(reason.reason)));
+  } else if (shown.length === 0) {
+    text.push("No verified open issue mentions for the searched terms.");
+  }
+  const tableSize = rows.join("\n").length;
+  if (rows.length > 0) text.push([
+    "| Kind | Search term | Measured issue evidence |",
+    "| --- | --- | --- |", ...rows, "",
+    caption("Table", "Open issues mentioning changed paths or exported names.", "GitHub Search candidates checked against the issue title and body."),
+  ].join("\n"));
+  const skipped = search.terms.filter((term) => term.status === "unavailable").length;
+  if (skipped > 0) text.push(skipped + " search terms lack evidence. See the overlap result for each reason.");
+  if (shown.length > rows.length) text.push((shown.length - rows.length) + " more terms with results are in the overlap result.");
+  return { text: details("See open issue mentions", text.join("\n\n")), sizes: { terms: tableSize - issueSize, issues: issueSize } };
 }
 
 function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
