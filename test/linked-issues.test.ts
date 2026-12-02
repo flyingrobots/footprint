@@ -75,3 +75,36 @@ test("validates GitHub references and reads only declared issue-dag dependencies
     state: "open", dependencyFailure: { code: "gh.issue_dag_unreadable" },
   });
 });
+
+test("uses rendered issue links in place of raw hash text", () => {
+  const decoded = decodePullIssueLinks(JSON.stringify({
+    data: { repository: { pullRequest: {
+      body: "See #12. An HTML comment mentions #13 and a code span mentions #14.",
+      bodyHTML: '<p>See <a href="https://github.com/example/footprint/issues/12">#12</a> and <code>#14</code>.</p>',
+      closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+    } } },
+  }));
+  expect(decoded).toMatchObject({ references: [{ repository: "example/footprint", number: 12 }] });
+});
+
+test("combines redirects that resolve to the same issue", async () => {
+  const canonical = { repository: "example/footprint", number: 12 };
+  const fake = memoryGh();
+  const gh = { ...fake, remote: {
+    ...fake.remote,
+    async pullIssueLinks(number: number) {
+      const reference = number === 14 ? canonical : { repository: "example/old-name", number: 4 };
+      return { body: reference.repository + "#" + reference.number, references: [reference], closing: [] };
+    },
+    async linkedIssue() {
+      return { state: "closed" as const, identity: canonical };
+    },
+  } };
+  const report = await readLinkedIssues(gh, { nameWithOwner: "example/footprint", url: "https://github.com/example/footprint" }, [14, 15]);
+  expect(report.issues).toEqual([{ ...canonical, state: "closed", pullRequests: [14, 15] }]);
+});
+
+test("does not treat a YAML example after the introduction as issue frontmatter", () => {
+  const body = "An example follows.\n\n```yaml\n.dag: issue-dag/2\n.blocked_by: [example/other#7]\n```";
+  expect(decodeLinkedIssue(JSON.stringify({ state: "open", body }))).toEqual({ state: "open" });
+});
