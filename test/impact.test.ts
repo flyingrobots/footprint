@@ -41,6 +41,40 @@ const siteRows = (md: string) => md.split("\n").filter((l) => /^\| `[^`]+` \| `[
 const cells = (row: string) => row.slice(2, -2).split(/ (?<!\\)\| /);
 
 describe("the impact columns (flyingrobots/footprint#59)", () => {
+  test("accepts attributed behaviour readings and uses not assessed for omitted fields", () => {
+    const parsed = parseImpact(JSON.stringify({
+      symbol: "alpha", system: "src", file: "src/use.ts", impact: "legacy impact", dataFlow: "legacy flow",
+      changesBehaviourWhen: "config is empty", forGood: "clearer | diagnostics\nfor reviewers", forBad: "an extra read",
+    }));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) throw Error(parsed.problem);
+    const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([...parsed.entries]));
+    expect(md).toContain("| Changes behaviour when | For good | For bad |");
+    const rows = siteRows(md);
+    const assessed = rows.find((row) => row.includes("src/use.ts:4"));
+    expect(assessed).toContain("| config is empty | clearer \\| diagnostics<br>for reviewers | an extra read |");
+    const unassessed = rows.find((row) => row.includes("src/other.ts:9"));
+    expect(unassessed?.endsWith("| not assessed | not assessed | not assessed |")).toBe(true);
+  });
+
+  test("behaviour readings keep table separators escaped across punctuation combinations", () => {
+    const suffixes = ["|", "\\|", "\\\\|", "|\\", "\n|\r", "|\r\n|", "@reviewer | *marker*"];
+    for (const suffix of suffixes) {
+      const parsed = parseImpact(JSON.stringify({
+        symbol: "alpha", system: "src", impact: "i", dataFlow: "d",
+        changesBehaviourWhen: "prefix" + suffix, forGood: "benefit" + suffix, forBad: "cost" + suffix,
+      }));
+      expect(parsed.ok).toBe(true);
+      if (!parsed.ok) throw Error(parsed.problem);
+      const rows = siteRows(blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([...parsed.entries])));
+      for (const row of rows) {
+        const separators = [...row.matchAll(/(\\*)\|/g)].filter((match) => (match[1]?.length ?? 0) % 2 === 0);
+        expect(separators).toHaveLength(9);
+        expect(row).not.toContain("@reviewer");
+      }
+    }
+  });
+
   // IM-1a
   test("rows an entry covers carry its Impact and Data flow; every other row says not assessed", () => {
     const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([{ symbol: "alpha", system: "src", impact: "alpha now throws on empty input", dataFlow: "reads the parsed config; its result is written to the cache" }]));
@@ -181,6 +215,23 @@ const scratchFile = (name: string, text: string) => {
 describe("the impact columns through the CLI", () => {
   // The fixture's signature change (test/history.ts), so the blast radius has rows to annotate.
   const RANGE = "signature~1..signature";
+
+  test("behaviour readings cite the posting agent once and stay out of machine results", async () => {
+    const file = scratchFile("readings.jsonl", JSON.stringify({
+      symbol: "render", system: "src", impact: "i", dataFlow: "d",
+      changesBehaviourWhen: "MEASURED_WINDOW_MARKER", forGood: "BENEFIT_MARKER", forBad: "DOWNSIDE_MARKER",
+    }));
+    const machine = await cli([RANGE, "--impact", file]);
+    expect(machine.status).toBe(0);
+    for (const result of validateAll(machine.stdout).filter((record) => record.event === "result")) {
+      expect(JSON.stringify(result)).not.toMatch(/changesBehaviourWhen|forGood|forBad|MEASURED_WINDOW_MARKER|BENEFIT_MARKER|DOWNSIDE_MARKER/);
+    }
+    const human = await cli([RANGE, "--impact", file, "--human"]);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("| MEASURED_WINDOW_MARKER | BENEFIT_MARKER | DOWNSIDE_MARKER |");
+    const sources = human.stdout.split("## Appendix. Sources")[1];
+    expect(sources?.match(/the posting agent/g)).toHaveLength(1);
+  });
 
   // IM-1g
   test("--impact adds the columns to --human only, and an unmatched entry is a warning", async () => {
