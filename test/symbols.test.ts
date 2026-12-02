@@ -378,6 +378,29 @@ describe("symbol-level overlap through the CLI", () => {
     return bin;
   }
 
+  test("qualified local and tracking refs preserve branch identity through the CLI", async () => {
+    const { dir, heads, main } = await fixture({ current: { lib: alphaBody } });
+    const commit = heads.current!;
+    await git(dir, "update-ref", "refs/remotes/origin/current", commit);
+    const bin = await fakeGh(dir, main, [
+      { number: 7, head: commit, branch: "other", files: ["lib.ts"] },
+      { number: 8, head: commit, branch: "current", files: ["lib.ts"] },
+    ]);
+    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    for (const ref of ["current", "refs/heads/current", "origin/current", "refs/remotes/origin/current"]) {
+      const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), `main...${ref}`, "--no-fetch"], {
+        cwd: dir, env, stdout: "pipe", stderr: "pipe",
+      });
+      const [output, errors, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      expect({ ref, status, errors: status === 0 ? "" : errors }).toEqual({ ref, status: 0, errors: "" });
+      const result = output.trim().split("\n").map((line) => JSON.parse(line) as {
+        _schema?: { id: string };
+        overlap?: { self: number; stack: { base: { branch: string } } };
+      }).find((line) => line._schema?.id === "footprint.overlap");
+      expect({ ref, self: result?.overlap?.self, base: result?.overlap?.stack?.base?.branch }).toEqual({ ref, self: 8, base: "main" });
+    }
+  });
+
   withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.4.0", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });
     const bin = await fakeGh(dir, main, [{ number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] }, { number: 2, head: heads.b!, branch: "b", files: ["lib.ts"] }]);

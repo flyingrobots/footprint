@@ -197,3 +197,61 @@ test("file-overlap waves explain where stack prerequisites take precedence", () 
   expect(report).toContain("File-overlap waves");
   expect(report).toContain("Follow the stack prerequisites before applying the file-overlap waves.");
 });
+
+test("an unnamed same-repository head leaves a known branch candidate unconfirmed", async () => {
+  const { headBranch: _unknown, ...other } = listed(8, "unnamed", "release");
+  const rows = [listed(7, "shared", "main"), other, listed(9, "next", "shared")];
+  const overlap = await overlapFor(9, rows);
+  expect(overlap.stack?.below).toEqual([]);
+  expect(overlap.stack?.base).toEqual({ branch: "shared", match: "unconfirmed" });
+  expect((await overlapFor(7, rows)).stack?.above).toEqual([]);
+});
+
+test("a bounded listing cannot confirm a unique base branch candidate", async () => {
+  const rows = [listed(7, "shared", "main"), listed(9, "next", "shared")];
+  const overlap = await overlapFor(9, rows, 2);
+  expect(overlap.stack?.below).toEqual([]);
+  expect(overlap.stack?.base?.match).toBe("unconfirmed");
+});
+
+test("file-overlap waves distinguish an unresolved base and a cycle from verified prerequisites", () => {
+  const claims = [
+    listed(7, "child", "parent"),
+    listed(8, "parent", "main"),
+    listed(9, "parent", "release"),
+  ];
+  const unresolved = computeOverlap(["x.ts"], claims.map((row) => ({ ...row, files: ["x.ts"] })), { self: 7 });
+  const unresolvedReport = renderOverlap(unresolved);
+  expect(unresolvedReport).toContain("File-overlap waves");
+  expect(unresolvedReport).toContain("Stack order is unconfirmed.");
+
+  const cycle = [listed(7, "alpha", "beta"), listed(8, "beta", "alpha")];
+  const cyclic = computeOverlap(["x.ts"], cycle.map((row) => ({ ...row, files: ["x.ts"] })), { self: 7 });
+  const cyclicReport = renderOverlap(cyclic);
+  expect(cyclicReport).toContain("The cycle leaves stack order unresolved.");
+  expect(cyclicReport).not.toContain("Follow the stack prerequisites");
+});
+
+test("a fork and upstream branch sharing both name and commit leave stack identity unconfirmed", async () => {
+  const local = listed(8, "shared", "release");
+  const fork = { ...listed(7, "shared", "main", true), headCommit: local.headCommit };
+  const overlap = await overlapFor({ branch: "shared", commit: local.headCommit ?? null }, [fork, local]);
+  expect(overlap.stack).toBeNull();
+});
+
+test("a newer stack observation does not contradict the earlier file-overlap count", async () => {
+  const current = listed(8, "current", "main");
+  const child = listed(9, "child", "current");
+  const head = { branch: "current", commit: current.headCommit ?? null };
+  const overlap = await overlapFor(head, [current], undefined, [current, child]);
+  expect(overlap.stack?.above).toEqual([{ number: 9, parent: 8 }]);
+  expect(renderOverlap(overlap)).toContain("The file-overlap listing contained no other open pull request.");
+});
+
+test("a pull request targeting a shared head is visible as an unconfirmed descendant", async () => {
+  const rows = [listed(7, "shared", "main"), listed(8, "shared", "release"), listed(9, "top", "shared")];
+  const overlap = await overlapFor(7, rows);
+  expect(overlap.stack?.above).toEqual([]);
+  expect(overlap.stack?.aboveUnconfirmed).toBe(true);
+  expect(renderOverlap(overlap)).toContain("Listed pull requests target this head branch, with their stack parent unconfirmed.");
+});
