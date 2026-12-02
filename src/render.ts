@@ -1,5 +1,8 @@
 // The human report leads with observations and folds the evidence under the relevant sections.
 
+import type { ConfigHunkPlacements, ConfigKeyEdit } from "./config-hunks.ts";
+import type { DiffHunk, HunkPlacements } from "./hunks.ts";
+import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
 import { classify } from "./classify.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
@@ -13,7 +16,7 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { PullStack } from "./stack.ts";
 import type { TargetContainment } from "./target-containment.ts";
-import type { SymbolLevel } from "./symbols.ts";
+import type { Failure, SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
@@ -129,6 +132,12 @@ function renderTargetContainment(result: TargetContainment | undefined): string 
   return details("See target containment", lines.join("\n\n"));
 }
 
+interface WherePlacements {
+  readonly source: HunkPlacements;
+  readonly markdown: MarkdownHunkPlacements;
+  readonly config: ConfigHunkPlacements;
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -137,6 +146,7 @@ export function compositionSections(
   budget: number = COMPOSITION_BUDGET,
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
+  placements?: WherePlacements,
 ): CompositionSections {
   const targetBadge = alreadyOn(containment);
   const headline = changes.length === 0
@@ -157,8 +167,9 @@ export function compositionSections(
     true,
   );
   const filesBudget = available - evidence.length;
+  const rows = changedFileRows(changes, placements);
   const changedFiles = clamp(
-    shrinkToFit({ files: FILES_SHOWN }, (limits) => compositionFiles(changes, limits.files), filesBudget).text,
+    shrinkToFit({ rows: FILES_SHOWN }, (limits) => compositionFiles(changes.length, rows, limits.rows), filesBudget).text,
     filesBudget,
     "the changed files",
     true,
@@ -208,33 +219,123 @@ function compositionEvidence(
   };
 }
 
-function compositionFiles(changes: readonly FileChange[], limit: number): Rendered<"files"> {
-  if (changes.length === 0) return { text: section("Where it changed", "No files changed."), sizes: { files: 0 } };
-  const byCategory = new Map<string, FileChange[]>();
-  for (const file of changes) {
-    const kind = classify(file.path);
-    const bucket = byCategory.get(kind);
-    if (bucket === undefined) byCategory.set(kind, [file]);
-    else bucket.push(file);
-  }
-  const ordered = [...byCategory.entries()].flatMap(([kind, files]) =>
-    files.map((file) => ({ kind, file })));
-  const visible = ordered.slice(0, limit);
+interface ChangedFileRow {
+  readonly where: string;
+  readonly added: number | "—";
+  readonly removed: number | "—";
+}
+
+function hunkRow(hunk: DiffHunk, where: string): ChangedFileRow {
+  return { where, added: hunk.head.count, removed: hunk.base.count };
+}
+
+const PLACEMENT_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  "file.unreadable": "Git could not read the committed document.",
+  "git.hunk_content_failed": "Git could not read the committed file.",
+  "git.hunks_failed": "Git could not read the file's hunks.",
+  "graft.outline_failed": "Graft could not read the source outline.",
+  "graft.outline_partial": "Graft returned a partial source outline.",
+  "graft.outline_refused": "Graft declined to outline this file.",
+  "graft.outline_timeout": "Graft's source outline timed out.",
+};
+
+function unplaced(failure: Failure): string {
+  const reason = Object.hasOwn(PLACEMENT_DIAGNOSTICS, failure.code) ? PLACEMENT_DIAGNOSTICS[failure.code] : undefined;
+  return `Unplaced · ${codeSpan(reason ?? failure.reason)}`;
+}
+
+function headingPath(parts: readonly string[]): string {
+  return parts.map(codeSpan).join(" › ");
+}
+
+function keyPath(path: ConfigKeyEdit["path"]): string {
+  if (path.length === 0) return "Document root";
+  return path.map((segment) => {
+    if (typeof segment === "string") return codeSpan(segment);
+    if (typeof segment === "number") return `${codeSpan(String(segment))} (index)`;
+    const { value, yaml_type: yamlType } = segment;
+    const spelling = value !== null && typeof value === "object" ? value.decimal : String(value);
+    const type = yamlType ?? (value === null ? "null" : typeof value === "boolean" ? "boolean" : "integer");
+    return `${codeSpan(spelling)} (YAML ${type} key)`;
+  }).join(" › ");
+}
+
+function changedFileRows(
+  changes: readonly FileChange[],
+  placements: WherePlacements | undefined,
+): readonly (ChangedFileRow & { readonly path: string })[] {
+  const source = new Map(placements?.source.files.map((file) => [file.path, file] as const));
+  const markdown = new Map(placements?.markdown.files.map((file) => [file.path, file] as const));
+  const config = new Map(placements?.config.files.map((file) => [file.path, file] as const));
+  return changes.flatMap((change) => {
+    const { path } = change;
+    const fileRow = (where: string): ChangedFileRow => ({
+      where, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
+    });
+    const sourceFile = source.get(path);
+    const markdownFile = markdown.get(path);
+    const configFile = config.get(path);
+    const rows: ChangedFileRow[] = [];
+    if (sourceFile !== undefined) {
+      if (sourceFile.hunks === null) rows.push(fileRow(unplaced(sourceFile.reason)));
+      else {
+        for (const hunk of sourceFile.hunks) {
+          const { placement } = hunk;
+          const where = placement.kind === "unplaced" ? unplaced(placement)
+            : placement.kind === "outside" ? "Outside top-level symbols"
+            : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
+          rows.push(hunkRow(hunk, where));
+        }
+      }
+    }
+    if (markdownFile !== undefined) {
+      if (markdownFile.hunks === null) rows.push(fileRow(unplaced(markdownFile.reason)));
+      else {
+        for (const hunk of markdownFile.hunks) {
+          rows.push(hunkRow(hunk, hunk.locations.map((location) => {
+            if (location.kind === "heading") return headingPath(location.path) + (location.newHeading ? " (new heading)" : "");
+            if (location.kind === "outside") return "Outside Markdown headings";
+            return unplaced(location);
+          }).join("<br>")));
+        }
+      }
+    }
+    if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason)));
+    if (configFile?.status === "unparsed") {
+      const reasons = configFile.issues.map((issue) => `${issue.side}: ${unplaced(issue)}`).join("<br>");
+      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons));
+    }
+    if (configFile?.status === "parsed") {
+      for (const hunk of configFile.hunks) {
+        const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path)).join("<br>") : "Outside changed configuration keys";
+        rows.push(hunkRow(hunk, where));
+      }
+    }
+    if (rows.length === 0) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
+    return rows.map((row) => ({ path, ...row }));
+  });
+}
+
+function compositionFiles(
+  fileCount: number,
+  rows: readonly (ChangedFileRow & { readonly path: string })[],
+  limit: number,
+): Rendered<"rows"> {
+  if (fileCount === 0) return { text: section("Where it changed", "No files changed."), sizes: { rows: 0 } };
+  const visible = rows.slice(0, limit);
   const parts: string[] = [];
   if (visible.length > 0) {
-    const rows = visible.map(({ kind, file }) => `| ${pipes(codeSpan(file.path))} | ${file.binary ? `${kind} (binary)` : kind} | ${file.binary ? "—" : file.added} | ${file.binary ? "—" : file.removed} |`);
-    parts.push(["| File | Kind | Added | Removed |", "| --- | --- | ---: | ---: |", ...rows].join("\n"),
-      caption("Table", "Changed paths by file kind.", "`git diff --numstat` and Footprint’s file classifier."));
+    const lines = visible.map(({ path, where, added, removed }) => `| ${pipes(codeSpan(path))} | ${pipes(where)} | ${added} | ${removed} |`);
+    parts.push(["| File | Where | + | − |", "| --- | --- | ---: | ---: |", ...lines].join("\n"),
+      caption("Table", "Changed paths and hunk placements.", "`git diff -U0`, Graft source outlines, Markdown headings, and JSON and YAML key paths. File-only rows use `git diff --numstat`."));
   }
-  const omitted = changes.length - visible.length;
-  if (omitted > 0) {
-    parts.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
-  }
-  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, parts.join("\n\n"));
+  const omitted = rows.length - visible.length;
+  if (omitted > 0) parts.push(`${omitted} placement row${omitted === 1 ? "" : "s"} omitted to fit the report.`);
+  const listing = details(`See placements for ${fileCount} changed file${fileCount === 1 ? "" : "s"}`, parts.join("\n\n"));
   return {
-    text: section("Where it changed", "The changed paths are grouped by file kind.",
-      listing, "The receipt carries the complete path list and the available line counts."),
-    sizes: { files: listing.length },
+    text: section("Where it changed", "Hunks are grouped by file. Files without a hunk row show their file totals.",
+      listing, "The receipt carries the full placement evidence and path list."),
+    sizes: { rows: listing.length },
   };
 }
 

@@ -233,7 +233,7 @@ it left out. Nothing is dropped silently.
 
 | Section | What is cut | How |
 | --- | --- | --- |
-| Composition | The changed-file table, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
+| Composition | Hunk placements and file rows, and the paths graft labels `formatting` | Up to 200 placement and file rows and 20 formatting paths. The report gives the omitted row counts. The receipt carries the full measured placements and paths. At most 16384 characters for the section. |
 | Blast radius, `Exported symbols` | Table rows | 100 rows, signature-changed and removed before added, then `N more exported symbols omitted` |
 | Blast radius, `Call sites by system` | Rows of each system's table, the summary table, and the names of symbols with no call site | 100 rows per system, rows whose mitigation is not `None needed` first, then `N more call sites in this system omitted (K of them with a mitigation other than None needed)`; the `…and N more for <symbol>` remainder notes name at most 10 symbols per system and count the rest together |
 | Overlap | Pull requests, conflicts, waves, and the files one pull request shares | 50 of each and 10 shared files, then `N more pull requests omitted`, `and N more files`; at most 8192 characters for the section |
