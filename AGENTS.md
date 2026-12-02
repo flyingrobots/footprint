@@ -77,7 +77,7 @@ Render these statuses and badges in `--human` only. The first observed condition
 
 | Order | Status | Evidence required |
 | --- | --- | --- |
-| 1 | 🔁 Already on `<target>` | The target contains the change under the ordered-line rule. Display **Merged into** when GitHub confirms the merge and its commit is an ancestor of the observed target. |
+| 1 | 🔁 Already on `<target>` | Display **Merged into** when GitHub confirms the merge and its commit is an ancestor of the observed target. Otherwise, display **Already on** when the target contains the change under the ordered-line rule. |
 | 2 | ㊙️ Possible secret | A redacted detector finding for material added in the diff, with path and detector only |
 | 3 | 🥊 Conflicts | A recorded `git merge-tree` conflict involving this change, with tested heads and paths |
 | 4 | 💔 Breaks tests | Comparable base and head runs record a test passing at base and failing at head |
