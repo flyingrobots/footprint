@@ -30,7 +30,8 @@ import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVE
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
 import { parseArgs } from "./args.ts";
-import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./impact.ts";
+import { impactIndex, unmatchedEntries, type ImpactIndex } from "./impact.ts";
+import { parseImpact } from "./adapters/impact.ts";
 import { commentCommand } from "./comment.ts";
 import { runCli, type CommandContext } from "./adapters/output.ts";
 import { noMentions } from "./cell.ts";

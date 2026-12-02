@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Attributed call-site behaviour readings** (flyingrobots/footprint#140). The human
+  report accepts three optional `--impact` fields and credits the posting agent in Sources.
+
 - **Workspace call-site systems** (flyingrobots/footprint#138). Blast radius
   1.3.0 groups call sites by declared Cargo, npm, and pnpm workspace packages.
   Paths outside packages use their first directory.

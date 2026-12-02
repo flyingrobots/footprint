@@ -15,7 +15,8 @@ import { parseExportSurface } from "../src/adapters/graft.ts";
 import type { CallSite, CallSiteScan } from "../src/callsites.ts";
 import { blastRadius } from "../src/render.ts";
 import { BLAST_LIMITS, REPORT_LIMIT } from "../src/bound.ts";
-import { IMPACT_COLUMNS, NOT_ASSESSED, impactIndex, parseImpact, unmatchedEntries, type ImpactEntry } from "../src/impact.ts";
+import { IMPACT_COLUMNS, NOT_ASSESSED, impactIndex, unmatchedEntries, type ImpactEntry } from "../src/impact.ts";
+import { parseImpact } from "../src/adapters/impact.ts";
 import { historyClone } from "./history.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -82,7 +83,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     expect(rows).toHaveLength(6);
     for (const r of rows) {
       const c = cells(r);
-      expect(c).toHaveLength(5);
+      expect(c).toHaveLength(8);
       for (const x of c) expect(x.trim()).not.toBe("");
       const covered = c[0] === "`alpha`" && c[1]!.startsWith("`src/");
       expect(c[3]).toBe(covered ? "alpha now throws on empty input" : NOT_ASSESSED);
@@ -110,7 +111,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     const row = md.split("\n").find((l) => l.startsWith("| `wide` | 60 |"))!;
     expect(row).toBeDefined();
     const c = cells(row);
-    expect(c).toHaveLength(6);
+    expect(c).toHaveLength(9);
     expect(c[4]).toBe(`\`docs\`: ${NOT_ASSESSED}<br>\`src\`: src reads it`);
     expect(c[5]).toBe(`\`docs\`: ${NOT_ASSESSED}<br>\`src\`: from argv`);
     expect(md).toContain(`| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
@@ -121,7 +122,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     const withIt = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([]));
     expect(withIt).toContain(`| Symbol | Call site | Mitigation | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
     expect(withIt).toMatch(new RegExp(`\\*\\*${IMPACT_COLUMNS.impact}\\*\\* and \\*\\*${IMPACT_COLUMNS.dataFlow}\\*\\* are the reading of the agent that posted this report`));
-    expect(withIt).toContain("not footprint's measurement");
+    expect(withIt).toContain("Footprint measures identifier matches.");
     const without = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS);
     expect(without).not.toContain(IMPACT_COLUMNS.dataFlow);
     expect(without).not.toContain(NOT_ASSESSED);
