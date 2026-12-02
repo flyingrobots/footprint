@@ -1,4 +1,5 @@
 import { join, posix } from "node:path";
+import picomatch from "picomatch";
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { FilesPort } from "../ports/files.ts";
@@ -30,8 +31,12 @@ const cargo = cargoDependencies.extend({
 });
 type CargoManifest = z.infer<typeof cargo>;
 
+function normalizePattern(value: string): string {
+  return posix.normalize(value).replace(/\/$/, "");
+}
+
 function patternGlobs(values: readonly string[]): readonly Bun.Glob[] {
-  return values.map((value) => new Bun.Glob(posix.normalize(value).replace(/\/$/, "")));
+  return values.map((value) => new Bun.Glob(normalizePattern(value)));
 }
 
 function directory(manifest: string): string {
@@ -131,19 +136,20 @@ export async function readWorkspaces(
     javascript = pnpmManifest === undefined ? undefined : pnpmManifest.packages ?? [];
   }
   if (javascript !== undefined) {
-    const include = patternGlobs(javascript.filter((value) => !value.startsWith("!") || value.startsWith("!(")));
-    const exclude = patternGlobs(javascript.filter((value) => value.startsWith("!") && !value.startsWith("!(")).map((value) => value.slice(1)));
+    const negative = (value: string): boolean => value.startsWith("!") && !value.startsWith("!(");
+    const include = picomatch(javascript.filter((value) => !negative(value)).map(normalizePattern), { dot: false });
+    const exclude = picomatch(javascript.filter(negative).map((value) => normalizePattern(value.slice(1))), { dot: false });
     if (npmRoot?.name !== undefined && !packages.has("")) packages.set("", { directory: "", name: npmRoot.name });
     for (const path of tracked) {
       if (!path.endsWith("/package.json")) continue;
       const member = directory(path);
-      if (packages.has(member) || !include.some((pattern) => pattern.match(member)) || exclude.some((pattern) => pattern.match(member))) continue;
+      if (packages.has(member) || !include(member) || exclude(member)) continue;
       const manifest = await read(path, npm, (text) => JSON.parse(text));
       if (manifest?.name !== undefined) packages.set(member, { directory: member, name: manifest.name });
     }
   }
   return {
-    packages: [...packages.values()].sort((a, b) => b.directory.length - a.directory.length),
+    packages: [...packages.values()],
     unavailable,
   };
 }

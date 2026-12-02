@@ -49,7 +49,7 @@ export interface WorkspaceLayout {
 }
 
 export const WORKSPACE_SYSTEM_RULE_DETAIL =
-  "A call site belongs to the deepest declared workspace package containing its file. Paths outside those packages use their first directory, or (unassigned) for a repository-root file. Systems are ordered by name, with (unassigned) last.";
+  "A call site belongs to the deepest declared workspace package containing its file. Paths outside those packages use their first directory, or (unassigned) for a repository-root file. A package label that collides with another system includes its directory. Systems are ordered by name, with (unassigned) last.";
 
 /** The system of a call site that is in no system. A name, not a null: a group, not a gap. */
 export const UNASSIGNED_SYSTEM = "(unassigned)" as const;
@@ -111,12 +111,59 @@ export function mitigationFor(basis: MitigationBasis, system: string): string {
   }
 }
 
+/** Resolve package labels without conflating a package with an unrelated directory system. */
+export function workspaceSystems(
+  sites: Iterable<readonly CallSite[]>,
+  packages: readonly WorkspacePackage[],
+): ReadonlyMap<string, string> {
+  const byDirectory = new Map(packages.map((pkg) => [pkg.directory, pkg]));
+  const files = new Map<string, WorkspacePackage | undefined>();
+  const used = new Set<WorkspacePackage>();
+  const fallback = new Set<string>();
+  for (const group of sites) {
+    for (const { file } of group) {
+      if (files.has(file)) continue;
+      let pkg = byDirectory.get("");
+      for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
+        const member = byDirectory.get(file.slice(0, slash));
+        if (member !== undefined) {
+          pkg = member;
+          break;
+        }
+      }
+      files.set(file, pkg);
+      if (pkg === undefined) fallback.add(systemOf(file));
+      else used.add(pkg);
+    }
+  }
+
+  const counts = new Map<string, number>();
+  for (const { name } of used) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const reserved = new Set([...fallback, ...counts.keys()]);
+  const labels = new Map<WorkspacePackage, string>();
+  for (const pkg of [...used].sort((a, b) => a.directory.localeCompare(b.directory))) {
+    const { name, directory } = pkg;
+    if (!fallback.has(name) && counts.get(name) === 1) {
+      labels.set(pkg, name);
+      continue;
+    }
+    const qualified = `${name} (${directory || "."})`;
+    let label = qualified;
+    for (let number = 2; reserved.has(label); number += 1) label = `${qualified} #${number}`;
+    labels.set(pkg, label);
+    reserved.add(label);
+  }
+
+  const systems = new Map<string, string>();
+  for (const [file, pkg] of files) {
+    const label = pkg === undefined ? undefined : labels.get(pkg);
+    if (label !== undefined) systems.set(file, label);
+  }
+  return systems;
+}
+
 /** A call site, placed in its system and given its row's mitigation. */
-export function assignCallSite(
-  symbolFile: string, site: CallSite, packages: readonly WorkspacePackage[] = [],
-): AssignedCallSite {
-  const member = packages.find(({ directory }) => directory === "" || site.file.startsWith(`${directory}/`));
-  const system = member?.name ?? systemOf(site.file);
+export function assignCallSite(symbolFile: string, site: CallSite, system = systemOf(site.file)): AssignedCallSite {
   const basis = mitigationBasis(symbolFile, site.file, system);
   return { file: site.file, line: site.line, system, mitigation: mitigationFor(basis, system), mitigationBasis: basis };
 }

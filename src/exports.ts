@@ -20,6 +20,7 @@ import {
   systemCounts,
   type AssignedCallSite,
   type SystemRow,
+  workspaceSystems,
   type WorkspaceLayout,
 } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
@@ -124,12 +125,14 @@ export function rangeEnds(range: string): { base: string; head: string; threeDot
  */
 export function withCallSites(exports: Exports, scan: CallSiteScan, workspace?: WorkspaceLayout): Exports {
   if (!exports.available) return exports;
+  const labels = scan.available && workspace !== undefined && workspace.packages.length > 0
+    ? workspaceSystems(scan.sites.values(), workspace.packages) : undefined;
   const attach = (s: ExportedSymbol): ExportedSymbol => {
     const sites = sitesFor(scan, s.symbol);
     // The system and the mitigation are attached here, not in the scan, because the mitigation
     // reads the symbol's declaring file and the scan is per *name*: two symbols sharing a name
     // share one site list and can honestly carry different mitigations for the same `file:line`.
-    return sites === null ? s : { ...s, callSites: sites.map((site) => assignCallSite(s.file, site, workspace?.packages)) };
+    return sites === null ? s : { ...s, callSites: sites.map((site) => assignCallSite(s.file, site, labels?.get(site.file))) };
   };
   const s = exports.surface;
   return {

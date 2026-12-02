@@ -147,13 +147,15 @@ scan. Package membership is resolved from the repository root.
   [Cargo workspace membership](https://doc.rust-lang.org/stable/cargo/reference/workspaces.html)
 - npm uses the root `package.json` workspace array or its `workspaces.packages`
   array. pnpm uses `pnpm-workspace.yaml` when present, with positive and negative
-  member patterns. A named root package is included.
+  member patterns. A wildcard skips hidden directories unless a pattern names
+  a dotted segment. A named root package is included.
   [pnpm workspace settings](https://pnpm.io/settings)
 
 Membership expands patterns over tracked member manifest paths. If a directory
 declares both a Cargo and a JavaScript workspace package, the Cargo name takes
 precedence. Paths outside every resolved package use their first directory.
-Repository-root files outside a root package use `(unassigned)`.
+Repository-root files outside a root package use `(unassigned)`. If the same name
+would identify distinct systems, the package label includes its directory.
 
 The wire rule is `workspace_package_or_path_prefix` when a workspace package
 was resolved. It is `path_prefix` when the run uses directory grouping alone.
