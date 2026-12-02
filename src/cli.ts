@@ -14,6 +14,7 @@ import { sourceHunkPlacements } from "./hunks.ts";
 import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
+import { markdownHunkPlacements } from "./markdown-hunks.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -138,14 +139,16 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
   });
-  const config = "code" in hunkRange ? null : {
+  const headFiles = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
+  const config = "code" in hunkRange || headFiles === null ? null : {
     base: configDocuments(committedTextFiles(hunkGit, hunkRange.base)),
-    head: configDocuments(committedTextFiles(hunkGit, hunkRange.head)),
+    head: configDocuments(headFiles),
   };
+  const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut);
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, configPlacements, files: changes, sections });
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.

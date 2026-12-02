@@ -13,6 +13,7 @@ import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, surfaceSymbols, type Expor
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
+import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
@@ -73,6 +74,26 @@ function hunkPlacementsPayload(placements: HunkPlacements) {
   };
 }
 
+function markdownPlacementsPayload(placements: MarkdownHunkPlacements) {
+  return {
+    base_commit: placements.baseCommit,
+    head_commit: placements.headCommit,
+    files: placements.files.map((file) => {
+      const paths = { path: file.path, ...(file.previousPath === undefined ? {} : { previous_path: file.previousPath }) };
+      if (file.hunks === null) return { ...paths, hunks: null, reason: file.reason };
+      return {
+        ...paths,
+        hunks: file.hunks.map(({ base, head, locations }) => ({
+          base, head,
+          locations: locations.map((location) => location.kind === "heading"
+            ? { kind: "heading", path: location.path, line: location.line, new: location.newHeading }
+            : location),
+        })),
+      };
+    }),
+  };
+}
+
 function configPlacementsPayload(placements: ConfigHunkPlacements) {
   return {
     base_commit: placements.baseCommit,
@@ -97,11 +118,13 @@ export function compositionRecord(
   gut: GutCheck,
   review: StructuralReview | null,
   hunkPlacements: HunkPlacements,
+  markdownPlacements: MarkdownHunkPlacements,
   configPlacements: ConfigHunkPlacements,
 ) {
   const semantic = {
     range, composition, gut_check: gut, structural: structuralOf(review),
     hunk_placements: hunkPlacementsPayload(hunkPlacements),
+    markdown_placements: markdownPlacementsPayload(markdownPlacements),
     config_placements: configPlacementsPayload(configPlacements),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
@@ -274,7 +297,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.configPlacements), COMPOSITION_TYPE, {
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });

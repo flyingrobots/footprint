@@ -1,0 +1,395 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { markdownHunkPlacements } from "../src/markdown-hunks.ts";
+import type { DiffHunk } from "../src/hunks.ts";
+import { memoryHunkGit } from "./fakes/git-hunks.ts";
+import { memoryFiles } from "./fakes/system.ts";
+
+setDefaultTimeout(0);
+
+const path = "CHANGELOG.md";
+const range = { base: "base", head: "head" };
+
+function insertion(start: number, count = 1): DiffHunk {
+  return { base: { start: start - 1, count: 0 }, head: { start, count } };
+}
+
+async function places(text: string | null, hunks: readonly DiffHunk[]) {
+  return markdownHunkPlacements(
+    [{
+      path,
+      added: hunks.reduce((sum, hunk) => sum + hunk.head.count, 0),
+      removed: hunks.reduce((sum, hunk) => sum + hunk.base.count, 0),
+      binary: false,
+    }],
+    range,
+    memoryHunkGit({ ...range, hunks: new Map([[path, hunks]]), files: new Map() }),
+    memoryFiles({ [path]: text }),
+  );
+}
+
+test("locates a changelog hunk under Unreleased and Fixed", async () => {
+  const text = [
+    "# Changelog", "", "## Unreleased", "", "### Fixed", "", "- Fixed rendering.", "",
+  ].join("\n");
+  const hunk = insertion(7);
+  const result = await places(text, [hunk]);
+  expect(result.files).toEqual([{
+    path,
+    hunks: [{ ...hunk, locations: [{ kind: "heading", path: ["Unreleased", "Fixed"], line: 5, newHeading: false }] }],
+  }]);
+});
+
+test("marks an introduced heading and retains distinct paths in a spanning hunk", async () => {
+  const text = ["## Unreleased", "### Changed", "- This behavior changed.", "### Fixed", "- Fixed it."].join("\n");
+  const addedHeading = insertion(3, 3);
+  const result = await places(text, [addedHeading]);
+  expect(result.files[0]?.hunks).toEqual([{
+    ...addedHeading,
+    locations: [
+      { kind: "heading", path: ["Unreleased", "Changed"], line: 2, newHeading: false },
+      { kind: "heading", path: ["Unreleased", "Fixed"], line: 4, newHeading: true },
+    ],
+  }]);
+});
+
+test("recognizes Setext headings and ignores code inside a longer fence", async () => {
+  const fence = "`".repeat(4);
+  const text = [
+    "Introductory text.", "", "# Changelog", "", "Unreleased", "----------", "",
+    fence + "md", "### Fake A", "`".repeat(3), "### Fake B", fence, "",
+    "### Fixed", "", "- Fixed it.", "",
+  ].join("\n");
+  const hunks = [insertion(1), insertion(6), insertion(11), insertion(16)];
+  const result = await places(text, hunks);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "outside" }],
+    [{ kind: "heading", path: ["Unreleased"], line: 5, newHeading: true }],
+    [{ kind: "heading", path: ["Unreleased"], line: 5, newHeading: false }],
+    [{ kind: "heading", path: ["Unreleased", "Fixed"], line: 14, newHeading: false }],
+  ]);
+});
+
+test("preserves Git ranges when the document could not be read", async () => {
+  const hunk = insertion(2, 3);
+  const result = await places(null, [hunk]);
+  expect(result.files).toMatchObject([{
+    path, hunks: [{ ...hunk, locations: [{ kind: "unplaced", code: "file.unreadable" }] }],
+  }]);
+});
+
+test("seeded headings never place a hunk under a heading that follows it", async () => {
+  let seed = 129;
+  const next = (cap: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return (seed >>> 8) % cap;
+  };
+  const text = Array.from({ length: 100 }, (_, i) => next(4) === 0 ? `## heading ${i + 1}` : `body ${i + 1}`).join("\n");
+  const hunks = Array.from({ length: 150 }, () => insertion(next(90) + 1, next(10) + 1));
+  const result = await places(text, hunks);
+  const records = result.files[0]?.hunks ?? [];
+  expect(records).toHaveLength(hunks.length);
+  for (const record of records) {
+    const end = record.head.start + record.head.count - 1;
+    const lastHeading = text.split("\n").slice(0, record.head.start).findLastIndex((line) => line.startsWith("## ")) + 1;
+    if (lastHeading === 0) expect(record.locations[0]).toEqual({ kind: "outside" });
+    else expect(record.locations[0]).toMatchObject({ kind: "heading", line: lastHeading });
+    for (const location of record.locations) {
+      if (location.kind !== "heading") continue;
+      expect(location.line).toBeLessThanOrEqual(end);
+      expect(location.newHeading).toBe(location.line >= record.head.start);
+    }
+  }
+});
+
+test("a fence opened on a list item hides its example heading", async () => {
+  const fence = "~".repeat(3);
+  const text = ["## Real section", "", "- " + fence, "  ### Example", "  " + fence, "", "### Actual heading"].join("\n");
+  const result = await places(text, [insertion(4), insertion(7)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real section"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section", "Actual heading"], line: 7, newHeading: true }],
+  ]);
+});
+
+test("a thematic break does not hide the following indented heading", async () => {
+  const text = ["## Old", "", "- - -", "  ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 4, newHeading: false },
+  ]);
+});
+
+test("HTML comments hide both fake headings and fence markers", async () => {
+  const text = ["## Real", "", "<!--", "### Fake", "`".repeat(3), "-->", "Body", "## Next", "More body"].join("\n");
+  const result = await places(text, [insertion(7), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Next"], line: 8, newHeading: false }],
+  ]);
+});
+
+test("a tab-indented list fence does not hide the next heading", async () => {
+  const text = ["## Real", "", "- ~~~", "\t### Example", "  ~~~", "", "### Actual", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real", "Actual"], line: 7, newHeading: false }],
+  ]);
+});
+
+test("a space after a single-character Setext underline retains its heading", async () => {
+  const text = ["Release notes", "- ", "", "Body"].join("\n");
+  const result = await places(text, [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release notes"], line: 1, newHeading: false },
+  ]);
+});
+
+test("an indented continuation can be part of a Setext heading", async () => {
+  const text = ["Release", "    notes", "---", "", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release notes"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a tab after a list marker introduces its fenced example", async () => {
+  const text = ["## Real", "", "-\t~~~", "\t# Fake", "\t~~~", "---", "", "Changed prose"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+  ]);
+});
+
+test("a non-one ordered marker cannot start a list fence in a paragraph", async () => {
+  const text = ["## Old", "", "Paragraph", "2. ~~~", "   ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("a non-one ordered marker can continue a Setext title", async () => {
+  const text = ["Release", "2. notes", "===", "", "Changed prose"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release 2. notes"], line: 1, newHeading: false },
+  ]);
+});
+
+test("inline HTML is retained in a Setext heading", async () => {
+  const text = ["<em>Overview</em>", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["<em>Overview</em>"], line: 1, newHeading: false },
+  ]);
+});
+
+test("HTML blocks cannot supply fake headings or start a Markdown fence", async () => {
+  const text = ["## Old", "", "<pre>", "### Fake", "~~~", "</pre>", "", "<div>", "### Fictitious", "</div>", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(9), insertion(13)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 12, newHeading: false }],
+  ]);
+});
+
+test("a quoted paragraph can continue lazily before the next top-level heading", async () => {
+  const text = ["## Old", "", "> Quoted prose", "2. ~~~", "   ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("leaving a quoted fence does not continue the quote as a paragraph", async () => {
+  const text = ["## Old", "", "> ~~~", "> fenced", "2. ~~~", "   ## Fake", "   ~~~", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(6), insertion(10)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 9, newHeading: false }],
+  ]);
+});
+
+test("a link reference definition before a break does not become a heading", async () => {
+  const text = ["## Old", "", "[ref]: /guide", "---", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});
+
+test("reference-like text can stay in a Setext heading paragraph", async () => {
+  const text = ["Heading", "[ref]: /guide", "---", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Heading [ref]: /guide"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a top-level quote ends the preceding list indentation", async () => {
+  const text = ["## Old", "", "- Item", "> Quoted prose", "  ## New", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 5, newHeading: false },
+  ]);
+});
+
+test("an invalid bare reference destination can be the text of a Setext heading", async () => {
+  const text = ["## Old", "", "[ref]: /guide(", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[ref]: /guide("], line: 3, newHeading: false },
+  ]);
+});
+
+test("balanced and escaped reference destinations stay out of the heading outline", async () => {
+  for (const destination of ["/guide(a)", "/guide\\("]) {
+    const text = ["## Old", "", "[ref]: " + destination, "---", "", "Changed"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+    ]);
+  }
+});
+
+test("a nested list dedent preserves its enclosing item's indentation", async () => {
+  const text = ["## Real", "", "- Parent", "  - Child", "", "  ## Example", "", "Body"].join("\n");
+  const result = await places(text, [insertion(6), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+  ]);
+});
+
+test("a list dedent can leave every item before a document heading", async () => {
+  const text = ["## Old", "", "- Parent", "  - Child", "", "## Real", "Body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 6, newHeading: false },
+  ]);
+});
+
+test("a link reference destination on the next line is consumed before a break", async () => {
+  const text = ["## Real", "", "[guide]:", "  /guide", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a link reference title on its own line stays out of the heading outline", async () => {
+  const text = ["## Real", "", "[guide]: /guide", '  "A title"', "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("an invalid continuation remains text in a Setext heading", async () => {
+  const text = ["## Old", "", "[guide]:", "  /guide(", "---", "", "Changed body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[guide]: /guide("], line: 3, newHeading: false },
+  ]);
+});
+
+test("a reference destination cannot consume the Setext underline of its own paragraph", async () => {
+  const text = ["## Old", "", "[guide]:", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["[guide]:"], line: 3, newHeading: false },
+  ]);
+});
+
+test("a reference destination cannot consume an empty ATX heading", async () => {
+  const text = ["## Old", "", "[guide]:", "##", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [""], line: 4, newHeading: false },
+  ]);
+});
+
+test("a reference destination can start with a hash when it is a fragment", async () => {
+  const text = ["## Old", "", "[guide]:", "#fragment", "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});
+
+test("YAML front matter stays outside the document outline and preserves line numbers", async () => {
+  const text = ["\uFEFF---", "# Metadata comment", "title: Guide", "---", "", "# Guide", "", "## Setup", "Changed"].join("\r\n");
+  const result = await places(text, [insertion(2), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "outside" }],
+    [{ kind: "heading", path: ["Setup"], line: 8, newHeading: false }],
+  ]);
+});
+
+test("closed TOML front matter stays outside the document outline", async () => {
+  const text = ["+++", "# Metadata comment", 'title = "Guide"', "+++", "", "## Setup", "Changed"].join("\n");
+  const result = await places(text, [insertion(3), insertion(7)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "outside" }],
+    [{ kind: "heading", path: ["Setup"], line: 6, newHeading: false }],
+  ]);
+});
+
+test("an opening rule without recognizable closed front matter keeps ordinary headings", async () => {
+  for (const fixture of [
+    { lines: ["---", "Section title", "---", "Changed"], title: "Section title", line: 2 },
+    { lines: ["---", "name: Guide", "## Real", "Changed"], title: "Real", line: 3 },
+  ]) {
+    const result = await places(fixture.lines.join("\n"), [insertion(4)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: [fixture.title], line: fixture.line, newHeading: false },
+    ]);
+  }
+});
+
+test("a deletion hunk uses Git's head anchor and never marks a heading new", async () => {
+  const text = ["## Context", "Remaining body", "## Next", "Next body"].join("\n");
+  const beforeFirstLine: DiffHunk = { base: { start: 1, count: 1 }, head: { start: 0, count: 0 } };
+  const afterBody: DiffHunk = { base: { start: 4, count: 1 }, head: { start: 2, count: 0 } };
+  const result = await places(text, [beforeFirstLine, afterBody]);
+  expect(result.files[0]?.hunks).toEqual([
+    { ...beforeFirstLine, locations: [{ kind: "outside" }] },
+    { ...afterBody, locations: [{ kind: "heading", path: ["Context"], line: 1, newHeading: false }] },
+  ]);
+});
+
+test("a deleted Markdown file preserves its hunk and reports the deletion", async () => {
+  const hunk: DiffHunk = { base: { start: 1, count: 4 }, head: { start: 0, count: 0 } };
+  const result = await markdownHunkPlacements(
+    [{ path, added: 0, removed: 4, binary: false }],
+    range,
+    memoryHunkGit({ ...range, hunks: new Map([[path, [hunk]]]), files: new Map() }),
+    memoryFiles({}),
+  );
+  expect(result.files).toMatchObject([{
+    path,
+    hunks: [{ ...hunk, locations: [{ kind: "unplaced", code: "git.hunk_file_deleted", reason: "The Markdown file was deleted in the evaluated range." }] }],
+  }]);
+});
+
+test("ordinary prose with an equals sign between plus rules keeps its heading", async () => {
+  const text = ["+++", "One plus one = two", "", "## Real", "Changed text", "+++", "", "More"].join("\n");
+  const result = await places(text, [insertion(8)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 4, newHeading: false },
+  ]);
+});
+
+test("TOML metadata can begin with dotted quoted keys or an array of tables", async () => {
+  for (const field of ['config . "some key" = "Guide"', '[[config."some key"]]']) {
+    const text = ["+++", field, "# Metadata", "+++", "", "## Real", "Changed"].join("\n");
+    const result = await places(text, [insertion(3), insertion(7)]);
+    expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+      [{ kind: "outside" }],
+      [{ kind: "heading", path: ["Real"], line: 6, newHeading: false }],
+    ]);
+  }
+});

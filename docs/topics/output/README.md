@@ -39,8 +39,9 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `gut_check` | The `headline` and the `flags`, observations and never verdicts |
 | `structural` | `available: false` when graft could not be resolved or failed; otherwise the counts and `breakingChanges`, which is `graft struct review`'s list (the `--human` line says so; the blast radius's `semver_impact` is `graft struct exports`'s reading, a separate measure). The section is stated, never omitted. |
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
+| `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
-| `digest` | SHA-256 over the canonical JSON of the six fields above, so two runs compare with one string |
+| `digest` | SHA-256 over the canonical JSON of the seven fields above, so two runs compare with one string |
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
@@ -62,6 +63,21 @@ and the file has its own reason.
 The placement pass uses at most 24 Graft outlines per run and records the count in
 `outlines_run`. It reads at most one outline per selected file side. The composition field
 is available in JSON Lines and the receipt. Rendering the placements is tracked separately.
+[Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
+
+The Markdown placement pass reads each changed document from the compared head commit.
+It records `base_commit` and `head_commit`, the original Git ranges, and the head-side locations
+reached by each hunk. Locations contain the heading path and the one-based line of the
+heading declaration. Nested paths omit the document title when its first heading is level one.
+The `new` field is true when the hunk includes added lines from the heading declaration,
+including a Setext underline. A deletion with no head lines uses Git's head anchor.
+
+The scanner recognizes document-level ATX and Setext headings. It skips fenced code, HTML
+blocks and leading YAML or TOML front matter with a recognizable field and closing delimiter.
+It retains the heading text as written in Markdown. A hunk can reach multiple heading paths.
+The part before any heading is `outside`. Unavailable head text leaves the Git ranges and an
+`unplaced` reason. A whole-file text deletion uses `git.hunk_file_deleted`. If Git cannot
+provide a file's ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.
 [Where it changed issue](https://github.com/flyingrobots/footprint/issues/132)
 
 The configuration placement pass reads the committed documents on both sides. Each parsed

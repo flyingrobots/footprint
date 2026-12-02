@@ -2,8 +2,9 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gitHunks } from "../src/adapters/git/hunks.ts";
+import { committedTextFiles, gitHunks } from "../src/adapters/git/hunks.ts";
 import { memoryHunkGit } from "./fakes/git-hunks.ts";
+import { memoryFiles } from "./fakes/system.ts";
 
 setDefaultTimeout(0);
 
@@ -98,4 +99,20 @@ test("an exact file receives only its own hunk when it becomes a directory or th
   expect(await port.diffHunks(tree, flat, addition)).toEqual([
     { base: { start: 0, count: 0 }, head: { start: 1, count: 1 } },
   ]);
+});
+
+test("the committed text reader uses the evaluated head even when the working tree differs", async () => {
+  const { dir, commit } = fixture();
+  const path = "guide.md";
+  const text = "## From the evaluated commit\n";
+  writeFileSync(join(dir, path), text);
+  const head = commit("guide");
+  writeFileSync(join(dir, path), "## Different working tree text\n");
+
+  const adapter = committedTextFiles(gitHunks(dir), head);
+  const fake = memoryFiles({ [path]: text });
+  for (const files of [adapter, fake]) {
+    expect(await files.readText(path)).toBe(text);
+    expect(await files.readText("missing.md")).toMatchObject({ code: "file.missing" });
+  }
 });

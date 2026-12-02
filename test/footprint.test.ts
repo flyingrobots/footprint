@@ -111,6 +111,11 @@ describe("classify", () => {
 // as the old line-per-file text did.
 const z = (...lines: string[]) => lines.map((l) => `${l}\0`).join("");
 
+test("Markdown files with the .markdown extension classify as docs", () => {
+  expect(classify("docs/guide.markdown")).toBe("docs");
+  expect(classify("spec/scope.markdown")).toBe("docs");
+});
+
 describe("parseNumstat", () => {
   test("reads counts and paths", () => {
     const changes = parseNumstat(z("10\t2\tsrc/a.ts", "0\t5\tdocs/b.md"));
@@ -421,4 +426,8 @@ describe("a code span shows a path with spaces at both ends exactly (flyingrobot
     expect(codeSpan(" a.ts")).toBe("` a.ts`");
     expect(codeSpan("   ")).toBe("`   `");
   });
+});
+
+test("the .markdown extension follows the skills configuration rule", () => {
+  expect(classify("skills/x/notes.markdown")).toBe("config");
 });

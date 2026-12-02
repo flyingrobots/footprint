@@ -329,13 +329,16 @@ describe("the CLI speaks the Parley output protocol", () => {
     git("init", "-q");
     const manifest = join(dir, "package.json");
     const yaml = join(dir, "settings.yaml");
+    const readme = join(dir, "README.md");
     writeFileSync(manifest, '{\n  "dependencies": {\n    "alpha": "1.0.0"\n  }\n}\n');
     writeFileSync(yaml, "1: 9007199254740992\n1.0: old\n");
-    git("add", "package.json", "settings.yaml");
+    writeFileSync(readme, "## Dependencies\n\nOld version.\n");
+    git("add", "package.json", "settings.yaml", "README.md");
     git("commit", "--no-gpg-sign", "-qm", "add manifest");
     const base = git("rev-parse", "HEAD");
     writeFileSync(manifest, '{\n  "dependencies": {\n    "alpha": "2.0.0"\n  }\n}\n');
     writeFileSync(yaml, "1: 9007199254740993\n1.0: new\n");
+    writeFileSync(readme, "## Dependencies\n\nNew version.\n");
     git("commit", "--no-gpg-sign", "-qam", "bump dependency");
     const head = git("rev-parse", "HEAD");
     writeFileSync(manifest, '{"dependencies":{"alpha":"uncommitted"}}\n');
@@ -345,6 +348,13 @@ describe("the CLI speaks the Parley output protocol", () => {
     const lines = validateAll(r.stdout, "stdout");
     const result = lines.find((record) => record._schema.id === "footprint.composition");
     expect(result?.gut_check).toMatchObject({ flags: expect.arrayContaining(["⬆️ Dependency bump"]) });
+    expect(result?.markdown_placements).toMatchObject({
+      base_commit: base, head_commit: head,
+      files: [{ path: "README.md", hunks: [{
+        base: { start: 3, count: 1 }, head: { start: 3, count: 1 },
+        locations: [{ kind: "heading", path: ["Dependencies"], line: 1, new: false }],
+      }] }],
+    });
     expect(result?.config_placements).toMatchObject({
       base_commit: base, head_commit: head,
       files: [
@@ -630,6 +640,16 @@ describe("the CLI speaks the Parley output protocol", () => {
     const composition = results[0] as Line & { composition: { files: number; byCategory: Array<{ category: string; files: number }> } };
     expect(composition.composition.files).toBe(1);
     expect(composition.composition.byCategory.map((c) => c.category)).toEqual(["docs"]);
+    expect(composition.markdown_placements).toMatchObject({
+      files: [{
+        path: "README.md",
+        hunks: [{
+          base: { start: 3, count: 0 },
+          head: { start: 4, count: 2 },
+          locations: [{ kind: "heading", path: ["fixture"], line: 1, new: false }],
+        }],
+      }],
+    });
     const ex = (results[2] as Line & { exports: { available: boolean; counts?: Record<string, number> } }).exports;
     if (ex.available) expect(ex.counts).toMatchObject({ added: 0, removed: 0, signature_changed: 0, call_sites: 0 });
   });
