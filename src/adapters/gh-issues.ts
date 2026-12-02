@@ -52,13 +52,15 @@ export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
   if ("code" in decoded) return decoded;
   const { bodyHTML, closingIssuesReferences } = decoded.data.repository.pullRequest;
   const references: IssueReference[] = [];
-  for (const [anchor] of bodyHTML.matchAll(/<a\b[^>]*>/gi)) {
-    const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(anchor);
-    const link = /^(?:https:\/\/github\.com)?\/([^/]+\/[^/]+)\/issues\/([1-9]\d*)(?:[?#].*)?$/.exec(href?.[1] ?? href?.[2] ?? "");
-    const repository = Repository.safeParse(link?.[1]);
-    const number = IssueNumber.safeParse(Number(link?.[2]));
-    if (repository.success && number.success) references.push({ repository: repository.data, number: number.data });
-  }
+  new HTMLRewriter().on("a[href]", {
+    element(anchor) {
+      const href = anchor.getAttribute("href") ?? "";
+      const link = /^(?:https:\/\/github\.com)?\/([^/]+\/[^/]+)\/issues\/([1-9]\d*)(?:[?#].*)?$/.exec(href);
+      const repository = Repository.safeParse(link?.[1]);
+      const number = IssueNumber.safeParse(Number(link?.[2]));
+      if (repository.success && number.success) references.push({ repository: repository.data, number: number.data });
+    },
+  }).transform(bodyHTML);
   return {
     references,
     closing: closingIssuesReferences.nodes.map(({ number, repository }) => ({ number, repository: repository.nameWithOwner })),
