@@ -118,7 +118,7 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
 const RUST_ATTRIBUTES = /^(?:#\[[^\]]*\]\s*)*/;
 const RUST_TEST = /#\[\s*test\s*\]/;
 const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
-const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{ID_Start}_][\p{ID_Continue}]*)\b/u;
+const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{XID_Start}_][\p{XID_Continue}]*)(?![\p{XID_Continue}])/u;
 const PYTHON_TEST = /^\s*(?:async\s+)?def\s+(test_[\p{ID_Continue}]*)\s*\(/u;
 
 function* declarations(text: string, language: Exclude<Language, "javascript">): Iterable<Declaration> {
