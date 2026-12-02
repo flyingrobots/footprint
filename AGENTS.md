@@ -183,7 +183,7 @@ Options rejected:
 
 **`overrides` forces a patched `zod`.** graft pins `zod` at exactly `4.3.6`, which is below the
 `4.6.6` that fixes a high-severity memory-exhaustion advisory (oversized constrained collections).
-footprint overrides it to `^4.6.6`; verified graft still produces identical `struct review --json`
+footprint uses its direct `^4.6.7` range for the override as well. Graft produced identical `struct review --json`
 output under `4.6.7`. Remove the override once graft bumps its own pin.
 
 **Only one-shot subcommands.** Never `graft serve` and never `graft daemon`. footprint must not
