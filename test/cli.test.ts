@@ -1353,8 +1353,8 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(blast?.contributions).toMatchObject({
       base_commit: mergeBase,
       files: expect.arrayContaining([
-        { path: "apps/hidden.ts", file_author: "File Author", lines: [], unavailable: { code: "git.contribution_index_hidden" } },
-        { path: "apps/moved.ts", file_author: "File Author", lines: expect.arrayContaining([
+        { path: "apps/hidden.ts", file_author: "File Author", lines: [], unavailable: expect.objectContaining({ code: "git.contribution_index_hidden" }) },
+        { path: "apps/moved.ts", previous_path: "apps/rename.ts", file_author: "File Author", lines: expect.arrayContaining([
           { line: 3, base_line: 2, contributor: "Line Contributor @\u200bobserver" },
         ]) },
         { path: "apps/new.ts", file_author: null, lines: expect.arrayContaining([{ line: 2, base_line: null, contributor: null }]) },

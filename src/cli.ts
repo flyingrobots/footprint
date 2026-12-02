@@ -256,7 +256,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   let contributions: Contributions | undefined;
   if (sites.length > 0) {
     contributions = contributionBase?.ok === true
-      ? await readContributions(hunkGit, contributionBase.ref, sites.map((row) => row.site))
+      ? await readContributions(hunkGit, { readText: (path) => SYSTEM.files.readText(join(ctx.cwd, path)) },
+        contributionBase.ref, sites.map((row) => row.site))
       : { baseCommit: null, files: new Map(), unavailable: {
         code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
       } };

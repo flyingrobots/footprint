@@ -192,6 +192,7 @@ function contributionsPayload(contributions: Contributions) {
     ...(contributions.unavailable === undefined ? {} : { unavailable: contributions.unavailable }),
     files: Array.from(contributions.files, ([path, file]) => ({
       path,
+      ...(file.previousPath === undefined ? {} : { previous_path: file.previousPath }),
       file_author: file.fileAuthor === null ? null : noMentions(file.fileAuthor),
       lines: Array.from(file.lines.values(), ({ line, baseLine, contributor }) => ({
         line, base_line: baseLine, contributor: contributor === null ? null : noMentions(contributor),

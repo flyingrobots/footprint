@@ -74,7 +74,8 @@ export interface GitContributor {
 export interface ContributionGitPort extends Pick<GitPort, "readFile"> {
   shallowHistory(): Promise<boolean | Failure>;
   /** Text hunks from the pinned base to the tracked working file used by the lexical scan. */
-  workingHunks(base: CommitId, path: string): Promise<readonly DiffHunk[] | Failure>;
+  workingHunks(base: CommitId, path: string, previousPath?: string): Promise<readonly DiffHunk[] | Failure>;
+  workingRenames(base: CommitId): Promise<ReadonlyMap<string, string> | Failure>;
   /** Candidate introductions returned by Git's rename-following path history. */
   fileIntroductions(base: CommitId, path: string, limit: number): Promise<readonly GitContributor[] | Failure>;
   /** Attribution at base-file coordinates after ignoring the listed commits. */

@@ -1,6 +1,6 @@
 import type { CallSite } from "./callsites.ts";
 import type { DiffHunk } from "./hunks.ts";
-import type { CommitId, ContributionGitPort, GitContributor } from "./ports/index.ts";
+import type { CommitId, ContributionGitPort, FilesPort, GitContributor } from "./ports/index.ts";
 import type { Failure } from "./symbols.ts";
 
 export interface LineContribution {
@@ -11,6 +11,7 @@ export interface LineContribution {
 
 export interface FileContribution {
   readonly fileAuthor: string | null;
+  readonly previousPath?: string;
   readonly lines: ReadonlyMap<number, LineContribution>;
   readonly unavailable?: Failure;
 }
@@ -70,7 +71,7 @@ async function blameHuman(
 }
 
 export async function readContributions(
-  git: ContributionGitPort, baseCommit: CommitId, sites: readonly CallSite[],
+  git: ContributionGitPort, workingFiles: Pick<FilesPort, "readText">, baseCommit: CommitId, sites: readonly CallSite[],
 ): Promise<Contributions> {
   const paths = new Map<string, Set<number>>();
   for (const { file, line } of sites) {
@@ -88,23 +89,41 @@ export async function readContributions(
   }
   const config = await git.readFile(baseCommit, ".git-blame-ignore-revs", 32 * 1024);
   const formatting = typeof config === "string" || config === null ? formatCommits(config) : config;
+  const renames = await git.workingRenames(baseCommit);
   async function readPath(path: string, lines: readonly number[]): Promise<FileContribution> {
-    const empty = { fileAuthor: null, lines: new Map<number, LineContribution>() };
-    const base = await git.readFile(baseCommit, path, MAX_BASE_BYTES);
+    const previousPath = "code" in renames ? undefined : renames.get(path);
+    const basePath = previousPath ?? path;
+    const empty = { fileAuthor: null, lines: new Map<number, LineContribution>(),
+      ...(previousPath === undefined ? {} : { previousPath }) };
+    const base = await git.readFile(baseCommit, basePath, MAX_BASE_BYTES);
     if (base === null) {
+      if ("code" in renames) return { ...empty, unavailable: renames };
+      if (previousPath !== undefined) {
+        return { ...empty, unavailable: { code: "git.contribution_rename_unavailable", reason: "The previous path is unavailable at the merge base." } };
+      }
       for (const line of lines) empty.lines.set(line, { line, baseLine: null, contributor: null });
       return empty;
     }
     if (typeof base !== "string") return { ...empty, unavailable: base };
-    const hunks = await git.workingHunks(baseCommit, path);
-    if ("code" in hunks) return { ...empty, unavailable: hunks };
-    const history = await git.fileIntroductions(baseCommit, path, MAX_IGNORED);
+    const history = await git.fileIntroductions(baseCommit, basePath, MAX_IGNORED);
     if ("code" in history) return { ...empty, unavailable: history };
     const fileAuthor = history.find((entry) => !entry.bot && ("code" in formatting || !formatting.includes(entry.commit)))?.name ?? null;
 
+    const hunks = await git.workingHunks(baseCommit, path, previousPath);
+    if ("code" in hunks) return { ...empty, fileAuthor, unavailable: hunks };
+    const working = await workingFiles.readText(path);
+    if (typeof working !== "string") return { ...empty, fileAuthor, unavailable: working };
+    const baseText = base.split("\n");
+    const workingText = working.split("\n");
     const alignment = lines.map((line) => ({ line, baseLine: baseLineFor(line, hunks) }));
+    const valid = alignment.every(({ line, baseLine }) => workingText[line - 1] !== undefined
+      && (baseLine === null || workingText[line - 1] === baseText[baseLine - 1]));
+    if (!valid) {
+      return { ...empty, fileAuthor, unavailable: { code: "git.contribution_alignment_unavailable",
+        reason: "The working-tree text did not match the base lines identified by Git." } };
+    }
     const baseLines = alignment.flatMap(({ baseLine }) => baseLine === null ? [] : [baseLine]);
-    const blamed = "code" in formatting ? formatting : await blameHuman(git, baseCommit, path, baseLines, formatting);
+    const blamed = "code" in formatting ? formatting : await blameHuman(git, baseCommit, basePath, baseLines, formatting);
     if ("code" in blamed) return { ...empty, fileAuthor, unavailable: blamed };
     for (const { line, baseLine } of alignment) {
       empty.lines.set(line, { line, baseLine, contributor: baseLine === null ? null : blamed.get(baseLine)?.name ?? null });

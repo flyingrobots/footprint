@@ -107,11 +107,42 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
 
   return {
     ...contributionHistory(run),
-    async workingHunks(base, path) {
-      const result = await run([...COUNT_FLAGS, base, "--", ":(top,literal)" + path, ":(top,literal,exclude)" + path + "/"], "align working-tree lines");
+    async workingRenames(base) {
+      const changes = await run([...COUNT_FLAGS, "-M", "-l1000", "--name-status", "-z", "--diff-filter=R", base, "--"], "find working-tree renames");
+      if (!changes.ok) return { code: "git.contribution_renames_failed", reason: changes.reason };
+      const failed = { code: "git.contribution_renames_failed", reason: "Git did not return a complete working-tree rename list." };
+      if (changes.code !== 0 || changes.err.includes("rename detection was skipped")) return failed;
+      const paths = new Map<string, string>();
+      if (changes.out === "") return paths;
+      const fields = changes.out.split("\0");
+      if (fields.pop() !== "" || fields.length % 3 !== 0) return failed;
+      for (let index = 0; index < fields.length; index += 3) {
+        const [status, from, to] = fields.slice(index, index + 3);
+        if (!/^R\d{1,3}$/.test(status ?? "") || !from || !to || paths.has(to)) return failed;
+        paths.set(to, from);
+      }
+      return paths;
+    },
+    async workingHunks(base, path, previousPath) {
+      const index = await run(["ls-files", "-v", "-z", "--", ":(top,literal)" + path], "check the index flags for working-tree alignment");
+      if (!index.ok) return { code: "git.contribution_index_failed", reason: index.reason };
+      const entry = /^[A-Za-z] (.+)\0$/s.exec(index.out);
+      if (index.code !== 0 || entry?.[1] !== path) {
+        return { code: "git.contribution_index_failed", reason: "Git did not identify one tracked working-tree path." };
+      }
+      if (/^[a-zS] /.test(index.out)) {
+        return { code: "git.contribution_index_hidden", reason: "The index may hide edits to this working-tree file." };
+      }
+      const paths = previousPath === undefined ? [path] : [previousPath, path];
+      const pathspecs = paths.flatMap((name) => [":(top,literal)" + name, ":(top,literal,exclude)" + name + "/"]);
+      const rename = previousPath === undefined ? [] : ["-M", "--diff-filter=R"];
+      const result = await run([...COUNT_FLAGS, ...rename, base, "--", ...pathspecs], "align working-tree lines");
       if (!result.ok) return { code: "git.contribution_diff_failed", reason: result.reason };
       if (result.code !== 0 || /^(?:Binary files .* differ|GIT binary patch)$/m.test(result.out)) {
         return { code: "git.contribution_diff_failed", reason: "Git did not return a text diff for the working file." };
+      }
+      if (previousPath !== undefined && !/^rename from /m.test(result.out)) {
+        return { code: "git.contribution_rename_unavailable", reason: "Git did not confirm the working-tree rename while aligning its lines." };
       }
       return parseHunks(result.out);
     },
