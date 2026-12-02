@@ -16,7 +16,7 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { PullStack } from "./stack.ts";
 import type { TargetContainment } from "./target-containment.ts";
-import type { SymbolLevel } from "./symbols.ts";
+import type { Failure, SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
@@ -229,8 +229,19 @@ function hunkRow(hunk: DiffHunk, where: string): ChangedFileRow {
   return { where, added: hunk.head.count, removed: hunk.base.count };
 }
 
-function unplaced(reason: string): string {
-  return `Unplaced · ${codeSpan(reason)}`;
+const PLACEMENT_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  "file.unreadable": "Git could not read the committed document.",
+  "git.hunk_content_failed": "Git could not read the committed file.",
+  "git.hunks_failed": "Git could not read the file's hunks.",
+  "graft.outline_failed": "Graft could not read the source outline.",
+  "graft.outline_partial": "Graft returned a partial source outline.",
+  "graft.outline_refused": "Graft declined to outline this file.",
+  "graft.outline_timeout": "Graft's source outline timed out.",
+};
+
+function unplaced(failure: Failure): string {
+  const reason = Object.hasOwn(PLACEMENT_DIAGNOSTICS, failure.code) ? PLACEMENT_DIAGNOSTICS[failure.code] : undefined;
+  return `Unplaced · ${codeSpan(reason ?? failure.reason)}`;
 }
 
 function headingPath(parts: readonly string[]): string {
@@ -239,11 +250,14 @@ function headingPath(parts: readonly string[]): string {
 
 function keyPath(path: ConfigKeyEdit["path"]): string {
   if (path.length === 0) return "Document root";
-  return headingPath(path.map((segment) => {
-    if (typeof segment !== "object") return String(segment);
-    const { value } = segment;
-    return value !== null && typeof value === "object" ? value.decimal : String(value);
-  }));
+  return path.map((segment) => {
+    if (typeof segment === "string") return codeSpan(segment);
+    if (typeof segment === "number") return `${codeSpan(String(segment))} (index)`;
+    const { value, yaml_type: yamlType } = segment;
+    const spelling = value !== null && typeof value === "object" ? value.decimal : String(value);
+    const type = yamlType ?? (value === null ? "null" : typeof value === "boolean" ? "boolean" : "integer");
+    return `${codeSpan(spelling)} (YAML ${type} key)`;
+  }).join(" › ");
 }
 
 function changedFileRows(
@@ -263,11 +277,11 @@ function changedFileRows(
     const configFile = config.get(path);
     const rows: ChangedFileRow[] = [];
     if (sourceFile !== undefined) {
-      if (sourceFile.hunks === null) rows.push(fileRow(unplaced(sourceFile.reason.reason)));
+      if (sourceFile.hunks === null) rows.push(fileRow(unplaced(sourceFile.reason)));
       else {
         for (const hunk of sourceFile.hunks) {
           const { placement } = hunk;
-          const where = placement.kind === "unplaced" ? unplaced(placement.reason)
+          const where = placement.kind === "unplaced" ? unplaced(placement)
             : placement.kind === "outside" ? "Outside top-level symbols"
             : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
           rows.push(hunkRow(hunk, where));
@@ -275,20 +289,20 @@ function changedFileRows(
       }
     }
     if (markdownFile !== undefined) {
-      if (markdownFile.hunks === null) rows.push(fileRow(unplaced(markdownFile.reason.reason)));
+      if (markdownFile.hunks === null) rows.push(fileRow(unplaced(markdownFile.reason)));
       else {
         for (const hunk of markdownFile.hunks) {
           rows.push(hunkRow(hunk, hunk.locations.map((location) => {
             if (location.kind === "heading") return headingPath(location.path) + (location.newHeading ? " (new heading)" : "");
             if (location.kind === "outside") return "Outside Markdown headings";
-            return unplaced(location.reason);
+            return unplaced(location);
           }).join("<br>")));
         }
       }
     }
-    if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason.reason)));
+    if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason)));
     if (configFile?.status === "unparsed") {
-      const reasons = configFile.issues.map(({ side, reason }) => `${side}: ${unplaced(reason)}`).join("<br>");
+      const reasons = configFile.issues.map((issue) => `${issue.side}: ${unplaced(issue)}`).join("<br>");
       for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons));
     }
     if (configFile?.status === "parsed") {

@@ -26,9 +26,11 @@ Flags are observations, not verdicts. A large change is not automatically risky.
 
 The folded table places changed hunks under their files. Source rows name the top-level
 symbol and the compared side. Markdown rows name heading paths. JSON and YAML rows
-name changed key paths. One row can contain several paths from the same hunk, with its
+name changed key paths and label array indices and non-string YAML keys. One row can
+contain several paths from the same hunk, with its
 Git additions and removals shown once. A hunk outside those locations says where the
 placement scope ended. When a placement could not be measured, the row gives the reason.
+The receipt retains full operational diagnostics.
 
 Files without a hunk row show their file totals. Binary files use a dash for unavailable
 line counts. The table states how many rows it omitted for space, and the composition
