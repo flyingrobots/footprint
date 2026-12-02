@@ -287,3 +287,21 @@ test("a removed YAML directive retains its typed mapping-key changes", async () 
     { path: ["on"], before: absent, after: value("active") },
   ] }] });
 });
+
+test("duplicate keys under the alternate version do not hide unrelated directive edits", async () => {
+  const before = '%YAML 1.1\n---\nenabled: on\n\non: 1\n"on": 2\n';
+  const after = "%YAML 1.2\n---\nenabled: on\n\non: 1\ntrue: 2\n";
+  const file = (await compare("settings.yaml", before, after, [replacement(1), replacement(6)])).files[0];
+  expect(file).toMatchObject({ status: "parsed" });
+  if (file?.status !== "parsed") return;
+  expect(file.hunks[0]?.edits).toContainEqual({ path: ["enabled"], before: value(true), after: value("on"), dependencyBump: false });
+  expect(file.hunks[1]?.edits.map(({ path }) => path)).not.toContainEqual(["enabled"]);
+});
+
+test("duplicate keys under the document's declared version stay unparsed", async () => {
+  const before = "%YAML 1.1\n---\non: 1\ntrue: 2\n";
+  const after = "%YAML 1.2\n---\non: 1\ntrue: 2\n";
+  const hunk = replacement(1);
+  const file = (await compare("settings.yaml", before, after, [hunk])).files[0];
+  expect(file).toMatchObject({ status: "unparsed", hunks: [hunk], issues: [{ side: "base", code: "config.invalid_yaml" }] });
+});

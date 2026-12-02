@@ -23,9 +23,15 @@ function sourceLines(text: string): (offset: number) => number {
 
 type Source = Pick<ConfigNode, "start" | "end" | "keySpan" | "aliasSpans">;
 
-function property(entries: Map<string, ConfigEntry>, key: ConfigMapKey, node: ConfigNode): void {
+function property(entries: Map<string, ConfigEntry>, key: ConfigMapKey, node: ConfigNode, ambiguousKeys?: Set<string>): void {
   const identity = configKeyIdentity(key);
-  if (entries.has(identity)) throw new Error(`Duplicate mapping key at line ${node.keySpan?.start ?? node.start}.`);
+  if (ambiguousKeys?.has(identity)) return;
+  if (entries.has(identity)) {
+    if (ambiguousKeys === undefined) throw new Error(`Duplicate mapping key at line ${node.keySpan?.start ?? node.start}.`);
+    ambiguousKeys.add(identity);
+    entries.delete(identity);
+    return;
+  }
   entries.set(identity, { key, node });
 }
 
@@ -100,7 +106,7 @@ function readJson(text: string, line: (offset: number) => number): ConfigNode {
   return convert(root);
 }
 
-function readYaml(text: string, line: (offset: number) => number): ConfigNode {
+function readYaml(text: string, line: (offset: number) => number, alternate = false): ConfigNode {
   // Compare decoded key identities after preserving the exact numeric lexemes.
   const document = parseDocument(text, {
     prettyErrors: false, uniqueKeys: false, merge: false, intAsBigInt: true, keepSourceTokens: true,
@@ -174,9 +180,11 @@ function readYaml(text: string, line: (offset: number) => number): ConfigNode {
       }
       if (isMap(node)) {
         const entries = new Map<string, ConfigEntry>();
+        // Collisions under an alternate schema leave the unaffected entries comparable.
+        const ambiguousKeys = alternate ? new Set<string>() : undefined;
         for (const { key, value } of node.items) {
           const keyNode = isNode(key) ? key : null;
-          property(entries, mappingKey(keyNode), convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans));
+          property(entries, mappingKey(keyNode), convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans), ambiguousKeys);
         }
         return { kind: "object", entries, ...span };
       }
@@ -213,7 +221,7 @@ export function configDocuments(files: Pick<FilesPort, "readText">): ConfigDocum
         const start = directive.index + directive[0].length - version.length;
         const alternateVersion = version === "1.1" ? "1.2" : "1.1";
         try {
-          const alternate = readYaml(text.slice(0, start) + alternateVersion + text.slice(start + version.length), line);
+          const alternate = readYaml(text.slice(0, start) + alternateVersion + text.slice(start + version.length), line, true);
           return { kind: "parsed", root, yamlDirective: { version, span, alternate } };
         } catch {
           return { kind: "parsed", root, yamlDirective: { version, span } };
