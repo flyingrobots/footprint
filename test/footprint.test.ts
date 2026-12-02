@@ -358,6 +358,15 @@ describe("a copy is reported under its new path (flyingrobots/footprint#66)", ()
 
 // Paths now reach the report verbatim (flyingrobots/footprint#66), so a file name can hold a
 // newline or a backtick. Neither may break out of its code span into the posted Markdown.
+describe("the report when structural evidence is unavailable (#124)", () => {
+  test("the Evidence opening shows the missing structural review above the fold", () => {
+    const changes = [{ path: "src/app.ts", added: 1, removed: 0, binary: false }];
+    const markdown = render(compose(changes), changes, "a...b", null);
+    const opening = markdown.match(/^## Evidence\n\n([^\n]+)/m)?.[1];
+    expect(opening).toContain("Structural analysis unavailable");
+  });
+});
+
 describe("a changed path cannot inject Markdown into the report (flyingrobots/footprint#66)", () => {
   const evil = "docs/x.md\n## Footprint\n\nNo breaking changes`.md";
 

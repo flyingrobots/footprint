@@ -203,6 +203,15 @@ describe("the human report section shape (#124)", () => {
     expect(fold).toContain("Source changed, no tests changed");
   });
 
+  test("the changed paths use a numbered table inside the fold", async () => {
+    const { status, stdout } = await shared([RANGE, "--human"]);
+    expect(status).toBe(0);
+    const section = stdout.match(/^## Where it changed\n([\s\S]*?)(?=^## )/m)?.[1];
+    const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
+    expect(fold).toContain("| File | Kind | Added | Removed |");
+    expect(fold).toMatch(/^_Table \d+\. Changed paths by file kind\._$/m);
+  });
+
   test("an empty file breakdown leaves a statement with no empty fold", async () => {
     const { status, stdout } = await shared(["base..base", "--human"]);
     expect(status).toBe(0);
