@@ -30,7 +30,7 @@ const ISSUE_SEARCH_LIMIT = 12;
 
 function containsPath(text: string, path: string): boolean {
   const literal = path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp("(?<![\\p{L}\\p{N}_./-])" + literal + "(?![\\p{L}\\p{N}_/-]|\\.(?=[\\p{L}\\p{N}_]))", "u").test(text);
+  return new RegExp("(?<![\\p{L}\\p{N}_./-])(?:\\./)?" + literal + "(?![\\p{L}\\p{N}_/-]|\\.(?=[\\p{L}\\p{N}_]))", "u").test(text);
 }
 
 export async function searchIssueMentions(

@@ -861,10 +861,13 @@ function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issu
     return "| " + term.kind + " | " + pipes(codeSpan(term.name)) + " | " + matches + " |";
   });
   const text: string[] = [];
-  const reason = search.reason ?? search.terms.find(({ reason }) => reason !== undefined)?.reason;
   if (search.status !== "available") {
-    text.push((search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.") +
-      (reason === undefined ? "" : " " + evidenceText(reason.reason)));
+    const reasons = new Map<string, string>();
+    for (const reason of [search.reason, ...search.terms.map((term) => term.reason)]) {
+      if (reason !== undefined && !reasons.has(reason.code)) reasons.set(reason.code, reason.reason);
+    }
+    text.push(search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.");
+    if (reasons.size > 0) text.push([...reasons.values()].map((reason) => "- " + evidenceText(reason)).join("\n"));
   } else if (shown.length === 0) {
     text.push("No verified open issue mentions for the searched terms.");
   }
