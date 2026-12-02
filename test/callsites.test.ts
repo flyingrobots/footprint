@@ -284,8 +284,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.3.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.3.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.4.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.4.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));
@@ -306,7 +306,7 @@ describe("the record carries the call sites", () => {
     expect(dev.call_sites).toEqual([]);
   });
 
-  test("the call sites and the unanalysed languages ride the same 1.1.0 version side by side", () => {
+  test("call sites and unanalysed languages appear in the same blast-radius result", () => {
     const unanalysed: UnsupportedLanguage[] = [{ extension: ".hs", count: 2 }];
     const line = record(withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN), unanalysed) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));

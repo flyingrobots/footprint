@@ -65,6 +65,23 @@ export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchT
 /** Git reads needed to place source hunks against an outline. */
 export type HunkGitPort = Pick<GitPort, "diffHunks" | "readFile">;
 
+export interface GitContributor {
+  readonly commit: CommitId;
+  readonly name: string;
+  readonly bot: boolean;
+}
+
+export interface ContributionGitPort extends Pick<GitPort, "readFile"> {
+  shallowHistory(): Promise<boolean | Failure>;
+  /** Text hunks from the pinned base to the tracked working file used by the lexical scan. */
+  workingHunks(base: CommitId, path: string, previousPath?: string): Promise<readonly DiffHunk[] | Failure>;
+  workingRenames(base: CommitId): Promise<ReadonlyMap<string, string> | Failure>;
+  /** Candidate introductions returned by Git's rename-following path history. */
+  fileIntroductions(base: CommitId, path: string, limit: number): Promise<readonly GitContributor[] | Failure>;
+  /** Attribution at base-file coordinates after ignoring the listed commits. */
+  blameLines(base: CommitId, path: string, lines: readonly number[], ignored: readonly CommitId[]): Promise<ReadonlyMap<number, GitContributor | null> | Failure>;
+}
+
 /** One commit on the target's first-parent history that changed the path. */
 export interface PathHistoryEntry {
   readonly commit: CommitId;

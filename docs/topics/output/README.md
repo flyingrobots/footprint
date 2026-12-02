@@ -146,7 +146,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.3.0
+### `footprint.blast_radius` 1.4.0
 
 The export-surface diff and the call sites of every symbol in it, grouped by the system that
 contains them, the third result line of the run, after the landing plan (`schemas/footprint.blast_radius.schema.json`). What it lists, the graft
@@ -161,6 +161,7 @@ bound for the call-site scan is stated there too, under
 | `exports.available` | `false` when graft could not be resolved, failed, or answered under a contract version footprint does not read |
 | `exports.reason` | Present when `available` is `false`: `code` — one of `graft.not_resolved`, `graft.exports_failed`, `graft.output_unreadable`, `graft.schema_mismatch`, `range.unresolved` — and a `detail` to act on. The section is stated, never omitted. |
 | `exports.base`, `exports.head` | The refs passed to graft: the merge base for a three-dot range, the given base otherwise |
+| `contributions` | Git history at the pinned merge base. Each file carries `file_author` and rows with a working-tree `line`, its `base_line`, and the last `contributor`. An unavailable history carries the reason. |
 | `exports.added`, `exports.removed`, `exports.signature_changed` | The symbols, each with `symbol` and `file`, plus `kind` and `signature` when graft reported them, and `previous_signature` on a signature change. Sorted by file then symbol, so the digest follows the surface rather than graft's ordering. |
 | `<symbol>.call_sites` | Where that symbol's name occurs as a whole word in the tracked, non-binary files of the working tree: one entry per line, ordered by file then line. Each carries `file`, `line`, the `system` containing it, its `mitigation` and the `mitigation_basis` that derived it. Empty means the scan found none — a symbol nothing references is listed, never dropped. Absent means no scan ran, which `call_site_scan.reason` states. |
 | `exports.call_site_systems` | The grouping, with the rule named on it: `rule` is `workspace_package_or_path_prefix` when a package was resolved and `path_prefix` otherwise. `rule_detail` and `mitigation_rule` state the rules in words, `unassigned` is the literal `(unassigned)`, and `systems` lists each system with its `call_sites` count, ordered by name with the unassigned group last. The counts sum to `counts.call_sites`. Present exactly when the scan ran. |
@@ -337,7 +338,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.5.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.3.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.4.0, `footprint.overlap` 2.5.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

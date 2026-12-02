@@ -3,8 +3,9 @@ import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
 import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
-import type { CommitId, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
+import type { CommitId, ContributionGitPort, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
+import { contributionHistory } from "./contributions.ts";
 
 const GIT_HUNK_TIMEOUT_MS = 20_000;
 const COUNT_FLAGS = [
@@ -18,7 +19,7 @@ const LineRange = z.object({ start: z.int().nonnegative(), count: z.int().nonneg
 const Hunk = z.object({ base: LineRange, head: LineRange }).refine(({ base, head }) => base.count > 0 || head.count > 0);
 const ContentEntry = z.tuple([z.string().regex(/^100(?:644|755) blob (?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.literal("")]);
 
-function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Failure {
+function parseHunks(patch: string, change?: FileChange): readonly DiffHunk[] | Failure {
   const hunks: DiffHunk[] = [];
   let added = 0;
   let removed = 0;
@@ -34,7 +35,7 @@ function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Fa
     added += hunk.data.head.count;
     removed += hunk.data.base.count;
   }
-  if (added !== change.added || removed !== change.removed) {
+  if (change !== undefined && (added !== change.added || removed !== change.removed)) {
     return { code: "git.hunks_unreadable", reason: "The hunk ranges do not account for Git's numstat totals for this file." };
   }
   return hunks;
@@ -62,7 +63,7 @@ function pathHistory(text: string): readonly PathHistoryEntry[] | Failure {
   return entries;
 }
 
-export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
+export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & ContributionGitPort {
   // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
   const {
     GIT_DIFF_OPTS: _diff,
@@ -105,6 +106,46 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
   }
 
   return {
+    ...contributionHistory(run),
+    async workingRenames(base) {
+      const changes = await run([...COUNT_FLAGS, "-M", "-l1000", "--name-status", "-z", "--diff-filter=R", base, "--"], "find working-tree renames");
+      if (!changes.ok) return { code: "git.contribution_renames_failed", reason: changes.reason };
+      const failed = { code: "git.contribution_renames_failed", reason: "Git did not return a complete working-tree rename list." };
+      if (changes.code !== 0 || changes.err.includes("rename detection was skipped")) return failed;
+      const paths = new Map<string, string>();
+      if (changes.out === "") return paths;
+      const fields = changes.out.split("\0");
+      if (fields.pop() !== "" || fields.length % 3 !== 0) return failed;
+      for (let index = 0; index < fields.length; index += 3) {
+        const [status, from, to] = fields.slice(index, index + 3);
+        if (!/^R\d{1,3}$/.test(status ?? "") || !from || !to || paths.has(to)) return failed;
+        paths.set(to, from);
+      }
+      return paths;
+    },
+    async workingHunks(base, path, previousPath) {
+      const index = await run(["ls-files", "-v", "-z", "--", ":(top,literal)" + path], "check the index flags for working-tree alignment");
+      if (!index.ok) return { code: "git.contribution_index_failed", reason: index.reason };
+      const entry = /^[A-Za-z] (.+)\0$/s.exec(index.out);
+      if (index.code !== 0 || entry?.[1] !== path) {
+        return { code: "git.contribution_index_failed", reason: "Git did not identify one tracked working-tree path." };
+      }
+      if (/^[a-zS] /.test(index.out)) {
+        return { code: "git.contribution_index_hidden", reason: "The index may hide edits to this working-tree file." };
+      }
+      const paths = previousPath === undefined ? [path] : [previousPath, path];
+      const pathspecs = paths.flatMap((name) => [":(top,literal)" + name, ":(top,literal,exclude)" + name + "/"]);
+      const rename = previousPath === undefined ? [] : ["-M", "--diff-filter=R"];
+      const result = await run([...COUNT_FLAGS, ...rename, base, "--", ...pathspecs], "align working-tree lines");
+      if (!result.ok) return { code: "git.contribution_diff_failed", reason: result.reason };
+      if (result.code !== 0 || /^(?:Binary files .* differ|GIT binary patch)$/m.test(result.out)) {
+        return { code: "git.contribution_diff_failed", reason: "Git did not return a text diff for the working file." };
+      }
+      if (previousPath !== undefined && !/^rename from /m.test(result.out)) {
+        return { code: "git.contribution_rename_unavailable", reason: "Git did not confirm the working-tree rename while aligning its lines." };
+      }
+      return parseHunks(result.out);
+    },
     async diffHunks(base, head, change) {
       // A literal pathspec can match descendants when one side uses the path as a directory.
       const paths = change.previousPath === undefined
