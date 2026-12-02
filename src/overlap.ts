@@ -64,9 +64,10 @@ export function rangeMatches(prs: readonly PullIdentity[], head: RangeHead): rea
   const candidates = byCommit.length === 0 ? ordered : byCommit;
   const names = byCommit.length === 0 ? [head.branch] : [head.branch, head.upstreamBranch];
   const byBranch = candidates.filter((pull) => pull.headBranch !== undefined && names.includes(pull.headBranch));
-  const sameRepository = byBranch.filter((pull) => pull.crossRepository === false);
+  const repositoryCandidates = byBranch.filter((pull) => pull.crossRepository !== true);
+  const sameRepository = repositoryCandidates.filter((pull) => pull.crossRepository === false);
   if (byCommit.length === 0) return sameRepository.map((pull) => pull.number);
-  const preferred = byBranch.length === 1 && sameRepository.length === 1 ? sameRepository : byCommit;
+  const preferred = repositoryCandidates.length === 1 && sameRepository.length === 1 ? sameRepository : byCommit;
   return preferred.map((pull) => pull.number);
 }
 

@@ -15,8 +15,13 @@ export interface RemoteUrl {
 
 export type GitRef =
   | { readonly kind: "local"; readonly ref: string; readonly branch: string }
-  | { readonly kind: "tracking"; readonly ref: string; readonly tracking: string }
+  | { readonly kind: "tracking"; readonly ref: string }
   | { readonly kind: "other"; readonly ref: string };
+
+export interface RemoteBranch {
+  readonly remote: string;
+  readonly branch: string;
+}
 
 export type BranchTracking =
   | { readonly kind: "unconfigured" }
@@ -30,6 +35,8 @@ export interface GitPort {
   symbolicRef(revision: string): Promise<GitRef | null>;
   /** Read a local branch's remote and configured upstream name. */
   branchTracking(branch: string): Promise<BranchTracking>;
+  /** The unique remote and source branch mapped to a tracking ref by fetch configuration. */
+  trackingBranch(ref: string): Promise<RemoteBranch | null>;
   /** Whether a revision names a commit at all, without resolving it to one. */
   exists(revision: string): Promise<boolean>;
   /** The best common ancestor of two commits, or null when they share none. */
@@ -50,4 +57,4 @@ export interface GitPort {
 }
 
 /** Git reads needed to pin a range and identify its pull request branch. */
-export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "remotes">;
+export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;

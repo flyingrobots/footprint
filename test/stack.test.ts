@@ -239,11 +239,15 @@ test("file-overlap waves distinguish an unresolved base and a cycle from verifie
   expect(cyclicReport).not.toContain("Follow the stack prerequisites");
 });
 
-test("a fork and upstream branch sharing both name and commit leave stack identity unconfirmed", async () => {
+test("a verified same-repository branch resolves a commit tie with a known fork", async () => {
   const local = listed(8, "shared", "release");
   const fork = { ...listed(7, "shared", "main", true), headCommit: local.headCommit };
   const overlap = await overlapFor({ branch: "shared", commit: local.headCommit ?? null }, [fork, local]);
-  expect(overlap.stack).toBeNull();
+  expect(overlap.self).toBe(8);
+  expect(overlap.stack?.base?.branch).toBe("release");
+
+  const { crossRepository: _unknown, ...unverified } = fork;
+  expect((await overlapFor({ branch: "shared", commit: local.headCommit ?? null }, [unverified, local])).stack).toBeNull();
 });
 
 test("a newer stack observation does not contradict the earlier file-overlap count", async () => {
@@ -290,10 +294,11 @@ test("qualified local and tracking refs disambiguate equal heads in the listed r
   if (commit === undefined) throw Error("fixture must have a head commit");
   const other = { ...listed(7, "other", "main"), headCommit: commit };
   const local = { kind: "local", ref: "refs/heads/current", branch: "current" } as const;
-  const remote = { kind: "tracking", ref: "refs/remotes/origin/current", tracking: "origin/current" } as const;
+  const remote = { kind: "tracking", ref: "refs/remotes/origin/current" } as const;
   const git = memoryGitIdentity({
     refs: { current: local, [local.ref]: local, "origin/current": remote, [remote.ref]: remote },
     commits: { [local.ref]: commit, [remote.ref]: commit },
+    trackingBranches: { [remote.ref]: { remote: "origin", branch: "current" } },
     remotes: [sameRepoOrigin],
   });
   for (const ref of ["current", local.ref, "origin/current", remote.ref]) {
@@ -305,12 +310,13 @@ test("a fork remote cannot identify a same-repository pull request by branch nam
   const current = listed(8, "current", "main");
   const commit = current.headCommit;
   if (commit === undefined) throw Error("fixture must have a head commit");
-  const other = { ...listed(7, "other", "main"), headCommit: commit };
-  const fork = { kind: "tracking", ref: "refs/remotes/origin/current", tracking: "origin/current" } as const;
-  const canonical = { kind: "tracking", ref: "refs/remotes/upstream/current", tracking: "upstream/current" } as const;
+  const other = { ...listed(7, "review/current", "main"), headCommit: commit };
+  const fork = { kind: "tracking", ref: "refs/remotes/origin/current" } as const;
+  const canonical = { kind: "tracking", ref: "refs/remotes/upstream/review/current" } as const;
   const git = memoryGitIdentity({
     refs: { [fork.ref]: fork, [canonical.ref]: canonical },
     commits: { [fork.ref]: "f".repeat(40), [canonical.ref]: commit },
+    trackingBranches: { [fork.ref]: { remote: "origin", branch: "current" }, [canonical.ref]: { remote: "upstream", branch: "current" } },
     remotes: [forkOrigin, upstream],
   });
   expect(await pullContextFor(fork.ref, git, [other, current])).toEqual({ self: null, stack: null });
@@ -321,8 +327,9 @@ test("the stack is withheld when a pinned commit contradicts its tracking branch
   const stale = listed(7, "other", "main");
   const commit = stale.headCommit;
   if (commit === undefined) throw Error("fixture must have a head commit");
-  const remote = { kind: "tracking", ref: "refs/remotes/upstream/current", tracking: "upstream/current" } as const;
-  const git = memoryGitIdentity({ refs: { [remote.ref]: remote }, commits: { [remote.ref]: commit }, remotes: [upstream] });
+  const remote = { kind: "tracking", ref: "refs/remotes/upstream/current" } as const;
+  const git = memoryGitIdentity({ refs: { [remote.ref]: remote }, commits: { [remote.ref]: commit },
+    trackingBranches: { [remote.ref]: { remote: "upstream", branch: "current" } }, remotes: [upstream] });
   expect(await pullContextFor(remote.ref, git, [stale, listed(8, "current", "main")])).toEqual({ self: 7, stack: null });
 });
 
@@ -375,4 +382,19 @@ test("a checkout after pinning HEAD leaves the evaluated pull request unchanged"
   const git = { ...contents, symbolicRef: async () => head };
   const context = await pullContextFor("HEAD", git, [other, current], () => { head = replacement; });
   expect(context).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+});
+
+test("an unavailable upstream read leaves only commit evidence to identify a pull request", async () => {
+  const feature = listed(8, "feature", "main");
+  const commit = feature.headCommit;
+  if (commit === undefined) throw Error("fixture must have a head commit");
+  const ref = { kind: "local", ref: "refs/heads/feature", branch: "feature" } as const;
+  const git = memoryGitIdentity({
+    refs: { HEAD: ref },
+    commits: { [ref.ref]: commit },
+    tracking: { feature: { kind: "unavailable" } },
+    remotes: [sameRepoOrigin],
+  });
+  expect(await pullContextFor("HEAD", git, [{ ...feature, headCommit: "f".repeat(40) }])).toEqual({ self: null, stack: null });
+  expect(await pullContextFor("HEAD", git, [feature])).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
 });

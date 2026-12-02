@@ -108,7 +108,6 @@ export async function pinHead(git: GitIdentityPort, ref: string): Promise<Pinned
 
 export interface PullSource {
   readonly fetchFrom: string;
-  readonly remotes: readonly string[];
   readonly repositoryRemotes: readonly string[];
 }
 
@@ -123,7 +122,6 @@ export async function pullSource(gh: GhPort, git: GitIdentityPort): Promise<Pull
   });
   return {
     fetchFrom: fetchSourceFor(remotes, repo.nameWithOwner, repo.url),
-    remotes: remotes.map((remote) => remote.name),
     repositoryRemotes: repositoryRemotes.map((remote) => remote.name),
   };
 }
@@ -133,9 +131,8 @@ export async function rangeBranch(symbolic: GitRef | null, source: PullSource | 
   if (source === undefined || symbolic === null || symbolic.kind === "other") return { branch: null };
 
   if (symbolic.kind === "tracking") {
-    const tracking = symbolic.tracking;
-    const remote = [...source.remotes].sort((a, b) => b.length - a.length).find((name) => tracking.startsWith(`${name}/`));
-    return { branch: remote !== undefined && source.repositoryRemotes.includes(remote) ? tracking.slice(remote.length + 1) : null };
+    const remote = await git.trackingBranch(symbolic.ref);
+    return { branch: remote !== null && source.repositoryRemotes.includes(remote.remote) ? remote.branch : null };
   }
 
   const branch = symbolic.branch;

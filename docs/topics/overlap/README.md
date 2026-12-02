@@ -42,10 +42,12 @@ clean merge is textual evidence only: it does not say the two changes work toget
 Footprint reads the base and head names from the second GitHub listing. It
 uses a unique branch from the repository that GitHub listed to distinguish
 pull requests at a shared commit. It pins the symbolic ref with the range
-commit before listing pull requests and checks that the tracking remote
-belongs to that repository. A local branch can be published under its own
-name or can track a different branch. An exact commit match can corroborate
-either name. The later listing must identify one pull request before the
+commit before listing pull requests. For a remote-tracking ref it reads the
+configured fetch mapping and checks that the remote belongs to the listed
+repository. A local branch can be published under its own name or can track
+a different branch. An exact commit match can corroborate either name. When
+Git cannot confirm the mapping or read the upstream, only the commit can
+identify the pull request. The later listing must identify one pull request before the
 report attributes its stack. It puts the nearest open prerequisite first among the pull
 requests below and retains each parent link for the pull requests above.
 A fork can target a branch in the repository. A similarly named branch in the
@@ -400,12 +402,13 @@ the number of the open pull request whose **head commit equals the range's resol
 `overlapping`, and from the count in `summary` ("1 of 2 other open pull requests"), and kept in
 the waves, because it still has to land somewhere in the order. `--human` runs print a step naming it.
 
-Only when no pull request's head commit matches does the head **branch name** decide, and only for
-a same-repository pull request (`isCrossRepository` false): a fork's branch that happens to share
-the name is a different change and stays listed. The range's head has a branch name when it is
-`HEAD` on a branch, a local branch, or `origin/<branch>`; a commit id or a tag has none, so only
-the commit comparison applies. If several pull requests share the deciding fact the lowest number
-is named.
+When a commit matches multiple pull requests, a unique branch verified in
+the listed repository can break the tie. The branch can also identify a
+same-repository pull request when no commit matches. Branch identity can
+come from `HEAD` on a branch, a local branch, or a mapped remote-tracking
+ref. A commit id or tag supplies only the commit. If several pull requests
+remain indistinguishable, `self` uses the lowest number and the stack is
+withheld.
 
 `self` is always present on an available result and is null when no pull request matches: the
 branch has none yet, or the range is not an open pull request's head.
