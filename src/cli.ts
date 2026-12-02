@@ -8,7 +8,7 @@ import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { GhPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
-import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
+import { computeOverlap, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
 import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
 import { isFailure, listOpenPullRequests, pullContext } from "./pulls.ts";
@@ -224,7 +224,7 @@ async function crossPullRequest(
   }
   const source = await pullSource(gh, ctx.cwd);
   const branch = await rangeBranch(headRef.symbolic, source, ctx.cwd);
-  const { self, stack } = pullContext(pulls, { commit: headRef.commit, branch });
+  const { self, stack } = pullContext(pulls, { commit: headRef.commit, ...branch });
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
@@ -338,27 +338,27 @@ async function pullSource(gh: GhPort, cwd: string): Promise<PullSource | undefin
 }
 
 /** A pinned branch name can identify a pull request only for the repository gh listed. */
-async function rangeBranch(symbolic: string, source: PullSource | undefined, cwd: string): Promise<string | null> {
-  if (source === undefined) return null;
+async function rangeBranch(symbolic: string, source: PullSource | undefined, cwd: string): Promise<Pick<RangeHead, "branch" | "upstreamBranch">> {
+  if (source === undefined) return { branch: null };
 
   const trackingPrefix = "refs/remotes/";
   if (symbolic.startsWith(trackingPrefix)) {
     const tracking = symbolic.slice(trackingPrefix.length);
     const remote = [...source.remotes].sort((a, b) => b.length - a.length).find((name) => tracking.startsWith(`${name}/`));
-    return remote !== undefined && source.repositoryRemotes.includes(remote) ? tracking.slice(remote.length + 1) : null;
+    return { branch: remote !== undefined && source.repositoryRemotes.includes(remote) ? tracking.slice(remote.length + 1) : null };
   }
 
   const branchPrefix = "refs/heads/";
-  if (!symbolic.startsWith(branchPrefix)) return null;
+  if (!symbolic.startsWith(branchPrefix)) return { branch: null };
   const branch = symbolic.slice(branchPrefix.length);
   const configured = await runBounded(["git", "config", "--get", `branch.${branch}.remote`], cwd, 20_000, "read branch remote");
-  if (!configured.ok || (configured.code !== 0 && configured.code !== 1)) return null;
-  if (configured.code === 1) return source.repositoryRemotes.includes("origin") ? branch : null;
-  if (!source.repositoryRemotes.includes(configured.out.trim())) return null;
+  if (!configured.ok || (configured.code !== 0 && configured.code !== 1)) return { branch: null };
+  if (configured.code === 1) return { branch: source.repositoryRemotes.includes("origin") ? branch : null };
+  if (!source.repositoryRemotes.includes(configured.out.trim())) return { branch: null };
 
   const upstream = await runBounded(["git", "config", "--get-all", `branch.${branch}.merge`], cwd, 20_000, "read upstream branch");
-  if (!upstream.ok || upstream.code !== 0) return null;
-  return /^refs\/heads\/([^\r\n]+)$/.exec(upstream.out.trim())?.[1] ?? null;
+  const upstreamBranch = upstream.ok && upstream.code === 0 ? /^refs\/heads\/([^\r\n]+)$/.exec(upstream.out.trim())?.[1] : undefined;
+  return { branch, upstreamBranch };
 }
 
 /**

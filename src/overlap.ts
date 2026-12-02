@@ -50,6 +50,7 @@ export interface PullRequest {
 export interface RangeHead {
   readonly commit: string | null;
   readonly branch: string | null;
+  readonly upstreamBranch?: string;
 }
 
 type PullIdentity = Pick<PullRequest, "number" | "headCommit" | "headBranch" | "crossRepository">;
@@ -61,7 +62,8 @@ export function rangeMatches(prs: readonly PullIdentity[], head: RangeHead): rea
   if (byCommit.length === 1) return byCommit.map((pull) => pull.number);
 
   const candidates = byCommit.length === 0 ? ordered : byCommit;
-  const byBranch = candidates.filter((pull) => head.branch !== null && pull.headBranch === head.branch);
+  const names = byCommit.length === 0 ? [head.branch] : [head.branch, head.upstreamBranch];
+  const byBranch = candidates.filter((pull) => pull.headBranch !== undefined && names.includes(pull.headBranch));
   const sameRepository = byBranch.filter((pull) => pull.crossRepository === false);
   if (byCommit.length === 0) return sameRepository.map((pull) => pull.number);
   const preferred = byBranch.length === 1 && sameRepository.length === 1 ? sameRepository : byCommit;

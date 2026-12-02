@@ -81,8 +81,11 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
 
   const matches = rangeMatches(latest, head);
   const match = latest.find((pull) => pull.number === self);
-  const branchAgrees = head.branch === null || (match?.crossRepository === false && match.headBranch === head.branch);
-  const stack = matches.length === 1 && matches[0] === self && branchAgrees
+  const exact = head.commit !== null && match?.headCommit === head.commit;
+  const alternate = head.upstreamBranch !== undefined && head.upstreamBranch !== head.branch;
+  const branchAgrees = head.branch === null || (match?.crossRepository === false && match.headBranch !== undefined &&
+    (match.headBranch === head.branch || (exact && match.headBranch === head.upstreamBranch)));
+  const stack = matches.length === 1 && matches[0] === self && branchAgrees && (!alternate || exact)
     ? pullStack(latest, self, latest.length >= pulls.limit)
     : null;
   return { self, stack };
