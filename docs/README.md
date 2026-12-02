@@ -28,3 +28,7 @@
 | [`skills/footprint/SKILL.md`](../skills/footprint/SKILL.md) | The agent skill |
 
 Living references describe behavior on `main`. Nothing is archived; git history is the archive.
+
+## Accepted designs
+
+- [RFC 0001. A unified Footprint report](rfc/0001-unified-footprint/README.md) defines the official `--human` format. The [Wesley #900 example](rfc/0001-unified-footprint/wesley-900-example.md) shows the adopted layout.
