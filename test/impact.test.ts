@@ -228,7 +228,7 @@ describe("the impact columns through the CLI", () => {
     expect(bounded.status).toBe(0);
     expect(bounded.stdout.length).toBeLessThanOrEqual(40960);
     expect(bounded.stdout).toContain("## Blast radius");
-    expect(bounded.stdout).toContain("### Open pull requests");
+    expect(bounded.stdout).toContain("## Intersecting work");
   });
 });
 

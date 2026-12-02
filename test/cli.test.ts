@@ -10,6 +10,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone } from "./history.ts";
+import { numberCaptions } from "../src/render.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -153,7 +154,7 @@ describe("the human report section shape (#124)", () => {
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
-      const closing = section[3]?.trim().split("\n").at(-1) ?? "";
+      const closing = section[3]?.trim().split("\n").at(-1) || section[2];
       expect(closing).toMatch(/[.!?]$/);
       expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
     }
@@ -166,6 +167,20 @@ describe("the human report section shape (#124)", () => {
       const found = captions(stdout);
       expect(found.get("Table")?.length ?? 0).toBeGreaterThan(0);
       for (const numbers of found.values()) expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+    }
+  });
+
+  test("every subset of optional evidence keeps independent caption sequences", () => {
+    const kinds = ["Table", "Figure", "Table", "Listing", "Figure", "Listing"] as const;
+    const fixture = kinds.map((kind) => ["detail", `_${kind} 0000. Evidence._`].join("\n\n"));
+    for (let mask = 0; mask < 2 ** fixture.length; mask++) {
+      const kept = fixture.filter((_, index) => (mask & (1 << index)) !== 0);
+      const rendered = numberCaptions(kept.join("\n\n"));
+      for (const kind of ["Table", "Figure", "Listing"] as const) {
+        const count = kinds.filter((item, index) => item === kind && (mask & (1 << index)) !== 0).length;
+        const numbers = [...rendered.matchAll(new RegExp(`^_${kind} ([0-9]+)\\. `, "gm"))].map((match) => match[1]);
+        expect(numbers).toEqual(Array.from({ length: count }, (_, index) => String(index + 1)));
+      }
     }
   });
 
@@ -236,7 +251,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
-    expect(human.stdout).toContain("## Footprint");
+    expect(human.stdout).toContain("# Footprint");
   });
 
   /**
@@ -364,7 +379,7 @@ describe("the CLI speaks the Parley output protocol", () => {
   test("--human prints the Markdown comment", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("## Footprint");
+    expect(r.stdout).toContain("# Footprint");
     expect(r.stdout).toContain("Figures computed from `git diff --numstat`");
   });
 
@@ -389,14 +404,14 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(4);
   });
 
-  test("--human prints Before merge and After merge after the composition comment", async () => {
+  test("--human puts the landing plan after the changed files", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("## Footprint");
-    expect(r.stdout).toContain("## Before merge");
-    expect(r.stdout).toContain("## After merge");
-    expect(r.stdout.indexOf("## Footprint")).toBeLessThan(r.stdout.indexOf("## Before merge"));
-    expect(r.stdout.indexOf("## Before merge")).toBeLessThan(r.stdout.indexOf("## After merge"));
+    expect(r.stdout).toContain("# Footprint");
+    expect(r.stdout).toContain("## Landing");
+    expect(r.stdout).toContain("### After merge");
+    expect(r.stdout.indexOf("## Where it changed")).toBeLessThan(r.stdout.indexOf("## Landing"));
+    expect(r.stdout.indexOf("## Landing")).toBeLessThan(r.stdout.indexOf("### After merge"));
   });
 
   test("--help and --schema are runs that describe the tool", async () => {
@@ -432,7 +447,7 @@ describe("the CLI speaks the Parley output protocol", () => {
   test("--human carries the overlap section, including the stated limitation", async () => {
     const r = await shared([RANGE, "--human"]);
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain("### Open pull requests");
+    expect(r.stdout).toContain("## Intersecting work");
     expect(r.stdout).toContain("Cross-pull-request overlap unavailable");
   });
 

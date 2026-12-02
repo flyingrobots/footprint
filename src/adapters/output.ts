@@ -15,7 +15,7 @@ import { structuralSummary, type StructuralReview } from "../graft.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
 import type { Overlap } from "../overlap.ts";
-import type { GutCheck } from "../render.ts";
+import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
@@ -209,7 +209,7 @@ export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
 
 /** The --human text of each result type this run has emitted, and the comment's outcome. */
 interface Human {
-  composition: string;
+  composition: CompositionSections;
   landing: string;
   blast: string;
   overlap: string;
@@ -222,20 +222,23 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
     result(r: FootprintResult) {
       switch (r.kind) {
         case "composition":
-          human.composition = r.markdown;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review), COMPOSITION_TYPE, { files: r.files, markdown: r.markdown });
+          human.composition = r.sections;
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review), COMPOSITION_TYPE, {
+            files: r.files,
+            markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
+          });
           return;
         case "landing":
           human.landing = r.markdown;
-          run.result(landingRecord(r.range, r.landing), LANDING_TYPE, { markdown: r.markdown });
+          run.result(landingRecord(r.range, r.landing), LANDING_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "blast_radius":
           human.blast = r.markdown;
-          run.result(exportsRecord(r.range, r.exports, r.unanalysed), BLAST_RADIUS_TYPE, { markdown: r.markdown });
+          run.result(exportsRecord(r.range, r.exports, r.unanalysed), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap), OVERLAP_TYPE, { markdown: r.markdown });
+          run.result(overlapRecord(r.range, r.overlap), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;
@@ -269,7 +272,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: "", landing: "", blast: "", overlap: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -301,16 +304,16 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
     },
     retention: { count: 50 },
-    // Every section of --human, once and whole: no render path can let a handle through, however
-    // the text reached it (flyingrobots/footprint#78).
+    // Print the opening as soon as it is known. The final result completes the report in reader
+    // order. Empty strings emit only a separator; null would invoke Parley's default prose.
     human: (line) => {
       if (line.event !== "result") return null;
       const id = (line._schema as { id?: string } | undefined)?.id;
-      if (id === LANDING_TYPE.id) return noMentions(human.landing);
-      if (id === BLAST_RADIUS_TYPE.id) return noMentions(human.blast);
-      if (id === OVERLAP_TYPE.id) return noMentions(human.overlap);
       if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
-      return noMentions(human.composition);
+      if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
+      if (id !== OVERLAP_TYPE.id) return "";
+      const { evidence, changedFiles } = human.composition;
+      return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n")));
     },
   });
   const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";

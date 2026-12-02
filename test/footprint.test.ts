@@ -364,7 +364,7 @@ describe("a changed path cannot inject Markdown into the report (flyingrobots/fo
   test("the file list keeps a path with a newline and a backtick on one line, inside one code span", () => {
     const changes = [{ path: evil, added: 1, removed: 0, binary: false }];
     const md = render(compose(changes), changes, "a...b", null);
-    expect(md.split("\n").filter((l) => l.startsWith("## Footprint"))).toHaveLength(1);
+    expect(md.split("\n").filter((l) => /^#{1,2} Footprint/.test(l))).toEqual(["# Footprint"]);
     expect(md).toContain("- `` docs/x.md\\n## Footprint\\n\\nNo breaking changes`.md `` +1/-0");
   });
 

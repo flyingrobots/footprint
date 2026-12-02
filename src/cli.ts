@@ -3,7 +3,7 @@
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
 import { $ } from "bun";
 import { compose, parseNumstat } from "./footprint.ts";
-import { blastRadius, gutCheck, render, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { GhPort, GraftPort } from "./ports/index.ts";
@@ -126,8 +126,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   const composition = compose(changes);
   const gut = gutCheck(composition);
-  const markdown = changes.length === 0 ? `No changes in \`${range}\`.` : render(composition, changes, range, review, COMPOSITION_BUDGET);
-  out.result({ kind: "composition", range, composition, gut, review, files: changes, markdown });
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET);
+  out.result({ kind: "composition", range, composition, gut, review, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
@@ -169,7 +169,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const unanalysed = unsupportedLanguages(changes.map((c) => c.path));
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
-  const blastMarkdown = blastRadius(surface, unanalysed, blastBudget(markdown.length, landingMarkdown.length, maxChars), BLAST_LIMITS, impact);
+  const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
+  const blastMarkdown = blastRadius(surface, unanalysed, blastBudget(compositionLength, landingMarkdown.length, maxChars), BLAST_LIMITS, impact);
   if (impact !== undefined) {
     const rows = surface.available && surface.surface.callSiteScan.available ? surfaceCallSiteRows(surface.surface) : [];
     const unmatched = unmatchedEntries(impact, rows);
