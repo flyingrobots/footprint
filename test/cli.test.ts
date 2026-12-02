@@ -241,6 +241,47 @@ describe("the human report section shape (#124)", () => {
   });
 });
 
+describe("Where it changed uses measured hunk placements (#132)", () => {
+  test("places source, Markdown and configuration hunks in one folded table", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "placement-report-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    git("init", "-q");
+    mkdirSync(join(dir, "src"));
+    function write(removed: string, limit: number): void {
+      writeFileSync(join(dir, "README.md"), `## Configuration\n\nUse ${removed}.\n`);
+      writeFileSync(join(dir, "settings.yaml"), `limits:\n  max: ${limit}\n`);
+      writeFileSync(join(dir, "src", "service.ts"), `export function limit() {\n  return ${limit};\n}\n`);
+      writeFileSync(join(dir, "src", "unknown.unrecognised"), `${removed}\n`);
+      writeFileSync(join(dir, "CHANGELOG.md"), `${removed}\n`);
+    }
+    write("old", 1);
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "base placements");
+    write("new", 2);
+    git("commit", "--no-gpg-sign", "-qam", "change each placement kind");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    const where = stdout.match(/^## Where it changed\n[\s\S]*?(?=^## |$(?![\s\S]))/m)?.[0];
+    expect(where).toContain("<details>");
+    expect(where).toContain("| File | Where | + | − |");
+    expect(where).toMatch(/\| `README\.md` \| [^\n]*Configuration[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `settings\.yaml` \| [^\n]*limits[^\n]*max[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `src\/service\.ts` \| [^\n]*limit[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `src\/unknown\.unrecognised` \| [^\n]*[Uu]nplaced[^\n]* \| 1 \| 1 \|/);
+    expect(where).toMatch(/\| `CHANGELOG\.md` \| [^\n]* \| 1 \| 1 \|/);
+    expect(where?.match(/^\| File \|/gm)).toHaveLength(1);
+    expect(where).toMatch(/^_Table \d+\..+_$/m);
+  });
+});
+
 describe("the CLI speaks the Parley output protocol", () => {
   test("a real range validates line by line and closes with end", async () => {
     const r = await shared([RANGE]);
