@@ -44,6 +44,11 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
 | `digest` | SHA-256 over the canonical JSON of the eight fields above, so two runs compare with one string |
 
+The target result reports `no_changes` for an empty range and `contained` when every path
+has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
+remain in `unavailable_files`. If evidence is missing and no measured path misses, the
+status is `unavailable`. The 🔁 Already on badge appears in the human report.
+
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
 `git diff -U0`. Line ranges start at one. A side with no changed lines has a zero count and keeps

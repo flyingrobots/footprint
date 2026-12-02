@@ -25,7 +25,10 @@ function linesOf(content: string): readonly string[] {
 async function changeEvidence(git: TargetGitPort, range: Comparison, file: FileChange): Promise<Evidence | null> {
   if (file.binary) return null;
   const head = await git.readComparableFile(range.head, file.path);
-  if (head === null && file.added === 0 && file.removed > 0) return { kind: "deleted" };
+  if (head === null && file.added === 0) {
+    const base = await git.readComparableFile(range.base, file.previousPath ?? file.path);
+    return typeof base === "string" ? { kind: "deleted" } : null;
+  }
   if (typeof head !== "string" || file.added === 0) return null;
   const hunks = await git.diffHunks(range.base, range.head, file);
   if ("code" in hunks) return null;
@@ -81,32 +84,32 @@ async function introducingMerge(
 /** Compare added lines from the diff with the pinned target tip, independently of the worktree. */
 export async function targetContainment(
   git: TargetGitPort, range: Comparison | null, targetRef: string, targetCommit: CommitId | null,
-  files: readonly FileChange[],
+  files: readonly FileChange[], ambiguousPaths: ReadonlySet<string>,
 ): Promise<TargetContainment> {
   const base = { targetRef, targetCommit, containedFiles: [], unavailableFiles: [], mergedPullRequests: [] };
   if (files.length === 0) return { ...base, status: "no_changes" };
   if (range === null || targetCommit === null) {
-    return { ...base, status: "unavailable", unavailableFiles: files.map((file) => file.path) };
+    return { ...base, status: "unavailable", unavailableFiles: [...new Set(files.map((file) => file.path))] };
   }
 
   const contained: { file: FileChange; evidence: Evidence }[] = [];
-  const unavailableFiles: string[] = [];
+  const unavailableFiles = new Set<string>();
   let missing = false;
   for (const file of files) {
-    const evidence = await changeEvidence(git, range, file);
+    const evidence = ambiguousPaths.has(file.path) ? null : await changeEvidence(git, range, file);
     const result = evidence === null ? "unavailable" : await containsAt(git, targetCommit, file, evidence);
     if (result === "contained" && evidence !== null) contained.push({ file, evidence });
-    if (result === "unavailable") unavailableFiles.push(file.path);
+    if (result === "unavailable") unavailableFiles.add(file.path);
     if (result === "not_contained") missing = true;
   }
-  const status = missing ? "not_contained" : unavailableFiles.length > 0 ? "unavailable" : "contained";
+  const status = missing ? "not_contained" : unavailableFiles.size > 0 ? "unavailable" : "contained";
   const mergedPullRequests = new Set<number>();
-  if (status === "contained" && targetCommit !== range.base) {
+  if (status === "contained") {
     for (const { file, evidence } of contained.slice(0, ATTRIBUTION_FILE_LIMIT)) {
       const pullRequest = await introducingMerge(git, targetCommit, file, evidence);
       if (pullRequest !== null) mergedPullRequests.add(pullRequest);
     }
   }
   return { targetRef, targetCommit, status, containedFiles: contained.map(({ file }) => file.path),
-    unavailableFiles, mergedPullRequests: [...mergedPullRequests].sort((a, b) => a - b) };
+    unavailableFiles: [...unavailableFiles], mergedPullRequests: [...mergedPullRequests].sort((a, b) => a - b) };
 }

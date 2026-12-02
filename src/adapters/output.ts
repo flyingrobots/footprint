@@ -400,7 +400,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n")));
     },
   });
-  const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
+  // Parley dispatches on the first argument left after stripping these writer flags.
+  // Stop at a Footprint option, even if its value is a branch named "comment".
+  const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
+  const named = argv.find((arg) => !writerFlags.has(arg)) === "comment" ? "comment" : "footprint";
   const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human), cwd: run.cwd, dryRun: run.dryRun });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
 }

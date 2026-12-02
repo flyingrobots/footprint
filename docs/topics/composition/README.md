@@ -38,7 +38,7 @@ for the added lines in their original order and compares their bytes, including 
 line endings and repeated lines. A deleted file counts as contained when the target also
 lacks the path. For a renamed file with text additions, the old path must be absent too.
 Binary paths, mode-only changes, deletions within an existing file that add no text, and
-unreadable paths have unavailable evidence. The report shows contained paths independently
+unreadable or ambiguously decoded paths have unavailable evidence. The report shows contained paths independently
 in a partial change. The badge describes the checked lines and paths. A replacement's old
 lines and the behavior of the program are outside the comparison.
 

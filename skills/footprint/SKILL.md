@@ -74,7 +74,11 @@ RANGE="origin/$BASE...origin/$HEAD_REF"
 ```
 
 Three dots: the change since the branch left its base, not the base's own later commits. For a
-pull request from a fork, `origin/$HEAD_REF` does not exist; fetch the pull request's head instead and
+stacked pull request, keep the range that isolates its diff. Pass `--target origin/main`
+or the integration ref when you want the report to compare those added lines against a
+different branch.
+
+For a pull request from a fork, `origin/$HEAD_REF` does not exist; fetch the pull request's head instead and
 use it:
 
 ```bash

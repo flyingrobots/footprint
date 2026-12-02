@@ -11,7 +11,7 @@ import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
-import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
+import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
@@ -47,7 +47,13 @@ function pinComparisonRef(git: GitIdentityPort, ref: string): Promise<CommitId |
   return next;
 }
 
-async function defaultBase(): Promise<string | null> {
+let defaultBaseChoice: Promise<string | null> | undefined;
+
+function defaultBase(): Promise<string | null> {
+  return defaultBaseChoice ??= detectDefaultBase();
+}
+
+async function detectDefaultBase(): Promise<string | null> {
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
     if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
   }
@@ -165,8 +171,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
-  const containment = await targetContainment(hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes);
-  const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements), containment);
+  const containment = await targetContainment(
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguousNumstatPaths(diff.stdout, changes),
+  );
+  const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, containment, files: changes, sections });
 

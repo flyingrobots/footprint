@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
 import type { FileChange } from "../../footprint.ts";
@@ -132,4 +133,11 @@ export function committedTextFiles(git: Pick<HunkGitPort, "readFile">, commit: C
       return { code: "file.unreadable", reason: text.reason };
     },
   };
+}
+
+/** A lossy Git pathname must not be measured by looking up another path with its display name. */
+export function ambiguousNumstatPaths(bytes: Uint8Array, files: readonly FileChange[]): ReadonlySet<string> {
+  if (isUtf8(bytes)) return new Set();
+  return new Set(files.filter(({ path, previousPath }) =>
+    path.includes("\uFFFD") || previousPath?.includes("\uFFFD")).map(({ path }) => path));
 }

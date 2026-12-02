@@ -30,7 +30,7 @@ function alreadyOn(target: TargetContainment | undefined): string | undefined {
   return target?.status === "contained" ? `🔁 Already on ${codeSpan(target.targetRef)}` : undefined;
 }
 
-export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false, containment?: TargetContainment): GutCheck {
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -56,8 +56,6 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
     flags.push("Documentation only. No executable surface touched.");
   }
   if (dependencyBump) flags.push("⬆️ Dependency bump");
-  const targetBadge = alreadyOn(containment);
-  if (targetBadge !== undefined) flags.push(targetBadge);
   return { headline, flags };
 }
 
@@ -146,7 +144,7 @@ export function compositionSections(
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
-  const flags = gut.flags.filter((fact) => fact !== targetBadge).map((fact) => `- ${fact}`).join("\n");
+  const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
   const opening = clamp(
     `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
