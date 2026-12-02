@@ -1,8 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { overlapRecord, OVERLAP_SCHEMA, OVERLAP_TYPE } from "../src/adapters/output.ts";
-import { computeOverlap, underReview, type RangeHead } from "../src/overlap.ts";
-import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
+import { computeOverlap, type RangeHead } from "../src/overlap.ts";
+import { listOpenPullRequests, pullContext, type ListedPullRequest } from "../src/pulls.ts";
 import { renderOverlap } from "../src/render.ts";
 import { memoryGh } from "./fakes/gh.ts";
 
@@ -31,8 +31,8 @@ async function overlapFor(
     files: Object.fromEntries(rows.map((row) => [row.number, []])),
   }), limit);
   if ("code" in result) throw Error(result.reason);
-  const self = typeof evaluated === "number" ? evaluated : underReview(result.pullRequests, evaluated);
-  return computeOverlap([], result.pullRequests, { self, limit: result.limit });
+  const context = typeof evaluated === "number" ? { self: evaluated } : pullContext(result, evaluated);
+  return computeOverlap([], result.pullRequests, { ...context, limit: result.limit });
 }
 
 test("a three-deep stack reports both directions and the unlisted base branch", async () => {

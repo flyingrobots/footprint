@@ -8,10 +8,10 @@ import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { GhPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
-import { computeOverlap, underReview, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
+import { computeOverlap, unavailableOverlap, type Merges, type Overlap, type RangeHead } from "./overlap.ts";
 import { fetchSourceFor, isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { runBounded } from "./bounded.ts";
-import { isFailure, listOpenPullRequests } from "./pulls.ts";
+import { isFailure, listOpenPullRequests, pullContext } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -217,8 +217,8 @@ async function crossPullRequest(
     out.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedyTarget: gh.location });
     return unavailableOverlap(pulls.code, pulls.reason);
   }
-  const self = underReview(pulls.pullRequests, await rangeHead(headRef.ref, headRef.commit));
-  const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit });
+  const { self, stack } = pullContext(pulls, await rangeHead(headRef.ref, headRef.commit));
+  const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
   // level below borrows its objects, so the clone is never written.
@@ -280,7 +280,7 @@ async function crossPullRequest(
   }
   const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, limit: pulls.limit, symbols, merges });
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges });
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
@@ -291,7 +291,7 @@ async function crossPullRequest(
     `symbol level of ${overlap.conflicts.length} edge${overlap.conflicts.length === 1 ? "" : "s"}: ${counted("symbol-disjoint")} disjoint, ${counted("symbol-overlapping")} overlapping, ${counted("undetermined")} undetermined`,
     `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are in neither the clone nor footprint's scratch repository is read over read-only gh api calls by commit id (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
   );
-  if (self !== null) out.step(`#${self} is the pull request under review`, "its head commit is the range's head commit (or, failing a commit match, its same-repository head branch is the range's head branch), so it is excluded from the overlap rather than listed against itself");
+  if (self !== null) out.step(`#${self} is the pull request under review`, "it matches the range's head commit or same-repository branch, so it is excluded from the overlap rather than listed against itself");
   out.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
   if (overlap.undetermined.length > 0) {
     out.warning({ code: "gh.diff_failed", problem: `gh pr diff --name-only would not report the changed files of ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "run gh pr diff --name-only by hand to see why", remedyTarget: gh.location });

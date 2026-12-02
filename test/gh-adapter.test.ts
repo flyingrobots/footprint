@@ -370,7 +370,7 @@ describe("finding gh", () => {
 describe("the open pull requests over the fake (src/pulls.ts)", () => {
   test("each listed pull request carries its changed files, or null when gh would not list them", async () => {
     const r = await listOpenPullRequests(memoryGh({ listings: [LISTED], files: { 7: FILES[7]! } }), 100);
-    expect(r).toEqual({ pullRequests: [{ ...LISTED[0]!, files: FILES[7]! }, { ...LISTED[1]!, files: null }], limit: 100 });
+    expect(r).toEqual({ branchSnapshot: LISTED, pullRequests: [{ ...LISTED[0]!, files: FILES[7]! }, { ...LISTED[1]!, files: null }], limit: 100 });
   });
 
   test("a head that is another commit in the second listing is marked moved", async () => {

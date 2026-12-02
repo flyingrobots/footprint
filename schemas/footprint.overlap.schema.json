@@ -106,10 +106,10 @@
             "integer",
             "null"
           ],
-          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, or, when no head commit matches, the same-repository pull request whose head branch is the range's head branch. Excluded from overlapping and kept in the waves; always present, null when none matches."
+          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, with a same-repository branch match preferred on a commit tie or when the commit does not match. If multiple candidates remain, the smallest pull request number is used for overlap. Null when none matches."
         },
         "stack": {
-          "description": "Open PR base/head links around the evaluated pull request. Null when no open pull request matches the range.",
+          "description": "Open PR base/head links around the evaluated pull request. Null when the latest listing does not uniquely identify the overlap's evaluated pull request.",
           "oneOf": [
             {
               "type": "null"
@@ -225,7 +225,7 @@
         },
         "waves": {
           "type": "array",
-          "description": "The proposed merge order. No two pull requests in a wave share a file unless the edge between them is symbol-disjoint; an undetermined or overlapping edge separates them. Wave N+1 lands after wave N. Greedy first-fit, so a proposal rather than a minimum.",
+          "description": "File-overlap waves from greedy first-fit over the conflict graph. A clean merge does not separate a wave and a conflict does. Symbol overlap decides when merge evidence is unavailable. Stack prerequisites are separate and take precedence over these waves.",
           "items": {
             "type": "object",
             "required": [
@@ -670,6 +670,7 @@
           "uniqueItems": true
         },
         "base": {
+          "description": "Terminal base branch. Null when the listing does not give a branch or the walk reaches a cycle.",
           "oneOf": [
             {
               "type": "null"

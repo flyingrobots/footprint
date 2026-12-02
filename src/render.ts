@@ -672,6 +672,8 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
     if (stack.base.match === "none") lines.push(`${branch} has no open pull request in the listing.`);
     if (stack.base.match === "ambiguous") lines.push(`Several listed pull requests use ${branch} as their head.`);
     if (stack.base.match === "unconfirmed") lines.push(`The incomplete listing does not confirm a pull request for ${branch}.`);
+  } else if (stack.cycleAt === null) {
+    lines.push("GitHub did not report the stack's base branch.");
   }
   return lines;
 }
@@ -687,6 +689,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
 
 
 
+  const hasStack = o.stack !== null && (o.stack.below.length + o.stack.above.length > 0 || o.stack.cycleAt !== null);
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -721,7 +724,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    const label = o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
+    const label = hasStack ? "File-overlap waves" : o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
     out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
@@ -736,6 +739,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
     ...stackLines(o.stack, limit),
+    o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
+    hasStack ? "Follow the stack prerequisites before applying the file-overlap waves." : "",
     `**${o.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",

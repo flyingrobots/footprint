@@ -1,5 +1,7 @@
 import type { PullRequest } from "./overlap.ts";
 
+type StackPull = Pick<PullRequest, "number" | "baseBranch" | "headBranch" | "crossRepository">;
+
 interface StackBase {
   readonly branch: string;
   readonly match: "none" | "ambiguous" | "unconfirmed";
@@ -16,12 +18,12 @@ export interface PullStack {
 }
 
 /** Read the stack from the listed branch links without consulting commit ancestry or file overlap. */
-export function pullStack(prs: readonly PullRequest[], self: number | null, truncated: boolean): PullStack | null {
+export function pullStack(prs: readonly StackPull[], self: number | null, truncated: boolean): PullStack | null {
   const start = prs.find((pull) => pull.number === self);
   if (start === undefined) return null;
 
   // A fork's head is a different branch, even when its name matches.
-  const heads = new Map<string, PullRequest | null>();
+  const heads = new Map<string, StackPull | null>();
   const unknownHeads = new Set<string>();
   let hasUnnamedHead = false;
   for (const pull of prs) {
@@ -35,6 +37,11 @@ export function pullStack(prs: readonly PullRequest[], self: number | null, trun
     }
   }
 
+  const parentFor = (branch: string): StackPull | null | undefined => {
+    const match = heads.get(branch);
+    return match === null || !unknownHeads.has(branch) ? match : undefined;
+  };
+
   const below: number[] = [];
   const seen = new Set([start.number]);
   let cursor = start;
@@ -42,7 +49,7 @@ export function pullStack(prs: readonly PullRequest[], self: number | null, trun
   let cycleAt: number | null = null;
   while (cursor.baseBranch) {
     const branch = cursor.baseBranch;
-    const parent = heads.get(branch);
+    const parent = parentFor(branch);
     if (parent == null) {
       const incomplete = truncated || hasUnnamedHead || unknownHeads.has(branch);
       base = { branch, match: parent === null ? "ambiguous" : incomplete ? "unconfirmed" : "none" };
@@ -60,7 +67,7 @@ export function pullStack(prs: readonly PullRequest[], self: number | null, trun
   const children = new Map<number, number[]>();
   for (const pull of [...prs].sort((a, b) => a.number - b.number)) {
     if (pull.baseBranch === undefined) continue;
-    const parent = heads.get(pull.baseBranch);
+    const parent = parentFor(pull.baseBranch);
     if (parent == null) continue;
     const siblings = children.get(parent.number) ?? [];
     siblings.push(pull.number);

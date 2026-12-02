@@ -52,24 +52,22 @@ export interface RangeHead {
   readonly branch: string | null;
 }
 
-/**
- * The pull request under review: the one whose head is the range's head. The commit id decides
- * first; the head branch name decides only when no pull request's head commit matches, and only
- * for a same-repository pull request, because a fork's branch of the same name is a different
- * change. When several share the deciding fact the lowest number is the one named, so the answer
- * does not follow the order `gh` listed them. Null when none matches.
- */
-export function underReview(prs: readonly PullRequest[], head: RangeHead): number | null {
+type PullIdentity = Pick<PullRequest, "number" | "headCommit" | "headBranch" | "crossRepository">;
+
+/** Match the commit first and use a same-repository branch to resolve commit ties or a missing commit. */
+export function rangeMatches(prs: readonly PullIdentity[], head: RangeHead): readonly number[] {
   const ordered = [...prs].sort((a, b) => a.number - b.number);
-  if (head.commit !== null) {
-    const byCommit = ordered.find((p) => p.headCommit !== undefined && p.headCommit === head.commit);
-    if (byCommit !== undefined) return byCommit.number;
-  }
-  if (head.branch !== null) {
-    const byBranch = ordered.find((p) => p.crossRepository === false && p.headBranch === head.branch);
-    if (byBranch !== undefined) return byBranch.number;
-  }
-  return null;
+  const byCommit = ordered.filter((pull) => head.commit !== null && pull.headCommit === head.commit);
+  if (byCommit.length === 1) return byCommit.map((pull) => pull.number);
+
+  const candidates = byCommit.length === 0 ? ordered : byCommit;
+  const byBranch = candidates.filter((pull) => head.branch !== null && pull.crossRepository === false && pull.headBranch === head.branch);
+  return (byBranch.length > 0 ? byBranch : byCommit).map((pull) => pull.number);
+}
+
+/** The overlap keeps its deterministic lowest-number fallback when identity is still ambiguous. */
+export function underReview(prs: readonly PullIdentity[], head: RangeHead): number | null {
+  return rangeMatches(prs, head)[0] ?? null;
 }
 
 /** An open pull request that touches a file this change touches. */
@@ -124,7 +122,7 @@ export interface OverlapAvailable {
   readonly available: true;
   /** The pull request under review (its head is the range's head), excluded from `overlapping`; null when none matches. */
   readonly self: number | null;
-  /** Branch links around this pull request, or null when no open pull request matches the range. */
+  /** Branch links around this pull request, or null when the latest listing does not identify an open pull request uniquely. */
   readonly stack: PullStack | null;
   readonly openPullRequests: number;
   /** The `gh pr list --limit` used, and whether the list came back at it. */
@@ -254,7 +252,7 @@ function plural(n: number, one: string, many: string): string {
 export function computeOverlap(
   changed: readonly string[],
   prs: readonly PullRequest[],
-  opts: { readonly self?: number | null; readonly limit?: number; readonly symbols?: Symbols; readonly merges?: Merges } = {},
+  opts: { readonly self?: number | null; readonly stack?: PullStack | null; readonly limit?: number; readonly symbols?: Symbols; readonly merges?: Merges } = {},
 ): OverlapAvailable {
   const self = opts.self ?? null;
   const limit = opts.limit ?? LIST_LIMIT;
@@ -276,7 +274,7 @@ export function computeOverlap(
   return {
     available: true,
     self,
-    stack: pullStack(prs, self, prs.length >= limit),
+    stack: opts.stack === undefined ? pullStack(prs, self, prs.length >= limit) : opts.stack,
     openPullRequests: prs.length,
     limit,
     truncated: prs.length >= limit,

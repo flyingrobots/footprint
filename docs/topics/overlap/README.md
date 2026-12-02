@@ -39,8 +39,10 @@ clean merge is textual evidence only: it does not say the two changes work toget
 
 ## Stacked pull requests
 
-When the range matches an open pull request, footprint follows the listed base
-and head names. It puts the nearest open prerequisite first among the pull
+Footprint reads the base and head names from the second GitHub listing. It
+uses the same-repository branch to distinguish pull requests at a shared
+commit and reports stack evidence when the later listing identifies the
+evaluated pull request uniquely. It puts the nearest open prerequisite first among the pull
 requests below and retains each parent link for the pull requests above.
 A fork can target a branch in the repository. A similarly named branch in the
 fork does not supply a parent for other pull requests in the repository.
@@ -49,7 +51,8 @@ The human report shows ⏳ Waits on #N when it finds a direct open prerequisite,
 and 🧱 Stacked when it observes a branch link above or below. If it detects a
 cycle, it reports the repeated pull request and leaves those headings out. The report names
 the base branch when the walk ends. A bounded or incomplete listing can leave
-that branch unconfirmed, and two candidate branches leave the parent ambiguous.
+that branch unconfirmed. Two confirmed candidates leave the parent ambiguous.
+A candidate whose repository is unknown cannot establish a parent link.
 
 Stack evidence comes from the pull request listing. The proposed waves report
 file and symbol overlap separately. Read the branch links before applying those

@@ -116,8 +116,8 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
-| `overlap.self` | This change's own pull request, excluded from `overlapping` and kept in `waves`; null when the branch has none |
-| `overlap.stack` | Open PR ancestors in `below`, nearest first, and descendants in `above` as `{number, parent}`. The terminal `base` gives the branch and whether its open PR match is `none`, `ambiguous`, or `unconfirmed`. `cycleAt` is the first repeated PR in a cycle. `stack` is null when no open PR matches the range |
+| `overlap.self` | Open PR matching the range commit. A same-repository branch breaks commit ties or supplies a match when there is no commit match. Overlap uses the lowest number if several candidates still match |
+| `overlap.stack` | Open PR ancestors in `below`, nearest first, and descendants in `above` as `{number, parent}`. The terminal `base` gives the branch and whether its open PR match is `none`, `ambiguous`, or `unconfirmed`. `cycleAt` is the first repeated PR in a cycle. `stack` is null when the latest listing does not uniquely identify the evaluated PR |
 | `overlap.openPullRequests`, `limit`, `truncated` | How many open pull requests were listed, the `gh pr list --limit` used, and whether the list came back at it |
 | `overlap.overlapping` | Open pull requests changing a file this change changes: `number`, `title`, `isDraft`, `sharedFiles`, `symbolLevel` with this change as side `a`, and `merge`, git merge-tree on this change's head and that pull request's. Ascending by number |
 | `overlap.conflicts` | One edge per pair of open pull requests sharing a file: `a`, `b`, `sharedFiles`, a `reason` naming them, `symbolLevel`, and `merge`, git merge-tree on the two heads |
@@ -125,7 +125,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `…merge` | `result`: `clean`; `conflicted` with the conflicted `paths`; or `unavailable` with a `code` and a `reason`. See [the overlap reference](../overlap/README.md#merge-results) |
 | `overlap.baseMerge` | A `merge`: git merge-tree on this change's head and its base's tip |
 | `overlap.mergeAnalysis` | `fetch` (false with `--no-fetch`), `mergesRun`, `mergeBudget`, `mergeTimeoutMs`, `fetched`, `fetchBudget` and `fetchTimeoutMs`: how the merges and the read-only fetches of missing heads were bounded |
-| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; wave N+1 lands after wave N |
+| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
 | `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |
