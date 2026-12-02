@@ -235,7 +235,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
     });
   }
 
-  const carried = target.kind === "marked" ? parseChangelog(target.comment.body) : { rows: [], dropped: 0 };
+  const carried = target.kind === "none" ? { rows: [], dropped: 0 } : parseChangelog(target.comment.body);
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
   const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change: flags["--change"]!, reason: flags["--reason"]!, remarks };
   let built: Built;

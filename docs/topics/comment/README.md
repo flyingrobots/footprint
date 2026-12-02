@@ -37,7 +37,7 @@ done.
    comment, and posting a second one would break the one-comment rule.
 3. Failing that, the most recent comment by the current user whose first line is `# Footprint` or `## Footprint` is **adopted**. It is edited in place, given the marker,
    and the new row's Remarks end `Adopted an earlier Footprint comment that carried no marker.`
-   Its old body carries no Changelog, so the new one starts with this row.
+   Any existing Changelog rows are kept. If there are none, the Changelog starts with the new row.
 4. Failing that, a new comment.
 
 When the current user has more than one marked (or, in case 3, more than one unmarked) Footprint

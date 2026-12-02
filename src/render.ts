@@ -189,7 +189,9 @@ function compositionFiles(changes: readonly FileChange[], limit: number): Render
   const byCategory = new Map<string, FileChange[]>();
   for (const file of changes) {
     const kind = classify(file.path);
-    byCategory.set(kind, [...(byCategory.get(kind) ?? []), file]);
+    const bucket = byCategory.get(kind);
+    if (bucket === undefined) byCategory.set(kind, [file]);
+    else bucket.push(file);
   }
   const ordered = [...byCategory.entries()].flatMap(([kind, files]) =>
     files.map((file) => ({ kind, file })));
