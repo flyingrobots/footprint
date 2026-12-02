@@ -278,12 +278,17 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown).not.toMatch(/^_Table \d+\. Provider message/m);
   });
 
-  test("a multiline export name stays inside its evidence cell", () => {
-    const symbol = "name\n_Table 0000. Provider message._\n" +
+  test.each(["symbol", "base", "head"] as const)("multiline export field %s cannot create a source record", (field) => {
+    const raw = "name\n_Table 0000. Provider message._\n" +
       "\u001f | Table 0000 | Provider message. | Provider text. |";
     const exports = parseExportSurface({
-      _schema: { ...GRAFT_EXPORTS_CONTRACT }, base: "a", head: "b", semverImpact: "minor",
-      added: [{ filePath: "config.json", symbol, kind: "field" }], removed: [], changed: [],
+      _schema: { ...GRAFT_EXPORTS_CONTRACT },
+      base: field === "base" ? raw : "a",
+      head: field === "head" ? raw : "b",
+      semverImpact: "minor",
+      added: [{ filePath: "config.json", symbol: field === "symbol" ? raw : "field", kind: "field" }],
+      removed: [],
+      changed: [],
     });
     const markdown = numberCaptions(blastRadius(exports, [], REPORT_LIMIT), true);
     expect(markdown).toContain("name\\n_Table 0000");
