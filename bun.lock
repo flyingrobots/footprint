@@ -8,6 +8,7 @@
         "@flyingrobots/parley-emit": "^0.4.0",
         "jsonc-parser": "^3.3.1",
         "picomatch": "^4.0.7",
+        "typescript": "5.9.3",
         "yaml": "^2.9.1",
         "zod": "^4.6.7",
       },
@@ -16,7 +17,6 @@
         "@types/picomatch": "^4.0.3",
         "ajv": "^8.20.0",
         "ajv-formats": "^3.0.1",
-        "typescript": "5.9.3",
       },
       "optionalDependencies": {
         "@flyingrobots/graft": "^0.14.0",
@@ -24,7 +24,7 @@
     },
   },
   "overrides": {
-    "zod": "^4.6.6",
+    "zod": "^4.6.7",
   },
   "packages": {
     "@cbor-extract/cbor-extract-darwin-arm64": ["@cbor-extract/cbor-extract-darwin-arm64@2.2.3", "", { "os": "darwin", "cpu": "arm64" }, "sha512-qpUy9Yoisi6a7QHOVa+AlnqfN7eVstSRhpLwiLnwi6i3SNLkM5D2Z7MXl4LC5nUGA77mZEt479cPH3u8GD163Q=="],

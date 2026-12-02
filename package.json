@@ -27,6 +27,7 @@
     "@flyingrobots/parley-emit": "^0.4.0",
     "jsonc-parser": "^3.3.1",
     "picomatch": "^4.0.7",
+    "typescript": "5.9.3",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
@@ -34,7 +35,7 @@
     "@flyingrobots/graft": "^0.14.0"
   },
   "overrides": {
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "repository": {
     "type": "git",
@@ -52,7 +53,6 @@
     "@types/bun": "^1.4.5",
     "@types/picomatch": "^4.0.3",
     "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1",
-    "typescript": "5.9.3"
+    "ajv-formats": "^3.0.1"
   }
 }

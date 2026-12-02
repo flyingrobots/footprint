@@ -14,6 +14,7 @@ import type { DocumentRead, Guard, Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import type { CompositionSections, GutCheck } from "../render.ts";
 
@@ -36,7 +37,7 @@ export interface CommentOutcome {
  * src/render.ts. The adapter assembles the human report in reading order.
  */
 export type FootprintResult =
-  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly hunkPlacements: HunkPlacements; readonly markdownPlacements: MarkdownHunkPlacements; readonly configPlacements: ConfigHunkPlacements; readonly containment: TargetContainment; readonly files: readonly FileChange[]; readonly sections: CompositionSections }
+  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly hunkPlacements: HunkPlacements; readonly markdownPlacements: MarkdownHunkPlacements; readonly configPlacements: ConfigHunkPlacements; readonly testDeclarations: TestDeclarations; readonly containment: TargetContainment; readonly files: readonly FileChange[]; readonly sections: CompositionSections }
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
   | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly codeowners?: Codeowners; readonly markdown: string }
   | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly markdown: string }
