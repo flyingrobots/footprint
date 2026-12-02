@@ -1005,6 +1005,74 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("target identifier matches come from the pinned target tree when added lines match", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "target-identifier-matches-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    function commit(message: string): string {
+      git("add", ".");
+      git("commit", "--no-gpg-sign", "-qm", message);
+      return git("rev-parse", "HEAD");
+    }
+
+    git("init", "-qb", "main");
+    git("remote", "add", "origin", "https://github.com/example/footprint-fixture.git");
+    git("config", "branch.main.remote", "origin");
+    git("config", "branch.main.merge", "refs/heads/main");
+    mkdirSync(join(dir, "src"));
+    const decoder = join(dir, "src/decoder.ts");
+    const oldLine = 'export function decode(data: string): string { return data; }\n';
+    const newLine = 'export function decode(data: string, width?: number): string { return data.slice(0, width); }\n';
+    const obsolete = "// obsolete\n";
+    writeFileSync(decoder, obsolete + oldLine);
+    const base = commit("seed decoder");
+
+    git("switch", "-qc", "candidate");
+    writeFileSync(decoder, newLine);
+    const candidate = commit("remove the old note and change decoder");
+
+    git("switch", "-q", "main");
+    writeFileSync(decoder, obsolete + newLine);
+    writeFileSync(join(dir, "src/recovery.ts"), 'import { decode } from "./decoder";\nexport const recovery = decode("from target");\n');
+    const target = commit("add the signature and target-only recovery");
+    git("update-ref", "refs/remotes/origin/main", target);
+
+    git("switch", "-q", "candidate");
+    writeFileSync(join(dir, "src/worktree.ts"), 'import { decode } from "./decoder";\nexport const worktree = decode("from checkout");\n');
+    commit("add a checkout-only use");
+
+    const run = await cli([`${base}..${candidate}`, "--target", target, "--no-fetch"], dir);
+    expect(run.status).toBe(0);
+    const records = validateAll(run.stdout, "stdout");
+    const blast = records.find((record) => record._schema.id === "footprint.blast_radius");
+    expect(blast?.target_identifier_matches).toMatchObject({
+      target_commit: target,
+      status: "available",
+      symbols: [{ symbol: "decode", matches: [
+        { file: "src/decoder.ts", line: 2 },
+        { file: "src/recovery.ts", line: 1 },
+        { file: "src/recovery.ts", line: 2 },
+      ] }],
+    });
+    const receipts = receiptOf(records);
+    const report = receipts.find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
+    expect(report).toContain(`https://github.com/example/footprint-fixture/blob/${target}/src/recovery.ts#L2`);
+    expect(report).not.toContain(`/blob/${candidate}/src/recovery.ts`);
+    const composition = receipts.find((record) => record._schema.id === "footprint.composition")?.markdown;
+    expect(composition).toContain("Added lines found on target");
+    expect(composition).not.toContain("Already on");
+
+    const partial = await cli([`${base}..${candidate}`, "--target", base, "--no-fetch"], dir);
+    expect(partial.status).toBe(0);
+    expect(validateAll(partial.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+  });
+
   describe("target containment", () => {
     let fixture: ReturnType<typeof targetHistory> | undefined;
 
