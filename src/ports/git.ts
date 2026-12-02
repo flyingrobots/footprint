@@ -2,6 +2,7 @@
 // Adapters own command execution and decoding. flyingrobots/footprint#104 moves the
 // broader repository reads to @git-stunts/plumbing.
 import type { FileChange } from "../footprint.ts";
+import type { DiffHunk } from "../hunks.ts";
 import type { ChangedLines, Failure } from "../symbols.ts";
 
 /** A full commit id: 40 hex characters, or 64 in a SHA-256 repository. */
@@ -45,6 +46,8 @@ export interface GitPort {
   changedFiles(base: CommitId, head: CommitId): Promise<readonly FileChange[] | Failure>;
   /** The lines one file's change touches, on each side. */
   changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure>;
+  /** The zero-context hunks of one file change, with ranges on both sides. */
+  diffHunks(base: CommitId, head: CommitId, change: FileChange): Promise<readonly DiffHunk[] | Failure>;
   /** A file's content at a commit; null when the commit has no such file. */
   readFile(commit: CommitId, path: string): Promise<string | null | Failure>;
   /** Every tracked path of the working tree, or null when the index cannot be read. */
@@ -58,3 +61,6 @@ export interface GitPort {
 
 /** Git reads needed to pin a range and identify its pull request branch. */
 export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;
+
+/** Git reads needed to place source hunks against an outline. */
+export type HunkGitPort = Pick<GitPort, "diffHunks" | "readFile">;

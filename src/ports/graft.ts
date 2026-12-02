@@ -16,7 +16,7 @@ export interface GraftPort {
    * base (the merge base of a three-dot range), so the adapter runs graft and nothing else.
    */
   exportSurface(base: string, head: string): Promise<Exports>;
-  /** The top-level symbols of one file's content, with their line spans. */
+  /** The top-level symbols of file content, with line spans and kinds when supplied. */
   outline(content: string, path: string): Promise<readonly Span[] | Failure>;
   /** The deadline each outline call is stopped at, so the run reports the deadline actually in force. */
   readonly outlineTimeoutMs: number;

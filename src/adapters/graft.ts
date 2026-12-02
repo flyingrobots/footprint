@@ -251,7 +251,12 @@ const OutlineAnswer = z.object({
   jumpTable: z.unknown().optional(),
 });
 const JumpTable = z.array(z.unknown());
-const JumpEntries = z.array(z.object({ symbol: z.string(), start: z.number(), end: z.number() }));
+const JumpEntries = z.array(z.object({
+  symbol: z.string().min(1),
+  kind: z.unknown().optional(),
+  start: z.int().positive(),
+  end: z.int().positive(),
+}).refine(({ start, end }) => start <= end));
 
 /** `graft read outline --json` (`graft.cli.read_outline` 3.x) as spans, or why not. Pure. */
 export function parseOutline(answer: string): readonly Span[] | Failure {
@@ -275,7 +280,12 @@ export function parseOutline(answer: string): readonly Span[] | Failure {
   if (!table.success) return unreadable("graft read outline carried no jump table");
   const spans = JumpEntries.safeParse(table.data);
   if (!spans.success) return unreadable("graft read outline carried a jump-table entry without a symbol and a line span");
-  return spans.data.map((e) => ({ symbol: e.symbol, start: e.start, end: e.end }));
+  return spans.data.map((entry) => ({
+    symbol: entry.symbol,
+    ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+    start: entry.start,
+    end: entry.end,
+  }));
 }
 
 /**
@@ -292,12 +302,17 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
   let root: string | null = null;
   let n = 0;
   const outline = async (content: string, path: string): Promise<readonly Span[] | Failure> => {
-    root ??= mkdtempSync(join(tmpdir(), "footprint-outline-"));
-    n += 1;
-    const dir = join(root, String(n));
-    mkdirSync(dir);
     const name = basename(path);
-    writeFileSync(join(dir, name), content);
+    let dir: string;
+    try {
+      root ??= mkdtempSync(join(tmpdir(), "footprint-outline-"));
+      n += 1;
+      dir = join(root, String(n));
+      mkdirSync(dir);
+      writeFileSync(join(dir, name), content);
+    } catch (e) {
+      return { code: "graft.outline_failed", reason: `graft read outline could not prepare its temporary file: ${e instanceof Error ? e.message : String(e)}` };
+    }
     let proc: ReturnType<typeof Bun.spawn>;
     try {
       proc = Bun.spawn([graft, "--cwd", dir, "read", "outline", name, "--json"], { cwd: dir, stdout: "pipe", stderr: "pipe", stdin: "ignore", detached: true });

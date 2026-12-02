@@ -235,7 +235,7 @@ describe("symbol-level overlap, computed", () => {
   });
 
   test("an outline that is partial, refused, or of another contract is a failure, not an empty jump table", () => {
-    expect(parseOutline('{"_schema":{"id":"graft.cli.read_outline","version":"3.0.0"},"jumpTable":[{"symbol":"a","kind":"function","start":1,"end":2}],"outline":[],"path":"x.ts"}')).toEqual([{ symbol: "a", start: 1, end: 2 }]);
+    expect(parseOutline('{"_schema":{"id":"graft.cli.read_outline","version":"3.0.0"},"jumpTable":[{"symbol":"a","kind":"function","start":1,"end":2}],"outline":[],"path":"x.ts"}')).toEqual([{ symbol: "a", kind: "function", start: 1, end: 2 }]);
     expect(parseOutline('{"_schema":{"id":"graft.cli.read_outline","version":"3.0.0"},"jumpTable":[],"outline":[],"path":"x.ts","partial":true}')).toMatchObject({ code: "graft.outline_partial" });
     expect(parseOutline('{"_schema":{"id":"graft.cli.read_outline","version":"3.0.0"},"path":"x.ts","projection":"refused","reason":"too big"}')).toMatchObject({ code: "graft.outline_refused" });
     expect(parseOutline('{"_schema":{"id":"graft.cli.read_outline","version":"4.0.0"},"jumpTable":[]}')).toMatchObject({ code: "graft.outline_unreadable" });

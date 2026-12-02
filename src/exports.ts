@@ -107,8 +107,8 @@ export async function rangeBase(repo: string, range: string): Promise<{ ok: true
 /** The two ends of a range, and whether it was written with three dots (merge-base semantics). */
 export function rangeEnds(range: string): { base: string; head: string; threeDot: boolean } {
   const threeDot = range.includes("...");
-  const [base = range, head = ""] = range.split(/\.{2,3}/);
-  return { base, head: head === "" ? "HEAD" : head, threeDot };
+  const [base = "", head = ""] = range.split(/\.{2,3}/);
+  return { base: base === "" ? "HEAD" : base, head: head === "" ? "HEAD" : head, threeDot };
 }
 
 /**

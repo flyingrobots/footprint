@@ -10,6 +10,8 @@ import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { sourceHunkPlacements } from "./hunks.ts";
+import { gitHunks } from "./adapters/git/hunks.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
@@ -31,7 +33,7 @@ const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: system
 
 async function defaultBase(): Promise<string | null> {
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
-    if (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
+    if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
   }
   return null;
 }
@@ -128,7 +130,14 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const composition = compose(changes);
   const gut = gutCheck(composition);
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET);
-  out.result({ kind: "composition", range, composition, gut, review, files: changes, sections });
+  const hunkRange = baseRef.ok && baseId !== null && headId !== null
+    ? { base: baseRef.ref, head: headId }
+    : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
+  const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, gitHunks(ctx.cwd), graft).finally(() => {
+    const cleanup = graft?.dispose() ?? null;
+    if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
+  });
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
@@ -323,10 +332,10 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const given = (parsed.ok ? parsed.positionals[0] : args.find((a) => !a.startsWith("-"))) ?? null;
   const spec = given ?? (await defaultBase());
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
-  const ends = range === null ? [null, null] : range.split(/\.{2,3}/);
-  const rev = async (ref: string | null) => (ref === null ? null : (await $`git rev-parse --verify --quiet ${ref}`.quiet().nothrow()).text().trim() || null);
+  const ends = range === null ? null : rangeEnds(range);
+  const git = gitIdentity(".");
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: await rev(ends[0] ?? null), head_commit: await rev(ends[1] || "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: ends === null ? null : await git.resolve(ends.base), head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),

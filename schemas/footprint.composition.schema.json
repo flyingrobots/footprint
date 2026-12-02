@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.0.0",
-  "title": "footprint.composition 1.0.0",
-  "description": "The result of a footprint run: what the change touches, by file kind, with the gut check and the structural summary. Every figure is computed from git diff --numstat.",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.1.0",
+  "title": "footprint.composition 1.1.0",
+  "description": "The result of a footprint run: what the change touches, by file kind, with the gut check, structural summary, and source hunk placements. Composition totals are computed from git diff --numstat.",
   "type": "object",
-  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "digest", "_schema"],
+  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "digest", "_schema"],
   "properties": {
     "event": { "const": "result" },
     "t": { "type": "integer", "minimum": 0 },
@@ -56,12 +56,113 @@
         "breakingChanges": { "type": "array", "items": { "type": "string" } }
       }
     },
-    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check and structural (spec §7.1)" },
+    "hunk_placements": {
+      "type": "object",
+      "required": ["base_commit", "head_commit", "outline_budget", "outlines_run", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "base_commit": { "$ref": "#/$defs/commit", "description": "The commit used for base-side ranges, or null when the comparison could not be pinned." },
+        "head_commit": { "$ref": "#/$defs/commit", "description": "The commit used for head-side ranges, or null when the comparison could not be pinned." },
+        "outline_budget": { "type": "integer", "minimum": 0 },
+        "outlines_run": { "type": "integer", "minimum": 0 },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/sourceFile" } }
+      }
+    },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural and hunk_placements (spec §7.1)" },
     "_schema": {
       "type": "object",
       "required": ["id", "version"],
       "additionalProperties": false,
-      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.0.0" } }
+      "properties": { "id": { "const": "footprint.composition" }, "version": { "const": "1.1.0" } }
+    }
+  },
+  "$defs": {
+    "commit": {
+      "type": ["string", "null"],
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "lineRange": {
+      "type": "object",
+      "required": ["start", "count"],
+      "additionalProperties": false,
+      "properties": {
+        "start": { "type": "integer", "minimum": 0 },
+        "count": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "count": { "minimum": 1 } } },
+      "then": { "properties": { "start": { "minimum": 1 } } }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "sourceFile": {
+      "type": "object",
+      "required": ["path", "hunks"],
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "previous_path": { "type": "string", "minLength": 1 },
+        "hunks": { "type": ["array", "null"], "items": { "$ref": "#/$defs/hunk" } },
+        "reason": { "$ref": "#/$defs/failure" }
+      },
+      "if": { "properties": { "hunks": { "type": "null" } } },
+      "then": { "required": ["reason"] },
+      "else": { "not": { "required": ["reason"] } }
+    },
+    "hunk": {
+      "type": "object",
+      "required": ["base", "head", "side", "placement"],
+      "additionalProperties": false,
+      "properties": {
+        "base": { "$ref": "#/$defs/lineRange" },
+        "head": { "$ref": "#/$defs/lineRange" },
+        "side": { "enum": ["base", "head"] },
+        "placement": { "$ref": "#/$defs/placement" }
+      },
+      "if": { "properties": { "side": { "const": "base" } } },
+      "then": { "properties": { "base": { "properties": { "count": { "minimum": 1 } } } } },
+      "else": {
+        "properties": {
+          "base": { "properties": { "count": { "const": 0 } } },
+          "head": { "properties": { "count": { "minimum": 1 } } }
+        }
+      }
+    },
+    "placement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "name", "symbol_kind"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "symbol" },
+            "name": { "type": "string", "minLength": 1 },
+            "symbol_kind": { "type": "string", "minLength": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind"],
+          "additionalProperties": false,
+          "properties": { "kind": { "const": "outside" } }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "code", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "unplaced" },
+            "code": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
     }
   }
 }

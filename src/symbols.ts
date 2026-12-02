@@ -99,6 +99,7 @@ export interface Symbols {
 
 export interface Span {
   readonly symbol: string;
+  readonly kind?: string;
   readonly start: number;
   readonly end: number;
 }
