@@ -374,12 +374,23 @@ describe("workspace package call-site grouping (#138)", () => {
     {
       label: "pnpm globs and negative patterns",
       manifests: {
-        "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "!apps/excluded"\n',
+        "pnpm-workspace.yaml": 'packages:\n  - "apps/*"\n  - "!apps/excluded"\n  - "apps/{.explicit,web}"\n',
         "apps/web/package.json": '{"name":"@flight/web"}\n',
         "apps/docs/package.json": '{"name":"@flight/docs"}\n',
         "apps/excluded/package.json": '{"name":"@flight/excluded"}\n',
+        "apps/.hidden/package.json": '{"name":"@flight/hidden"}\n',
+        "apps/.explicit/package.json": '{"name":"@flight/explicit"}\n',
+        "apps/collision/package.json": '{"name":"docs"}\n',
       },
-      files: { "apps/web/use.ts": "@flight/web", "apps/docs/use.ts": "@flight/docs", "apps/excluded/use.ts": "apps" },
+      files: {
+        "apps/web/use.ts": "@flight/web",
+        "apps/docs/use.ts": "@flight/docs",
+        "apps/excluded/use.ts": "apps",
+        "apps/.hidden/use.ts": "apps",
+        "apps/.explicit/use.ts": "@flight/explicit",
+        "apps/collision/use.ts": "docs (apps/collision)",
+        "docs/use.ts": "docs",
+      },
       rule: "workspace_package_or_path_prefix",
     },
     {
