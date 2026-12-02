@@ -66,7 +66,7 @@ function table(c: Composition): string {
 
 function details(summary: string, body: string): string {
   // A blank line after <details> is required or GitHub renders the body as raw HTML.
-  return `<details>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`;
+  return `<details>\n<summary>${summary}.</summary>\n\n${body}\n\n</details>`;
 }
 
 export interface CompositionSections {
@@ -120,7 +120,7 @@ export function compositionSections(
     : `**${gut.headline}** · ${codeSpan(range)}`;
   const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
   const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, flags, "The sections below show the evidence for this range.")}`,
+    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
   );
@@ -202,7 +202,7 @@ function compositionFiles(changes: readonly FileChange[], limit: number): Render
   if (omitted > 0) {
     groups.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
   }
-  const listing = details(`Files (${changes.length})`, groups.join("\n\n"));
+  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, groups.join("\n\n"));
   return {
     text: section("Where it changed", "The changed paths are grouped by file kind.",
       listing, "The receipt carries the complete list with a line count for each path."),
@@ -318,7 +318,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ` · \`${s.base}\` → \`${s.head}\`` +
     (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${s.semverImpact}** change.`);
   if (rows.length === 0) {
-    out.push("- No exported symbol was added, removed or re-signed.", "");
+    out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
   } else {
     const head = scan.available
       ? "| Change | Symbol | File | Kind | Call sites | Signature |\n| --- | --- | --- | --- | ---: | --- |"
@@ -339,7 +339,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
           `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.</sub>`,
       );
     }
-    const block = details(`Exported symbols (${rows.length})`, parts.join("\n\n"));
+    const block = details(`See exported symbols (${rows.length})`, parts.join("\n\n"));
     sizes.symbols = block.length;
     out.push(block, "");
   }
@@ -348,7 +348,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   // (flyingrobots/footprint#11). Collapsed, because this is the longest part of the comment, and
   // stated when the scan could not run: an absent list would read as a symbol nothing calls.
   if (!scan.available) {
-    out.push(`<sub>Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.</sub>`, "");
+    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.`), "");
   } else if (rows.length > 0) {
     const siteRows = surfaceCallSiteRows(s);
     const groups = groupBySystem(siteRows);
@@ -361,20 +361,21 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ].join("\n\n");
     const summary =
       `Call sites by system (${total} across ${groups.length} system${groups.length === 1 ? "" : "s"}, ` +
-      `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"})`;
+      `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"}) are listed below`;
     const block = details(summary, body);
     sizes.sites = block.length;
     out.push(block, "");
-    if (impact !== undefined) out.push(IMPACT_NOTE, "");
   }
 
-  out.push(FROM_GRAFT);
-  if (scan.available) out.push("", FROM_SCAN, "", FROM_GROUPING);
-  out.push("", unanalysedSection(unanalysed));
+  const method = [FROM_GRAFT];
+  if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
+  if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
+  method.push(unanalysedSection(unanalysed));
+  out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening, out.join("\n"),
     "The export comparison lists structural evidence for the evaluated range.");
   const additions = s.added.length === 0 ? "" : section("What it adds",
-    `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. See the export table for the recorded identifiers.`);
+    `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
   return { text: [text, additions].filter((part) => part !== "").join("\n\n"), sizes };
 }
 
@@ -679,13 +680,15 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
     const label = o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
-    out.push(details(`${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  if (o.truncated) out.push(`<sub>The pull-request list came back at the ${o.limit}-request limit; there may be more.</sub>`, "");
-  out.push("<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method: string[] = [];
+  if (o.truncated) method.push(`The pull-request list came back at the ${o.limit}-request limit; there may be more.`);
+  method.push("<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
     ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`);
+  out.push(details("See how the overlaps and waves were measured", method.join("\n\n")));
   const text = section("Intersecting work", `**${o.summary}**`, out.join("\n").trim(),
     `This change against its base: ${mergeText(o.baseMerge, limit)}.`);
   return { text, sizes: { pulls: text.length } };

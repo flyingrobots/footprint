@@ -35,8 +35,7 @@ done.
 2. Failing that, if a comment carrying the marker was written by **someone else**, nothing is
    written: the command stops with `comment.other_author`. footprint never edits another user's
    comment, and posting a second one would break the one-comment rule.
-3. Failing that, the most recent comment by the current user whose body begins `## Footprint`: a
-   report posted before the marker existed. It is **adopted**: edited in place, given the marker,
+3. Failing that, the most recent comment by the current user whose first line is `# Footprint` or `## Footprint` is **adopted**. It is edited in place, given the marker,
    and the new row's Remarks end `Adopted an earlier Footprint comment that carried no marker.`
    Its old body carries no Changelog, so the new one starts with this row.
 4. Failing that, a new comment.
@@ -89,7 +88,7 @@ One `footprint.comment` 1.0.0 line (`schemas/footprint.comment.schema.json`):
 | --- | --- |
 | `pull_request` | The pull request number |
 | `action` | `created` or `updated`; under `--dry-run`, what would have been done |
-| `adopted` | True when an unmarked `## Footprint` comment was adopted |
+| `adopted` | True when an unmarked Footprint comment was adopted |
 | `dry_run` | True under `--dry-run`; nothing was written |
 | `comment` | `id` and `url` (`html_url`) as GitHub answered the write; `null` where a dry run has none |
 | `head_sha` | The 7-character head SHA written in the row |

@@ -23,7 +23,7 @@ export const CHANGELOG_OPEN = "<details><summary>Changelog</summary>";
 export const CHANGELOG_HEADER: readonly string[] = ["| Timestamp | SHA | Change | Reason | Remarks |", "| --------- | --- | ------ | ------ | ------- |"];
 const CHANGELOG_CLOSE = "</details>";
 /** How a comment posted before the marker existed is recognised: the report's own first heading. */
-const LEGACY_HEADING = "## Footprint";
+const REPORT_HEADING = /^#{1,2} Footprint[ \t]*(?:\r?\n|$)/;
 const ADOPTED = "Adopted an earlier Footprint comment that carried no marker.";
 export { cellText };
 
@@ -125,7 +125,7 @@ export type Target =
   | { readonly kind: "none" };
 
 const isMarked = (c: PullComment) => c.body.split(/\r?\n/, 1)[0]!.trim() === MARKER;
-const isLegacy = (c: PullComment) => c.body.trimStart().startsWith(LEGACY_HEADING);
+const isLegacy = (c: PullComment) => REPORT_HEADING.test(c.body.trimStart());
 const newestFirst = (a: PullComment, b: PullComment) => b.created_at.localeCompare(a.created_at) || b.id - a.id;
 
 /**
@@ -224,8 +224,8 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
     target.kind === "marked"
       ? `its first line is ${MARKER} and ${login} wrote it`
       : target.kind === "legacy"
-        ? `no comment carries ${MARKER}; this is the most recent by ${login} that opens with "${LEGACY_HEADING}"`
-        : `no comment carries ${MARKER}, and none by ${login} opens with "${LEGACY_HEADING}"`,
+        ? `no comment carries ${MARKER}; this is the most recent by ${login} that opens with a Footprint report heading`
+        : `no comment carries ${MARKER}, and none by ${login} opens with a Footprint report heading`,
   );
   if ((target.kind === "marked" || target.kind === "legacy") && target.others.length > 0) {
     out.warning({

@@ -297,7 +297,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       // place or created, with a Changelog row per run. Named first on the command line:
       // `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`.
       comment: {
-        intent: "Post a footprint --human report as the pull request's one Footprint comment: find the comment whose first line is <!-- footprint:report --> (or adopt the most recent unmarked '## Footprint' comment by the current gh user), carry its Changelog rows over verbatim, append one row (UTC timestamp, the head's short SHA, --change, --reason, --remarks), and update it in place or create it; never edits another user's comment; at most 65536 characters",
+        intent: "Post a footprint --human report as the pull request's one Footprint comment: find the comment whose first line is <!-- footprint:report --> (or adopt the most recent unmarked '# Footprint' or '## Footprint' comment by the current gh user), carry its Changelog rows over verbatim, append one row (UTC timestamp, the head's short SHA, --change, --reason, --remarks), and update it in place or create it; never edits another user's comment; at most 65536 characters",
         effects: { reads: ["<--report>"], writes: ["github:<pr> issue comment (one, created or edited in place)"], network: true, idempotent: false },
         secrets: [],
         emits: [{ ...COMMENT_TYPE, schema: COMMENT_SCHEMA }],

@@ -410,8 +410,4 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.2.0 — fields in
-[the output reference](../output/README.md#the-overlap-result). `--human` renders the same record
-as an `### Open pull requests` section: the summary, the overlapping pull requests with the files
-they share and a nested line per file at the symbol level, and a collapsed merge order. Each list
-is bounded to the section's budget and says how many entries it left out.
+The JSON Lines result is `footprint.overlap` 2.3.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-230).
