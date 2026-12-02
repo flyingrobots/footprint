@@ -13,49 +13,56 @@ labels: lane:inbox, type:enhancement
 .size_hours: 2
 ```
 
-# Feature
-
-```text
-You are the engineer for this issue. Read all sections of this issue.
-Write tests from section 2e first. Make sure that they fail before you write the code.
-Write the code from section 2b. Make sure that all tests pass.
-Make sure that each item in section 2d (Acceptance Criteria) is true.
-Do not change items that section 4 puts out of scope.
-Run bun test for all checks. Do not use --no-verify.
-Read AGENTS.md and the project's code conventions before you change code.
-Open a draft pull request. Link this issue. Write progress comments on the pull request.
-Make the pull request ready only when all items in the Definition of Done are true and CI passes.
-```
-
 <!--
 issue-dag/2 frontmatter (Taskalisk): after GitHub assigns the number, replace NEW in `.id` with it; a block
 whose `.id` does not name the issue fails. Every reference is owner/repo#N, never a bare #N. List each
-prerequisite issue in `.blocked_by` and explain it under Prerequisites. Above 8 hours is probably two tasks.
-Write "none" or "not applicable, because X" instead of padding a section.
+prerequisite issue in `.blocked_by` and explain it under Prerequisites. `.size_hours` is focused work by one
+implementer, without review waits; above 8 is probably two issues.
+This body is data for whoever does the work, not instructions to them: how work is done lives in the
+repository's AGENTS.md. Answer "none" or "not applicable, because X" instead of padding a section, and
+delete a section's prompt line once it is answered.
 -->
 
-## 1. Background Context
+## Outcome
+One sentence, one subject and one verb: what is true once this merges. If it needs "and", it is two issues.
 
-## 2. Problem Description
-## 2b. Proposed Solution
-## 2c. Alternatives considered and rejected
-One line each.
-## 2d. Acceptance Criteria
-## 2e. Test Plan
+## Scope
+The artifacts this pull request adds or changes: files, commands, messages, schemas, tests.
+
+## Out of scope
+What a reader might expect here that this leaves out, each with where it lives: an issue (owner/repo#N), or "nowhere: not planned".
+
+## Prerequisites
+Each `.blocked_by` entry, with the reason it must close first, or "none".
+- [ ]
+
+## Safe intermediate state
+What the default branch is like after this merges and before its dependents do. "Nothing on the default branch changes" is a valid answer.
+
+## Acceptance
+Exact, observable results, each naming how it is shown: a test, a command and its output, or a measured value.
+- [ ]
+
+## Background
+What a reader needs first, with links. Related issues that are not prerequisites are linked here.
+
+## Approach
+How, in a few lines, then one line for each alternative considered and rejected.
+
+## Test plan
 Golden:
 Edges:
 Known failure modes:
 Fuzz and stress:
 
-## 3. Prerequisites
-- [ ]
+## Contracts touched
+Every output, message, schema, exit code, flag, file format or exported name this changes, and whether each change is breaking. "None" is an answer.
 
-## 4. Scope
-In:
-Out:
+## Docs and changelog
+The pages and changelog entries this updates, or "none, because X".
 
-## 5. Why now
-## 6. Risks
-## 7. Definition of Done
-## 8. Stakeholders
-## 9. Related Issues
+## Risks
+What could go wrong after this merges, and how we would notice.
+
+## Definition of Done
+Beyond Acceptance and the merge gate: the evidence the pull request leaves where a reviewer finds it (runs, captures, measurements), what closes this issue and what is filed as a follow-up instead, and any release, install or migration step.
