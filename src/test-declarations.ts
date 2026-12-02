@@ -26,6 +26,17 @@ async function javascriptDeclarations(text: string, path: string): Promise<reado
   const { default: ts } = await import("typescript");
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
   const found: Declaration[] = [];
+  // Git counts LF. TypeScript also recognizes other Unicode line separators.
+  let nextLf = text.indexOf("\n");
+  let line = 1;
+  function gitLine(offset: number): number {
+    while (nextLf !== -1 && nextLf < offset) {
+      line += 1;
+      nextLf = text.indexOf("\n", nextLf + 1);
+    }
+    return line;
+  }
+
   const testCalls = new Set(["it", "test", "describe"]);
   function visit(node: Node): void {
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && testCalls.has(node.expression.text)) {
@@ -35,9 +46,8 @@ async function javascriptDeclarations(text: string, path: string): Promise<reado
         const end = literal.getEnd();
         const delimiter = text[start];
         if (end > start + 1 && text[end - 1] === delimiter) {
-          const line = source.getLineAndCharacterOfPosition(start).line + 1;
-          const endLine = source.getLineAndCharacterOfPosition(end - 1).line + 1;
-          found.push({ name: text.slice(start + 1, end - 1), line, endLine });
+          // Each visited literal precedes the literals in any later arguments and calls.
+          found.push({ name: text.slice(start + 1, end - 1), line: gitLine(start), endLine: gitLine(end - 1) });
         }
       }
     }

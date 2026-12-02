@@ -12,7 +12,7 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
-`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison found additions. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
+`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
 
 Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
@@ -49,7 +49,7 @@ Test declaration detection applies to paths classified as test files. It scans J
 TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
 `#[test]` and `proptest!` functions, and Python `def test_…` declarations.
 The JavaScript and TypeScript parser identifies call expressions with literal names. Names retain source spelling inside the quotes, including escapes.
-The added side uses the head path and line numbers. The removed side uses the base.
+The added side uses the head path and Git line numbers. The removed side uses the base.
 A declaration whose body changed on the same line can appear on both sides. Test execution
 and coverage have their own evidence. The human report shows up to ten declarations and
 directs readers to the receipt for omitted entries and unavailable reads. It puts test names
