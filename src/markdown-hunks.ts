@@ -38,8 +38,23 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 const LIST_PREFIX = /^ {0,3}(?:[-+*]|[0-9]{1,9}[.)]) {1,4}(?=[^ ]|$)/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const INTERRUPTS_PARAGRAPH = /^(?: {4}| {0,3}\t| {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)|<(?:[A-Za-z!?/])))/;
+const INTERRUPTS_PARAGRAPH = /^ {0,3}(?:>|<(?:[A-Za-z!?/]))/;
+const HTML_COMMENT = /^ {0,3}<!--/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** Remove indentation by columns, using Markdown's four-column tab stops. */
+function withoutIndent(line: string, indent: number): string | null {
+  let column = 0;
+  let index = 0;
+  while (column < indent) {
+    const character = line[index];
+    if (character === " ") column += 1;
+    else if (character === "\t") column += 4 - (column % 4);
+    else return null;
+    index += 1;
+  }
+  return " ".repeat(column - indent) + line.slice(index);
+}
 
 /** Scan document headings, keeping the original Git line numbers. */
 function headingsOf(text: string): readonly Heading[] {
@@ -47,6 +62,7 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   let fence: { readonly marker: string; readonly indent: number } | null = null;
   let listIndent = 0;
+  let commentIndent: number | null = null;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -64,8 +80,9 @@ function headingsOf(text: string): readonly Heading[] {
     const blank = /^[ \t]*$/.test(line);
     if (fence !== null) {
       if (blank) continue;
-      if (line.startsWith(" ".repeat(fence.indent))) {
-        const close = FENCE.exec(line.slice(fence.indent));
+      const body = withoutIndent(line, fence.indent);
+      if (body !== null) {
+        const close = FENCE.exec(body);
         const marker = close?.[1];
         if (marker !== undefined && marker[0] === fence.marker[0] && marker.length >= fence.marker.length &&
             /^[ \t]*$/.test(close?.[2] ?? "")) fence = null;
@@ -74,15 +91,37 @@ function headingsOf(text: string): readonly Heading[] {
       // A fenced block in a list ends when the list item's indentation ends.
       fence = null;
     }
+    if (commentIndent !== null) {
+      if (blank) continue;
+      const body = withoutIndent(line, commentIndent);
+      if (body !== null) {
+        if (body.includes("-->")) commentIndent = null;
+        continue;
+      }
+      commentIndent = null;
+    }
 
-    const listPrefix = LIST_PREFIX.exec(line)?.[0];
+    if (!blank && withoutIndent(line, listIndent) === null) listIndent = 0;
+    const underline = SETEXT.exec(line)?.[1];
+    if (listIndent === 0 && underline !== undefined && paragraph !== null) {
+      add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
+      paragraph = null;
+      continue;
+    }
+
+    const thematicBreak = THEMATIC_BREAK.test(line);
+    const listPrefix = thematicBreak ? undefined : LIST_PREFIX.exec(line)?.[0];
     if (listPrefix !== undefined) listIndent = listPrefix.length;
-    else if (!blank && !line.startsWith(" ".repeat(listIndent))) listIndent = 0;
-
-    const fenceMatch = FENCE.exec(line.slice(listIndent));
+    const body = listPrefix === undefined ? withoutIndent(line, listIndent) ?? "" : line.slice(listPrefix.length);
+    const fenceMatch = FENCE.exec(body);
     const marker = fenceMatch?.[1];
     if (marker !== undefined && (marker[0] === "~" || !(fenceMatch?.[2] ?? "").includes("`"))) {
       fence = { marker, indent: listIndent };
+      paragraph = null;
+      continue;
+    }
+    if (HTML_COMMENT.test(body)) {
+      commentIndent = body.includes("-->") ? null : listIndent;
       paragraph = null;
       continue;
     }
@@ -101,19 +140,11 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const underline = SETEXT.exec(line)?.[1];
-    if (underline !== undefined) {
-      if (paragraph !== null) add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
+    if (blank || underline !== undefined || INTERRUPTS_PARAGRAPH.test(line) || thematicBreak) {
       paragraph = null;
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (trimmed === "" || INTERRUPTS_PARAGRAPH.test(line) || THEMATIC_BREAK.test(line)) {
-      paragraph = null;
-    } else {
+    } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };
-      paragraph.lines.push(trimmed);
+      paragraph.lines.push(line.trim());
     }
   }
   return headings;

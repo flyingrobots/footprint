@@ -105,3 +105,45 @@ test("a fence opened on a list item hides its example heading", async () => {
     [{ kind: "heading", path: ["Real section", "Actual heading"], line: 7, newHeading: true }],
   ]);
 });
+
+test("a thematic break does not hide the following indented heading", async () => {
+  const text = ["## Old", "", "- - -", "  ## New", "", "Changed text"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["New"], line: 4, newHeading: false },
+  ]);
+});
+
+test("HTML comments hide both fake headings and fence markers", async () => {
+  const text = ["## Real", "", "<!--", "### Fake", "`".repeat(3), "-->", "Body", "## Next", "More body"].join("\n");
+  const result = await places(text, [insertion(7), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Next"], line: 8, newHeading: false }],
+  ]);
+});
+
+test("a tab-indented list fence does not hide the next heading", async () => {
+  const text = ["## Real", "", "- ~~~", "\t### Example", "  ~~~", "", "### Actual", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Real"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real", "Actual"], line: 7, newHeading: false }],
+  ]);
+});
+
+test("a space after a single-character Setext underline retains its heading", async () => {
+  const text = ["Release notes", "- ", "", "Body"].join("\n");
+  const result = await places(text, [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release notes"], line: 1, newHeading: false },
+  ]);
+});
+
+test("an indented continuation can be part of a Setext heading", async () => {
+  const text = ["Release", "    notes", "---", "", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Release notes"], line: 1, newHeading: false },
+  ]);
+});

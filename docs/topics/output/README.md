@@ -67,11 +67,11 @@ is available in JSON Lines and the receipt. Rendering the placements is tracked 
 The Markdown placement pass reads each changed document from the compared head commit.
 It records `base_commit` and `head_commit`, the original Git ranges, and the head-side locations
 reached by each hunk. Locations contain the heading path and the one-based line of the
-heading declaration. A document's first level-one heading is omitted from nested paths.
+heading declaration. Nested paths omit the document title when its first heading is level one.
 The `new` field is true when the hunk includes added lines from the heading declaration,
 including a Setext underline. A deletion with no head lines uses Git's head anchor.
 
-The heading scanner recognizes ATX and Setext headings and ignores fenced code. A hunk
+The heading scanner recognizes ATX and Setext headings and skips fenced code and HTML comments. A hunk
 can reach multiple heading paths. The part before any heading is `outside`. Unavailable
 head text leaves the Git ranges and an `unplaced` reason. If Git cannot provide a file's
 ranges, `hunks` is null with a file-level reason. Rendering is tracked separately.
