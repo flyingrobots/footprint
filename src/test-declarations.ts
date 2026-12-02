@@ -59,7 +59,7 @@ async function javascriptDeclarations(text: string, path: string): Promise<reado
 
 type Delimiter = { readonly end: string; readonly escaped: boolean; readonly block: boolean };
 const LEXICAL_START = {
-  rust: /\/\/|\/\*|\b(?:br|r)(#*)"|"|'(?:\\.|[^'\\])'/g,
+  rust: /\/\/|\/\*|\b[bc]?r(#*)"|"|'(?:\\.|[^'\\])'/g,
   python: /#|"""|'''|"|'/g,
 } as const;
 
@@ -115,18 +115,47 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
   });
 }
 
-const RUST_ATTRIBUTES = /^(?:#\[[^\]]*\]\s*)*/;
-const RUST_TEST = /#\[\s*test\s*\]/;
+const RUST_TEST_MARKERS = /^(?:#\[test\]\s*)+/;
 const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
 const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{XID_Start}_][\p{XID_Continue}]*)(?![\p{XID_Continue}])/u;
 const PYTHON_TEST = /^\s*(?:async\s+)?def\s+(test_[\p{ID_Continue}]*)\s*\(/u;
+
+/** Keep Git line numbers and collapse each Rust attribute to a test marker or whitespace. */
+function normalizeRustAttributes(lines: readonly string[]): string[] {
+  const code = lines.join("\n");
+  let normalized = "";
+  let copiedThrough = 0;
+  let attributeStart: number | undefined;
+  let depth = 0;
+  for (const { 0: token, index } of code.matchAll(/#\[|\[|\]/g)) {
+    if (attributeStart === undefined) {
+      if (token === "#[") {
+        attributeStart = index;
+        depth = 1;
+      }
+      continue;
+    }
+    depth += token === "]" ? -1 : 1;
+    if (depth !== 0) continue;
+
+    const content = code.slice(attributeStart + 2, index);
+    normalized += code.slice(copiedThrough, attributeStart);
+    normalized += content.replace(/[^\n]/g, "");
+    normalized += content.trim() === "test" ? "#[test] " : " ";
+    copiedThrough = index + 1;
+    attributeStart = undefined;
+  }
+  return (normalized + code.slice(copiedThrough, attributeStart)).split("\n");
+}
 
 function* declarations(text: string, language: Exclude<Language, "javascript">): Iterable<Declaration> {
   let testAttribute = false;
   let braces = 0;
   let opensProptest = false;
   let proptestDepth: number | undefined;
-  for (const [index, masked] of codeLines(text, language).entries()) {
+  const lines = codeLines(text, language);
+  const declarationLines = language === "rust" ? normalizeRustAttributes(lines) : lines;
+  for (const [index, masked] of declarationLines.entries()) {
     const line = index + 1;
     if (language === "python") {
       const name = PYTHON_TEST.exec(masked)?.[1];
@@ -144,9 +173,9 @@ function* declarations(text: string, language: Exclude<Language, "javascript">):
         if (proptestDepth !== undefined && braces < proptestDepth) proptestDepth = undefined;
       }
       opensProptest = RUST_PROPERTY_MACRO.test(token);
-      const attributes = RUST_ATTRIBUTES.exec(token)?.[0] ?? "";
-      testAttribute ||= RUST_TEST.test(attributes);
-      const item = token.slice(attributes.length);
+      const markers = RUST_TEST_MARKERS.exec(token)?.[0] ?? "";
+      testAttribute ||= markers !== "";
+      const item = token.slice(markers.length);
       const name = RUST_FUNCTION.exec(item)?.[1];
       if (name !== undefined && (testAttribute || proptestDepth === braces)) yield { name, line };
       if (item !== "") testAttribute = false;
