@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Changed test declarations** (flyingrobots/footprint#131). Composition 1.5.0
+  records added and removed names found in changed test files for JavaScript, TypeScript,
+  Rust and Python. The human report shows a bounded list of declarations.
+
 - **Declared CODEOWNERS for call-site files** (flyingrobots/footprint#85). Blast radius
   1.2.0 records ownership declarations from the pinned comparison base and reports when
   the chosen source is missing or unavailable.
