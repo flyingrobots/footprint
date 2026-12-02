@@ -10,7 +10,7 @@ import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
 import { surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./mergetree.ts";
-import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
+import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
@@ -557,7 +557,14 @@ function blastSections(
   }
 
   const method = [FROM_GRAFT];
-  if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
+  if (scan.available) {
+    const detail = (s.workspace?.packages.length ?? 0) > 0 ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL;
+    method.push(FROM_SCAN, `**The grouping.** ${detail} **The mitigations.** ${MITIGATION_RULE}`);
+    const unavailable = s.workspace?.unavailable.length ?? 0;
+    if (unavailable > 0) {
+      method.push(`Workspace grouping could not use ${unavailable} manifest${unavailable === 1 ? "" : "s"}. The receipt lists the paths and reasons.`);
+    }
+  }
   if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
   if (contributions?.unavailable !== undefined) {
     method.push("Contribution history unavailable. " + evidenceText(contributions.unavailable.reason));
@@ -774,7 +781,6 @@ function pipes(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 
-const FROM_GROUPING = `**The grouping.** ${SYSTEM_RULE_DETAIL} **The mitigations.** ${MITIGATION_RULE}`;
 
 const FROM_SCAN =
   "Call sites are footprint's own whole-word identifier scan, not graft's: every whole-word occurrence of the name in the tracked, non-binary files of the working tree (`grep -w`'s boundary -- a letter, digit or underscore in any script). It counts the declaration itself and a mention in a comment, a string or prose, and it cannot see a call through dynamic dispatch or a re-export under another name. Evidence to check, not a call graph.";

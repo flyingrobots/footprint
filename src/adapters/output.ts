@@ -24,7 +24,7 @@ import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import type { Codeowners } from "../codeowners.ts";
 import type { Contributions } from "../contributions.ts";
-import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
+import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE, WORKSPACE_SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
@@ -244,11 +244,14 @@ function exportsPayload(exports: Exports) {
  * system of each individual call site rides the call site itself rather than being listed twice.
  */
 function systemsPayload(surface: ExportSurface) {
+  const workspace = surface.workspace;
+  const grouped = (workspace?.packages.length ?? 0) > 0;
   return {
-    rule: SYSTEM_RULE,
-    rule_detail: SYSTEM_RULE_DETAIL,
+    rule: grouped ? WORKSPACE_SYSTEM_RULE : SYSTEM_RULE,
+    rule_detail: grouped ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL,
     mitigation_rule: MITIGATION_RULE,
     unassigned: UNASSIGNED_SYSTEM,
+    ...((workspace?.unavailable.length ?? 0) > 0 ? { unavailable_workspace_manifests: workspace?.unavailable } : {}),
     systems: systemCounts(surfaceCallSiteRows(surface).map((r) => r.site)).map((c) => ({ system: c.system, call_sites: c.callSites })),
   };
 }

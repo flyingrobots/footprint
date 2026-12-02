@@ -183,10 +183,24 @@
           "required": ["rule", "rule_detail", "mitigation_rule", "unassigned", "systems"],
           "additionalProperties": false,
           "properties": {
-            "rule": { "const": "path_prefix", "description": "The grouping rule: a system is the first path segment of a call site's repository-relative path" },
+            "rule": { "enum": ["path_prefix", "workspace_package_or_path_prefix"], "description": "The rule used to assign a call site to a workspace package or the first path segment" },
+            "unavailable_workspace_manifests": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Tracked workspace manifests that could not be read or decoded.",
+              "items": {
+                "type": "object",
+                "required": ["path", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "reason": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "rule_detail": { "type": "string", "minLength": 1, "description": "The rule in words, so the output explains its own grouping without a reader fetching this schema" },
             "mitigation_rule": { "type": "string", "minLength": 1, "description": "How every row's mitigation was derived, in words, for the same reason" },
-            "unassigned": { "const": "(unassigned)", "description": "The group holding every call site in no system -- a file at the repository root. Named and listed last, never dropped." },
+            "unassigned": { "const": "(unassigned)", "description": "The group holding every call site in no system -- a repository-root file outside a workspace package. Named and listed last, never dropped." },
             "systems": {
               "type": "array",
               "description": "One entry per system holding at least one call site, ordered by name with the unassigned group last so the grouping follows the tree rather than the order the scan found the sites in",
@@ -195,7 +209,7 @@
                 "required": ["system", "call_sites"],
                 "additionalProperties": false,
                 "properties": {
-                  "system": { "type": "string", "minLength": 1, "description": "The first path segment, or \"(unassigned)\" for the call sites in no system" },
+                  "system": { "type": "string", "minLength": 1, "description": "The workspace package, first path segment, or \"(unassigned)\" for a site in no system" },
                   "call_sites": { "type": "integer", "minimum": 1 }
                 }
               }
@@ -302,7 +316,7 @@
               "properties": {
                 "file": { "type": "string", "minLength": 1, "description": "Repository-relative path, as `git ls-files` printed it" },
                 "line": { "type": "integer", "minimum": 1, "description": "1-based line number, as `grep -n` would print it" },
-                "system": { "type": "string", "minLength": 1, "description": "The system containing this call site: the first path segment of `file`, or \"(unassigned)\" when it has none (flyingrobots/footprint#11)" },
+                "system": { "type": "string", "minLength": 1, "description": "The workspace package containing the file, its first directory when outside a package, or \"(unassigned)\" when it has neither." },
                 "mitigation": { "type": "string", "minLength": 1, "description": "This row's mitigation, derived from two reported facts and nothing else -- whether the call site is in the symbol's own declaring file, and what footprint's classification calls the file. Exactly one of three forms: the literal \"None needed\"; \"Call site in <system>, outside the changed file.\"; or \"Call site outside every known system, outside the changed file.\". Never a judgement about importance, risk or coverage, and never advice: footprint reports and does not judge." },
                 "mitigation_basis": {
                   "enum": ["declaring_file", "test_file", "other_system", "unassigned"],
