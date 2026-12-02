@@ -257,7 +257,7 @@ describe("call sites are grouped by system, one group per system", () => {
 describe("the record carries the grouping with the rule named", () => {
   // OUT-14g
   test("a scanned surface carries the rule, the systems, and a mitigation on every call site", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.2.0");
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.4.0");
     const e = exportsOf({ render: [{ file: "src/cli.ts", line: 7 }, { file: "test/cli.test.ts", line: 90 }] });
     const g = grouping(e);
     expect(g.rule).toBe(SYSTEM_RULE);

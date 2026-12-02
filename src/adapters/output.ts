@@ -23,6 +23,7 @@ import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import type { Codeowners } from "../codeowners.ts";
+import type { Contributions } from "../contributions.ts";
 import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
@@ -33,7 +34,7 @@ export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.5.0" 
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.2.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.4.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.5.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -185,10 +186,26 @@ function codeownersPayload(codeowners: Codeowners) {
   }
 }
 
-export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[], codeowners?: Codeowners) {
+function contributionsPayload(contributions: Contributions) {
+  return {
+    base_commit: contributions.baseCommit,
+    ...(contributions.unavailable === undefined ? {} : { unavailable: contributions.unavailable }),
+    files: Array.from(contributions.files, ([path, file]) => ({
+      path,
+      file_author: file.fileAuthor === null ? null : noMentions(file.fileAuthor),
+      lines: Array.from(file.lines.values(), ({ line, baseLine, contributor }) => ({
+        line, base_line: baseLine, contributor: contributor === null ? null : noMentions(contributor),
+      })),
+      ...(file.unavailable === undefined ? {} : { unavailable: file.unavailable }),
+    })),
+  };
+}
+
+export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[], codeowners?: Codeowners, contributions?: Contributions) {
   const semantic = {
     range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })),
     ...(codeowners === undefined ? {} : { codeowners: codeownersPayload(codeowners) }),
+    ...(contributions === undefined ? {} : { contributions: contributionsPayload(contributions) }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -350,7 +367,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "blast_radius":
           human.blast = r.markdown;
-          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           human.overlap = r.markdown;

@@ -3,8 +3,9 @@ import { z } from "zod";
 import { runBounded } from "../../bounded.ts";
 import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";
-import type { CommitId, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
+import type { CommitId, ContributionGitPort, FilesPort, HunkGitPort, PathHistoryEntry, TargetGitPort } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
+import { contributionHistory } from "./contributions.ts";
 
 const GIT_HUNK_TIMEOUT_MS = 20_000;
 const COUNT_FLAGS = [
@@ -18,7 +19,7 @@ const LineRange = z.object({ start: z.int().nonnegative(), count: z.int().nonneg
 const Hunk = z.object({ base: LineRange, head: LineRange }).refine(({ base, head }) => base.count > 0 || head.count > 0);
 const ContentEntry = z.tuple([z.string().regex(/^100(?:644|755) blob (?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.literal("")]);
 
-function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Failure {
+function parseHunks(patch: string, change?: FileChange): readonly DiffHunk[] | Failure {
   const hunks: DiffHunk[] = [];
   let added = 0;
   let removed = 0;
@@ -34,7 +35,7 @@ function parseHunks(patch: string, change: FileChange): readonly DiffHunk[] | Fa
     added += hunk.data.head.count;
     removed += hunk.data.base.count;
   }
-  if (added !== change.added || removed !== change.removed) {
+  if (change !== undefined && (added !== change.added || removed !== change.removed)) {
     return { code: "git.hunks_unreadable", reason: "The hunk ranges do not account for Git's numstat totals for this file." };
   }
   return hunks;
@@ -62,7 +63,7 @@ function pathHistory(text: string): readonly PathHistoryEntry[] | Failure {
   return entries;
 }
 
-export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
+export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & ContributionGitPort {
   // GIT_DIFF_OPTS can override -U0, and pathspec settings can override explicit matching.
   const {
     GIT_DIFF_OPTS: _diff,
@@ -105,6 +106,15 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort {
   }
 
   return {
+    ...contributionHistory(run),
+    async workingHunks(base, path) {
+      const result = await run([...COUNT_FLAGS, base, "--", ":(top,literal)" + path, ":(top,literal,exclude)" + path + "/"], "align working-tree lines");
+      if (!result.ok) return { code: "git.contribution_diff_failed", reason: result.reason };
+      if (result.code !== 0 || /^(?:Binary files .* differ|GIT binary patch)$/m.test(result.out)) {
+        return { code: "git.contribution_diff_failed", reason: "Git did not return a text diff for the working file." };
+      }
+      return parseHunks(result.out);
+    },
     async diffHunks(base, head, change) {
       // A literal pathspec can match descendants when one side uses the path as a directory.
       const paths = change.previousPath === undefined
