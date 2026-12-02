@@ -30,7 +30,11 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
   const tag = { kind: "other", ref: "refs/tags/release" } as const;
   const configured = { kind: "configured", remote: "upstream", upstreamBranch: "published" } as const;
   const remote = { name: "upstream", url: "https://github.com/upstream/project" };
+  const origin = { name: "origin", url: remote.url };
+  const mirror = { name: "mirror\u00a0team", url: "https://github.com/mirror/project" };
   git("remote", "add", remote.name, remote.url);
+  git("remote", "add", origin.name, origin.url);
+  git("remote", "add", mirror.name, mirror.url);
   git("remote", "set-url", "--push", remote.name, "https://github.com/fork/project");
   git("update-ref", tracking.ref, commit);
   git("tag", "release");
@@ -46,7 +50,7 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
       commits: { ...Object.fromEntries(Object.keys(refs).map((ref) => [ref, commit])), [commit]: commit, constructor: commit },
       tracking: { current: configured, multiple: { kind: "unavailable" }, invalid: { kind: "unavailable" } },
       trackingBranches: { [tracking.ref]: { kind: "mapped", remote: "upstream", branch: "current" } },
-      remotes: [remote],
+      remotes: [mirror, origin, remote],
     }),
   ];
   git("config", "--add", "branch.multiple.remote", "upstream");
@@ -73,7 +77,8 @@ test("the Git identity adapter and fake agree on local, tracking, raw and missin
     expect(await port.branchTracking("invalid")).toEqual({ kind: "unavailable" });
     expect(await port.trackingBranch(tracking.ref)).toEqual({ kind: "mapped", remote: "upstream", branch: "current" });
     expect(await port.trackingBranch("refs/remotes/other/missing")).toEqual({ kind: "unmapped" });
-    expect(await port.remotes()).toEqual([remote]);
+    expect(await port.trackingBranch(local.ref)).toEqual({ kind: "unmapped" });
+    expect(await port.remotes()).toEqual([mirror, origin, remote]);
   }
 });
 

@@ -11,11 +11,11 @@ const FullRef = z.string().startsWith("refs/").refine((ref) =>
   !/[~^:?*\u0000-\u0020\u007f]/u.test(ref) && !ref.includes("[") && !ref.includes("\\") &&
   !ref.includes("..") && !ref.includes("@{") && !ref.endsWith(".") &&
   ref.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock")));
-const RemoteName = z.string().regex(/^\S+$/);
-const FetchRemote = z.object({ name: RemoteName, url: z.string().regex(/^\S+$/) });
-const FetchSetting = z.object({ remote: RemoteName, spec: z.string().regex(/^[^\u0000-\u0020\u007f]+$/u) });
+const GitToken = z.string().regex(/^[^\u0000-\u0020\u007f]+$/u);
+const FetchRemote = z.object({ name: GitToken, url: z.string().regex(/^[^\0\r\n]+$/) });
+const FetchSetting = z.object({ remote: GitToken, spec: GitToken });
 const UpstreamSetting = z.tuple([FullRef, z.literal("")]);
-const RemoteSetting = z.tuple([RemoteName, z.literal("")]);
+const RemoteSetting = z.tuple([GitToken, z.literal("")]);
 
 /** Git's bounded ref and configuration reads for range identity. */
 export function gitIdentity(cwd: string): GitIdentityPort {
@@ -62,7 +62,7 @@ export function gitIdentity(cwd: string): GitIdentityPort {
       const result = await run(["remote", "-v"], "git remote -v");
       if (!result.ok || result.code !== 0) return [];
       return result.out.split("\n").flatMap((line) => {
-        const match = /^(\S+)\t(\S+) \(fetch\)$/.exec(line);
+        const match = /^([^\t]+)\t(.+) \(fetch\)$/.exec(line);
         const remote = FetchRemote.safeParse({ name: match?.[1], url: match?.[2] });
         return remote.success ? [remote.data] : [];
       });
