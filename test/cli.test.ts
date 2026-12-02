@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
-import { historyClone } from "./history.ts";
+import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -375,6 +375,116 @@ describe("the CLI speaks the Parley output protocol", () => {
       ],
     });
     expect(receiptOf(lines).find((record) => record._schema.id === "footprint.composition")?.markdown).toContain("⬆️ Dependency bump");
+  });
+
+
+  describe("target containment", () => {
+    let fixture: ReturnType<typeof targetHistory> | undefined;
+
+    function targetHistory() {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, "target-containment-"));
+      function git(...args: string[]): string {
+        const result = Bun.spawnSync(
+          ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", ...args],
+          { env: ISOLATED_GIT_ENV },
+        );
+        if (!result.success) throw Error(result.stderr.toString());
+        return result.stdout.toString().trim();
+      }
+
+      function commitFiles(message: string, a: string, b: string | null) {
+        writeFileSync(join(dir, "a.txt"), a);
+        if (b === null) git("rm", "-q", "b.txt");
+        else writeFileSync(join(dir, "b.txt"), b);
+        git("add", "--", "a.txt");
+        if (b !== null) git("add", "--", "b.txt");
+        git("commit", "-qm", message);
+      }
+
+      const header = "original heading\n";
+      const headA = "first\nrepeat\nrepeat\n";
+      const headB = "  keep indentation\n";
+      git("init", "-q", "-b", "main");
+      commitFiles("seed text", header, header);
+      const comparisonBase = git("rev-parse", "HEAD");
+
+      git("switch", "-qc", "candidate");
+      commitFiles("implement candidate", header + headA, header + headB);
+      const head = git("rev-parse", "HEAD");
+
+      git("switch", "-qc", "landed", comparisonBase);
+      commitFiles("implement with extra lines", header + "target note\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
+      git("switch", "-q", "main");
+      git("merge", "-q", "--no-ff", "-m", "Merge pull request #42 from example/landed", "landed");
+
+      git("switch", "-qc", "later");
+      commitFiles("adjust target notes", header + "later edit\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
+      git("switch", "-q", "main");
+      git("merge", "-q", "--no-ff", "-m", "Merge pull request #88 from example/later", "later");
+      const target = git("rev-parse", "main");
+
+      git("switch", "-qc", "missing", comparisonBase);
+      commitFiles("the second path was removed", header + headA, null);
+
+      git("switch", "-qc", "partial", comparisonBase);
+      commitFiles("the second path has different indentation", header + headA, header + " keep indentation\n");
+
+      git("switch", "-qc", "reordered", comparisonBase);
+      commitFiles("the first path lost one repeat", header + "repeat\nfirst\nrepeat\n", header + headB);
+
+      // Compare committed content even when a third version is checked out or modified locally.
+      writeFileSync(join(dir, "b.txt"), "working tree only\n");
+      return { dir, comparisonBase, head, target };
+    }
+
+    async function fromRange(range: string, target?: string) {
+      const repo = fixture ??= targetHistory();
+      const args = [range, "--no-fetch"];
+      if (target !== undefined) args.push("--target", target);
+      const run = await cli(args, repo.dir);
+      if (run.status !== 0) throw Error(run.stdout + run.stderr);
+      const lines = validateAll(run.stdout, "stdout");
+      return {
+        result: lines.find((record) => record._schema.id === "footprint.composition"),
+        markdown: receiptOf(lines).find((record) => record._schema.id === "footprint.composition")?.markdown,
+      };
+    }
+
+    test("measures the target tip while deriving added lines from the merge base", async () => {
+      const repo = fixture ??= targetHistory();
+      const { result, markdown } = await fromRange("main...candidate");
+      expect(result?.target_containment).toMatchObject({
+        target_ref: "main",
+        target_commit: repo.target,
+        status: "contained",
+        contained_files: ["a.txt", "b.txt"],
+        merged_pull_requests: [42],
+      });
+      expect(markdown).toContain("🔁 Already on");
+      expect(markdown).toContain("#42");
+      expect(markdown).not.toContain("#88");
+    });
+
+    test("accepts an integration target apart from the range's comparison base", async () => {
+      const repo = fixture ??= targetHistory();
+      const { result } = await fromRange(`${repo.comparisonBase}..${repo.head}`, "main");
+      expect(result?.target_containment).toMatchObject({
+        target_ref: "main", target_commit: repo.target, status: "contained",
+      });
+    });
+
+    test.each([
+      ["missing", ["a.txt"]],
+      ["partial", ["a.txt"]],
+      ["reordered", ["b.txt"]],
+    ] as const)("lists only contained files for target %s", async (branch, paths) => {
+      const { result, markdown } = await fromRange(`${branch}...candidate`);
+      expect(result?.target_containment).toMatchObject({
+        target_ref: branch, status: "not_contained", contained_files: paths,
+      });
+      expect(markdown).not.toContain("🔁 Already on");
+      expect(markdown).toContain(paths[0]);
+    });
   });
 
   test("composition and the receipt identify commits through annotated tag endpoints", async () => {
