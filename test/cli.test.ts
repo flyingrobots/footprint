@@ -227,8 +227,8 @@ describe("the human report section shape (#124)", () => {
     expect(status).toBe(0);
     const section = stdout.match(/^## Where it changed\n([\s\S]*?)(?=^## )/m)?.[1];
     const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
-    expect(fold).toContain("| File | Kind | Added | Removed |");
-    expect(fold).toMatch(/^_Table \d+\. Changed paths by file kind\._$/m);
+    expect(fold).toContain("| File | Where | + | − |");
+    expect(fold).toMatch(/^_Table \d+\. Changed paths and hunk placements\._$/m);
   });
 
   test("an empty file breakdown leaves a statement with no empty fold", async () => {
@@ -242,7 +242,7 @@ describe("the human report section shape (#124)", () => {
 });
 
 describe("Where it changed uses measured hunk placements (#132)", () => {
-  test("places source, Markdown and configuration hunks in one folded table", async () => {
+  function comparison() {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "placement-report-"));
     function git(...args: string[]): string {
       const result = Bun.spawnSync(
@@ -253,6 +253,15 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
       return result.stdout.toString().trim();
     }
     git("init", "-q");
+    return { dir, git };
+  }
+
+  function whereSection(markdown: string): string | undefined {
+    return markdown.match(/^## Where it changed\n[\s\S]*?(?=^## |$(?![\s\S]))/m)?.[0];
+  }
+
+  test("places source, Markdown and configuration hunks in one folded table", async () => {
+    const { dir, git } = comparison();
     mkdirSync(join(dir, "src"));
     function write(removed: string, limit: number): void {
       writeFileSync(join(dir, "README.md"), `## Configuration\n\nUse ${removed}.\n`);
@@ -269,7 +278,7 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
 
     const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--no-fetch"], dir);
     expect(status).toBe(0);
-    const where = stdout.match(/^## Where it changed\n[\s\S]*?(?=^## |$(?![\s\S]))/m)?.[0];
+    const where = whereSection(stdout);
     expect(where).toContain("<details>");
     expect(where).toContain("| File | Where | + | − |");
     expect(where).toMatch(/\| `README\.md` \| [^\n]*Configuration[^\n]* \| 1 \| 1 \|/);
@@ -279,6 +288,30 @@ describe("Where it changed uses measured hunk placements (#132)", () => {
     expect(where).toMatch(/\| `CHANGELOG\.md` \| [^\n]* \| 1 \| 1 \|/);
     expect(where?.match(/^\| File \|/gm)).toHaveLength(1);
     expect(where).toMatch(/^_Table \d+\..+_$/m);
+  });
+
+  test("states how many hunk rows the report omits from a large measured file", async () => {
+    const { dir, git } = comparison();
+    const hunkCount = 240;
+    const path = join(dir, "bulk.md");
+    function document(value: string): string {
+      return Array.from({ length: hunkCount }, (_, index) => `## Hunk ${index + 1}\n\nA ${value} line.\n`).join("\n");
+    }
+    writeFileSync(path, document("former"));
+    git("add", "bulk.md");
+    git("commit", "--no-gpg-sign", "-qm", "base sections");
+    writeFileSync(path, document("revised"));
+    git("commit", "--no-gpg-sign", "-qam", "change each section");
+
+    const { status, stdout } = await cli(["HEAD~..HEAD", "--human", "--max-chars", "40960", "--no-fetch"], dir);
+    expect(status).toBe(0);
+    expect(stdout.length).toBeLessThanOrEqual(40960);
+    const where = whereSection(stdout);
+    const shown = where?.match(/^\| `bulk\.md` \|/gm)?.length ?? 0;
+    const omitted = Number(where?.match(/(\d+) placement rows omitted/)?.[1]);
+    expect(shown).toBeGreaterThan(0);
+    expect(omitted).toBeGreaterThan(0);
+    expect(shown + omitted).toBe(hunkCount);
   });
 });
 
