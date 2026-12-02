@@ -1,3 +1,4 @@
+import { configTree } from "./config-lockfiles.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
 import type { ConfigDocument, ConfigDocumentsPort, ConfigFormat, ConfigNode, ConfigValue } from "./ports/config.ts";
@@ -178,7 +179,9 @@ export async function configHunkPlacements(
       continue;
     }
 
-    const edits = keyEdits(base.kind === "parsed" ? base.root : undefined, head.kind === "parsed" ? head.root : undefined);
+    const before = base.kind === "parsed" ? configTree(previousPath, base.root) : undefined;
+    const after = head.kind === "parsed" ? configTree(change.path, head.root) : undefined;
+    const edits = keyEdits(before, after);
     files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path) });
   }
   const commits = "code" in range

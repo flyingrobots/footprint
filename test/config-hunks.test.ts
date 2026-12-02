@@ -112,3 +112,37 @@ test("seeded JSON pairs report exactly the changed paths for the hunk", async ()
     for (const path of expected) expect(actual).toContainEqual(path);
   }
 });
+
+test("npm lockfiles report versions without exposing resolution and integrity internals", async () => {
+  const before = [
+    "{", '  "packages": {', '    "node_modules/alpha": {',
+    '      "version": "1.0.0",', '      "integrity": "old"', "    }", "  }", "}",
+  ].join("\n");
+  const after = before.replace("1.0.0", "2.0.0").replace('"old"', '"new"');
+  const hunks = [replacement(4), replacement(5)];
+  const report = await compare("package-lock.json", before, after, hunks);
+  expect(report.files).toMatchObject([{ status: "parsed", hunks: [
+    { ...hunks[0], edits: [{
+      path: ["packages", "node_modules/alpha", "version"], before: value("1.0.0"), after: value("2.0.0"), dependencyBump: false,
+    }] },
+    { ...hunks[1], edits: [] },
+  ] }]);
+});
+
+test("pnpm lockfiles keep importer and package versions while omitting lock metadata", async () => {
+  const before = [
+    "importers:", "  .:", "    dependencies:", "      '@scope/alpha':", "        specifier: ^1.0.0",
+    "        version: 1.0.0", "packages:", "  '@scope/alpha@1.0.0':", "    resolution: { integrity: old }",
+  ].join("\n");
+  const after = before.replaceAll("1.0.0", "2.0.0").replace("old", "new");
+  const hunks = [replacement(5), replacement(6), replacement(8), replacement(9)];
+  const file = (await compare("pnpm-lock.yaml", before, after, hunks)).files[0];
+  expect(file?.status).toBe("parsed");
+  if (file?.status !== "parsed") return;
+  expect(file.hunks.map(({ edits }) => edits.map(({ path }) => path))).toEqual([
+    [],
+    [["importers", ".", "dependencies", "@scope/alpha", "version"]],
+    [["packages", "@scope/alpha@1.0.0"], ["packages", "@scope/alpha@2.0.0"]],
+    [],
+  ]);
+});
