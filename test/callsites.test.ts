@@ -388,6 +388,8 @@ describe("the blast-radius section carries the call sites", () => {
 
   test("an unavailable call-site scan states its reason rather than reading as no call sites", () => {
     const md = blastRadius(withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), { available: false, reason: { code: "scan.ls_files_failed", detail: "git ls-files -z exited 128" } }), []);
+    const visible = md.split("<details>", 1)[0];
+    expect(visible).toContain("Call sites not listed");
     expect(md).toContain("scan.ls_files_failed");
     expect(md).toContain("git ls-files -z exited 128");
     expect(md).not.toMatch(/0 call sites/);

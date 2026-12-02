@@ -144,11 +144,11 @@ describe("before merge: the guard rule is path patterns, computed", () => {
 });
 
 describe("the two --human sections", () => {
-  test("Before merge and After merge are separate sections, and the warning is loud", async () => {
+  test("a guard warning is visible before the folded after-merge steps", async () => {
     const md = renderLanding(await fixture("no-release"));
-    expect(md).toContain("## Before merge");
-    expect(md).toContain("## After merge");
-    expect(md.indexOf("## Before merge")).toBeLessThan(md.indexOf("## After merge"));
+    expect(md).toContain("## Landing");
+    expect(md).toContain("### After merge");
+    expect(md.indexOf("> [!WARNING]")).toBeLessThan(md.indexOf("<details>"));
     expect(md).toContain("> [!WARNING]");
     expect(md).toContain("**Nothing in this change guards it.**");
   });

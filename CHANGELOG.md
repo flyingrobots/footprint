@@ -106,6 +106,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
+- **The human report follows reading order** (flyingrobots/footprint#124). It has one title, folded evidence, numbered tables, and a Changelog at the foot of the posted comment. The JSON Lines results keep their existing schemas and order.
+
 - **Output goes through an output port** (flyingrobots/footprint#109). `src/adapters/output.ts` is
   the only code that imports `@flyingrobots/parley-emit`: it encodes every result, step, warning and
   error, and defines the tool. `src/report.ts` is gone, and the logic hands domain values to the

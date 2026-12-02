@@ -183,8 +183,7 @@ What `fp comment` does, so you can tell the user:
 
 - It looks for the comment whose first line is `<!-- footprint:report -->`, written by the current
   `gh` user, and edits it in place. With none, it adopts the most recent comment by the current
-  `gh` user that begins `## Footprint` (a report posted before this flow existed) and says so in
-  the row's Remarks. With neither, it creates the comment.
+  `gh` user whose first line is `# Footprint` or `## Footprint` and says so in the row's Remarks. With neither, it creates the comment.
 - It carries every earlier Changelog row over verbatim, oldest first, and appends the new row: the
   UTC time, the pull request head's 7-character SHA, and your Change, Reason and Remarks.
 - It keeps the whole comment within 65536 characters. If the Changelog grows too long, it keeps

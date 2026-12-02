@@ -39,16 +39,18 @@ _Table 1. Three ways to run footprint. All three take the same arguments; footpr
 
 ## What it reports
 
-One run writes four results, each its own JSON Lines record with its own schema, and `--human` renders each as a section of one Markdown comment.
+One run writes four JSON Lines results, each with its own schema. `--human` puts the same evidence into a Markdown report in reading order.
 
 | Result | Section | What it says |
 | --- | --- | --- |
-| `footprint.composition` | Composition | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, and graft's structural summary |
-| `footprint.landing` | Before merge, After merge | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
-| `footprint.blast_radius` | Blast radius | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
-| `footprint.overlap` | Open pull requests | The open pull requests that share a file with this one, each shared file compared at the symbol level, and proposed merge waves |
+| `footprint.composition` | Status and facts, Evidence, Where it changed | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, and graft's structural summary |
+| `footprint.landing` | Landing | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
+| `footprint.blast_radius` | Blast radius, What it adds | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
+| `footprint.overlap` | Intersecting work | The open pull requests that share a file with this one, each shared file compared at the symbol level, and proposed merge waves |
 
 _Table 2. The four results of one run. Each states its own limits: a section that could not be computed says why, rather than disappearing._
+
+The report opens with **Status and facts**, followed by **Intersecting work** and **Blast radius**. **What it adds** appears when graft reports export additions. **Evidence** and **Where it changed** carry the composition and changed paths, then **Landing** shows the guard observation and the repository's declared steps. Open a fold to see the detail and numbered captions. On a PR comment, the Changelog comes last.
 
 The details live in the topic docs: [composition](docs/topics/composition/README.md), [landing](docs/topics/landing/README.md), [blast radius](docs/topics/blast-radius/README.md), [overlap](docs/topics/overlap/README.md), [output](docs/topics/output/README.md) and [the comment](docs/topics/comment/README.md).
 

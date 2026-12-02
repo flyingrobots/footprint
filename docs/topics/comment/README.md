@@ -35,10 +35,9 @@ done.
 2. Failing that, if a comment carrying the marker was written by **someone else**, nothing is
    written: the command stops with `comment.other_author`. footprint never edits another user's
    comment, and posting a second one would break the one-comment rule.
-3. Failing that, the most recent comment by the current user whose body begins `## Footprint`: a
-   report posted before the marker existed. It is **adopted**: edited in place, given the marker,
+3. Failing that, the most recent comment by the current user whose first line is `# Footprint` or `## Footprint` is **adopted**. It is edited in place, given the marker,
    and the new row's Remarks end `Adopted an earlier Footprint comment that carried no marker.`
-   Its old body carries no Changelog, so the new one starts with this row.
+   Existing Changelog rows are kept within the comment size bound. If there are none, the Changelog starts with the new row.
 4. Failing that, a new comment.
 
 When the current user has more than one marked (or, in case 3, more than one unmarked) Footprint
@@ -62,8 +61,7 @@ They are never deleted.
 
 <sub>Illustrative: the row is an example of the form, not output captured from a run.</sub>
 
-- The marker is an HTML comment, so it does not render. It is the comment's only identity: a
-  comment that loses its first line is no longer found, and the next run creates a new one.
+- The marker is an HTML comment, so it stays out of the rendered report. If it is removed, the current user's report can still be adopted through either recognised title.
 - The Changelog is always the last thing in the comment. Its summary line and its two header lines
   are the owner's, byte for byte. The blank line after the summary is not in the owner's shape and
   is needed: without it GitHub renders the table as raw text, as checked with `gh api markdown`.
@@ -89,7 +87,7 @@ One `footprint.comment` 1.0.0 line (`schemas/footprint.comment.schema.json`):
 | --- | --- |
 | `pull_request` | The pull request number |
 | `action` | `created` or `updated`; under `--dry-run`, what would have been done |
-| `adopted` | True when an unmarked `## Footprint` comment was adopted |
+| `adopted` | True when an unmarked Footprint comment was adopted |
 | `dry_run` | True under `--dry-run`; nothing was written |
 | `comment` | `id` and `url` (`html_url`) as GitHub answered the write; `null` where a dry run has none |
 | `head_sha` | The 7-character head SHA written in the row |

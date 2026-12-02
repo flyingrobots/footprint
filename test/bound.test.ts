@@ -164,7 +164,7 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(md.length).toBeLessThanOrEqual(10_000);
     const said = /(\d+) more files? omitted/.exec(md);
     expect(said).not.toBeNull();
-    const listed = md.split("\n").filter((l) => /^- `data\//.test(l)).length;
+    const listed = md.split("\n").filter((l) => /^\| `data\//.test(l)).length;
     expect(listed + Number(said![1])).toBe(4000);
     expect(md).toContain("the `files` field of the receipt carries every one");
   });
@@ -235,6 +235,25 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   // OUT-21o
+  test("a long language breakdown preserves the visible count and the analysis failure reason", () => {
+    const languages = Array.from({ length: 300 }, (_, index) => ({
+      extension: `.${"x".repeat(230)}${index}`, count: 1,
+    }));
+    const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable" } };
+    const markdown = blastRadius(unavailable, languages, 8192);
+    expect(markdown.length).toBeLessThanOrEqual(8192);
+    expect(markdown.split("<details>", 1)[0]).toContain("300 changed files in unanalysed languages");
+    expect(markdown).toContain("graft is unavailable");
+  });
+
+  test("the additions section points to the complete result when the export table is omitted", () => {
+    const surface = fixture({ added: 1, changed: 1, commonSites: 0, uniqueSites: 0 });
+    const markdown = blastRadius(surface, [], REPORT_LIMIT, { ...BLAST_LIMITS, symbols: 0 });
+    expect(markdown).not.toContain("| Change | Symbol |");
+    const additions = markdown.slice(markdown.indexOf("## What it adds"));
+    expect(additions).toContain("The blast-radius result carries the full list");
+  });
+
   test("the last resort cuts any text to the bound, closes what it opened and states what it cut", () => {
     const text = `## S\n\n<details>\n<summary>x</summary>\n\n${"a line of text\n".repeat(5000)}\n</details>`;
     const out = clamp(text, 2000, "the composition section");

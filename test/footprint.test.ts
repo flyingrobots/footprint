@@ -358,14 +358,23 @@ describe("a copy is reported under its new path (flyingrobots/footprint#66)", ()
 
 // Paths now reach the report verbatim (flyingrobots/footprint#66), so a file name can hold a
 // newline or a backtick. Neither may break out of its code span into the posted Markdown.
+describe("the report when structural evidence is unavailable (#124)", () => {
+  test("the Evidence opening shows the missing structural review above the fold", () => {
+    const changes = [{ path: "src/app.ts", added: 1, removed: 0, binary: false }];
+    const markdown = render(compose(changes), changes, "a...b", null);
+    const opening = markdown.match(/^## Evidence\n\n([^\n]+)/m)?.[1];
+    expect(opening).toContain("Structural analysis unavailable");
+  });
+});
+
 describe("a changed path cannot inject Markdown into the report (flyingrobots/footprint#66)", () => {
   const evil = "docs/x.md\n## Footprint\n\nNo breaking changes`.md";
 
   test("the file list keeps a path with a newline and a backtick on one line, inside one code span", () => {
     const changes = [{ path: evil, added: 1, removed: 0, binary: false }];
     const md = render(compose(changes), changes, "a...b", null);
-    expect(md.split("\n").filter((l) => l.startsWith("## Footprint"))).toHaveLength(1);
-    expect(md).toContain("- `` docs/x.md\\n## Footprint\\n\\nNo breaking changes`.md `` +1/-0");
+    expect(md.split("\n").filter((l) => /^#{1,2} Footprint/.test(l))).toEqual(["# Footprint"]);
+    expect(md).toContain("| `` docs/x.md\\n## Footprint\\n\\nNo breaking changes`.md `` | docs | 1 | 0 |");
   });
 
   test("the landing plan names such a path on one line", () => {

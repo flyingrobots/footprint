@@ -1,8 +1,6 @@
-// The comment. Format follows the 2026-10-28 reflection: the gut check first, everything else
-// collapsed, and every figure computed rather than estimated.
+// The human report leads with observations and folds the evidence under the relevant sections.
 
 import type { Composition, FileChange } from "./footprint.ts";
-import { mermaidPie } from "./footprint.ts";
 import { classify } from "./classify.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
@@ -68,7 +66,30 @@ function table(c: Composition): string {
 
 function details(summary: string, body: string): string {
   // A blank line after <details> is required or GitHub renders the body as raw HTML.
-  return `<details>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`;
+  return `<details>\n<summary>${summary}.</summary>\n\n${body}\n\n</details>`;
+}
+
+export interface CompositionSections {
+  readonly opening: string;
+  readonly evidence: string;
+  readonly changedFiles: string;
+}
+
+/** Render each report section around its evidence. A section can be a single statement. */
+function section(title: string, opening: string, ...parts: string[]): string {
+  return [`## ${title}`, opening, ...parts].filter((part) => part !== "").join("\n\n");
+}
+
+type CaptionKind = "Figure" | "Table" | "Listing";
+
+/** Reserve enough digits for every caption in a bounded report before allocating the budgets. */
+function caption(kind: CaptionKind, description: string): string {
+  return `_${kind} 0000. ${description}_`;
+}
+
+export function numberCaptions(markdown: string): string {
+  const next: Record<CaptionKind, number> = { Figure: 0, Table: 0, Listing: 0 };
+  return markdown.replace(/^_(Figure|Table|Listing) 0000\. /gm, (_, kind: CaptionKind) => `_${kind} ${++next[kind]}. `);
 }
 
 export function render(
@@ -78,89 +99,119 @@ export function render(
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
 ): string {
-  const fit = shrinkToFit({ files: FILES_SHOWN, formatting: FORMATTING_SHOWN }, (l) => renderComposition(c, changes, range, review, l.files, l.formatting), budget);
-  return clamp(fit.text, budget, "the composition section");
+  const parts = compositionSections(c, changes, range, review, budget);
+  return numberCaptions([parts.opening, parts.evidence, parts.changedFiles].join("\n\n"));
 }
 
-/** How many formatting-labelled paths the structural note names before it counts the rest. */
 const FORMATTING_SHOWN = 20;
-
-/** How many files the Files list names before it counts the rest. */
 const FILES_SHOWN = 200;
+const COMPOSITION_SEPARATORS = 4;
 
-function renderComposition(
+export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
   range: string,
-  review: StructuralReview | null | undefined,
-  filesLimit: number,
-  formattingLimit: number,
-): Rendered<"files" | "formatting"> {
+  review?: StructuralReview | null,
+  budget: number = COMPOSITION_BUDGET,
+): CompositionSections {
   const gut = gutCheck(c);
-  const out: string[] = ["## Footprint", "", `**${gut.headline}** · \`${range}\``, ""];
-  if (gut.flags.length > 0) out.push(...gut.flags.map((f) => `- ${f}`), "");
+  const headline = changes.length === 0
+    ? `No changes in ${codeSpan(range)}.`
+    : `**${gut.headline}** · ${codeSpan(range)}`;
+  const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
+  const opening = clamp(
+    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), "The sections below show the evidence for this range.")}`,
+    budget,
+    "the report opening",
+  );
+  const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
+  const evidence = clamp(
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    available,
+    "the composition and structural evidence",
+  );
+  const filesBudget = available - evidence.length;
+  const changedFiles = clamp(
+    shrinkToFit({ files: FILES_SHOWN }, (limits) => compositionFiles(changes, limits.files), filesBudget).text,
+    filesBudget,
+    "the changed files",
+  );
+  return { opening, evidence, changedFiles };
+}
 
+function compositionEvidence(
+  c: Composition,
+  review: StructuralReview | null | undefined,
+  formattingLimit: number,
+): Rendered<"formatting"> {
+  const evidence: string[] = [];
   let formattingSize = 0;
   if (review != null) {
     const s = structuralSummary(review);
-    const symbols = s.symbolsAdded + s.symbolsRemoved + s.symbolsChanged;
-    out.push(
+    evidence.push(
       `**Structural**, as \`graft struct review\` reads it: ${s.structural} file${s.structural === 1 ? "" : "s"} changed shape` +
-        ` (+${s.symbolsAdded}/-${s.symbolsRemoved}/~${s.symbolsChanged} symbols), ` +
-        `${s.formatting} labelled \`formatting\`.`,
-      "",
+        ` (+${s.symbolsAdded}/-${s.symbolsRemoved}/~${s.symbolsChanged} symbols), ${s.formatting} labelled \`formatting\`.`,
     );
-    const formatting = review.files.filter((f) => f.category === "formatting");
+    const formatting = review.files.filter((file) => file.category === "formatting");
     if (formatting.length > 0) {
-      const shown = formatting.slice(0, Math.max(0, formattingLimit));
+      const shown = formatting.slice(0, formattingLimit);
       const left = formatting.length - shown.length;
-      const names = shown.map((f) => codeSpan(f.path)).join(", ") +
-        (left > 0 ? `${shown.length > 0 ? ", and " : ""}${left} more formatting-labelled file${left === 1 ? "" : "s"} omitted (the \`files\` field of the receipt and graft's own output name every one)` : "");
-      const note =
-        `- graft's label, not footprint's claim: it saw no symbol added, removed or changed in ` +
-        `${names}. A changed value inside an existing symbol ` +
-        `(a rule table, a constant) can carry that label, so read the diff.`;
+      const paths = shown.map((file) => codeSpan(file.path)).join(", ");
+      const omitted = left === 0 ? "" : `${paths === "" ? "" : ", and "}${left} more formatting-labelled file${left === 1 ? "" : "s"} omitted (the \`files\` field of the receipt and graft's own output name every one)`;
+      const note = `- graft's label, not footprint's claim: it saw no symbol added, removed or changed in ${paths}${omitted}. A changed value inside an existing symbol (a rule table, a constant) can carry that label, so read the diff.`;
       formattingSize = note.length;
-      out.push(note, "");
+      evidence.push(note);
     }
     if (review.breakingChanges.length > 0) {
-      out.push(`- **${review.breakingChanges.length} breaking change(s)**, as \`graft struct review\` lists them.`, "");
+      evidence.push(`> :warning: **${review.breakingChanges.length} breaking change(s)**, as \`graft struct review\` lists them.`);
     }
-    if (symbols === 0 && s.structural === 0) {
-      out.push("- No symbol was added, removed or changed. Nothing's public shape moved.", "");
+    if (s.symbolsAdded + s.symbolsRemoved + s.symbolsChanged === 0 && s.structural === 0) {
+      evidence.push("- No symbol was added, removed or changed. Nothing's public shape moved.");
     }
-  } else {
-    out.push("<sub>Structural analysis unavailable: graft could not be resolved.</sub>", "");
   }
 
-  const pie = mermaidPie(c);
-  if (pie !== "") out.push(details("Composition", `${pie}\n\n${table(c)}`), "");
+  const opening = review != null
+    ? "Git measures the line counts, and graft supplies the structural observations."
+    : c.files === 0
+      ? "Git measured an empty diff. Structural analysis was unnecessary."
+      : "Git measured the line counts. Structural analysis unavailable.";
+  evidence.push(table(c), caption("Table", "Changed lines and files by kind."));
+  return {
+    text: section("Evidence", opening,
+      details("See composition and structural evidence", evidence.join("\n\n")),
+      "Figures computed from \`git diff --numstat\`."),
+    sizes: { formatting: formattingSize },
+  };
+}
 
+function compositionFiles(changes: readonly FileChange[], limit: number): Rendered<"files"> {
+  if (changes.length === 0) return { text: section("Where it changed", "No files changed."), sizes: { files: 0 } };
   const byCategory = new Map<string, FileChange[]>();
-  for (const f of changes) {
-    const k = classify(f.path);
-    byCategory.set(k, [...(byCategory.get(k) ?? []), f]);
+  for (const file of changes) {
+    const kind = classify(file.path);
+    const bucket = byCategory.get(kind);
+    if (bucket === undefined) byCategory.set(kind, [file]);
+    else bucket.push(file);
   }
-  // The list is cut at `filesLimit` files, in the order it would be printed, and the cut is
-  // stated with its count: a reviewer must not read a short list as the whole change.
-  let room = filesLimit;
-  const groups: string[] = [];
-  for (const [k, fs] of byCategory.entries()) {
-    const shown = fs.slice(0, Math.max(0, room));
-    room -= shown.length;
-    if (shown.length === 0) continue;
-    groups.push(`**${k}**\n\n${shown.map((f) => `- ${codeSpan(f.path)} ${f.binary ? "(binary)" : `+${f.added}/-${f.removed}`}`).join("\n")}`);
+  const ordered = [...byCategory.entries()].flatMap(([kind, files]) =>
+    files.map((file) => ({ kind, file })));
+  const visible = ordered.slice(0, limit);
+  const parts: string[] = [];
+  if (visible.length > 0) {
+    const rows = visible.map(({ kind, file }) => `| ${pipes(codeSpan(file.path))} | ${file.binary ? `${kind} (binary)` : kind} | ${file.binary ? "—" : file.added} | ${file.binary ? "—" : file.removed} |`);
+    parts.push(["| File | Kind | Added | Removed |", "| --- | --- | ---: | ---: |", ...rows].join("\n"),
+      caption("Table", "Changed paths by file kind."));
   }
-  const omitted = Math.max(0, changes.length - filesLimit);
+  const omitted = changes.length - visible.length;
   if (omitted > 0) {
-    groups.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
+    parts.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
   }
-  const listing = groups.join("\n\n");
-  const listed = listing === "" ? "" : details(`Files (${c.files})`, listing);
-  if (listed !== "") out.push(listed, "");
-
-  out.push("<sub>Figures computed from `git diff --numstat`. Composition is a sanity check, not a verdict.</sub>");
-  return { text: out.join("\n"), sizes: { files: listed.length, formatting: formattingSize } };
+  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, parts.join("\n\n"));
+  return {
+    text: section("Where it changed", "The changed paths are grouped by file kind.",
+      listing, "The receipt carries the complete path list and the available line counts."),
+    sizes: { files: listing.length },
+  };
 }
 
 const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
@@ -183,30 +234,35 @@ export function renderLanding(l: Landing, budget: number = LANDING_BUDGET): stri
 const LANDING_ROWS_SHOWN = 50;
 
 function landingSection(l: Landing, limit: number): Rendered<"rows"> {
-  // Opens with a blank line: this follows the composition comment on the same stream, and two
-  // Markdown blocks run together without one.
-  const out: string[] = ["", "## Before merge", ""];
-  if (l.before_merge.unguarded) {
-    out.push("> [!WARNING]", `> **Nothing in this change guards it.** ${noMentions(l.before_merge.unguarded_because)}`, "");
+  const before = l.before_merge;
+  const after = l.after_merge;
+  const alert = before.unguarded
+    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${noMentions(before.unguarded_because)}`
+    : "";
+  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${noMentions(item.says)}`);
+  const itemsLeft = before.items.length - rows.length;
+  if (itemsLeft > 0) {
+    rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
-  for (const item of l.before_merge.items.slice(0, limit)) out.push(`- **${BEFORE_MERGE_LABEL[item.kind]}** ${noMentions(item.says)}`);
-  const itemsLeft = l.before_merge.items.length - Math.min(limit, l.before_merge.items.length);
-  if (itemsLeft > 0) out.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
-  if (l.before_merge.items.length > 0) out.push("");
-  if (!l.before_merge.unguarded && l.before_merge.items.length === 0) out.push(`- ${noMentions(l.before_merge.unguarded_because)}`, "");
-
-  out.push("## After merge", "", noMentions(l.after_merge.statement), "");
-  const mark = out.length;
-  for (const s of l.after_merge.steps.slice(0, limit)) out.push(`- [ ] ${noMentions(s.step)} <sub>— \`${s.file}\` › ${noMentions(s.heading)}</sub>`);
-  const left = l.after_merge.steps.slice(limit);
+  if (!before.unguarded && before.items.length === 0) rows.push(`- ${noMentions(before.unguarded_because)}`);
+  const steps = after.steps.slice(0, limit).map((step) =>
+    `- [ ] ${noMentions(step.step)} <sub>— \`${step.file}\` › ${noMentions(step.heading)}</sub>`);
+  const left = after.steps.slice(limit);
   if (left.length > 0) {
-    const files = [...new Set(left.map((s) => s.file))].map((f) => `\`${f}\``).join(", ");
-    out.push(`- <sub>${left.length} more step${left.length === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; read them in ${files} or in the landing result line.</sub>`);
+    const files = [...new Set(left.map((step) => step.file))].map((file) => codeSpan(file)).join(", ");
+    steps.push(`- <sub>${left.length} more step${left.length === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; read them in ${files} or in the landing result line.</sub>`);
   }
-  const size = out.slice(mark).join("\n").length + out.slice(0, mark).filter((x) => x.startsWith("- **")).join("\n").length;
-  if (l.after_merge.steps.length > 0) out.push("");
-  out.push("<sub>After-merge steps are read from this repository's own `RELEASE.md` and `AGENTS.md`, never invented. The guard rule is path patterns, documented in footprint's `docs/topics/landing/README.md`.</sub>");
-  return { text: out.join("\n"), sizes: { rows: size } };
+  const body = [
+    rows.length === 0 ? "" : `### Before merge\n\n${rows.join("\n")}`,
+    `### After merge\n\n${noMentions(after.statement)}`,
+    steps.join("\n"),
+  ].filter((part) => part !== "").join("\n\n");
+  return {
+    text: section("Landing", "The landing plan combines changed-path observations and the repository's declared steps.",
+      alert, details("See before-merge observations and after-merge steps", body),
+      "Footprint reads after-merge steps from \`RELEASE.md\` and \`AGENTS.md\` and checks guards using documented path patterns."),
+    sizes: { rows: body.length },
+  };
 }
 
 // ---- blast radius (flyingrobots/footprint#9) ---------------------------------------------------
@@ -237,17 +293,24 @@ export function blastRadius(
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
 function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites"> {
-  const out: string[] = ["## Blast radius", ""];
+  const out: string[] = [];
   const sizes = { symbols: 0, sites: 0 };
+  const languages = languageCoverage(unanalysed);
   if (!exports.available) {
     out.push(
-      `<sub>Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.</sub>`,
+      `Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.`,
       "",
       FROM_GRAFT,
       "",
-      unanalysedSection(unanalysed),
+      languages.detail,
     );
-    return { text: out.join("\n"), sizes };
+    return {
+      text: section("Blast radius", "The export-surface comparison could not run.",
+        languages.summary,
+        details("See the unavailable evidence and language coverage", out.join("\n")),
+        "The report cannot establish which exports changed."),
+      sizes,
+    };
   }
 
   const s = exports.surface;
@@ -257,14 +320,11 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ...s.signatureChanged.map((x) => ["signature-changed", x] as const),
   ];
   const scan = s.callSiteScan;
-  out.push(
-    `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
-      ` · \`${s.base}\` → \`${s.head}\`` +
-      (s.semverImpact === null ? "" : ` · \`graft struct exports\` reads this as a **${s.semverImpact}** change`),
-    "",
-  );
+  const opening = `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
+    ` · \`${s.base}\` → \`${s.head}\`` +
+    (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${s.semverImpact}** change.`);
   if (rows.length === 0) {
-    out.push("- No exported symbol was added, removed or re-signed.", "");
+    out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
   } else {
     const head = scan.available
       ? "| Change | Symbol | File | Kind | Call sites | Signature |\n| --- | --- | --- | --- | ---: | --- |"
@@ -278,14 +338,14 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
       `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`,
     );
     const left = rows.length - kept.length;
-    const parts = [...(body.length > 0 ? [[head, ...body].join("\n")] : [])];
+    const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.")] : [];
     if (left > 0) {
       parts.push(
         `<sub>${left} more exported symbol${left === 1 ? "" : "s"} omitted (${kept.length} of ${rows.length} shown, signature-changed and removed first) ` +
           `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.</sub>`,
       );
     }
-    const block = details(`Exported symbols (${rows.length})`, parts.join("\n\n"));
+    const block = details(`See exported symbols (${rows.length})`, parts.join("\n\n"));
     sizes.symbols = block.length;
     out.push(block, "");
   }
@@ -294,7 +354,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   // (flyingrobots/footprint#11). Collapsed, because this is the longest part of the comment, and
   // stated when the scan could not run: an absent list would read as a symbol nothing calls.
   if (!scan.available) {
-    out.push(`<sub>Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.</sub>`, "");
+    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.`), "");
   } else if (rows.length > 0) {
     const siteRows = surfaceCallSiteRows(s);
     const groups = groupBySystem(siteRows);
@@ -307,17 +367,24 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ].join("\n\n");
     const summary =
       `Call sites by system (${total} across ${groups.length} system${groups.length === 1 ? "" : "s"}, ` +
-      `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"})`;
+      `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"}) are listed below`;
     const block = details(summary, body);
     sizes.sites = block.length;
     out.push(block, "");
-    if (impact !== undefined) out.push(IMPACT_NOTE, "");
   }
 
-  out.push(FROM_GRAFT);
-  if (scan.available) out.push("", FROM_SCAN, "", FROM_GROUPING);
-  out.push("", unanalysedSection(unanalysed));
-  return { text: out.join("\n"), sizes };
+  const method = [FROM_GRAFT];
+  if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
+  if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
+  method.push(languages.detail);
+  out.push(details("See the scan method and language coverage", method.join("\n\n")));
+  const text = section("Blast radius", opening,
+    scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
+    languages.summary, out.join("\n"),
+    "The export comparison lists structural evidence for the evaluated range.");
+  const additions = s.added.length === 0 ? "" : section("What it adds",
+    `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
+  return { text: [text, additions].filter((part) => part !== "").join("\n\n"), sizes };
 }
 
 /**
@@ -381,7 +448,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
   const head = impact === undefined
     ? "| Symbol | Call sites | By system | Not `None needed` |\n| --- | ---: | --- | ---: |"
     : `| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | ---: | --- | ---: | --- | --- |`;
-  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`);
+  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system."));
   const left = heavy.length - shown.length;
   if (left > 0) {
     out.push("", `<sub>${left} more symbol${left === 1 ? "" : "s"} with more than ${above} call sites omitted; the blast-radius result line carries every one.</sub>`);
@@ -457,7 +524,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
         `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.`,
     );
   }
-  return [title, "", ...(body.length > 0 ? [head, ...body] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
+  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.")] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
 }
 
 /**
@@ -506,13 +573,17 @@ const FROM_SCAN =
  * itself ran: present whether the exports section above succeeded, failed, or was unavailable
  * (flyingrobots/footprint#12).
  */
-function unanalysedSection(unanalysed: readonly UnsupportedLanguage[]): string {
+function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary: string; detail: string } {
   if (unanalysed.length === 0) {
-    return "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>";
+    return {
+      summary: "",
+      detail: "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>",
+    };
   }
   const total = unanalysed.reduce((n, u) => n + u.count, 0);
+  const count = `${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}`;
   const byExtension = unanalysed.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
-  return `**${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}:** ${byExtension}.`;
+  return { summary: `${count}.`, detail: `**${count}:** ${byExtension}.` };
 }
 
 const FROM_GRAFT =
@@ -539,6 +610,8 @@ const PULLS_SHOWN = 50;
 const SHARED_FILES_SHOWN = 10;
 /** How many symbols of one side of one shared file the section names. */
 const SYMBOLS_SHOWN = 5;
+/** Room for the paths in the above-fold shared-file summary. */
+const SHARED_PATH_SUMMARY_CHARS = 1024;
 
 /**
  * The symbol level of one overlap or edge, one nested bullet per shared file: the symbols each
@@ -577,24 +650,21 @@ function mergeText(m: MergeResult, limit: number): string {
 }
 
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
-  // The leading blank line keeps the heading off the end of the composition section above it.
-  const out: string[] = ["", "### Open pull requests", ""];
+  const out: string[] = [];
   const omitted = (n: number, what: string): string =>
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
 
   if (!o.available) {
-    out.push(`<sub>${noMentions(o.summary)}</sub>`);
-    const text = out.join("\n");
-    return { text, sizes: { pulls: 0 } };
+    return { text: section("Intersecting work", noMentions(o.summary)), sizes: { pulls: 0 } };
   }
 
-  out.push(`**${o.summary}**`, "");
-  out.push(`This change against its base: ${mergeText(o.baseMerge, limit)}.`, "");
+
 
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
-    return shown.map((f) => codeSpan(f)).join(", ") + (left > 0 ? ` and ${left} more file${left === 1 ? "" : "s"}` : "");
+    const paths = shown.map((f) => codeSpan(f)).join(", ");
+    return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
   for (const p of o.overlapping.slice(0, limit)) {
     out.push(`- **#${p.number}** ${noMentions(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
@@ -607,6 +677,9 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   if (o.undetermined.length > limit) out.push("", omitted(o.undetermined.length - limit, `pull requests whose files are unknown`));
   if (o.undetermined.length > 0) out.push("");
 
+  const evidence = out.join("\n").trim();
+  out.length = 0;
+  if (evidence !== "") out.push(details("See shared paths and the corresponding comparisons", evidence), "");
   if (o.waves.length > 0) {
     const waves = o.waves
       .slice(0, limit)
@@ -621,13 +694,25 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    out.push(details(`Proposed merge order (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    const label = o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
+    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  if (o.truncated) out.push(`<sub>The pull-request list came back at the ${o.limit}-request limit; there may be more.</sub>`, "");
-  out.push("<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method = "<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`);
-  const text = out.join("\n");
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
+  out.push(details("See how the overlaps and waves were measured", method));
+  const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
+  const inlinePaths = files(sharedPaths);
+  const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
+    ? `Shared paths: ${inlinePaths}.`
+    : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
+  const opening = [
+    `**${o.summary}**`,
+    pathSummary,
+    o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
+  ].filter((part) => part !== "").join("\n\n");
+  const text = section("Intersecting work", opening, out.join("\n").trim(),
+    `This change against its base: ${mergeText(o.baseMerge, limit)}.`);
   return { text, sizes: { pulls: text.length } };
 }

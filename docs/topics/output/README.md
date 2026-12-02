@@ -12,16 +12,9 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
-`--human` (alias `--humanize`) prints the Markdown comment instead, and only it on success — the
-composition section, **Before merge** and **After merge**, `## Blast radius`, then the
-`### Open pull requests` section — so this still works:
+`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison found additions. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
 
-```bash
-footprint --human | gh pr comment 42 --body-file -
-```
-
-To keep one Footprint comment per pull request, updated in place with a Changelog row per run,
-post it with `footprint comment` instead ([the pull-request comment](../comment/README.md)).
+Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
 `--max-chars <n>` (40960 to 65536, default 65536) bounds the `--human` report to `n` characters
 instead of GitHub's 65536, so a caller can put something beside it; the skill uses 57344.
@@ -48,7 +41,7 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `digest` | SHA-256 over the canonical JSON of the four fields above, so two runs compare with one string |
 
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
-`markdown` (what `--human` prints).
+`markdown` (the composition's Markdown evidence, with its own caption numbering).
 
 ### `footprint.landing` 1.0.0
 
@@ -69,8 +62,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 | `after_merge.statement` | The one plain sentence: the steps and where they came from, the stated fallback, or that there is nothing to do |
 | `digest` | SHA-256 over the canonical JSON of `range`, `before_merge` and `after_merge` |
 
-The receipt copy also carries `markdown`, the two `--human` sections. Under `--human` the landing
-plan prints as **Before merge** and **After merge**, after the composition comment.
+The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
 ### `footprint.blast_radius` 1.1.0
 
@@ -112,9 +104,9 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.2.0
+### `footprint.overlap` 2.3.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.2.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.3.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -138,15 +130,13 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |
 
 `isDraft` is an observation, like every flag footprint emits. The receipt copy of this line also
-carries `markdown`, the `### Open pull requests` section `--human` prints last.
+carries `markdown` for **Intersecting work**.
 
 Unlike the composition, this result is **live state**: it depends on which pull requests are open
 right now, not on the two commits being compared. Two runs with the same `inv` can carry different
 overlap, and the `digest` is what moves when they do.
 
-`--human` prints every section in that order, the composition's `## Footprint`, then
-**Before merge** and **After merge**, then `## Blast radius`, then `### Open pull requests`, so one
-run is one comment.
+The JSON Lines result order follows evaluation. The Markdown report follows reading order and numbers its captions across the assembled report. Receipt fragments number captions within each result.
 
 ### The size of the `--human` report
 
@@ -157,11 +147,11 @@ it left out. Nothing is dropped silently.
 
 | Section | What is cut | How |
 | --- | --- | --- |
-| Composition | The `Files` list, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
+| Composition | The changed-file table, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
 | Blast radius, `Exported symbols` | Table rows | 100 rows, signature-changed and removed before added, then `N more exported symbols omitted` |
 | Blast radius, `Call sites by system` | Rows of each system's table, the summary table, and the names of symbols with no call site | 100 rows per system, rows whose mitigation is not `None needed` first, then `N more call sites in this system omitted (K of them with a mitigation other than None needed)`; the `…and N more for <symbol>` remainder notes name at most 10 symbols per system and count the rest together |
 | Overlap | Pull requests, conflicts, waves, and the files one pull request shares | 50 of each and 10 shared files, then `N more pull requests omitted`, `and N more files`; at most 8192 characters for the section |
-| Before merge, After merge | Items and steps | 50 of each, then `N more steps omitted` naming the files to read them in; at most 8192 characters for the two sections together |
+| Landing | Items and steps | 50 of each, then `N more steps omitted` naming the files to read them in; at most 8192 characters for the section |
 
 Past those starting limits the blast radius is held to what the other sections leave of 65536:
 while it is over, the larger of its two tables has its limit halved and it is rendered again. The
@@ -248,7 +238,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.0.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.2.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.3.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
