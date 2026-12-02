@@ -12,6 +12,10 @@ export interface PullStack {
   readonly below: readonly number[];
   /** Descendants by distance and parent, with each branch link intact. */
   readonly above: readonly { readonly number: number; readonly parent: number }[];
+  /** Listed PRs target this head branch, with their parent unconfirmed. */
+  readonly aboveUnconfirmed: boolean;
+  /** Whether the branch snapshot reached its listing limit. */
+  readonly truncated: boolean;
   readonly base: StackBase | null;
   /** The first repeated pull request encountered while following base branches. */
   readonly cycleAt: number | null;
@@ -39,7 +43,7 @@ export function pullStack(prs: readonly StackPull[], self: number | null, trunca
 
   const parentFor = (branch: string): StackPull | null | undefined => {
     const match = heads.get(branch);
-    return match === null || !unknownHeads.has(branch) ? match : undefined;
+    return match === null || (!truncated && !hasUnnamedHead && !unknownHeads.has(branch)) ? match : undefined;
   };
 
   const below: number[] = [];
@@ -85,5 +89,8 @@ export function pullStack(prs: readonly StackPull[], self: number | null, trunca
     }
   }
 
-  return { below, above, base, cycleAt };
+  const startBranch = start.crossRepository === false ? start.headBranch : undefined;
+  const aboveUnconfirmed = Boolean(startBranch && parentFor(startBranch)?.number !== start.number &&
+    prs.some((pull) => pull.number !== self && pull.baseBranch === startBranch));
+  return { below, above, aboveUnconfirmed, truncated, base, cycleAt };
 }

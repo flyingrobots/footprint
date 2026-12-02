@@ -44,7 +44,7 @@ describe("overlap with this change", () => {
     expect(o.overlapping).toEqual([]);
     expect(o.conflicts).toEqual([]);
     expect(o.waves).toEqual([]);
-    expect(o.summary).toBe("No pull request is open, so nothing can overlap this change.");
+    expect(o.summary).toBe("The file-overlap listing contained no open pull request.");
   });
 
   test("this change's own pull request is excluded from the overlap, and kept in the plan", () => {
@@ -240,7 +240,7 @@ describe("overlap with this change > the pull request under review", () => {
     const o = computeOverlap(["src/a.ts"], prs, { self: 7 });
     expect(o.summary).toBe("1 of 2 other open pull requests touches a file this change touches.");
     const alone = computeOverlap(["src/a.ts"], [pr(7, ["src/a.ts"])], { self: 7 });
-    expect(alone.summary).toBe("No other pull request is open, so nothing can overlap this change.");
+    expect(alone.summary).toBe("The file-overlap listing contained no other open pull request.");
     expect(alone.overlapping).toEqual([]);
   });
 

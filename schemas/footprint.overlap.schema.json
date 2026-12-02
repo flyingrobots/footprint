@@ -72,7 +72,12 @@
           "required": [
             "code",
             "reason"
-          ]
+          ],
+          "not": {
+            "required": [
+              "stack"
+            ]
+          }
         }
       ],
       "properties": {
@@ -106,7 +111,7 @@
             "integer",
             "null"
           ],
-          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, with a same-repository branch match preferred on a commit tie or when the commit does not match. If multiple candidates remain, the smallest pull request number is used for overlap. Null when none matches."
+          "description": "The pull request under review: the open pull request whose head commit is the range's head commit, with a unique same-repository branch match preferred on a commit tie or when the commit does not match. If multiple candidates remain, the smallest pull request number is used for overlap. Null when none matches."
         },
         "stack": {
           "description": "Open PR base/head links around the evaluated pull request. Null when the latest listing does not uniquely identify the overlap's evaluated pull request.",
@@ -633,6 +638,8 @@
       "required": [
         "below",
         "above",
+        "aboveUnconfirmed",
+        "truncated",
         "base",
         "cycleAt"
       ],
@@ -709,9 +716,31 @@
             }
           ],
           "description": "The first repeated PR while following base branches."
+        },
+        "aboveUnconfirmed": {
+          "type": "boolean",
+          "description": "Listed PRs target this head branch, with their stack parent unconfirmed."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "The later branch listing reached the overlap limit."
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "cycleAt": {
+            "type": "integer"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "base": {
+            "type": "null"
+          }
+        }
+      }
     }
   }
 }

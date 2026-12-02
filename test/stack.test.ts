@@ -45,6 +45,8 @@ test("a three-deep stack reports both directions and the unlisted base branch", 
   expect(overlap.stack).toEqual({
     below: [7],
     above: [{ number: 9, parent: 8 }],
+    aboveUnconfirmed: false,
+    truncated: false,
     base: { branch: "main", match: "none" },
     cycleAt: null,
   });
@@ -71,6 +73,8 @@ test("the stack walk reports cycles without listing the current pull request as 
   expect(overlap.stack).toEqual({
     below: [8],
     above: [],
+    aboveUnconfirmed: false,
+    truncated: false,
     base: null,
     cycleAt: 7,
   });
@@ -89,6 +93,8 @@ test("a fork branch with the same name cannot act as another pull request's base
   expect(target.stack).toEqual({
     below: [],
     above: [],
+    aboveUnconfirmed: false,
+    truncated: false,
     base: { branch: "shared", match: "none" },
     cycleAt: null,
   });

@@ -666,6 +666,8 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   const omitted = related - below.length - above.length;
   if (omitted > 0) lines.push(`The overlap result carries ${omitted} more stack entries.`);
 
+  if (stack.aboveUnconfirmed) lines.push("Listed pull requests target this head branch, with their stack parent unconfirmed.");
+  if (stack.truncated) lines.push("The stack's branch listing reached its limit.");
   if (stack.cycleAt !== null) lines.push(`The listed base branches form a cycle at #${stack.cycleAt}.`);
   if (stack.base !== null) {
     const branch = codeSpan(stack.base.branch);
@@ -689,7 +691,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
 
 
 
-  const hasStack = o.stack !== null && (o.stack.below.length + o.stack.above.length > 0 || o.stack.cycleAt !== null);
+  const stack = o.stack;
+  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
+  const cyclic = stack?.cycleAt != null;
+  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
+  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
+    : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
+    : unconfirmed ? "Stack order is unconfirmed." : "";
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -724,11 +732,11 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    const label = hasStack ? "File-overlap waves" : o.overlapping.length === 0 ? "Overlap among other PRs" : "Proposed merge order";
+    const label = o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
     out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  const method = "<sub>Pull requests from `gh pr list`; their files from `gh pr diff --name-only`; the symbols of a shared file from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+  const method = "<sub>The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
     ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
   out.push(details("See how the overlaps and waves were measured", method));
@@ -740,7 +748,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const opening = [
     ...stackLines(o.stack, limit),
     o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
-    hasStack ? "Follow the stack prerequisites before applying the file-overlap waves." : "",
+    stackNote,
     `**${o.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",

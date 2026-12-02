@@ -61,8 +61,11 @@ export function rangeMatches(prs: readonly PullIdentity[], head: RangeHead): rea
   if (byCommit.length === 1) return byCommit.map((pull) => pull.number);
 
   const candidates = byCommit.length === 0 ? ordered : byCommit;
-  const byBranch = candidates.filter((pull) => head.branch !== null && pull.crossRepository === false && pull.headBranch === head.branch);
-  return (byBranch.length > 0 ? byBranch : byCommit).map((pull) => pull.number);
+  const byBranch = candidates.filter((pull) => head.branch !== null && pull.headBranch === head.branch);
+  const sameRepository = byBranch.filter((pull) => pull.crossRepository === false);
+  if (byCommit.length === 0) return sameRepository.map((pull) => pull.number);
+  const preferred = byBranch.length === 1 && sameRepository.length === 1 ? sameRepository : byCommit;
+  return preferred.map((pull) => pull.number);
 }
 
 /** The overlap keeps its deterministic lowest-number fallback when identity is still ambiguous. */
@@ -296,7 +299,7 @@ function summarize(listed: number, overlapping: number, undetermined: number, ha
   const tail = undetermined === 0
     ? ""
     : ` ${undetermined} ${plural(undetermined, "pull request's", "pull requests'")} files could not be read.`;
-  if (open === 0) return `No ${hasSelf ? "other " : ""}pull request is open, so nothing can overlap this change.${tail}`;
+  if (open === 0) return `The file-overlap listing contained no ${other}open pull request.${tail}`;
   const requests = `${open} ${other}open ${plural(open, "pull request", "pull requests")}`;
   if (overlapping === 0) return `None of the ${requests} ${plural(open, "touches", "touch")} a file this change touches.${tail}`;
   return `${overlapping} of ${requests} ${plural(overlapping, "touches", "touch")} a file this change touches.${tail}`;

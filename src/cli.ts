@@ -327,9 +327,14 @@ async function rangeHead(ref: string, commit: string | null): Promise<RangeHead>
   const text = async (...cmd: string[]) => (await $`${cmd}`.quiet().nothrow()).text().trim() || null;
   let branch: string | null = null;
   const exists = async (full: string) => (await $`git show-ref --verify --quiet ${full}`.quiet().nothrow()).exitCode === 0;
-  if (ref === "HEAD") branch = await text("git", "symbolic-ref", "--short", "--quiet", "HEAD");
-  else if (await exists(`refs/heads/${ref}`)) branch = ref;
-  else if (ref.startsWith("origin/") && (await exists(`refs/remotes/${ref}`))) branch = ref.slice("origin/".length);
+  if (ref === "HEAD") {
+    branch = await text("git", "symbolic-ref", "--short", "--quiet", "HEAD");
+  } else {
+    const local = ref.startsWith("refs/heads/") ? ref.slice("refs/heads/".length) : ref;
+    const tracked = ref.startsWith("refs/remotes/") ? ref.slice("refs/remotes/".length) : ref;
+    if (await exists(`refs/heads/${local}`)) branch = local;
+    else if (tracked.startsWith("origin/") && (await exists(`refs/remotes/${tracked}`))) branch = tracked.slice("origin/".length);
+  }
   return { commit, branch };
 }
 
