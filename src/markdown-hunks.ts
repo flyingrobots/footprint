@@ -1,5 +1,5 @@
 import type { FileChange } from "./footprint.ts";
-import type { DiffHunk } from "./hunks.ts";
+import type { DiffHunk, HunkRange } from "./hunks.ts";
 import type { CommitId, FilesPort, HunkGitPort } from "./ports/index.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -26,11 +26,153 @@ export interface MarkdownHunkPlacements {
   readonly files: readonly MarkdownFile[];
 }
 
+interface Heading {
+  readonly level: number;
+  readonly title: string;
+  readonly line: number;
+  readonly end: number;
+  readonly path: readonly string[];
+}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|$)/;
+const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
+const INTERRUPTS_PARAGRAPH = /^(?: {4}| {0,3}\t| {0,3}(?:>|(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)|<(?:[A-Za-z!?/])))/;
+const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/** Scan document headings, keeping the original Git line numbers. */
+function headingsOf(text: string): readonly Heading[] {
+  const headings: Heading[] = [];
+  const stack: Heading[] = [];
+  let fence: string | null = null;
+  let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
+
+  function add(level: number, title: string, line: number, end: number): void {
+    while ((stack.at(-1)?.level ?? 0) >= level) stack.pop();
+    const parents = stack.filter((parent) => !(parent === headings[0] && parent.level === 1));
+    const path = [...parents.map((parent) => parent.title), title];
+    const heading = { level, title, line, end, path };
+    headings.push(heading);
+    stack.push(heading);
+  }
+
+  for (const [index, raw] of text.split("\n").entries()) {
+    const line = raw.replace(/\r$/, "");
+    const lineNo = index + 1;
+    const fenceMatch = FENCE.exec(line);
+    const marker = fenceMatch?.[1];
+    const after = fenceMatch?.[2] ?? "";
+    if (fence !== null) {
+      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(after)) fence = null;
+      continue;
+    }
+    if (marker !== undefined && (marker[0] === "~" || !after.includes("`"))) {
+      fence = marker;
+      paragraph = null;
+      continue;
+    }
+
+    const atx = ATX.exec(line);
+    const hashes = atx?.[1];
+    if (hashes !== undefined) {
+      const body = atx?.[2] ?? "";
+      const title = /^#+[ \t]*$/.test(body) ? "" : body.replace(/[ \t]+#+[ \t]*$/, "").trim();
+      add(hashes.length, title, lineNo, lineNo);
+      paragraph = null;
+      continue;
+    }
+
+    const underline = SETEXT.exec(line)?.[1];
+    if (underline !== undefined) {
+      if (paragraph !== null) add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
+      paragraph = null;
+      continue;
+    }
+
+    const trimmed = line.trim();
+    if (trimmed === "" || INTERRUPTS_PARAGRAPH.test(line) || THEMATIC_BREAK.test(line)) {
+      paragraph = null;
+    } else {
+      paragraph ??= { line: lineNo, lines: [] };
+      paragraph.lines.push(trimmed);
+    }
+  }
+  return headings;
+}
+
+function headingAt(headings: readonly Heading[], line: number): number {
+  let first = 0;
+  let last = headings.length;
+  while (first < last) {
+    const middle = first + Math.floor((last - first) / 2);
+    const heading = headings[middle];
+    if (heading !== undefined && heading.line <= line) first = middle + 1;
+    else last = middle;
+  }
+  return first - 1;
+}
+
+function locate(headings: readonly Heading[], hunk: HunkRange): readonly HeadingLocation[] {
+  const end = hunk.start + Math.max(0, hunk.count - 1);
+  const first = headingAt(headings, hunk.start);
+  const locations: HeadingLocation[] = first === -1 ? [{ kind: "outside" }] : [];
+  for (let index = Math.max(0, first); index < headings.length; index += 1) {
+    const heading = headings[index];
+    if (heading === undefined || heading.line > end) break;
+    locations.push({
+      kind: "heading",
+      path: heading.path,
+      line: heading.line,
+      newHeading: hunk.count > 0 && heading.end >= hunk.start,
+    });
+  }
+  return locations;
+}
+
 export async function markdownHunkPlacements(
-  _changes: readonly FileChange[],
-  _range: { readonly base: CommitId; readonly head: CommitId } | Failure,
-  _git: Pick<HunkGitPort, "diffHunks">,
-  _files: Pick<FilesPort, "readText"> | null,
+  changes: readonly FileChange[],
+  range: { readonly base: CommitId; readonly head: CommitId } | Failure,
+  git: Pick<HunkGitPort, "diffHunks">,
+  files: Pick<FilesPort, "readText"> | null,
 ): Promise<MarkdownHunkPlacements> {
-  return { baseCommit: null, headCommit: null, files: [] };
+  const placements: MarkdownFile[] = [];
+  for (const change of changes) {
+    if (!/\.(?:md|markdown)$/i.test(change.path)) continue;
+    const file = { path: change.path, ...(change.previousPath === undefined ? {} : { previousPath: change.previousPath }) };
+    if (change.binary) {
+      placements.push({ ...file, hunks: null, reason: { code: "git.hunks_binary", reason: "Git reports a binary file without text hunks." } });
+      continue;
+    }
+    if (change.added === 0 && change.removed === 0) {
+      placements.push({ ...file, hunks: [] });
+      continue;
+    }
+    if ("code" in range) {
+      placements.push({ ...file, hunks: null, reason: range });
+      continue;
+    }
+
+    const hunks = await git.diffHunks(range.base, range.head, change);
+    if ("code" in hunks) {
+      placements.push({ ...file, hunks: null, reason: hunks });
+      continue;
+    }
+    const text = files === null
+      ? { code: "file.unreadable", reason: "The head document reader is unavailable." }
+      : await files.readText(change.path);
+    placements.push({
+      ...file,
+      hunks: typeof text === "string"
+        ? locateHunks(hunks, headingsOf(text))
+        : hunks.map((hunk) => ({ ...hunk, locations: [{ kind: "unplaced", ...text }] })),
+    });
+  }
+  const commits = "code" in range
+    ? { baseCommit: null, headCommit: null }
+    : { baseCommit: range.base, headCommit: range.head };
+  return { ...commits, files: placements };
+}
+
+function locateHunks(hunks: readonly DiffHunk[], headings: readonly Heading[]): readonly MarkdownHunk[] {
+  return hunks.map((hunk) => ({ ...hunk, locations: locate(headings, hunk.head) }));
 }
