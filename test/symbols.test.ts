@@ -359,7 +359,7 @@ describe("symbol-level overlap through the CLI", () => {
   async function fakeGh(
     dir: string,
     base: string,
-    prs: Array<{ number: number; head: string; branch: string; files: string[] }>,
+    prs: Array<{ number: number; head: string; branch: string; baseBranch?: string; files: string[] }>,
     options: { readonly repository?: boolean; readonly switchHead?: string } = {},
   ): Promise<string> {
     const bin = scratch("bin-");
@@ -368,7 +368,7 @@ describe("symbol-level overlap through the CLI", () => {
       // A symlink, not a shell wrapper: a wrapper would split a path holding a space (flyingrobots/footprint#56).
       if (found !== null) symlinkSync(found, join(bin, exe));
     }
-    const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: "main", baseRefOid: base })));
+    const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: p.baseBranch ?? "main", baseRefOid: base })));
     writeFileSync(join(dir, ".git", "fake-gh-list.json"), list);
     for (const p of prs) writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), `${p.files.join("\n")}\n`);
     const gh = [
@@ -464,10 +464,10 @@ describe("symbol-level overlap through the CLI", () => {
     await git(dir, "remote", "add", "upstream", "https://github.com/upstream/project");
     await git(dir, "update-ref", "refs/remotes/upstream/main", heads.base!);
     await git(dir, "branch", "--set-upstream-to=upstream/main", "feature");
-    const base = { number: 7, head: heads.base!, branch: "main", files: ["lib.ts"] };
+    const base = { number: 7, head: heads.base!, branch: "main", baseBranch: "release", files: ["lib.ts"] };
     const feature = { number: 8, head: heads.feature!, branch: "feature", files: ["lib.ts"] };
     const bin = await fakeGh(dir, main, [base, feature], { repository: true });
-    expect(await readOverlap(dir, bin, "main...feature")).toMatchObject({ self: 8, stack: { base: { branch: "main" } } });
+    expect(await readOverlap(dir, bin, "main...feature")).toMatchObject({ self: 8, stack: { below: [7], base: { branch: "release" } } });
 
     const missing = await fakeGh(dir, main, [base], { repository: true });
     expect(await readOverlap(dir, missing, "main...feature")).toMatchObject({ self: null, stack: null });
