@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Attributed call-site behaviour readings** (flyingrobots/footprint#140). The human
+  report accepts three optional `--impact` fields and credits the posting agent in Sources.
+
 - **Call-site contribution history** (flyingrobots/footprint#139). Blast radius 1.4.0
   reports file introductions and last line contributors from Git history at the merge
   base, with names separate from declared CODEOWNERS.

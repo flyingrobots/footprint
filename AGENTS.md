@@ -57,9 +57,9 @@ footprint schema is a draft: `footprint.composition` 1.0.0, `footprint.landing` 
 `footprint.overlap` to 2.0.0 (flyingrobots/footprint#33). 0.6.0 adds `footprint.comment` 1.0.0, the
 result of the `comment` command (flyingrobots/footprint#59).
 
-The Impact and Data flow columns (`--impact`) are the one place text footprint did not compute
-reaches its output. They are the posting agent's reading, rendered in `--human` only and labelled
-as such; they never enter a result line, and a row nobody assessed says `not assessed`.
+The `--impact` columns contain the posting agent's reading of the call sites. Cite the agent in
+the human report and use `not assessed` for each missing reading. Keep these fields out of the
+machine result lines.
 
 One result type per message: a second answer in the same run is its own type with its own schema
 and its own version, declared in the command's `emits`, not a field bolted onto an existing one.
