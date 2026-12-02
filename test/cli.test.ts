@@ -241,6 +241,104 @@ describe("the human report section shape (#124)", () => {
   });
 });
 
+describe("declarations named by composition (#131)", () => {
+  let fixture: Promise<Line | undefined> | undefined;
+
+  function declarations(): Promise<Line | undefined> {
+    fixture ??= runFixture();
+    return fixture;
+  }
+
+  async function runFixture(): Promise<Line | undefined> {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "test-declarations-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+
+    git("init", "-q");
+    mkdirSync(join(dir, "tests"));
+    mkdirSync(join(dir, "src"));
+    const javascript = join(dir, "tests", "report.test.ts");
+    writeFileSync(javascript, "test('old name', () => {});\ntest('unchanged', () => {});\n");
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "base declarations");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(javascript, [
+      "test('new name', () => {});",
+      "test('unchanged', () => {});",
+      "describe('outer suite', () => {",
+      "  describe(`inner suite`, () => {",
+      String.raw`    it("a \"quoted\" name", () => {});`,
+      "  });",
+      "});",
+      "// it('line comment', () => {});",
+      "/*",
+      "test('block comment', () => {});",
+      "*/",
+      "const example = `",
+      "describe('string example', () => {});",
+      "`;",
+      "const description = \"test('prose', () => {})\";",
+      "test(`dynamic ${description}`, () => {});",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "tests", "cases.rs"), [
+      "#[test] fn same_line() {}",
+      "#[test]",
+      "fn two_lines() {}",
+      "proptest! {",
+      "    #[test]",
+      "    fn generated(n in 0u8..=9) { prop_assert!(n <= 9); }",
+      "}",
+      "fn helper() {}",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "tests", "test_report.py"), [
+      "def test_receipt():",
+      "    pass",
+      "# def test_comment():",
+      "def helper():",
+      "    '''",
+      "def test_in_string():",
+      "    '''",
+      "",
+    ].join("\n"));
+    writeFileSync(join(dir, "src", "inline.ts"), "test('source file', () => {});\n");
+    git("add", ".");
+    git("commit", "--no-gpg-sign", "-qm", "change declarations");
+
+    const run = await cli([`${base}..HEAD`, "--no-fetch"], dir);
+    expect(run.status).toBe(0);
+    return validateAll(run.stdout, "stdout").find((line) => line._schema.id === "footprint.composition");
+  }
+
+  test("quotes literal declarations from changed lines of classified test files", async () => {
+    expect((await declarations())?.test_declarations).toMatchObject({
+      added: [
+        { path: "tests/cases.rs", name: "same_line", line: 1 },
+        { path: "tests/cases.rs", name: "two_lines", line: 3 },
+        { path: "tests/cases.rs", name: "generated", line: 6 },
+        { path: "tests/report.test.ts", name: "new name", line: 1 },
+        { path: "tests/report.test.ts", name: "outer suite", line: 3 },
+        { path: "tests/report.test.ts", name: "inner suite", line: 4 },
+        { path: "tests/report.test.ts", name: String.raw`a \"quoted\" name`, line: 5 },
+        { path: "tests/test_report.py", name: "test_receipt", line: 1 },
+      ],
+    });
+  });
+
+  test("a renamed declaration appears on the removed side", async () => {
+    expect((await declarations())?.test_declarations).toMatchObject({
+      removed: [{ path: "tests/report.test.ts", name: "old name", line: 1 }],
+    });
+  });
+});
+
 describe("the CLI speaks the Parley output protocol", () => {
   test("a real range validates line by line and closes with end", async () => {
     const r = await shared([RANGE]);
