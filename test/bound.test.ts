@@ -20,6 +20,7 @@ import { BLAST_LIMITS, LANDING_BUDGET, REPORT_LIMIT, UNBOUNDED_BLAST, blastBudge
 import { compose } from "../src/footprint.ts";
 import type { FileChange } from "../src/footprint.ts";
 import type { Overlap } from "../src/overlap.ts";
+import type { MergedTarget } from "../src/merged-target.ts";
 import { undeterminedLevel } from "../src/symbols.ts";
 import type { Landing } from "../src/landing.ts";
 import type { StructuralReview } from "../src/graft.ts";
@@ -179,6 +180,28 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(said).not.toBeNull();
     const listed = md.split("\n").filter((l) => /^- \*\*#\d+\*\*/.test(l)).length;
     expect(listed + Number(said![1])).toBe(100);
+  });
+
+  test("trims merged path rows before target identity and coverage", () => {
+    const overlap: Overlap = { available: false, reason: "gh.unavailable", summary: "Open pull requests were unavailable." };
+    const targetCommit = "a".repeat(40);
+    const merged: MergedTarget = {
+      status: "partial", mergeBase: "b".repeat(40), targetCommit, targetRef: "origin/main",
+      targetBranch: "main", repository: "example/project",
+      reason: { code: "gh.rate_limited", reason: "The provider stopped after a rate limit." },
+      pullRequests: Array.from({ length: 12 }, (_, index) => ({
+        number: index + 1, baseBranch: "main", integrationCommit: "c".repeat(40),
+        sharedFiles: Array.from({ length: 5 }, (_, path) => `${"deep/".repeat(60)}file-${index}-${path}.ts`),
+      })),
+    };
+    const markdown = renderOverlap(overlap, 8192, merged);
+    expect(markdown.length).toBeLessThanOrEqual(8192);
+    expect(markdown).toContain(`Target \`origin/main\` at \`${targetCommit}\`.`);
+    expect(markdown).toContain("Coverage partial: The provider stopped after a rate limit.");
+    const visible = markdown.match(/^- #\d+/gm)?.length ?? 0;
+    const omitted = Number(/(\d+) more merged pull requests? (?:are|is) in the result line/.exec(markdown)?.[1]);
+    expect(visible).toBeGreaterThan(0);
+    expect(visible + omitted).toBe(12);
   });
 
   // OUT-21j
