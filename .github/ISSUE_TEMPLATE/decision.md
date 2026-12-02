@@ -13,49 +13,58 @@ labels: lane:inbox, type:spike
 .size_hours: 2
 ```
 
-# Decision
-
-```text
-You are the analyst for this issue. Read all sections of this issue.
-Examine each option in section 2b. Cite the evidence for each consequence.
-Do not make the decision yourself unless section 2d names you.
-Record the decision and the rejected options where the next reader will find them.
-Write the location of that record in a comment on this issue.
-Run bun test for all checks. Do not use --no-verify.
-Read AGENTS.md and the project's code conventions before you change code.
-Open a draft pull request. Link this issue. Write progress comments on the pull request.
-Make the pull request ready only when all items in the Definition of Done are true and CI passes.
-```
-
 <!--
 issue-dag/2 frontmatter (Taskalisk): after GitHub assigns the number, replace NEW in `.id` with it; a block
 whose `.id` does not name the issue fails. Every reference is owner/repo#N, never a bare #N. List each
-prerequisite issue in `.blocked_by` and explain it under Prerequisites. Above 8 hours is probably two tasks.
-Write "none" or "not applicable, because X" instead of padding a section.
+prerequisite issue in `.blocked_by` and explain it under Prerequisites. `.size_hours` is focused work by one
+implementer, without review waits; above 8 is probably two issues.
+This body is data for whoever does the work, not instructions to them: how work is done lives in the
+repository's AGENTS.md. Answer "none" or "not applicable, because X" instead of padding a section, and
+delete a section's prompt line once it is answered.
 -->
 
-## 1. Background Context
+## Outcome
+One sentence, one subject and one verb: what is true once this merges. If it needs "and", it is two issues.
 
-## 2. The choice
-A question with named options.
-## 2b. Options and consequences
-One line each.
-## 2c. Rests on
-Evidence, cited by something immutable, or a person, named.
-## 2d. Who decides, and by when
-## 2e. What is blocked until then
-## 2f. Reversible
+## Scope
+The artifacts this pull request adds or changes: files, commands, messages, schemas, tests.
 
-## 3. Prerequisites
+## Out of scope
+What a reader might expect here that this leaves out, each with where it lives: an issue (owner/repo#N), or "nowhere: not planned".
+
+## Prerequisites
+Each `.blocked_by` entry, with the reason it must close first, or "none".
 - [ ]
 
-## 4. Scope
-In:
-Out:
+## Safe intermediate state
+What the default branch is like after this merges and before its dependents do. "Nothing on the default branch changes" is a valid answer.
 
-## 5. Why now
-## 6. Risks
-## 7. Definition of Done
+## Acceptance
+Exact, observable results, each naming how it is shown: a test, a command and its output, or a measured value.
+- [ ]
+
+## Background
+What a reader needs first, with links. Related issues that are not prerequisites are linked here.
+
+## The choice
+A question with named options.
+
+## Options and consequences
+One line each.
+
+## Rests on
+Evidence, cited by something immutable, or a person, named.
+
+## Who decides, and by when
+
+## Blocked until then
+The work that waits on this decision.
+
+## Reversible
+Whether, and at what cost.
+
+## Risks
+What could go wrong after this merges, and how we would notice.
+
+## Definition of Done
 Recorded where the next reader will find it, which is usually not only this card.
-## 8. Stakeholders
-## 9. Related Issues
