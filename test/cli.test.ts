@@ -399,9 +399,9 @@ describe("the CLI speaks the Parley output protocol", () => {
       }
       git("init", "-qb", "main");
       git("remote", "add", "origin", "https://github.com/example/project.git");
-      const base = commit("initial", { "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n" });
+      const base = commit("initial", { "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n", "module.ts": "export const value = 0;\n" });
       git("switch", "-qc", "candidate");
-      const head = commit("candidate", { "a.txt": "candidate a\n", "b.txt": "candidate b\n" });
+      const head = commit("candidate", { "a.txt": "candidate a\n", "b.txt": "candidate b\n", "module.ts": "export const value = 1;\n" });
       git("switch", "-qc", "ordinary", base);
       commit("ordinary branch", { "a.txt": "main a\n" });
       git("switch", "-q", "main");
@@ -438,7 +438,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         base: { ref: branch, repo: { full_name: "example/project" } } };
     }
 
-    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean } = {}) {
+    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean } = {}) {
       const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
@@ -449,6 +449,11 @@ describe("the CLI speaks the Parley output protocol", () => {
       writeFileSync(state, JSON.stringify({
         login: "fixture", head: repo.head, pr: 100, comments: [], calls: [], pulls: [],
         ...(options.secondListRate ? { limitOpenListingAt: 2 } : {}),
+        ...(options.repoRate ? {
+          pulls: [{ number: 80, title: "missing local head", isDraft: false, headRefOid: "c".repeat(40), headRefName: "peer", baseRefName: "main", baseRefOid: repo.base, isCrossRepository: false }],
+          files: { 80: ["module.ts"] },
+          fail: { "repo view --json nameWithOwner,url": { err: "API rate limit exceeded" } },
+        } : {}),
         ...(options.moveCheckout ? { checkoutOnFirstList: "candidate" } : {}),
         repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
         api: {
@@ -465,9 +470,9 @@ describe("the CLI speaks the Parley output protocol", () => {
       const lines = validateAll(run.stdout, "stdout");
       const record = lines.find((line) => line._schema.id === "footprint.overlap");
       const markdown = receiptOf(lines).find((line) => line._schema.id === "footprint.overlap")?.markdown;
-      const calls = (JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] }).calls
-        .flatMap(({ args }) => args.filter((arg) => arg.includes("/commits/")));
-      return { repo, record, markdown, calls, endpoint };
+      const calls = (JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] }).calls;
+      const commitCalls = calls.flatMap(({ args }) => args.filter((arg) => arg.includes("/commits/")));
+      return { repo, record, markdown, calls: commitCalls, apiCalls: calls.filter(({ args }) => args[0] === "api"), endpoint };
     }
 
     test("lists shared paths for merges and squash merges without including unrelated work or direct pushes", async () => {
@@ -531,6 +536,14 @@ describe("the CLI speaks the Parley output protocol", () => {
         status: "unavailable", pull_requests: [], reason: { code: "gh.rate_limited" },
       });
       expect(calls).toEqual([]);
+    });
+
+    test("a metadata rate limit stops symbol and merged REST calls in one run", async () => {
+      const { record, apiCalls } = await measure({ repoRate: true });
+      expect(record?.merged_since_base).toMatchObject({
+        status: "unavailable", reason: { code: "gh.rate_limited" },
+      });
+      expect(apiCalls).toEqual([]);
     });
 
     test("states that a merged association has no verified integration commit", async () => {

@@ -267,6 +267,18 @@ for (const [name, make] of PORTS) {
       expect(port.remote.stats().calls).toBe(1);
     });
 
+    test("a repository metadata rate limit also refuses the uncached symbol reader", async () => {
+      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const port = make({
+        api: GOLDEN_API,
+        fail: { args: "repo view --json nameWithOwner,url", err: RATE_LIMIT, world: { repository: failure } },
+      });
+      expect(await port.repository()).toEqual(failure);
+      expect(await port.remote.compare(BASE, TIP)).toEqual(failure);
+      expect(await port.remote.commitPullRequests(TIP)).toEqual(failure);
+      expect(port.remote.stats().calls).toBe(0);
+    });
+
     test("past the budget a read is gh.budget_spent, and makes no call", async () => {
       const port = make({ api: GOLDEN_API, remoteBudget: 1 });
       expect(await port.remote.compare(BASE, TIP)).toEqual(COMPARE);
