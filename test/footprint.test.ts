@@ -348,6 +348,37 @@ describe("human status headings (#126)", () => {
     expect(view.opening).toContain("**Also found** · 😱 No test files changed");
   });
 
+  test("omits a secondary conflict when its evidence cannot fit with the primary status", () => {
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    const target = "c".repeat(40);
+    const changes = [{ path: "doc.txt", added: 1, removed: 0, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition), {
+      targetRef: "main", targetCommit: target, comparedRange: { base, head },
+      status: "contained", containedFiles: ["doc.txt"], unavailableFiles: [], mergedPullRequests: [],
+      addedLines: { status: "matched", matchedPaths: ["doc.txt"], unavailablePaths: [], introducingPullRequests: [] },
+    }, undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+      targetMeasured: true, conflict: { left: target, right: head, paths: [`very/${"long/".repeat(34)}doc.txt`] },
+    });
+    expect(view.opening).toContain("🔁 Added lines found on target");
+    expect(view.opening).not.toContain("🥊 Conflicts");
+    expect(view.opening).toContain("Other statuses were omitted");
+  });
+
+  test("shows a reported conflict path above the layout shorthand’s length limit", () => {
+    const path = `dir/${"nested/".repeat(25)}doc.txt`;
+    const changes = [{ path, added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, undefined, gutCheck(composition),
+      undefined, undefined, undefined, undefined, undefined, {
+        targetMeasured: true, conflict: { left: "a".repeat(40), right: "b".repeat(40), paths: [path, "short.txt"] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(`\`${path}\``);
+    expect(view.opening).toContain("1 more path");
+  });
+
   test("the fallback puts unavailable evidence beside the heading", () => {
     const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
     const report = render(compose(changes), changes, "base...head");
