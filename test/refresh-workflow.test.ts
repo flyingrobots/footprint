@@ -10,7 +10,7 @@ const workflows = join(import.meta.dir, "../.github/workflows");
 const read = (name: string) => parse(readFileSync(join(workflows, name), "utf8"));
 
 test("one serialized workflow performs a bounded refresh using the observed head", () => {
-  const workflow = read("footprint-managed.yml");
+  const workflow = read("footprint-publish.yml");
   expect(workflow.concurrency.group).toContain("github.event.pull_request.number");
   expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   expect(workflow.concurrency.queue).toBe("max");
@@ -47,17 +47,17 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   const issuer = "d".repeat(64);
   const intermediate = "e".repeat(40);
   writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base, headReads: [intermediate], comments: [], calls: [] }));
-  const writeReport = (revision: string, phase: number) => writeFileSync(report,
+  const writeReport = (revision: string, phase: number, runNumber = 10) => writeFileSync(report,
     "# Footprint\n\n## Status and facts\n\nEvaluation evidence.\n\nEvaluated head `" + revision +
-    "` · `2026-12-02T08:08:06.12" + phase + "Z`\n\n<!-- footprint:publication/1: " + issuer + " 10 1 " + phase + " -->\n");
-  const run = (revision: string, phase: string) => Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
+    "` · `2026-12-02T08:08:06.12" + phase + "Z`\n\n<!-- footprint:publication/1: " + issuer + " " + runNumber + " 1 " + phase + " -->\n");
+  const run = (revision: string, phase: string, pinnedBase = base) => Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
     cwd: workspace,
     env: {
       ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
       XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: workspace,
       GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2",
-      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: revision, PHASE: phase,
+      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: revision, BASE_SHA: pinnedBase, PHASE: phase,
     },
   });
   const comments = () => JSON.parse(readFileSync(state, "utf8")).comments as { id: number; body: string }[];
@@ -78,7 +78,7 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(retry.exitCode, retry.stderr.toString()).toBe(0);
   expect(comments()).toHaveLength(1);
   expect(comments()[0]?.id).toBe(stale?.id);
-  expect(comments()[0]?.body).toContain("Refresh after observed head movement");
+  expect(comments()[0]?.body).toContain("Refresh after observed head or base change");
   expect(comments()[0]?.body).not.toContain("PR head moved since evaluation");
 
   writeReport(prior, 0);
@@ -89,4 +89,13 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(comments()[0]?.body).toContain("Evaluated head `" + head + "`");
   expect(comments()[0]?.body).toContain("Superseded evaluation");
   expect(comments()[0]?.body).not.toContain("PR head moved since evaluation");
+
+  const originalBase = "f".repeat(40);
+  writeFileSync(output, "");
+  writeReport(head, 0, 11);
+  const queued = run(head, "0", originalBase);
+  expect(queued.exitCode, queued.stderr.toString()).toBe(0);
+  expect(comments()[0]?.body).toContain("10 1 1 -->");
+  expect(comments()[0]?.body).not.toContain("11 1 0 -->");
+  expect(readFileSync(output, "utf8")).toBe("observed-head=" + head + "\nobserved-base=" + base + "\n");
 });

@@ -140,10 +140,12 @@ jobs:
           fi
           if [[ -n ${FOOTPRINT_EXPECTED_HEAD:-} && $# == 7 && $1 == pr && $2 == view &&
                 $4 == --json && $5 == headRefOid && $6 == --jq && $7 == .headRefOid ]]; then
-            observed=$("$FOOTPRINT_REAL_GH" "$@") || exit $?
-            if [[ $observed != "$FOOTPRINT_EXPECTED_HEAD" ]]; then
-              printf '%s\n' "$observed" > "$FOOTPRINT_OBSERVED_HEAD_PATH"
-              echo 'The pull request head moved before comment publication.' >&2
+            snapshot=$("$FOOTPRINT_REAL_GH" pr view "$3" --json headRefOid,baseRefOid \
+              --jq '[.headRefOid, .baseRefOid] | @tsv') || exit $?
+            IFS=$'\t' read -r observed observed_base <<< "$snapshot"
+            if [[ $observed != "$FOOTPRINT_EXPECTED_HEAD" || $observed_base != "$FOOTPRINT_EXPECTED_BASE" ]]; then
+              printf '%s\n' "$snapshot" > "$FOOTPRINT_OBSERVED_SNAPSHOT_PATH"
+              echo 'The pull request head or base changed before comment publication.' >&2
               exit 1
             fi
             printf '%s\n' "$observed"
@@ -156,6 +158,7 @@ jobs:
       - name: Publish the saved report
         id: publish
         env:
+          BASE_SHA: ${{ inputs.base }}
           HEAD_SHA: ${{ inputs.head }}
           PHASE: ${{ inputs.phase }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -165,8 +168,20 @@ jobs:
           REPORT_PATH: ${{ runner.temp }}/footprint-report/footprint-report.md
         shell: bash
         run: |
-          live_head() {
-            gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid
+          if ! grep -q '^export function comparePublications(' "$GITHUB_WORKSPACE/footprint-tool/src/report-freshness.ts" 2>/dev/null; then
+            echo 'The pinned Footprint tool predates managed publication. The evaluation is available as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          read_snapshot() {
+            local snapshot sha
+            snapshot=$(gh pr view "$PR_NUMBER" --json headRefOid,baseRefOid --jq '[.headRefOid, .baseRefOid] | @tsv')
+            IFS=$'\t' read -r observed observed_base <<< "$snapshot"
+            sha='^([0-9a-f]{40}|[0-9a-f]{64})$'
+            if [[ ! $observed =~ $sha || ! $observed_base =~ $sha ]]; then
+              echo 'GitHub did not report both pinned commits.' >&2
+              return 1
+            fi
           }
 
           diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
@@ -198,8 +213,8 @@ jobs:
                 | if length > 1 then .[:-1] | join("\n<details><summary>Changelog</summary>") else (.[0] // "") end
               ' > "$current_report"
             if [ ! -s "$current_report" ]; then
-              printf '# Footprint\n\nThe evaluation of %s finished after the PR advanced to %s.\n\n[Saved evaluation artifact](%s)\n' \
-                "$HEAD_SHA" "$observed" "$run_url" > "$current_report"
+              printf '# Footprint\n\nEvaluated head %s against base %s. GitHub reported head %s and base %s at publication.\n\n[Saved evaluation artifact](%s)\n' \
+                "$HEAD_SHA" "$BASE_SHA" "$observed" "$observed_base" "$run_url" > "$current_report"
             fi
 
             bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
@@ -220,18 +235,18 @@ jobs:
             *) reason='GitHub Actions evaluation' ;;
           esac
           if [ "$PHASE" = 1 ]; then
-            reason='Refresh after observed head movement'
+            reason='Refresh after observed head or base change'
           fi
 
-          observed=$(live_head)
-          if [ "$observed" = "$HEAD_SHA" ]; then
-            live_observation="$RUNNER_TEMP/footprint-comment-observed-head"
+          read_snapshot
+          if [ "$observed" = "$HEAD_SHA" ] && [ "$observed_base" = "$BASE_SHA" ]; then
+            live_observation="$RUNNER_TEMP/footprint-comment-observed-snapshot"
             status=0
-            FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_OBSERVED_HEAD_PATH="$live_observation" \
-              write_report "$reason" || status=$?
+            FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_EXPECTED_BASE="$BASE_SHA" \
+              FOOTPRINT_OBSERVED_SNAPSHOT_PATH="$live_observation" write_report "$reason" || status=$?
             cat "$diagnostics" >&2
             if [ -s "$live_observation" ]; then
-              observed=$(cat "$live_observation")
+              IFS=$'\t' read -r observed observed_base < "$live_observation"
             elif [ "$status" -ne 0 ]; then
               if accepted_skip; then
                 echo 'The existing Footprint remains in place.' >> "$GITHUB_STEP_SUMMARY"
@@ -239,14 +254,16 @@ jobs:
               fi
               exit "$status"
             else
-              observed=$(live_head)
-              if [ "$observed" = "$HEAD_SHA" ]; then
+              read_snapshot
+              if [ "$observed" = "$HEAD_SHA" ] && [ "$observed_base" = "$BASE_SHA" ]; then
                 exit 0
               fi
             fi
           fi
 
-          if grep -q '^Evaluated head ' "$REPORT_PATH"; then
+          if [ "$observed_base" != "$BASE_SHA" ]; then
+            record_superseded "$observed"
+          elif grep -q '^Evaluated head ' "$REPORT_PATH"; then
             status=0
             write_report 'PR head movement observed' || status=$?
             cat "$diagnostics" >&2
@@ -263,15 +280,9 @@ jobs:
           fi
 
           if [ "$PHASE" = 0 ]; then
-            snapshot=$(gh pr view "$PR_NUMBER" --json headRefOid,baseRefOid --jq '[.headRefOid, .baseRefOid] | @tsv')
-            IFS=$'\t' read -r observed base <<< "$snapshot"
-            sha='^([0-9a-f]{40}|[0-9a-f]{64})$'
-            if [[ ! $observed =~ $sha || ! $base =~ $sha ]]; then
-              echo 'GitHub did not report both pinned commits for the refresh.' >&2
-              exit 1
-            fi
-            printf 'observed-head=%s\nobserved-base=%s\n' "$observed" "$base" >> "$GITHUB_OUTPUT"
+            read_snapshot
+            printf 'observed-head=%s\nobserved-base=%s\n' "$observed" "$observed_base" >> "$GITHUB_OUTPUT"
           else
-            printf 'Footprint evaluated %s. GitHub reported %s after the refresh.\n' \
-              "$HEAD_SHA" "$observed" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Footprint evaluated %s against %s. GitHub reported head %s and base %s after the refresh.\n' \
+              "$HEAD_SHA" "$BASE_SHA" "$observed" "$observed_base" >> "$GITHUB_STEP_SUMMARY"
           fi

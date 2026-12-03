@@ -1,4 +1,4 @@
-name: Managed pull request Footprint
+name: Publish pull request Footprint
 
 on:
   pull_request:

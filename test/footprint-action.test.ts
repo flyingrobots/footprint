@@ -7,11 +7,12 @@ import { parse } from "yaml";
 
 setDefaultTimeout(0);
 
-const file = join(import.meta.dir, "../.github/workflows/footprint-managed.yml");
+const file = join(import.meta.dir, "../.github/workflows/footprint-publish.yml");
 const attempt = join(import.meta.dir, "../.github/workflows/footprint-attempt.yml");
 
 test("managed publication has its own workflow identity for retiring legacy reruns", () => {
   expect(existsSync(join(import.meta.dir, "../.github/workflows/footprint.yml"))).toBe(false);
+  expect(existsSync(join(import.meta.dir, "../.github/workflows/footprint-managed.yml"))).toBe(false);
   expect(existsSync(file)).toBe(true);
 });
 
@@ -52,7 +53,7 @@ test("the publisher loads the trusted tool and submits the generated report", ()
   expect(publish.at(-1).run).toContain("github-actions[bot]");
 });
 
-test("the publisher blocks a head observed to move between checks", () => {
+test("the publisher blocks a head or base observed to move between checks", () => {
   const workflow = parse(readFileSync(attempt, "utf8"));
   const identity = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "identity");
   const dir = mkdtempSync(join(tmpdir(), "footprint-publisher-"));
@@ -62,7 +63,9 @@ test("the publisher blocks a head observed to move between checks", () => {
   const observedFile = join(dir, "observed");
   const evaluated = "a".repeat(40);
   const advanced = "b".repeat(40);
-  writeFileSync(fake, '#!/usr/bin/env bash\nprintf "%s\\n" "$FIXTURE_HEAD"\n');
+  const base = "c".repeat(40);
+  const advancedBase = "d".repeat(40);
+  writeFileSync(fake, '#!/usr/bin/env bash\nprintf "%s\\t%s\\n" "$FIXTURE_HEAD" "$FIXTURE_BASE"\n');
   chmodSync(fake, 0o755);
   const bootstrap = Bun.spawnSync(["/bin/bash", "-e", "-c", identity.run], {
     env: { ...process.env, PATH: dir + ":" + process.env.PATH, RUNNER_TEMP: dir, GITHUB_ENV: envFile, GITHUB_PATH: pathFile },
@@ -71,15 +74,31 @@ test("the publisher blocks a head observed to move between checks", () => {
   const shim = join(readFileSync(pathFile, "utf8").trim(), "gh");
   const args = [shim, "pr", "view", "7", "--json", "headRefOid", "--jq", ".headRefOid"];
   const env = {
-    ...process.env, FOOTPRINT_REAL_GH: fake, FIXTURE_HEAD: advanced,
-    FOOTPRINT_EXPECTED_HEAD: evaluated, FOOTPRINT_OBSERVED_HEAD_PATH: observedFile,
+    ...process.env, FOOTPRINT_REAL_GH: fake, FIXTURE_HEAD: advanced, FIXTURE_BASE: base,
+    FOOTPRINT_EXPECTED_HEAD: evaluated, FOOTPRINT_EXPECTED_BASE: base, FOOTPRINT_OBSERVED_SNAPSHOT_PATH: observedFile,
   };
   const moved = Bun.spawnSync(args, { env });
   expect(moved.exitCode).not.toBe(0);
-  expect(readFileSync(observedFile, "utf8").trim()).toBe(advanced);
+  expect(readFileSync(observedFile, "utf8").trim()).toBe(advanced + "\t" + base);
+  const changedBase = Bun.spawnSync(args, { env: { ...env, FIXTURE_HEAD: evaluated, FIXTURE_BASE: advancedBase } });
+  expect(changedBase.exitCode).not.toBe(0);
+  expect(readFileSync(observedFile, "utf8").trim()).toBe(evaluated + "\t" + advancedBase);
   const stable = Bun.spawnSync(args, { env: { ...env, FIXTURE_HEAD: evaluated } });
   expect(stable.exitCode).toBe(0);
   expect(stable.stdout.toString().trim()).toBe(evaluated);
+});
+
+test("a pinned tool without publication ordering only leaves the artifact", () => {
+  const workflow = parse(readFileSync(attempt, "utf8"));
+  const publish = workflow.jobs.publish.steps.at(-1);
+  const workspace = mkdtempSync(join(tmpdir(), "footprint-old-publisher-"));
+  const summary = join(workspace, "summary");
+  const run = Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
+    cwd: workspace,
+    env: { PATH: "/usr/bin:/bin", GITHUB_WORKSPACE: workspace, GITHUB_STEP_SUMMARY: summary },
+  });
+  expect(run.exitCode).toBe(0);
+  expect(readFileSync(summary, "utf8")).toContain("The evaluation is available as an artifact.");
 });
 
 test("a superseded evaluation appends to the saved comment and keeps its report", () => {
@@ -92,13 +111,14 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
   const report = join(workspace, "report.md");
   const evaluated = "a".repeat(40);
   const head = "b".repeat(40);
+  const base = "c".repeat(40);
   const visible = "# Footprint\n\nThe saved current report.";
   const existing = {
     id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
     body: [MARKER, visible, "", CHANGELOG_OPEN, "", ...CHANGELOG_HEADER,
       "| 2026-12-02T10:08:06Z | bbbbbbb | First report | Current evaluate | |", "", "</details>"].join("\n"),
   };
-  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, comments: [existing], calls: [] }));
+  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, base, comments: [existing], calls: [] }));
   writeFileSync(report, "# Footprint\n\nThe superseded report artifact.");
   const run = () => Bun.spawnSync(["/bin/bash", "-eo", "pipefail", "-c", publish.run], {
     cwd: workspace,
@@ -107,7 +127,7 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
       XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
       GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2",
       GITHUB_STEP_SUMMARY: join(workspace, "summary"), GITHUB_OUTPUT: join(workspace, "output"), RUNNER_TEMP: workspace,
-      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: evaluated, PHASE: "0",
+      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: evaluated, BASE_SHA: base, PHASE: "0",
     },
   });
   const completed = run();
@@ -122,19 +142,19 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
   expect(body).toContain("Superseded evaluation | New commits pushed | Evaluated " + evaluated);
   expect(body).toContain("https://github.com/o/r/actions/runs/2");
 
-  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, comments: [], calls: [] }));
+  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, base, comments: [], calls: [] }));
   const first = run();
   expect(first.exitCode, first.stderr.toString()).toBe(0);
   const initial = JSON.parse(readFileSync(state, "utf8")).comments;
   expect(initial).toHaveLength(1);
-  expect(initial[0].body).toContain("The evaluation of " + evaluated + " finished after the PR advanced to " + head);
+  expect(initial[0].body).toContain("Evaluated head " + evaluated + " against base " + base + ". GitHub reported head " + head);
   expect(initial[0].body).toContain("Superseded evaluation | New commits pushed | Evaluated " + evaluated);
 
   const legacy = existing.body.slice(MARKER.length + 1);
   const padded = "  " + MARKER + "  " + existing.body.slice(MARKER.length);
   for (const current of [legacy, padded]) {
     writeFileSync(state, JSON.stringify({
-      login: existing.login, pr: 7, head, comments: [{ ...existing, body: current }], calls: [],
+      login: existing.login, pr: 7, head, base, comments: [{ ...existing, body: current }], calls: [],
     }));
     const updated = run();
     expect(updated.exitCode, updated.stderr.toString()).toBe(0);

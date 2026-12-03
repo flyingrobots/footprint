@@ -79,7 +79,7 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
 } else if (args[0] === "pr" && args[1] === "view") {
   if (Number(args[2]) !== state.pr) fail(`no pull requests found for ${args[2]}`);
   const fields = args[args.indexOf("--json") + 1];
-  if (fields === "headRefOid,baseRefOid") out(state.head + "\t" + (state.base ?? state.head));
+  if (fields === "headRefOid,baseRefOid") out((state.headReads?.shift() ?? state.head) + "\t" + (state.base ?? state.head));
   else if (fields === "baseRefOid") out(state.base ?? state.head);
   else out(state.headReads?.shift() ?? state.head);
 } else if (args[0] === "api" && endpoint === "user") {

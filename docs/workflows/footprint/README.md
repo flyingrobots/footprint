@@ -4,7 +4,7 @@ The Footprint workflow runs when a pull request opens, reopens, or receives new 
 including while it is a draft. It evaluates the base and head commits from the event in
 a full-history checkout. A separate job checks the live head during publication and keeps
 one publication workflow active per pull request. The GitHub queue holds up to 100
-pending runs in that group. When a live check observes movement, the same queue
+pending runs in that group. The publisher checks the head and base together. When either changes, the same queue
 continues through one refresh of the latest observed head and base.
 
 Pull requests from forks get a report artifact and a job summary. The publishing job
@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: flyingrobots/footprint/.github/workflows/footprint-managed.yml@FOOTPRINT_COMMIT
+    uses: flyingrobots/footprint/.github/workflows/footprint-publish.yml@FOOTPRINT_COMMIT
     with:
       tool-ref: FOOTPRINT_COMMIT
 ```
@@ -49,11 +49,11 @@ pull-request write permission and loads the trusted tool plus the saved report.
 Credentials for either checkout are removed before running the tool. The publishing
 job uses GitHub’s Actions installation token. The job supplies the bot login for
 Footprint’s current-user discovery call and sends all repository reads and writes
-through GitHub CLI with the original job token. If the command’s live read observes
-a head different from the artifact, the publisher writes a superseded-evaluation
-Changelog row with the evaluated SHA. A notice shows both commits when the saved
-evaluation carries its identity. The publisher retains an existing evaluation of
-the live head and links the superseded artifact in its Changelog. A publisher-only
+through GitHub CLI with the original job token. If the pinned tool predates managed
+publication, the saved evaluation remains available as an artifact. If the command’s
+live read observes a different head, a notice shows the evaluated and observed heads.
+If the base changed, the publisher keeps any existing report and records the
+superseded evaluation in its Changelog with a link to the artifact. A publisher-only
 retry retrieves the artifact named by the evaluation job.
 
 ## Upgrade a workflow installed before managed freshness
@@ -63,8 +63,9 @@ pinned to a commit also keeps that version when rerun. A legacy publisher may
 therefore write an older evaluation of the same head after a managed publisher
 has already posted. Give the managed publisher a new workflow file and
 disable the legacy workflow by ID in the repository where it ran. For Footprint
-itself, the legacy file is `.github/workflows/footprint.yml`. Drain any queued or
-running legacy jobs before starting managed publication. For an installation that
+itself, retire `.github/workflows/footprint.yml` and the preview workflow
+`.github/workflows/footprint-managed.yml`. Drain queued or running jobs from both
+workflows before starting managed publication. For an installation that
 uses a reusable workflow, apply this procedure to the consumer’s top-level workflow.
 
 Keep the same per-pull-request concurrency group and Actions bot identity so the
