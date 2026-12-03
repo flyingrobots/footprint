@@ -175,6 +175,34 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
       .toMatchObject({ code: "git.diff_failed", reason: expect.stringContaining("invalid changed-line coordinates") });
   });
 
+  test("truncated and malformed hunks cannot supply changed lines", async () => {
+    const { repo, base, head, unusual } = history();
+    const executable = join(repo, ".git", "malformed-hunks");
+    const reads = gitReadQueries(repo, { executable });
+    for (const header of ["@@ -1,2 +1,2 @@", "@@ unexpected header @@"]) {
+      writeFileSync(executable, `#!/bin/sh\nprintf '%s\\n' '${header}' '-old' '+new'\n`);
+      chmodSync(executable, 0o755);
+      expect(await reads.changedLines(base, head, unusual)).toMatchObject({ code: "git.diff_failed" });
+    }
+  });
+
+  test("legitimate blank context and no-newline markers retain their line coordinates", async () => {
+    const { repo } = history();
+    const path = "context.txt";
+    writeFileSync(join(repo, path), "original first\ncontext\n\ncontext\noriginal last");
+    git(repo, ["add", "--", path]);
+    git(repo, ["commit", "-qm", "add context fixture"]);
+    const base = git(repo, ["rev-parse", "HEAD"]);
+    writeFileSync(join(repo, path), "changed first\ncontext\n\ncontext\nchanged last");
+    git(repo, ["commit", "-qam", "change both ends"]);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["config", "diff.interHunkContext", "4"]);
+    git(repo, ["config", "diff.suppressBlankEmpty", "true"]);
+    expect(await gitReadQueries(repo).changedLines(base, head, path)).toEqual({
+      binary: false, hunks: 1, old: [1, 5], new: [1, 5], blank: { old: [], new: [] },
+    });
+  });
+
   test("effective remote URLs retain Git's insteadOf rewrites", async () => {
     const { repo } = history();
     git(repo, ["config", "remote.origin.url", "fixture:team/project.git"]);
