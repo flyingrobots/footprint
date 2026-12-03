@@ -20,6 +20,7 @@ import type { UnsupportedLanguage } from "../languages.ts";
 import type { MoveEvidence } from "../moved-blocks.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
@@ -51,6 +52,8 @@ export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
 export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
 export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
 export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const;
+export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
+export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
 export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
 export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -229,6 +232,21 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       })),
       unavailable: timeline.unavailable,
     } }),
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+function revertScenariosRecord(range: string, scenarios: RevertScenarios) {
+  const semantic = {
+    range,
+    target_commit: scenarios.target,
+    subject_commit: scenarios.subject,
+    checkpoints: scenarios.checkpoints.map(({ wave, pullRequests, result }) => ({
+      wave, pull_requests: pullRequests,
+      ...(result.result === "clean" ? { result: result.result } : result),
+    })),
+    excluded_pull_requests: scenarios.excluded,
+    waves_limitation: scenarios.wavesLimitation,
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -447,6 +465,7 @@ interface Human {
   overlap: string;
   registry: string;
   configuration: string;
+  reverts: string;
   persistedFormats: string;
   comment: CommentOutcome | null;
 }
@@ -482,6 +501,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
         case "configuration_names":
           human.configuration = r.markdown;
           run.result(configurationRecord(r.range, r.evidence), CONFIGURATION_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "revert_scenarios":
+          human.reverts = r.markdown;
+          run.result(revertScenariosRecord(r.range, r.scenarios), REVERT_SCENARIOS_TYPE, { markdown: r.markdown });
           return;
         case "persisted_formats":
           human.persistedFormats = r.markdown;
@@ -519,7 +542,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", persistedFormats: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -538,7 +561,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -560,7 +583,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true));
+      return noMentions(numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true));
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.

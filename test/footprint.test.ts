@@ -14,6 +14,17 @@ import { unsupportedLanguages } from "../src/languages.ts";
 setDefaultTimeout(0);
 
 describe("classify", () => {
+  test("explicit test fixtures take priority over minified, map, workflow and container names", () => {
+    const fixtures = [
+      "test/fixtures/x.min.js", "test/fixtures/x.min.css", "test/fixtures/x.map",
+      "test/fixtures/Dockerfile", "test/fixtures/docker-compose.yml", "test/fixtures/.github/workflows/x.yml",
+    ];
+    expect(fixtures.map(classify)).toEqual(fixtures.map(() => "test"));
+    expect(["src/x.min.js", "src/x.map", "Dockerfile", "docker-compose.yml", ".github/workflows/x.yml"].map(classify))
+      .toEqual(["generated", "generated", "ci", "ci", "ci"]);
+    expect(["test/fixtures/dist/x.min.js", "tests/vendor/.github/workflows/x.yml"].map(classify))
+      .toEqual(["generated", "generated"]);
+  });
   test("orders rules so a test fixture is a test, not a source file", () => {
     expect(classify("test/fixtures/sample.ts")).toBe("test");
     expect(classify("src/footprint.ts")).toBe("source");
@@ -189,6 +200,30 @@ describe("compose", () => {
     const c = compose([]);
     expect(c).toEqual({ files: 0, added: 0, removed: 0, binaryFiles: 0, byCategory: [] });
   });
+});
+
+test("the opening warns about source under docs and tracked build or out paths", () => {
+  const paths = ["src/docs/parser.ts", "src/build/index.ts", "app/out/handler.go", "packages/x/build/assets.json"];
+  const changes = paths.map((path) => ({ path, added: 1, removed: 0, binary: false }));
+  const composition = compose(changes);
+  expect(composition.byCategory.map(({ category, files }) => [category, files])).toEqual([["docs", 1], ["generated", 3]]);
+  const report = render(composition, changes, "base..head", null);
+  const opening = report.split("## Evidence", 1)[0];
+  expect(opening).toContain("> [!WARNING]");
+  for (const path of paths) expect(opening).toContain("`" + path + "`");
+  expect(opening).toContain(".gitignore");
+  const onlySourceUnderDocs = changes.slice(0, 1);
+  expect(render(compose(onlySourceUnderDocs), onlySourceUnderDocs, "base..head", null)).not.toContain("No executable surface touched");
+
+  const normal = ["docs/guide.md", "packages/x/docs/intro.mdx", "dist/docs-output.js", "target/compiler.o", "src/building/view.ts"]
+    .map((path) => ({ path, added: 1, removed: 0, binary: false }));
+  expect(render(compose(normal), normal, "base..head", null)).not.toContain("> [!WARNING]");
+});
+
+test("the composition observations do not call source under docs non-executable", () => {
+  const changes = [{ path: "packages/ui/docs/example.tsx", added: 1, removed: 0, binary: false }];
+  const observed = gutCheck(compose(changes), undefined, false, changes);
+  expect(observed.flags).not.toContain("Documentation only. No executable surface touched.");
 });
 
 describe("mermaidPie", () => {

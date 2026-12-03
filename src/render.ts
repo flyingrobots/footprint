@@ -14,7 +14,7 @@ import type { Exports, ExportedSymbol } from "./exports.ts";
 import { surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
-import type { UnsupportedLanguage } from "./languages.ts";
+import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
@@ -40,11 +40,13 @@ export interface GutCheck {
   readonly flags: readonly string[];
 }
 
+const DOCS_ONLY_OBSERVATION = "Documentation only. No executable surface touched.";
+
 /**
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false, changes: readonly FileChange[] = []): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -66,8 +68,9 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
       } hand-written lines; skim the rest.`,
     );
   }
-  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs") {
-    flags.push("Documentation only. No executable surface touched.");
+  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs" &&
+    !changes.some(({ path, previousPath }) => docsSource(path) || (previousPath !== undefined && docsSource(previousPath)))) {
+    flags.push(DOCS_ONLY_OBSERVATION);
   }
   if (dependencyBump) flags.push("⬆️ Dependency bump");
   return { headline, flags };
@@ -164,13 +167,32 @@ interface WherePlacements {
   readonly config: ConfigHunkPlacements;
 }
 
+const SOURCE_FILE_EXTENSIONS = new Set([
+  ".bash", ".c", ".cc", ".cjs", ".clj", ".cpp", ".cs", ".cts", ".cxx", ".dart", ".ex", ".exs", ".fs", ".fsx", ".go",
+  ".h", ".hpp", ".hs", ".java", ".js", ".jsx", ".kt", ".kts", ".lua", ".mjs", ".ml", ".mts", ".php",
+  ".pl", ".ps1", ".py", ".pyi", ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte", ".swift", ".ts", ".tsx",
+  ".vue", ".zig", ".zsh",
+]);
+
+function docsSource(path: string): boolean {
+  return /(?:^|\/)docs?\//.test(path) && SOURCE_FILE_EXTENSIONS.has(extensionOf(path));
+}
+
+function layoutPathList(paths: readonly string[]): string {
+  const shown = paths.filter((path) => path.length <= 160).slice(0, 4);
+  const omitted = paths.length - shown.length;
+  const examples = shown.map((path) => codeSpan(path)).join(", ");
+  if (shown.length === 0) return `${paths.length} matching paths`;
+  return omitted === 0 ? examples : `${examples} and ${omitted} more`;
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
   range: string,
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
-  gut: GutCheck = gutCheck(c),
+  gut: GutCheck = gutCheck(c, undefined, false, changes),
   containment?: TargetContainment,
   placements?: WherePlacements,
   whitespace?: WhitespaceEvidence,
@@ -180,9 +202,22 @@ export function compositionSections(
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
-  const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
+  const layoutPaths = [...new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))].sort();
+  const sourcePaths = layoutPaths.filter(docsSource);
+  const buildPaths = layoutPaths.filter((path) => /(?:^|\/)(?:build|out)\//.test(path));
+  const layoutNotes = [
+    ...(sourcePaths.length === 0 ? [] : [
+      `The diff touches files with source extensions under \`doc/\` or \`docs/\` (${layoutPathList(sourcePaths)}). Keep source outside these directories so it is classified with other source files.`,
+    ]),
+    ...(buildPaths.length === 0 ? [] : [
+      `The diff touches tracked paths under \`build/\` or \`out/\` (${layoutPathList(buildPaths)}). Keep build output out of Git and add its paths to \`.gitignore\`.`,
+    ]),
+  ];
+  const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
+  const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
+    .map((fact) => `- ${fact}`).join("\n");
   const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
+    `# Footprint\n\n${section("Status and facts", headline, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
     true,

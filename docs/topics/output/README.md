@@ -25,8 +25,9 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 ## The results
 
 The composition, landing plan, and blast radius come first. Dependency registry evidence,
-configuration names, and persisted-format signals follow when applicable, in that order.
-Cross-pull-request overlap completes the run. Each result type has its own schema and version.
+configuration names, revert scenarios, and persisted-format signals follow when applicable,
+in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+and version.
 
 ### `footprint.composition` 1.7.0
 
@@ -219,6 +220,19 @@ The source patterns cover `process.env.NAME`, `Bun.env.NAME`, `std::env::var("NA
 definitions. For example, Commander accepts the long alias in `-p, --port <value>`. The scan skips
 computed names, indirect reads, JavaScript template literals and JSX expressions. The result
 contains names and locations only.
+
+### `footprint.revert_scenarios` 1.0.0
+
+When Footprint identifies the open subject pull request or receives `--target`, this result
+records the pinned target and subject commits, the target-alone checkpoint, and one checkpoint
+per proposed wave that contains other pull requests. Each checkpoint carries their numbers and the result of a
+text merge. Conflicts include paths. A failed or bounded forward integration identifies
+excluded pull requests and leaves dependent checkpoints unavailable.
+
+Footprint subtracts the simulated subject integration from the target and from each cumulative
+wave. The scratch merge uses the integrated subject as its explicit ancestor and the pinned
+pre-integration target as the inverse side. If open pull request evidence is unavailable, an
+explicit target still permits the baseline simulation. The fallback records why waves are missing.
 
 ### `footprint.persisted_formats` 1.0.0
 

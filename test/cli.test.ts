@@ -23,6 +23,7 @@ const COMPOSITION = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.compos
 const LANDING = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.landing.schema.json"), "utf8")) as Record<string, unknown>;
 const BLAST_RADIUS = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.blast_radius.schema.json"), "utf8")) as Record<string, unknown>;
 const OVERLAP = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
+const REVERT_SCENARIOS = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.revert_scenarios.schema.json"), "utf8")) as Record<string, unknown>;
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
@@ -34,6 +35,7 @@ byPair.set("footprint.blast_radius@1.5.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.9.0", ajv.compile(OVERLAP));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
+byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -1743,11 +1745,27 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.9.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.9.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
     receiptOf(s);
+  });
+
+  test("an explicit target produces a baseline revert even when gh is unavailable", async () => {
+    const result = await cli([RANGE, "--target", "signature~1", "--no-fetch"]);
+    expect(result.status).toBe(0);
+    const lines = validateAll(result.stdout, "stdout");
+    expect(lines.find((record) => record._schema.id === "footprint.revert_scenarios")).toMatchObject({
+      checkpoints: [{ wave: 0, pull_requests: [], result: "clean" }],
+      excluded_pull_requests: [],
+      waves_limitation: "gh is not installed or not on PATH",
+    });
+    const receipt = receiptOf(lines).find((record) => record._schema.id === "footprint.revert_scenarios");
+    expect(receipt?.markdown).toContain("| Target alone | — | Clean text merge |");
+    const report = await cli([RANGE, "--target", "signature~1", "--no-fetch", "--human"]);
+    expect(report.stdout).toContain("| Target alone | — | Clean text merge |");
+    expect(report.stdout).toContain("gh is not installed or not on PATH");
   });
 
   test("persisted-format signals carry exact hunk and decoder locations", async () => {
