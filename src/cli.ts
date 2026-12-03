@@ -7,6 +7,7 @@ import { readDependencyRegistry } from "./dependency-registry.ts";
 import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
 import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
+import { readNewUses, type NewUses } from "./new-uses.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
 import { compose } from "./footprint.ts";
@@ -315,8 +316,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
-  const { overlap, revertScenarios } = await crossPullRequest(
-    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft,
+  const departingNames = graftSurface.available
+    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
+  const { overlap, revertScenarios, newUses } = await crossPullRequest(
+    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
@@ -375,8 +378,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
+    ...(newUses === undefined ? {} : { newUses }),
     markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2),
-      merged, linked, issueMentions, contacts, timeline) });
+      merged, linked, issueMentions, contacts, timeline, newUses) });
 }
 
 /**
@@ -392,13 +396,14 @@ async function crossPullRequest(
   headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
+  departingNames: readonly string[],
   mergeOpts: {
     readonly baseTip: string | null;
     readonly targetTip: string | null;
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
@@ -491,7 +496,9 @@ async function crossPullRequest(
   const overlapping = new Map(overlappingWork.map(([number, request]) => [number, answer(request)]));
   const base = answer(baseWork);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges });
+  const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
+  const result = { overlap, ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
@@ -510,13 +517,13 @@ async function crossPullRequest(
   if (overlap.truncated) {
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
-  if (self === null && !mergeOpts.explicitTarget) return { overlap };
+  if (self === null && !mergeOpts.explicitTarget) return result;
   const revertSubject = mine === null || self === null ? mine : { ...mine, pr: self };
   const revertScenarios = await measureReverts(
     runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
     overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
   );
-  return { overlap, revertScenarios };
+  return { ...result, revertScenarios };
 }
 
 /**

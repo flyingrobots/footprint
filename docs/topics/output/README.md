@@ -150,7 +150,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.6.0
+### `footprint.blast_radius` 1.7.0
 
 When exports are added, `exports.added_export_mentions` carries the number of matching test and
 non-test lines for each added name outside its declaring file. Unreadable tracked files make
@@ -173,6 +173,7 @@ bound for the call-site scan is stated there too, under
 | `contributions` | Git history at the pinned merge base. Each file carries `file_author` and rows with a working-tree `line`, its `base_line`, and the last `contributor`. An unavailable history carries the reason. |
 | `exports.added`, `exports.removed`, `exports.signature_changed` | The symbols, each with `symbol` and `file`, plus `kind` and `signature` when graft reported them, and `previous_signature` on a signature change. Sorted by file then symbol, so the digest follows the surface rather than graft's ordering. |
 | `<symbol>.call_sites` | Where that symbol's name occurs as a whole word in the tracked, non-binary files of the working tree: one entry per line, ordered by file then line. Each carries `file`, `line`, the `system` containing it, its `mitigation` and the `mitigation_basis` that derived it. Empty means the scan found none — a symbol nothing references is listed, never dropped. Absent means no scan ran, which `call_site_scan.reason` states. |
+| `<symbol>.call_site_counts` | Observed matching lines split between files classified as `test` and all other scanned files. Contains `test` and `non_test`, including explicit zeros. Their sum equals the length of `call_sites`. Declaring files follow the same classifier. |
 | `exports.call_site_systems` | The grouping, with the rule named on it: `rule` is `workspace_package_or_path_prefix` when a package was resolved and `path_prefix` otherwise. `rule_detail` and `mitigation_rule` state the rules in words, `unassigned` is the literal `(unassigned)`, and `systems` lists each system with its `call_sites` count, ordered by name with the unassigned group last. The counts sum to `counts.call_sites`. Present exactly when the scan ran. |
 | `exports.call_site_systems.unavailable_workspace_manifests` | Paths and reasons for tracked workspace manifests the run could not use. The list is present when there was an unavailable manifest. |
 | `exports.call_site_scan` | How the call sites were found: `method` is always `identifier_scan`, with `files_scanned` and `files_skipped` (`binary`, `unreadable`). `available: false` carries a `reason` — `scan.not_run` or `scan.ls_files_failed` — and then no symbol carries `call_sites` at all. |
@@ -189,7 +190,7 @@ underscore in any script, over `git ls-files` — so they count the declaration 
 prose, and they miss dynamic dispatch and a re-export under another name. Both limits are printed
 under the list in the `--human` section. The receipt copy carries the `markdown` of this section.
 
-The blast-radius section of `--human` carries a `Call sites` column on the symbol table and, below
+The blast-radius section of `--human` carries an `Identifier matches` column split by file classification on the symbol table and, below
 it, one Markdown table per system — `| Symbol | Call site | Mitigation |` — in the same order as
 `call_site_systems.systems`. Inside a system it spells out up to twenty call sites per symbol and
 names the remainder in a sentence under the table, because the result line carries every one of
@@ -237,10 +238,10 @@ wave. The scratch merge uses the integrated subject as its explicit ancestor and
 pre-integration target as the inverse side. If open pull request evidence is unavailable, an
 explicit target still permits the baseline simulation. The fallback records why waves are missing.
 
-### `footprint.overlap` 2.9.0
+### `footprint.overlap` 2.10.0
 
 The overlap result follows the blast radius and any applicable additional results. Its schema is
-`footprint.overlap` 2.9.0
+`footprint.overlap` 2.10.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -248,6 +249,7 @@ The overlap result follows the blast radius and any applicable additional result
 | --- | --- |
 | `range` | The Git range whose files were compared with open and merged pull requests |
 | `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the resolved repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
+| `new_uses` | Bounded added-line matches for removed or re-signed export names. Includes the request and accepted-byte limits, fully scanned PR numbers, hit locations, named limitations, and the confirmed wave subject when available. |
 | `pull_timeline` | GitHub opening and merge times for intersecting pull requests, the saved evaluation time for open bars, stack parents, and any unavailable dates. |
 | `issue_mentions` | Open issue searches for changed paths and exported names. Each term reports GitHub's candidate count, verified issue matches and any search limitation. Common symbol terms report candidate counts. |
 | `pull_contacts` | GitHub authors and requested reviewers for intersecting PRs, alongside the declared CODEOWNERS of shared files at the pinned base. Missing evidence is shown explicitly. |
@@ -263,11 +265,11 @@ The overlap result follows the blast radius and any applicable additional result
 | `…merge` | `result`: `clean`; `conflicted` with the conflicted `paths`; or `unavailable` with a `code` and a `reason`. See [the overlap reference](../overlap/README.md#merge-results) |
 | `overlap.baseMerge` | A `merge`: git merge-tree on this change's head and its base's tip |
 | `overlap.mergeAnalysis` | `fetch` (false with `--no-fetch`), `mergesRun`, `mergeBudget`, `mergeTimeoutMs`, `fetched`, `fetchBudget` and `fetchTimeoutMs`: how the merges and the read-only fetches of missing heads were bounded |
-| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
+| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint. An added-line name match with the evaluated PR separates waves. Stack prerequisites take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
 | `merged_since_base` | Pinned `merge_base` and `target_commit`, the supplied `target_ref`, the GitHub `repository` and `target_branch` when identified, and `pull_requests` with their `number`, `base_branch`, `integration_commit` and `shared_files`. Incomplete evidence includes `reason` |
-| `digest` | SHA-256 over the canonical JSON of `range`, `overlap` and `merged_since_base` |
+| `digest` | SHA-256 over the canonical JSON of all the semantic fields |
 
 With `merged_since_base.status` of `complete`, all relevant first-parent candidates were
 checked within the stated budget. `partial` preserves verified rows and explains where
@@ -391,7 +393,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
-1.1.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.9.0, `parley.error` 2.0.0 and
+1.1.0, `footprint.blast_radius` 1.7.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
