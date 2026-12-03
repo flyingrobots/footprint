@@ -67,7 +67,9 @@ beside the existing evaluation identity.
 
 Before writing, the publisher checks the current comment’s evaluation identity.
 If the current comment records a newer evaluation, this invocation leaves it in
-place. Once the current comment carries provenance, replacements must carry it too.
+place. An incoming report for a different head also leaves an existing evaluation of
+the observed head in place. Once the current comment carries provenance, replacements
+must carry it too.
 
 ### Readback
 

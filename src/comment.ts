@@ -251,6 +251,11 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       "Render a new report from the current pull request head.");
   }
   const head = answered(await gh.headCommit(number), gh);
+  if (previous?.head === head && evaluation?.head !== head) {
+    throw new Refused("comment.evaluation_superseded",
+      "The existing Footprint already describes the live pull request head.",
+      "Render a new report from the current pull request head.");
+  }
   const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
   if (reportForPosting !== report) {
     out.warning({
