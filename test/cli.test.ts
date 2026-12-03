@@ -1932,3 +1932,70 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
   });
 });
+
+describe("attributable CI test results", () => {
+  test("emits an independent validated result for the selected revisions and reads the same finding in the report", async () => {
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "ci-check-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const clone = historyClone();
+    const pin = (ref: string) => {
+      const git = Bun.spawnSync([join(BIN, "git"), "rev-parse", ref], { cwd: clone, env: ISOLATED_GIT_ENV });
+      expect(git.exitCode).toBe(0);
+      return git.stdout.toString().trim();
+    };
+    const base = pin("signature~1");
+    const head = pin("signature");
+    const check = (id: number, sha: string, outcome: string) => ({
+      id, app: { id: 42 }, head_sha: sha, status: "completed",
+      output: { summary: JSON.stringify({
+        version: 1, checkedOutCommit: sha, run: `pipeline-${id}`,
+        jobs: [{
+          attempt: 1, job: `unit-${id}`, context: { target: "web", suite: "unit", shard: "only", options: [], matrix: [] },
+          result: { state: "results", cases: [{ name: "renders", parameters: ["safe"], outcomes: [outcome] }] },
+        }],
+      }) },
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      api: {
+        "repos/example/project/check-runs/92": { out: JSON.stringify(check(92, base, "passed")) },
+        "repos/example/project/check-runs/93": { out: JSON.stringify(check(93, head, "failed")) },
+      },
+    }));
+    const env = { PATH: tools, FAKE_GH_STATE: state };
+    const args = [RANGE, "--no-fetch", "--ci-checks", "42:92:93"];
+    const run = await cli(args, clone, env);
+    expect(run.status).toBe(0);
+    const lines = validateAll(run.stdout, "stdout");
+    expect(lines.find((line) => line._schema.id === "footprint.test_results")).toMatchObject({
+      repository: "example/project", base_commit: base, head_commit: head,
+      sources: {
+        base: { state: "observed", run: "pipeline-92", source: "https://github.com/example/project/runs/92" },
+        head: { state: "observed", run: "pipeline-93", source: "https://github.com/example/project/runs/93" },
+      },
+      comparisons: [{ name: "renders", outcome: "passed-to-failed", base: [{ job: "unit-92" }], head: [{ job: "unit-93" }] }],
+      limitations: [],
+    });
+    const human = await cli([...args, "--human"], clone, env);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("CI test results");
+    expect(human.stdout).toContain("Passed at base, failed at head");
+    expect(human.stdout).toContain("https://github.com/example/project/runs/93");
+  });
+
+  test("keeps an explicitly requested comparison visible when GitHub is unavailable", async () => {
+    const run = await cli([RANGE, "--no-fetch", "--ci-checks", "42:-:93"]);
+    expect(run.status).toBe(0);
+    expect(validateAll(run.stdout, "stdout").find((line) => line._schema.id === "footprint.test_results")).toMatchObject({
+      comparisons: [],
+      limitations: [
+        { side: "base", reason: "provider-error" },
+        { side: "head", reason: "provider-error" },
+      ],
+    });
+  });
+});
