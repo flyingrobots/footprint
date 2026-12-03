@@ -5,13 +5,14 @@ import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/depende
 import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
 import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
+import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
 import { compose } from "./footprint.ts";
 import { compareWhitespace } from "./whitespace.ts";
 import { gitNumstat } from "./adapters/git/numstat.ts";
-import { blastRadius, compositionSections, gutCheck, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
@@ -218,6 +219,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     : await gitDependencyInputs(hunkGit).changedDependencies(changes, hunkRange.base, hunkRange.head, ambiguous);
   const hasRegistryEvidence = dependencyInputs.dependencies.length + dependencyInputs.unavailableManifests.length > 0;
   const registryBudget = hasRegistryEvidence ? Math.min(4096, Math.floor(maxChars / 5)) : 0;
+  const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
+  const configurationBudget = configuration === undefined ? 0 : 2048;
   const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
@@ -271,7 +274,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -304,7 +307,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contributions === undefined ? {} : { contributions }),
     ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
-  // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
+  // Cross-pull-request overlap follows the blast radius and applicable additional results.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
@@ -354,6 +357,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     const evidence = await readDependencyRegistry(dependencyInputs, registry);
     out.result({ kind: "dependency_registry", range, evidence, markdown: renderDependencyRegistry(evidence, registryBudget) });
   }
+  if (configuration !== undefined) out.result({
+    kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
+  });
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
