@@ -413,6 +413,18 @@ describe("human status headings (#126)", () => {
     expect(view.opening).toContain(`\`${plain}\` and 1 more path`);
   });
 
+  test("the opening distinguishes measured CI test evidence from missing comparisons", () => {
+    const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
+    const composition = compose(changes);
+    const opening = (status: "available" | "partial" | "unavailable") => compositionSections(
+      composition, changes, "base...head", null, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, { targetMeasured: true }, status,
+    ).opening;
+    expect(opening("available")).toContain("See CI test results for the measured comparison.");
+    expect(opening("partial")).toContain("CI test results cover only part of the comparison.");
+    expect(opening("unavailable")).toContain("Comparable CI test results were unavailable.");
+  });
+
   test("the fallback puts unavailable evidence beside the heading", () => {
     const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
     const report = render(compose(changes), changes, "base...head");
