@@ -112,3 +112,17 @@ test("long Git paths stay available in the result without crowding the human boa
   expect(markdown).toContain("[#8](<https://github.com/example/project/pull/8>)");
   expect(result.pairs[0]?.paths).toEqual({ shared: paths });
 });
+
+test("a valid longer repository URL still links each displayed pull request", async () => {
+  const host = ["region-" + "a".repeat(52), "ingress-" + "b".repeat(52), "ops-" + "c".repeat(52), "internal-" + "d".repeat(44)].join(".");
+  const url = "https://" + host + "/example/project";
+  const pulls = [pull(1, ["left"]), pull(2, ["right"])];
+  const result = await readIntegrationBoard(
+    { async mergeMany() { return [{ result: "clean" }]; } },
+    { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, { ...repository, url }, evaluatedAt,
+  );
+  const markdown = numberCaptions(renderIntegrationBoard(result), true);
+  expect(markdown).toContain(`[#1](<${url}/pull/1>)`);
+  expect(markdown).toContain(`[#2](<${url}/pull/2>)`);
+  expect(markdown.length).toBeLessThanOrEqual(REPORT_LIMIT);
+});
