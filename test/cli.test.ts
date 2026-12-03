@@ -1237,6 +1237,7 @@ describe("the CLI speaks the Parley output protocol", () => {
 
       git("switch", "-qc", "partial", comparisonBase);
       commitFiles("the second path has different indentation", header + headA, header + " keep indentation\n");
+      const partial = git("rev-parse", "HEAD");
 
       git("switch", "-qc", "reordered", comparisonBase);
       commitFiles("the first path lost one repeat", header + "repeat\nfirst\nrepeat\n", header + headB);
@@ -1269,7 +1270,7 @@ describe("the CLI speaks the Parley output protocol", () => {
 
       // Compare committed content even when a third version is checked out or modified locally.
       writeFileSync(join(dir, "b.txt"), "working tree only\n");
-      return { dir, comparisonBase, head, target };
+      return { dir, comparisonBase, head, target, partial };
     }
 
     async function fromRange(range: string, target?: string) {
@@ -1338,6 +1339,28 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(status).toBe(0);
       expect(stdout).toContain("No added lines to compare");
       expect(stdout).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("opens with a recorded text conflict and identifies the tested heads and path", async () => {
+      const { dir, partial, head } = fixture ??= targetHistory();
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "status-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      }));
+      const { status, stdout } = await cli(["partial...candidate", "--target", "partial", "--no-fetch", "--human"], dir, {
+        PATH: tools, FAKE_GH_STATE: state,
+      });
+      expect(status).toBe(0);
+      expect(stdout).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(partial);
+      expect(opening).toContain(head);
+      expect(opening).toContain("`b.txt`");
     });
 
     test("names an unavailable path without promoting the partial match to a status", async () => {

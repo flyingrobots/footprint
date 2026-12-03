@@ -288,6 +288,47 @@ describe("render with and without graft", () => {
   });
 });
 
+describe("human status headings (#126)", () => {
+  test("opens with measured structural breakage and orders the remaining observations", () => {
+    const changes = Array.from({ length: 40 }, (_, index) => ({
+      path: `src/module-${index}.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const report = render(compose(changes), changes, "base...head", {
+      files: [],
+      breakingChanges: ["removed export parseInput"],
+    });
+    expect(report).toStartWith("# Footprint\n\n## 💥 Breaking changes\n");
+    const opening = report.split("## Evidence")[0];
+    expect(opening).toContain("removed export parseInput");
+    expect(opening).toContain("**Also found** · 🐘 Extra large · 😱 No test files changed");
+  });
+
+  test("opens with Extra large at forty changed test files", () => {
+    const changes = Array.from({ length: 40 }, (_, index) => ({
+      path: `test/module-${index}.test.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const report = render(compose(changes), changes, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 🐘 Extra large\n");
+    expect(report.split("## Evidence")[0]).toContain("40 changed files");
+  });
+
+  test("a source path with inline test code uses the file classification heading", () => {
+    const changedInlineTests = [{ path: "src/parser.ts", added: 1, removed: 0, binary: false }];
+    const report = render(compose(changedInlineTests), changedInlineTests, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 😱 No test files changed\n");
+    expect(report.split("## Evidence")[0]).toContain("test-classified files");
+  });
+
+  test("the fallback puts unavailable evidence beside the heading", () => {
+    const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
+    const report = render(compose(changes), changes, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 🦶 Treads lightly\n");
+    const opening = report.split("## Evidence")[0];
+    expect(opening).toContain("Test results and target mergeability were unavailable");
+    expect(opening).not.toContain("**Also found**");
+  });
+});
+
 describe("each severity statement names the graft command it comes from (flyingrobots/footprint#29)", () => {
   test("the breaking count names graft struct review and the semver reading names graft struct exports", () => {
     const changes = [{ path: "src/a.ts", added: 1, removed: 1, binary: false }];
