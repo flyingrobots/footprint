@@ -25,17 +25,17 @@ const timeline: PullTimeline = {
 test("draws measured lifetimes and annotates stack order without moving opening times", () => {
   expect(pullTimelineChart(timeline, 10)).toBe([
     "gantt",
-    "    dateFormat YYYY-MM-DDTHH:mm:ss.SSS[Z]",
+    "    dateFormat x",
     "    axisFormat %m-%d %H:%M",
     "    todayMarker off",
     "    section Stack",
-    "    #2 Parent :active, pr2, 2026-12-01T09:04:00.000Z, 2026-12-02T12:15:00.000Z",
-    "    #3 CLI — child :active, pr3, 2026-12-01T08:00:00.000Z, 2026-12-02T12:15:00.000Z",
+    "    #2 Parent :active, pr2, 1796115840000, 1796213700000",
+    "    #3 CLI — child :active, pr3, 1796112000000, 1796213700000",
     "    section Other open work",
-    "    #7 Config :active, pr7, 2026-12-02T11:00:00.000Z, 2026-12-02T12:15:00.000Z",
+    "    #7 Config :active, pr7, 1796209200000, 1796213700000",
     "    section Merged work",
-    "    #9 Docs :done, pr9, 2026-12-02T12:10:08.000Z, 2026-12-02T12:10:32.000Z",
-    "    #9 merged :milestone, merge9, 2026-12-02T12:10:32.000Z, 0ms",
+    "    #9 Docs :done, pr9, 1796213408000, 1796213432000",
+    "    #9 merged :milestone, merge9, 1796213432000, 0ms",
     "    section Stack order",
     "    #3 follows #2 :milestone, order3, after pr2, 0ms",
   ].join("\n"));
@@ -43,8 +43,8 @@ test("draws measured lifetimes and annotates stack order without moving opening 
 
 test("plots a single same-minute merge and retains its exact endpoints", () => {
   const chart = pullTimelineChart({ ...timeline, pulls: timeline.pulls.slice(-1) }, 1);
-  expect(chart).toContain("#9 Docs :done, pr9, 2026-12-02T12:10:08.000Z, 2026-12-02T12:10:32.000Z");
-  expect(chart).toContain("#9 merged :milestone, merge9, 2026-12-02T12:10:32.000Z, 0ms");
+  expect(chart).toContain("#9 Docs :done, pr9, 1796213408000, 1796213432000");
+  expect(chart).toContain("#9 merged :milestone, merge9, 1796213432000, 0ms");
   expect(chart).not.toContain("section Stack");
 });
 
@@ -89,6 +89,27 @@ test("a lifetime read deduplicates intersecting work and records missing evidenc
   const markdown = numberCaptions(renderOverlap(overlap, 8192, merged, undefined, undefined, result), true);
   expect(markdown).toContain("```mermaid\ngantt");
   expect(markdown).toContain("Usable dates were unavailable for #7");
+  expect(markdown).toContain("| #9 | 2026-12-02T12:10:08.000Z | 2026-12-02T12:10:32.000Z |");
   expect(markdown).toContain("| Figure 1 | When intersecting pull requests were open.");
   expect(markdown.length).toBeLessThanOrEqual(8192);
+});
+
+test("keeps stack edges visible through the subject marker and preserves DST boundaries", () => {
+  const openedAt = "2026-03-08T01:59:50.000Z";
+  const mergedAt = "2026-03-08T02:00:10.000Z";
+  const dates: PullTimeline = {
+    evaluatedAt: "2026-03-08T02:03:00.000Z",
+    subject: { number: 8, parent: 2 },
+    pulls: [
+      { number: 2, group: "stack", title: "Parent", openedAt: "2026-03-08T01:58:00.000Z", mergedAt: null },
+      { number: 3, group: "stack", title: "Child", parent: 8, openedAt: "2026-03-08T01:56:00.000Z", mergedAt: null },
+      { number: 9, group: "merged", title: "DST boundary", openedAt, mergedAt },
+    ],
+    unavailable: [],
+  };
+  const chart = pullTimelineChart(dates, 10);
+  expect(chart).toContain("#9 DST boundary :done, pr9, " + Date.parse(openedAt) + ", " + Date.parse(mergedAt));
+  expect(chart).toContain("#8 follows #2 :milestone, subject8, after pr2, 0ms");
+  expect(chart).toContain("#3 follows #8 :milestone, order3, after subject8, 0ms");
+  expect(chart).not.toContain("active, pr8");
 });
