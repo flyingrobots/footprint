@@ -25,8 +25,8 @@ import {
   type CallSite,
   type CallSiteScan,
 } from "../src/callsites.ts";
-import { withCallSites, type ExportSurface, type Exports } from "../src/exports.ts";
-import { parseExportSurfaceText } from "../src/adapters/graft.ts";
+import { GRAFT_EXPORTS_CONTRACT, withCallSites, type ExportSurface, type Exports } from "../src/exports.ts";
+import { parseExportSurface, parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { blastRadius } from "../src/render.ts";
 import type { UnsupportedLanguage } from "../src/languages.ts";
 import { exportsRecord, BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE } from "../src/adapters/output.ts";
@@ -338,6 +338,28 @@ describe("the record carries the call sites", () => {
     ]);
     const dev = (ex.added as Array<Record<string, unknown>>).find((s) => s.symbol === "devDependencies")!;
     expect(dev.call_sites).toEqual([]);
+    expect(changed.call_site_counts).toEqual({ test: 1, non_test: 1 });
+    expect(dev.call_site_counts).toEqual({ test: 0, non_test: 0 });
+    const report = blastRadius(withSites);
+    expect(report).toContain("1 non-test / 1 test");
+    expect(report).toContain("0 non-test / 0 test");
+  });
+
+  test("a fixture that declares the export is still classified as a test file", () => {
+    const path = "test/fixtures/example.min.js";
+    const surface = parseExportSurface({
+      _schema: GRAFT_EXPORTS_CONTRACT, base: "a", head: "b", semverImpact: "minor", removed: [], changed: [],
+      added: [{ filePath: path, symbol: "forTest", kind: "function", signature: "forTest()" }],
+    });
+    const scan: CallSiteScan = {
+      available: true, filesScanned: 1, skipped: { binary: 0, unreadable: 0 },
+      sites: new Map([["forTest", [{ file: path, line: 1 }]]]),
+    };
+    const line = record(withCallSites(surface, scan)) as { exports: { added: unknown[] } };
+    expect(line.exports.added[0]).toMatchObject({
+      call_site_counts: { test: 1, non_test: 0 },
+      call_sites: [{ file: path, line: 1, mitigation_basis: "declaring_file" }],
+    });
   });
 
   test("call sites and unanalysed languages appear in the same blast-radius result", () => {
