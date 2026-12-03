@@ -12,7 +12,7 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
-`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
+`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and the first supported status. **Also found** lists other supported observations in order, and the opening identifies unavailable test and target-merge evidence. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
 
 Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
@@ -62,9 +62,12 @@ comparison reports additions. Otherwise it uses **Changed test declarations**.
 The target result reports `no_changes` for an empty range and `contained` when every path
 has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
 remain in `unavailable_files`. If evidence is missing and no measured path misses, the
-status is `unavailable`. The human report uses 🔁 Added lines found on target when
-the evidence is complete and the patch has an added line. The matching rule establishes
-ordered added-text presence and any separately measured whole-file deletions.
+status is `unavailable`. These wire fields also carry evidence about whole-file deletions.
+The human report's **🔁 Added lines found on target** heading uses the added-line comparison.
+It requires a complete nonempty measurement with every added line present in order per path.
+The heading names the compared commits and target. The report states when there are no
+added lines and lists unavailable paths. It names an introducing PR only when target history
+establishes the transition for the matched additions.
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from

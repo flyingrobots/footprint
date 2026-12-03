@@ -4,7 +4,7 @@
 | --- | --- |
 | [Composition](topics/composition/README.md) | What the composition report measures and how to read it |
 | [Composition test plan](topics/composition/test-plan.md) | Requirements and evidence |
-| [Landing](topics/landing/README.md) | What footprint reads to say how a change lands, and the guard rule behind the unguarded-change warning |
+| [Landing](topics/landing/README.md) | What footprint reads to say how a change lands, and the guard rule behind the missing-guard note |
 | [Blast radius](topics/blast-radius/README.md) | What the export-surface diff lists, which graft contract the symbols come from, and how the call sites are found |
 | [Overlap](topics/overlap/README.md) | Cross-pull-request overlap: the conflict graph, the merge waves, and what `gh` is asked. Its requirements are OUT-8 in the output test plan |
 | [Output](topics/output/README.md) | What a caller receives: JSON Lines, the receipt, `--human`, errors, discovery, exit status |
@@ -31,3 +31,7 @@
 | [Refusal test-name study](research/refusal-test-name-search.md) | Whole-word evidence and assertion counterexamples across ten merged changes |
 
 Living references describe behavior on `main`. Nothing is archived; git history is the archive.
+
+## Accepted designs
+
+- [RFC 0001. A unified Footprint report](rfc/0001-unified-footprint/README.md) defines the official `--human` format. The [Wesley #900 example](rfc/0001-unified-footprint/wesley-900-example.md) shows the adopted layout.

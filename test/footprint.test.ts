@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/classify.ts";
 import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
-import { blastRadius, gutCheck, render, renderLanding } from "../src/render.ts";
+import { blastRadius, compositionSections, gutCheck, render, renderLanding } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
 import { structuralSummary } from "../src/graft.ts";
 import { parseStructuralReview } from "../src/adapters/graft.ts";
@@ -276,7 +276,7 @@ describe("render with and without graft", () => {
     });
     expect(out).toContain("1 file labelled `structural`");
     expect(out).toContain("2 added, 0 removed, 0 changed symbols");
-    expect(out).not.toContain("unavailable");
+    expect(out).not.toContain("Structural analysis unavailable");
   });
 
   test("surfaces breaking changes in the gut check", () => {
@@ -285,6 +285,141 @@ describe("render with and without graft", () => {
       breakingChanges: ["removed export foo"],
     });
     expect(out).toContain("1 breaking change(s)");
+  });
+});
+
+describe("human status headings (#126)", () => {
+  test("opens with measured structural breakage and orders the remaining observations", () => {
+    const changes = Array.from({ length: 40 }, (_, index) => ({
+      path: `src/module-${index}.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const report = render(compose(changes), changes, "base...head", {
+      files: [],
+      breakingChanges: ["removed export parseInput"],
+    });
+    expect(report).toStartWith("# Footprint\n\n## 💥 Breaking changes\n");
+    const opening = report.split("## Evidence")[0];
+    expect(opening).toContain("removed export parseInput");
+    expect(opening).toContain("**Also found** · 🐘 Extra large · 😱 No test files changed");
+  });
+
+  test("renders the symbol and reason from Graft’s recorded breaking-change result", () => {
+    const fixture = readFileSync(join(import.meta.dir, "fixtures", "graft.struct_review.history_signature.json"), "utf8");
+    const review = parseStructuralReview(fixture);
+    const changes = [{ path: "src/render.ts", added: 1, removed: 1, binary: false }];
+    const report = render(compose(changes), changes, "base...head", review);
+    expect(report).toStartWith("# Footprint\n\n## 💥 Breaking changes\n");
+    expect(report.split("## Evidence")[0]).toContain("render (signature changed)");
+  });
+
+  test("opens with Extra large at forty changed test files", () => {
+    const changes = Array.from({ length: 40 }, (_, index) => ({
+      path: `test/module-${index}.test.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const report = render(compose(changes), changes, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 🐘 Extra large\n");
+    expect(report.split("## Evidence")[0]).toContain("40 changed files");
+  });
+
+  test("a source path with inline test code uses the file classification heading", () => {
+    const changedInlineTests = [{ path: "src/parser.ts", added: 1, removed: 0, binary: false }];
+    const report = render(compose(changedInlineTests), changedInlineTests, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 😱 No test files changed\n");
+    expect(report.split("## Evidence")[0]).toContain("test-classified files");
+  });
+
+  test("keeps the status and its exact scope when the path detail exceeds the opening budget", () => {
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    const target = "c".repeat(40);
+    const changes = Array.from({ length: 10 }, (_, index) => ({
+      path: `src/${"nested/".repeat(27)}file-${index}.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const composition = compose(changes);
+    const paths = changes.map(({ path }) => path);
+    const view = compositionSections(
+      composition, changes, "base...head", null, 920, gutCheck(composition),
+      {
+        targetRef: "main", targetCommit: target, comparedRange: { base, head },
+        status: "contained", containedFiles: paths, unavailableFiles: [], mergedPullRequests: [],
+        addedLines: { status: "matched", matchedPaths: paths, unavailablePaths: [], introducingPullRequests: [] },
+      },
+      undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" },
+    );
+    expect(view.opening).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
+    expect(view.opening).toContain("This checks added lines only.");
+    expect(view.opening).toContain(target);
+    expect(view.opening).toContain("**Also found** · 😱 No test files changed");
+  });
+
+  test("omits a secondary conflict when its evidence cannot fit with the primary status", () => {
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    const target = "c".repeat(40);
+    const changes = [{ path: "doc.txt", added: 1, removed: 0, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition), {
+      targetRef: "main", targetCommit: target, comparedRange: { base, head },
+      status: "contained", containedFiles: ["doc.txt"], unavailableFiles: [], mergedPullRequests: [],
+      addedLines: { status: "matched", matchedPaths: ["doc.txt"], unavailablePaths: [], introducingPullRequests: [] },
+    }, undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+      targetMeasured: true, conflict: { left: target, right: head, paths: [`very/${"long/".repeat(34)}doc.txt`] },
+    });
+    expect(view.opening).toContain("🔁 Added lines found on target");
+    expect(view.opening).not.toContain("🥊 Conflicts");
+    expect(view.opening).toContain("Other statuses were omitted");
+  });
+
+  test("shows a reported conflict path above the layout shorthand’s length limit", () => {
+    const path = `dir/${"nested/".repeat(25)}doc.txt`;
+    const changes = [{ path, added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, undefined, gutCheck(composition),
+      undefined, undefined, undefined, undefined, undefined, {
+        targetMeasured: true, conflict: { left: "a".repeat(40), right: "b".repeat(40), paths: [path, `an-even-longer-prefix/${path}`] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(`\`${path}\``);
+    expect(view.opening).toContain("1 more path");
+  });
+
+  test("keeps a fitting reported path when an earlier path cannot fit the opening", () => {
+    const left = "a".repeat(40);
+    const right = "b".repeat(40);
+    const changes = [{ path: "short.txt", added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition),
+      undefined, undefined, undefined, undefined, { head: right, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+        targetMeasured: true,
+        conflict: { left, right, paths: [`dir/${"nested/".repeat(150)}long.txt`, "short.txt"] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(left);
+    expect(view.opening).toContain(right);
+    expect(view.opening).toContain("`short.txt` and 1 more path");
+  });
+
+  test("compares conflict path lengths after notification suppression", () => {
+    const right = "b".repeat(40);
+    const plain = `${"dir/".repeat(70)}short.txt`;
+    const changes = [{ path: plain, added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition),
+      undefined, undefined, undefined, undefined, { head: right, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+        targetMeasured: true,
+        conflict: { left: "a".repeat(40), right, paths: [`dir/${"@".repeat(200)}.txt`, plain] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(`\`${plain}\` and 1 more path`);
+  });
+
+  test("the fallback puts unavailable evidence beside the heading", () => {
+    const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
+    const report = render(compose(changes), changes, "base...head");
+    expect(report).toStartWith("# Footprint\n\n## 🦶 Treads lightly\n");
+    const opening = report.split("## Evidence")[0];
+    expect(opening).toContain("Test results and target mergeability were unavailable");
+    expect(opening).not.toContain("**Also found**");
   });
 });
 

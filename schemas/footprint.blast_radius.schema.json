@@ -226,7 +226,7 @@
               "properties": {
                 "code": {
                   "enum": ["scan.not_run", "scan.ls_files_failed"],
-                  "description": "scan.not_run: no scan was attached to this surface, so no tree was read. scan.ls_files_failed: `git ls-files -z` exited non-zero, so there was no file list to scan."
+                  "description": "scan.not_run: no scan was attached to this surface, so no tree was read. scan.ls_files_failed: `git ls-files -z` did not return a readable list of tracked paths."
                 },
                 "detail": { "type": "string", "minLength": 1 }
               }
