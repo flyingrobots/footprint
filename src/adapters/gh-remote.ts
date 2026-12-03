@@ -18,6 +18,8 @@ import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compa
 import type { Failure } from "../symbols.ts";
 import { classifyFailure } from "./gh.ts";
 import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
+import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
+import { ISSUE_SEARCH_PAGE_SIZE } from "../open-issue-mentions.ts";
 
 // GitHub's compare. Read in the order footprint has always checked it: the merge base, then the
 // file list, then each file, where an entry without a file name is left out.
@@ -160,6 +162,15 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       if (typeof path !== "string") return path;
       const out = await read(["api", path], "issue " + repository + "#" + number, MAX_CONTENT_BYTES);
       return typeof out === "string" ? decodeLinkedIssue(out) : out;
+    },
+    async searchOpenIssues(repository, term) {
+      const query = openIssueQuery(repository, term);
+      if (typeof query !== "string") return query;
+      const out = await read([
+        "api", "search/issues", "--method", "GET", "-f", "q=" + query,
+        "-F", "per_page=" + ISSUE_SEARCH_PAGE_SIZE,
+      ], "open issues in " + repository, 4 * MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeOpenIssueSearch(out) : out;
     },
     content: (sha, path) => read(["api", "-H", "Accept: application/vnd.github.raw", contentsPath(sha, path)], contentLabel(sha, path), MAX_CONTENT_BYTES),
   };
