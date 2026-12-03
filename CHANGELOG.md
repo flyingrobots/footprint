@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Registry evidence for changed dependencies** (flyingrobots/footprint#168). The independent
+  `footprint.dependency_registry` result cites the registry's release fields and reports
+  unavailable facts within the shared remote-read budget.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 

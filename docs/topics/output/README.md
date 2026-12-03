@@ -192,6 +192,18 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
+### `footprint.dependency_registry` 1.0.0
+
+Emitted when the pinned manifest comparison identifies changed direct dependencies or unreadable manifests.
+Each package carries its manifest, lockfile, requested constraint, exact locked version when known,
+observations from public registry responses, and limitations. Each observation identifies the endpoint
+URL and response field. The digest covers the range, package records and unavailable manifest paths.
+
+The supported lockfiles are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
+`Cargo.lock`, and `uv.lock`. The report follows a dependency to the public registry only when the
+lock identifies an exact release. The registry and GitHub reads share a 32-request budget.
+`--no-registry` preserves the pinned dependency comparison and skips public registry requests.
+
 ### `footprint.overlap` 2.8.0
 
 The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.8.0

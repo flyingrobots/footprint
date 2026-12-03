@@ -1,8 +1,20 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { ISOLATED_GIT_ENV } from "./history.ts";
+import type { DependencyInputs } from "../src/ports/dependencies.ts";
+import { gitDependencyInputs } from "../src/adapters/dependency-input.ts";
+import { registryRecord, REGISTRY_SCHEMA, REGISTRY_TYPE } from "../src/adapters/output.ts";
+import { readDependencyRegistry } from "../src/dependency-registry.ts";
+import { remoteAllowance } from "../src/remote.ts";
+import { renderDependencyRegistry } from "../src/render.ts";
+import { numberCaptions } from "../src/report-sources.ts";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import { cargoLock, npmLock, pnpmLock, pypiLock } from "../src/adapters/dependency-locks.ts";
-import { cargoOwners, cargoRelease, npmRelease, pypiRelease } from "../src/adapters/registry.ts";
+import { cargoOwners, cargoRelease, dependencyRegistry, npmRelease, pypiRelease } from "../src/adapters/registry.ts";
 
 setDefaultTimeout(0);
 
@@ -72,4 +84,107 @@ test("the uv lock reader holds artifact paths and an exact registry version", ()
   expect(pypiLock(lock, "Example_Name")).toMatchObject({
     version: "2.3.4", artifacts: [{ url: "https://files.pythonhosted.org/example_name-2.3.4.whl", digest: "sha256:abcdef" }],
   });
+});
+
+test("prefers a changed lockfile, resolves direct version changes and excludes transitive updates", async () => {
+  const packageJson = JSON.stringify({ dependencies: { esbuild: "^0.28.0" } });
+  const map = new Map([
+    ["base:package.json", packageJson],
+    ["head:package.json", JSON.stringify({ dependencies: { esbuild: "^0.28.0", external: "github:example/project" } })],
+    ["base:package-lock.json", JSON.stringify({ packages: {
+      "node_modules/esbuild": { version: "0.28.0" },
+      "node_modules/hidden": { version: "0.1.0" },
+    } })],
+    ["head:package-lock.json", JSON.stringify({ packages: {
+      "node_modules/esbuild": { version: "0.28.1" },
+      "node_modules/hidden": { version: "0.2.0" },
+    } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changed = ["package.json", "package-lock.json"].map((path) => ({ path, added: 2, removed: 1, binary: false }));
+  const result = await gitDependencyInputs(reader).changedDependencies(changed, "base", "head", new Set());
+  expect(result.dependencies).toEqual([
+    { name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", lockfile: "package-lock.json",
+      previousVersion: "0.28.0", locked: { version: "0.28.1" } },
+    { name: "external", registry: "npm", manifest: "package.json", requested: "github:example/project",
+      lockfile: "package-lock.json", reason: "non_registry_source" },
+  ]);
+});
+
+test("uses the shared read allowance and records source URLs and unavailable packages", async () => {
+  const allowance = remoteAllowance(3);
+  expect(allowance.tryRead()).toBe(true);
+  const calls: string[] = [];
+  const registry = dependencyRegistry(allowance, async (url) => {
+    calls.push(url);
+    if (url.endsWith("/esbuild/0.28.1")) return fixture("npm-esbuild");
+    return { code: "registry.http", reason: "Registry returned HTTP 404." };
+  });
+  const inputs: DependencyInputs = {
+    dependencies: [
+      { name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", locked: { version: "0.28.1" } },
+      { name: "esbuild", registry: "npm", manifest: "nested/package.json", requested: "^0.28.0", locked: { version: "0.28.1" } },
+      { name: "gone", registry: "npm", manifest: "package.json", requested: "1.0.0", locked: { version: "1.0.0" } },
+      { name: "external", registry: "npm", manifest: "package.json", requested: "git+https://git.example/private", reason: "non_registry_source" },
+    ],
+    unavailableManifests: ["unreadable/package.json"],
+  };
+  const evidence = await readDependencyRegistry(inputs, registry);
+  expect(calls).toEqual(["https://registry.npmjs.org/esbuild/0.28.1", "https://registry.npmjs.org/esbuild"]);
+  const [esbuild, , gone, external] = evidence.packages;
+  expect(esbuild?.facts).toContainEqual({
+    label: "Declared install hooks", value: "postinstall", url: "https://registry.npmjs.org/esbuild/0.28.1", field: "scripts.preinstall, scripts.install, scripts.postinstall",
+  });
+  expect(esbuild?.limitations).toContainEqual({ field: "Published", reason: "Registry returned HTTP 404.", url: "https://registry.npmjs.org/esbuild" });
+  expect(gone?.limitations[0]?.reason).toContain("shared budget of 3 remote reads");
+  expect(external?.limitations[0]?.reason).toContain("outside the public registry");
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const record = registryRecord("base..head", evidence);
+  expect(ajv.validate(REGISTRY_SCHEMA, { ...record, t: 1, seq: 1, run: "fixture", _schema: REGISTRY_TYPE })).toBe(true);
+  const markdown = numberCaptions(renderDependencyRegistry(evidence, 4096), true);
+  expect(markdown.match(/\| `esbuild` \(npm\)/g)).toHaveLength(1);
+  expect(markdown).toContain("[registry](https://registry.npmjs.org/esbuild/0.28.1)");
+  expect(markdown).toContain("`gone` (npm)");
+});
+
+test("the offline CLI emits a distinct result and resolves the locked version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "footprint-registry-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: ISOLATED_GIT_ENV, encoding: "utf8" });
+  const commit = (message: string) => {
+    git("add", ".");
+    git("-c", "user.name=Footprint Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  git("init", "-q");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", dependencies: {} }));
+  commit("base");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", dependencies: { esbuild: "^0.28.0" } }));
+  writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: {
+    "node_modules/esbuild": { version: "0.28.1" },
+    "node_modules/hidden": { version: "0.2.0" },
+  } }));
+  commit("dependency");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const gitPath = Bun.which("git");
+  if (gitPath === null) throw Error("Git fixture needs git");
+  symlinkSync(gitPath, join(bin, "git"));
+  const invoke = (...flags: string[]) => execFileSync(process.execPath, [
+    join(import.meta.dir, "../src/cli.ts"), "HEAD^..HEAD", "--no-fetch", "--no-registry", ...flags,
+  ], { cwd: dir, env: { ...ISOLATED_GIT_ENV, PATH: bin, FOOTPRINT_GRAFT: "/missing-graft" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const results = invoke().trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.event === "result");
+  expect(results.map((line) => line._schema.id)).toEqual([
+    "footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.dependency_registry", "footprint.overlap",
+  ]);
+  const record = results.find((line) => line._schema.id === REGISTRY_TYPE.id);
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  expect(ajv.validate(REGISTRY_SCHEMA, record)).toBe(true);
+  expect(record.packages).toEqual([{
+    name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", lockfile: "package-lock.json",
+    locked_version: "0.28.1", facts: [], limitations: [{ field: "Registry lookup", reason: "Registry lookups were disabled for this run." }],
+  }]);
+  const report = invoke("--human");
+  expect(report).toContain("`esbuild` (npm) | `0.28.1`");
+  expect(report).toContain("Registry evidence for changed dependencies.");
 });

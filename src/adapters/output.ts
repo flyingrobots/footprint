@@ -21,6 +21,7 @@ import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
+import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { PullContacts } from "../pull-contacts.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -41,6 +42,8 @@ export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.8.0" } as const;
+export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
+export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -344,6 +347,18 @@ export function commentRecord(o: CommentOutcome) {
   };
 }
 
+export function registryRecord(range: string, evidence: DependencyRegistryResult) {
+  const packages = evidence.packages.map(({ name, registry, manifest, requested, lockfile, locked, previousVersion, reason, facts, limitations }) => ({
+    name, registry, manifest, requested: reason === "non_registry_source" ? "external source" : requested,
+    ...(lockfile === undefined ? {} : { lockfile }),
+    ...(locked === undefined ? {} : { locked_version: locked.version }),
+    ...(previousVersion === undefined ? {} : { previous_version: previousVersion }),
+    facts, limitations,
+  }));
+  const semantic = { range, packages, unavailable_manifests: evidence.unavailableManifests };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 /** What `footprint comment --human` prints for its result. */
 export function commentProse(o: CommentOutcome): string {
   const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
@@ -388,6 +403,7 @@ interface Human {
   landing: string;
   blast: string;
   overlap: string;
+  registry: string;
   comment: CommentOutcome | null;
 }
 
@@ -414,6 +430,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
         case "overlap":
           human.overlap = r.markdown;
           run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "dependency_registry":
+          human.registry = r.markdown;
+          run.result(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;
@@ -447,7 +467,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -463,10 +483,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // In a partial clone, git itself fetches the blobs the composition's diff and the call-site
         // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
         // partial clone is a stated limitation for merges and the symbol level).
-        effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
+        effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -488,7 +508,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n"), true));
+      return noMentions(numberCaptions([human.overlap, human.blast, evidence, ...(human.registry === "" ? [] : [human.registry]), changedFiles, human.landing].join("\n\n"), true));
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.

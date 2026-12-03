@@ -85,6 +85,23 @@ export interface RemoteApi {
   readonly timeoutMs: number;
 }
 
+export interface RemoteAllowance {
+  readonly limit: number;
+  tryRead(): boolean;
+}
+
+export function remoteAllowance(limit: number = REMOTE_BUDGET): RemoteAllowance {
+  let used = 0;
+  return {
+    limit,
+    tryRead() {
+      if (used >= limit) return false;
+      used += 1;
+      return true;
+    },
+  };
+}
+
 /** How a compare is named in a reason. */
 export function compareLabel(base: string, head: string): string {
   return `the compare ${base.slice(0, 12)}...${head.slice(0, 12)}`;
@@ -100,8 +117,10 @@ export function contentLabel(sha: string, path: string): string {
  * run (counted when started, cached by request), each under the adapter's deadline. After a rate
  * limit no further call is made.
  */
-export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): Remote {
-  const budget = opts.budget ?? REMOTE_BUDGET;
+export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance?: RemoteAllowance } = {}): Remote {
+  const allowance = opts.allowance ?? remoteAllowance(opts.budget);
+  const budget = allowance.limit;
+  const readLabel = opts.allowance === undefined ? "gh api call" : "remote read";
   let calls = 0;
   let limited: Failure | null = null;
   const compares = new Map<string, Promise<RemoteCompare | Failure>>();
@@ -114,7 +133,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number } = {}): R
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
   const refused = (what: string): Failure | null => {
     if (limited !== null) return limited;
-    if (calls >= budget) return { code: "gh.budget_spent", reason: `the run's budget of ${budget} gh api call${budget === 1 ? "" : "s"} was spent before ${what} was read` };
+    if (!allowance.tryRead()) return { code: "gh.budget_spent", reason: `the run's budget of ${budget} ${readLabel}${budget === 1 ? "" : "s"} was spent before ${what} was read` };
     calls += 1;
     return null;
   };
