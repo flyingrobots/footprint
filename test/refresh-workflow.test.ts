@@ -1,0 +1,79 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parse } from "yaml";
+
+setDefaultTimeout(0);
+
+const workflows = join(import.meta.dir, "../.github/workflows");
+const read = (name: string) => parse(readFileSync(join(workflows, name), "utf8"));
+
+test("one serialized workflow performs a bounded refresh using the observed head", () => {
+  const workflow = read("footprint.yml");
+  expect(workflow.concurrency.group).toContain("github.event.pull_request.number");
+  expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  expect(Object.keys(workflow.jobs)).toEqual(["initial", "refresh"]);
+  expect(workflow.jobs.initial.with.phase).toBe(0);
+  const refresh = workflow.jobs.refresh;
+  expect(refresh.needs).toBe("initial");
+  expect(refresh.if).toContain("needs.initial.outputs.observed-head");
+  expect(refresh.with.phase).toBe(1);
+  expect(refresh.with.head).toContain("needs.initial.outputs.observed-head");
+  expect(refresh.with.base).toContain("needs.initial.outputs.observed-base");
+
+  const attempt = read("footprint-attempt.yml");
+  expect(attempt.on.workflow_call.outputs["observed-head"].value).toContain("jobs.publish.outputs.observed-head");
+  expect(attempt.jobs.evaluate.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+  expect(attempt.jobs.publish.permissions).toEqual({ contents: "read", "pull-requests": "write" });
+  expect(attempt.jobs.publish.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  expect(attempt.jobs.publish.outputs["observed-head"]).toContain("steps.publish.outputs.observed-head");
+});
+
+test("the publish step shows movement, then the refresh replaces its notice in place", () => {
+  const workflow = read("footprint-attempt.yml");
+  const publish = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "publish");
+  const root = resolve(import.meta.dir, "..");
+  const workspace = mkdtempSync(join(tmpdir(), "footprint-managed-publish-"));
+  symlinkSync(root, join(workspace, "footprint-tool"));
+  const state = join(workspace, "gh.json");
+  const report = join(workspace, "report.md");
+  const output = join(workspace, "output");
+  const summary = join(workspace, "summary");
+  const prior = "a".repeat(40);
+  const head = "b".repeat(40);
+  const base = "c".repeat(40);
+  const issuer = "d".repeat(64);
+  writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base, comments: [], calls: [] }));
+  const writeReport = (revision: string, phase: number) => writeFileSync(report,
+    "# Footprint\n\n## Status and facts\n\nEvaluation evidence.\n\nEvaluated head `" + revision +
+    "` · `2026-12-02T08:08:06.12" + phase + "Z`\n\n<!-- footprint:publication/1: " + issuer + " 10 1 " + phase + " -->\n");
+  const run = (revision: string, phase: string) => Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
+    cwd: workspace,
+    env: {
+      ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
+      XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
+      GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: workspace,
+      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: revision, PHASE: phase,
+    },
+  });
+  const comments = () => JSON.parse(readFileSync(state, "utf8")).comments as { id: number; body: string }[];
+
+  writeReport(prior, 0);
+  const first = run(prior, "0");
+  expect(first.exitCode, first.stderr.toString()).toBe(0);
+  expect(readFileSync(output, "utf8")).toBe("observed-head=" + head + "\nobserved-base=" + base + "\n");
+  expect(comments()).toHaveLength(1);
+  const stale = comments()[0];
+  expect(stale?.body).toContain("PR head moved since evaluation");
+  expect(stale?.body).toContain(prior);
+  expect(stale?.body).toContain(head);
+
+  writeReport(head, 1);
+  const retry = run(head, "1");
+  expect(retry.exitCode, retry.stderr.toString()).toBe(0);
+  expect(comments()).toHaveLength(1);
+  expect(comments()[0]?.id).toBe(stale?.id);
+  expect(comments()[0]?.body).toContain("Refresh after observed head movement");
+  expect(comments()[0]?.body).not.toContain("PR head moved since evaluation");
+});
