@@ -1,4 +1,5 @@
-import { cellText, codeSpan } from "./cell.ts";
+import { cellText, codeSpan, noMentions } from "./cell.ts";
+import { caption } from "./report-sources.ts";
 import type { TestSide } from "./ports/tests.ts";
 import type { ComparisonOutcome, TestComparison, TestComparisonResult, TestLimitation } from "./test-results.ts";
 
@@ -62,10 +63,10 @@ function testRow(row: TestComparison): string {
 }
 
 export function renderTestResults(result: TestComparisonResult, budget: number): string {
-  const header = [
+  const header = noMentions([
     "### CI test results",
     [sourceLine("Base", result.evidence.base), sourceLine("Head", result.evidence.head)].join("\n"),
-  ].join("\n\n");
+  ].join("\n\n"));
   const omitted = "\n\nAdditional CI test evidence is available in the Footprint result.";
   if (header.length + omitted.length > budget) return "### CI test results\n\nSee the Footprint result for the scoped CI evidence.";
 
@@ -74,7 +75,7 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
   for (const limitation of result.limitations) {
     const evidence = result.evidence[limitation.side];
     if (evidence.state === "unavailable" && evidence.reason === limitation.reason) continue;
-    const line = "\n" + limitationLine(limitation);
+    const line = noMentions("\n" + limitationLine(limitation));
     if (markdown.length + line.length + omitted.length > budget) {
       truncated = true;
       continue;
@@ -84,15 +85,19 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
 
   const rows = [...result.comparisons].sort((a, b) => Number(b.outcome === "passed-to-failed") - Number(a.outcome === "passed-to-failed"));
   const table = "\n\n| Test | Context | Base observations | Head observations | Comparison |\n| --- | --- | --- | --- | --- |";
+  const tableSource = "\n\n" + caption(
+    "Table", "Observed CI test comparisons.",
+    "Results attributed to the selected GitHub App and checked-out commits, paired by test identity and context using the latest recorded attempt.",
+  );
   let added = false;
   for (const row of rows) {
     const line = (added ? "" : table) + "\n" + testRow(row);
-    if (markdown.length + line.length + omitted.length > budget) {
+    if (markdown.length + line.length + tableSource.length + omitted.length > budget) {
       truncated = true;
       continue;
     }
     markdown += line;
     added = true;
   }
-  return markdown + (truncated ? omitted : "");
+  return markdown + (added ? tableSource : "") + (truncated ? omitted : "");
 }
