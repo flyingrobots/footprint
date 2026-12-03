@@ -1,0 +1,1731 @@
+"""
+The nine published wire contracts.
+A field's presence is independent of the JSON kinds its value may take.
+A rule without a kind constrains an enclosing value without declaring its shape.
+"""
+directive @contract(document: Document!, rule: Rule, definitions: [Definition!]) on OBJECT
+directive @wire(required: Boolean!, rule: Rule!) on FIELD_DEFINITION
+
+scalar WireValue
+
+input Document {
+  id: String!
+  title: String!
+  description: String
+}
+input Definition {
+  name: String!
+  rule: Rule!
+}
+input Property {
+  name: String!
+  rule: Rule!
+}
+enum Kind { STRING INTEGER NUMBER BOOLEAN NULL ARRAY OBJECT }
+enum MatchMode { ECMASCRIPT_UNICODE_SEARCH }
+enum Format { URI DATE_TIME }
+input Pattern {
+  source: String!
+  mode: MatchMode!
+}
+input Literal {
+  text: String
+  number: Float
+  flag: Boolean
+  nullValue: Boolean
+}
+
+input Rule {
+  unrestricted: Boolean
+  kinds: [Kind!]
+  description: String
+  properties: [Property!]
+  required: [String!]
+  additional: Boolean
+  items: Rule
+  minItems: Int
+  maxItems: Int
+  uniqueItems: Boolean
+  minLength: Int
+  maxLength: Int
+  minimum: Float
+  maximum: Float
+  pattern: Pattern
+  format: Format
+  literal: Literal
+  choices: [Literal!]
+  reference: String
+  all: [Rule!]
+  any: [Rule!]
+  one: [Rule!]
+  ifValue: Rule
+  thenValue: Rule
+  elseValue: Rule
+  not: Rule
+}
+
+
+type Composition @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.composition/1.7.0", title: "footprint.composition 1.7.0", description: "The result of a footprint run: what the change touches, by file kind, with the gut check, structural summary, source, Markdown and configuration hunk placements, test declarations, and target containment evidence. Composition totals are computed from git diff --numstat."}
+  rule: {kinds: [OBJECT]}
+  definitions: [
+      {
+        name: "testDeclaration"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "name", "line"]
+          additional: false
+          properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "name", rule: {kinds: [STRING]}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}]
+        }
+      },
+      {name: "commit", rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+      {
+        name: "lineRange"
+        rule: {
+          kinds: [OBJECT]
+          required: ["start", "count"]
+          additional: false
+          properties: [{name: "start", rule: {kinds: [INTEGER], minimum: 0}}, {name: "count", rule: {kinds: [INTEGER], minimum: 0}}]
+          ifValue: {properties: [{name: "count", rule: {minimum: 1}}]}
+          thenValue: {properties: [{name: "start", rule: {minimum: 1}}]}
+        }
+      },
+      {
+        name: "failure"
+        rule: {
+          kinds: [OBJECT]
+          required: ["code", "reason"]
+          additional: false
+          properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+        }
+      },
+      {
+        name: "sourceFile"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "hunks"]
+          additional: false
+          properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "previous_path", rule: {kinds: [STRING], minLength: 1}}, {name: "hunks", rule: {kinds: [ARRAY, NULL], items: {reference: "hunk"}}}, {name: "reason", rule: {reference: "failure"}}]
+          ifValue: {properties: [{name: "hunks", rule: {kinds: [NULL]}}]}
+          thenValue: {required: ["reason"]}
+          elseValue: {not: {required: ["reason"]}}
+        }
+      },
+      {
+        name: "hunk"
+        rule: {
+          kinds: [OBJECT]
+          required: ["base", "head", "side", "placement"]
+          additional: false
+          properties: [{name: "base", rule: {reference: "lineRange"}}, {name: "head", rule: {reference: "lineRange"}}, {name: "side", rule: {choices: [{text: "base"}, {text: "head"}]}}, {name: "placement", rule: {reference: "placement"}}]
+          ifValue: {properties: [{name: "side", rule: {literal: {text: "base"}}}]}
+          thenValue: {properties: [{name: "base", rule: {properties: [{name: "count", rule: {minimum: 1}}]}}]}
+          elseValue: {properties: [{name: "base", rule: {properties: [{name: "count", rule: {literal: {number: 0}}}]}}, {name: "head", rule: {properties: [{name: "count", rule: {minimum: 1}}]}}]}
+        }
+      },
+      {
+        name: "markdownFile"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "hunks"]
+          additional: false
+          properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "previous_path", rule: {kinds: [STRING], minLength: 1}}, {name: "hunks", rule: {kinds: [ARRAY, NULL], items: {reference: "markdownHunk"}}}, {name: "reason", rule: {reference: "failure"}}]
+          ifValue: {properties: [{name: "hunks", rule: {kinds: [NULL]}}]}
+          thenValue: {required: ["reason"]}
+          elseValue: {not: {required: ["reason"]}}
+        }
+      },
+      {
+        name: "markdownHunk"
+        rule: {
+          kinds: [OBJECT]
+          required: ["base", "head", "locations"]
+          additional: false
+          properties: [{name: "base", rule: {reference: "lineRange"}}, {name: "head", rule: {reference: "lineRange"}}, {name: "locations", rule: {kinds: [ARRAY], minItems: 1, items: {reference: "markdownLocation"}}}]
+        }
+      },
+      {
+        name: "markdownLocation"
+        rule: {
+          one: [
+            {
+              kinds: [OBJECT]
+              required: ["kind", "path", "line", "new"]
+              additional: false
+              properties: [{name: "kind", rule: {literal: {text: "heading"}}}, {name: "path", rule: {kinds: [ARRAY], minItems: 1, items: {kinds: [STRING]}}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}, {name: "new", rule: {kinds: [BOOLEAN]}}]
+            },
+            {reference: "outside"},
+            {reference: "unplaced"}
+          ]
+        }
+      },
+      {
+        name: "placement"
+        rule: {
+          one: [
+            {
+              kinds: [OBJECT]
+              required: ["kind", "name", "symbol_kind"]
+              additional: false
+              properties: [{name: "kind", rule: {literal: {text: "symbol"}}}, {name: "name", rule: {kinds: [STRING], minLength: 1}}, {name: "symbol_kind", rule: {kinds: [STRING], minLength: 1}}]
+            },
+            {reference: "outside"},
+            {reference: "unplaced"}
+          ]
+        }
+      },
+      {
+        name: "outside"
+        rule: {
+          kinds: [OBJECT]
+          required: ["kind"]
+          additional: false
+          properties: [{name: "kind", rule: {literal: {text: "outside"}}}]
+        }
+      },
+      {
+        name: "unplaced"
+        rule: {
+          kinds: [OBJECT]
+          required: ["kind", "code", "reason"]
+          additional: false
+          properties: [{name: "kind", rule: {literal: {text: "unplaced"}}}, {name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+        }
+      },
+      {
+        name: "configFile"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "format", "status", "hunks"]
+          additional: false
+          properties: [
+            {name: "path", rule: {kinds: [STRING], minLength: 1}},
+            {name: "previous_path", rule: {kinds: [STRING], minLength: 1}},
+            {name: "format", rule: {choices: [{text: "json"}, {text: "yaml"}]}},
+            {name: "status", rule: {choices: [{text: "parsed"}, {text: "unparsed"}, {text: "unavailable"}]}},
+            {name: "hunks", rule: {kinds: [ARRAY, NULL]}},
+            {name: "reason", rule: {reference: "failure"}},
+            {
+              name: "issues"
+              rule: {
+                kinds: [ARRAY]
+                minItems: 1
+                maxItems: 2
+                items: {reference: "configIssue"}
+              }
+            }
+          ]
+          one: [{properties: [{name: "status", rule: {literal: {text: "parsed"}}}, {name: "hunks", rule: {kinds: [ARRAY], items: {reference: "configHunk"}}}], not: {any: [{required: ["reason"]}, {required: ["issues"]}]}}, {required: ["issues"], properties: [{name: "status", rule: {literal: {text: "unparsed"}}}, {name: "hunks", rule: {kinds: [ARRAY], items: {reference: "configHunkRange"}}}], not: {required: ["reason"]}}, {required: ["reason"], properties: [{name: "status", rule: {literal: {text: "unavailable"}}}, {name: "hunks", rule: {kinds: [NULL]}}], not: {required: ["issues"]}}]
+        }
+      },
+      {
+        name: "configIssue"
+        rule: {
+          kinds: [OBJECT]
+          required: ["side", "code", "reason"]
+          additional: false
+          properties: [{name: "side", rule: {choices: [{text: "base"}, {text: "head"}]}}, {name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+        }
+      },
+      {
+        name: "configHunkRange"
+        rule: {
+          kinds: [OBJECT]
+          required: ["base", "head"]
+          additional: false
+          properties: [{name: "base", rule: {reference: "lineRange"}}, {name: "head", rule: {reference: "lineRange"}}]
+        }
+      },
+      {
+        name: "configHunk"
+        rule: {
+          kinds: [OBJECT]
+          required: ["base", "head", "edits"]
+          additional: false
+          properties: [{name: "base", rule: {reference: "lineRange"}}, {name: "head", rule: {reference: "lineRange"}}, {name: "edits", rule: {kinds: [ARRAY], items: {reference: "configEdit"}}}]
+        }
+      },
+      {
+        name: "configEdit"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "before", "after", "dependency_bump"]
+          additional: false
+          properties: [{name: "path", rule: {kinds: [ARRAY], items: {one: [{kinds: [STRING]}, {kinds: [INTEGER], minimum: 0}, {reference: "configYamlKey"}]}}}, {name: "before", rule: {reference: "configValueSnapshot"}}, {name: "after", rule: {reference: "configValueSnapshot"}}, {name: "dependency_bump", rule: {kinds: [BOOLEAN]}}]
+        }
+      },
+      {
+        name: "configValueSnapshot"
+        rule: {
+          one: [
+            {
+              kinds: [OBJECT]
+              required: ["kind"]
+              additional: false
+              properties: [{name: "kind", rule: {literal: {text: "absent"}}}]
+            },
+            {reference: "configPresentValue"}
+          ]
+        }
+      },
+      {
+        name: "configPresentValue"
+        rule: {
+          one: [
+            {
+              kinds: [OBJECT]
+              required: ["kind", "value"]
+              additional: false
+              properties: [{name: "kind", rule: {literal: {text: "value"}}}, {name: "value", rule: {unrestricted: true}}]
+            },
+            {reference: "configExactNumber"},
+            {
+              kinds: [OBJECT]
+              required: ["kind", "entries"]
+              additional: false
+              properties: [
+                {name: "kind", rule: {literal: {text: "mapping"}}},
+                {
+                  name: "entries"
+                  rule: {
+                    kinds: [ARRAY]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["key", "value"]
+                      additional: false
+                      properties: [{name: "key", rule: {any: [{kinds: [STRING, NUMBER, BOOLEAN, NULL]}, {reference: "configExactNumber"}, {reference: "configYamlFloatKey"}]}}, {name: "value", rule: {reference: "configPresentValue"}}]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              kinds: [OBJECT]
+              required: ["kind", "items"]
+              additional: false
+              properties: [{name: "kind", rule: {literal: {text: "sequence"}}}, {name: "items", rule: {kinds: [ARRAY], items: {reference: "configPresentValue"}}}]
+            }
+          ]
+        }
+      },
+      {
+        name: "configExactNumber"
+        rule: {
+          kinds: [OBJECT]
+          required: ["kind", "decimal"]
+          additional: false
+          properties: [{name: "kind", rule: {literal: {text: "number"}}}, {name: "decimal", rule: {kinds: [STRING], pattern: {source: "^-?(?:0|[1-9][0-9]*)(?:[.][0-9]+)?(?:e-?[0-9]+)?$", mode: ECMASCRIPT_UNICODE_SEARCH}}}]
+        }
+      },
+      {
+        name: "configYamlKey"
+        rule: {
+          kinds: [OBJECT]
+          required: ["kind", "value"]
+          additional: false
+          properties: [{name: "kind", rule: {literal: {text: "yaml_key"}}}, {name: "value", rule: {any: [{kinds: [NUMBER, BOOLEAN, NULL]}, {reference: "configExactNumber"}]}}, {name: "yaml_type", rule: {literal: {text: "float"}}}]
+        }
+      },
+      {
+        name: "configYamlFloatKey"
+        rule: {
+          kinds: [OBJECT]
+          required: ["kind", "value"]
+          additional: false
+          properties: [{name: "kind", rule: {literal: {text: "yaml_float"}}}, {name: "value", rule: {any: [{kinds: [NUMBER]}, {reference: "configExactNumber"}]}}]
+        }
+      }
+    ]
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1, description: "The git range compared, as given to git diff"})
+  composition: WireValue @wire(required: true, rule: {kinds: [OBJECT], required: ["files", "added", "removed", "binaryFiles", "byCategory"], properties: [{name: "files", rule: {kinds: [INTEGER], minimum: 0}}, {name: "added", rule: {kinds: [INTEGER], minimum: 0}}, {name: "removed", rule: {kinds: [INTEGER], minimum: 0}}, {name: "binaryFiles", rule: {kinds: [INTEGER], minimum: 0}}, {name: "byCategory", rule: {kinds: [ARRAY], items: {kinds: [OBJECT], required: ["category", "files", "added", "removed", "share"], properties: [{name: "category", rule: {choices: [{text: "source"}, {text: "test"}, {text: "docs"}, {text: "config"}, {text: "ci"}, {text: "generated"}, {text: "assets"}]}}, {name: "files", rule: {kinds: [INTEGER], minimum: 1}}, {name: "added", rule: {kinds: [INTEGER], minimum: 0}}, {name: "removed", rule: {kinds: [INTEGER], minimum: 0}}, {name: "share", rule: {kinds: [NUMBER], minimum: 0, maximum: 100}}]}}}]})
+  gut_check: WireValue @wire(required: true, rule: {kinds: [OBJECT], required: ["headline", "flags"], properties: [{name: "headline", rule: {kinds: [STRING], minLength: 1}}, {name: "flags", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}, description: "Observations, never verdicts"}}]})
+  structural: WireValue @wire(required: true, rule: {kinds: [OBJECT], required: ["available"], properties: [{name: "available", rule: {kinds: [BOOLEAN], description: "False when graft could not be resolved or failed; the section is stated, never omitted"}}, {name: "structural", rule: {kinds: [INTEGER], minimum: 0}}, {name: "formatting", rule: {kinds: [INTEGER], minimum: 0}}, {name: "symbolsAdded", rule: {kinds: [INTEGER], minimum: 0}}, {name: "symbolsRemoved", rule: {kinds: [INTEGER], minimum: 0}}, {name: "symbolsChanged", rule: {kinds: [INTEGER], minimum: 0}}, {name: "breakingChanges", rule: {kinds: [ARRAY], items: {kinds: [STRING]}}}]})
+  hunk_placements: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["base_commit", "head_commit", "outline_budget", "outlines_run", "files"]
+      additional: false
+      properties: [{name: "base_commit", rule: {reference: "commit", description: "The commit used for base-side ranges, or null when the comparison could not be pinned."}}, {name: "head_commit", rule: {reference: "commit", description: "The commit used for head-side ranges, or null when the comparison could not be pinned."}}, {name: "outline_budget", rule: {kinds: [INTEGER], minimum: 0}}, {name: "outlines_run", rule: {kinds: [INTEGER], minimum: 0}}, {name: "files", rule: {kinds: [ARRAY], items: {reference: "sourceFile"}}}]
+    })
+  markdown_placements: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["base_commit", "head_commit", "files"]
+      additional: false
+      properties: [{name: "base_commit", rule: {reference: "commit"}}, {name: "head_commit", rule: {reference: "commit"}}, {name: "files", rule: {kinds: [ARRAY], items: {reference: "markdownFile"}}}]
+    })
+  config_placements: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["base_commit", "head_commit", "files"]
+      additional: false
+      properties: [{name: "base_commit", rule: {reference: "commit"}}, {name: "head_commit", rule: {reference: "commit"}}, {name: "files", rule: {kinds: [ARRAY], items: {reference: "configFile"}}}]
+    })
+  test_declarations: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["added", "removed", "unavailable"]
+      additional: false
+      properties: [
+        {name: "added", rule: {kinds: [ARRAY], items: {reference: "testDeclaration"}}},
+        {name: "removed", rule: {kinds: [ARRAY], items: {reference: "testDeclaration"}}},
+        {
+          name: "unavailable"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["path", "side", "code", "reason"]
+              additional: false
+              properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "side", rule: {choices: [{text: "base"}, {text: "head"}, {text: "both"}]}}, {name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+            }
+          }
+        }
+      ]
+    })
+  moved_blocks: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      additional: false
+      required: ["status", "added", "removed", "files", "unmeasured"]
+      properties: [
+        {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+        {name: "added", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "removed", rule: {kinds: [INTEGER], minimum: 0}},
+        {
+          name: "files"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              additional: false
+              required: ["path", "added", "removed", "sources"]
+              properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "added", rule: {kinds: [INTEGER], minimum: 0}}, {name: "removed", rule: {kinds: [INTEGER], minimum: 0}}, {name: "sources", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}}]
+            }
+          }
+        },
+        {name: "unmeasured", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}},
+        {
+          name: "reason"
+          rule: {
+            kinds: [OBJECT]
+            additional: false
+            required: ["code", "reason"]
+            properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+          }
+        }
+      ]
+    })
+  whitespace: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      additional: false
+      required: ["status", "added", "removed", "files"]
+      properties: [
+        {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+        {name: "added", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "removed", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "reason", rule: {kinds: [STRING], minLength: 1}},
+        {
+          name: "files"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              one: [
+                {
+                  kinds: [OBJECT]
+                  additional: false
+                  required: ["path", "status", "added", "removed"]
+                  properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "status", rule: {literal: {text: "measured"}}}, {name: "added", rule: {kinds: [INTEGER], minimum: 0}}, {name: "removed", rule: {kinds: [INTEGER], minimum: 0}}]
+                },
+                {
+                  kinds: [OBJECT]
+                  additional: false
+                  required: ["path", "status"]
+                  properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "status", rule: {literal: {text: "not_applicable"}}}]
+                },
+                {
+                  kinds: [OBJECT]
+                  additional: false
+                  required: ["path", "status", "reason"]
+                  properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "status", rule: {literal: {text: "unavailable"}}}, {name: "reason", rule: {choices: [{text: "increased_count"}, {text: "identity_changed"}, {text: "numstat_failed"}]}}]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    })
+  target_containment: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["target_ref", "target_commit", "status", "contained_files", "unavailable_files", "merged_pull_requests"]
+      additional: false
+      properties: [{name: "target_ref", rule: {kinds: [STRING], minLength: 1}}, {name: "target_commit", rule: {reference: "commit"}}, {name: "status", rule: {choices: [{text: "contained"}, {text: "not_contained"}, {text: "unavailable"}, {text: "no_changes"}]}}, {name: "contained_files", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}, uniqueItems: true}}, {name: "unavailable_files", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}, uniqueItems: true}}, {name: "merged_pull_requests", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}, uniqueItems: true}}]
+    })
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements, markdown_placements, config_placements, test_declarations, moved_blocks, whitespace and target_containment (spec §7.1)"})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.composition"}}}, {name: "version", rule: {literal: {text: "1.7.0"}}}]
+    })
+}
+
+type Landing @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.landing/1.1.0", title: "footprint.landing 1.1.0", description: "How a change lands: what the diff itself says must be looked at before merging, and the steps to take after, read from the repository's own RELEASE.md and AGENTS.md rather than invented. Every figure and every step is computed or quoted; nothing here is estimated or inferred."}
+  rule: {kinds: [OBJECT]}
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1, description: "The git range compared, as given to git diff"})
+  before_merge: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      description: "Observations about the changed files themselves. Never a verdict and never a gate."
+      required: ["items", "guards", "unguarded", "unguarded_because"]
+      properties: [
+        {
+          name: "items"
+          rule: {
+            kinds: [ARRAY]
+            description: "One entry per before-merge rule that matched the changed-file list, in rule order"
+            items: {
+              kinds: [OBJECT]
+              required: ["kind", "paths", "says"]
+              properties: [
+                {name: "kind", rule: {choices: [{text: "migration"}, {text: "generated"}, {text: "regenerate"}, {text: "contract"}], description: "migration: a changed file matches a migration path pattern. generated: a changed file classifies as generated. regenerate: a dependency manifest changed with no lockfile beside it in the same change."}},
+                {
+                  name: "paths"
+                  rule: {
+                    kinds: [ARRAY]
+                    minItems: 1
+                    items: {kinds: [STRING], minLength: 1}
+                    description: "The changed files that matched, in diff order"
+                  }
+                },
+                {name: "says", rule: {kinds: [STRING], minLength: 1, description: "What matched and what it means for the merge, naming the paths"}}
+              ]
+            }
+          }
+        },
+        {name: "guards", rule: {kinds: [ARRAY], description: "The changed files that match the guard rule, in diff order; one entry per file, with the first matching kind", items: {kinds: [OBJECT], required: ["path", "kind"], properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "kind", rule: {choices: [{text: "migration"}, {text: "flag"}, {text: "version"}]}}]}}},
+        {name: "unguarded", rule: {kinds: [BOOLEAN], description: "True when at least one changed file classifies as source and no changed file matches the guard rule. The rule is path patterns only, documented in docs/topics/landing/README.md; it is never a judgement about the change."}},
+        {name: "unguarded_because", rule: {kinds: [STRING], minLength: 1, description: "Why the change is, or is not, unguarded; always stated, naming the guards found or the rule that found none"}}
+      ]
+    })
+  after_merge: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      description: "Steps read from the repository, never invented."
+      required: ["read", "steps", "declared", "nothing_to_do", "statement"]
+      properties: [{name: "read", rule: {kinds: [ARRAY], description: "Every document footprint looked in, in the order it read them, whether or not it was there", items: {kinds: [OBJECT], required: ["file", "present", "headings"], properties: [{name: "file", rule: {kinds: [STRING], minLength: 1}}, {name: "present", rule: {kinds: [BOOLEAN]}}, {name: "headings", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}, description: "The headings inside the document's landing sections, including the heading that opened each one"}}]}}}, {name: "steps", rule: {kinds: [ARRAY], description: "The steps that apply to this change, in document order, each quoting the document verbatim", items: {kinds: [OBJECT], required: ["step", "file", "heading"], properties: [{name: "step", rule: {kinds: [STRING], minLength: 1, description: "The list item as the document wrote it"}}, {name: "file", rule: {kinds: [STRING], minLength: 1, description: "The document it was read from"}}, {name: "heading", rule: {kinds: [STRING], minLength: 1, description: "The nearest heading above it"}}]}}}, {name: "declared", rule: {kinds: [BOOLEAN], description: "True when any document read declared at least one step. False means the fallback was stated, not that there is nothing to do."}}, {name: "nothing_to_do", rule: {kinds: [BOOLEAN], description: "True when the change touches no executable surface, so no declared step applies; `statement` then says so plainly"}}, {name: "statement", rule: {kinds: [STRING], minLength: 1, description: "The one plain sentence: the steps and where they came from, the stated fallback, or that there is nothing to do after merge"}}]
+    })
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "SHA-256 over the canonical JSON of range, before_merge and after_merge (spec §7.1)"})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.landing"}}}, {name: "version", rule: {literal: {text: "1.1.0"}}}]
+    })
+}
+
+type BlastRadius @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.blast_radius/1.7.0", title: "footprint.blast_radius 1.7.0", description: "The export-surface diff of a footprint run: the exported symbols added, removed and signature-changed between the compared refs, each with the call sites of its name, and the changed files in languages that could not be analysed at all. Every symbol comes from graft's CLI contract `graft struct exports --json` (`graft.cli.struct_exports` 1.0.0); footprint derives the counts, the ordering, and the call sites. The call sites are footprint's own conservative whole-word identifier scan of the tracked files of the working tree -- no graft contract answers with a call site's line -- so they include the declaration itself and a mention in a comment, a string or prose, and they cannot see a call through dynamic dispatch or a re-export under another name. Each call site also names the system that contains it and carries a mitigation derived from reported facts alone, and exports.call_site_systems names the grouping rule, the mitigation derivation and every system with its call-site count. When graft is unavailable the exports section is stated as unavailable with a reason, never omitted, and the same holds for the scan. unanalysed_languages is independent of graft: it is present and empty when every changed file was in a supported language."}
+  rule: {kinds: [OBJECT]}
+  definitions: [
+      {
+        name: "contribution_failure"
+        rule: {
+          kinds: [OBJECT]
+          required: ["code", "reason"]
+          additional: false
+          properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+        }
+      },
+      {name: "commit", rule: {kinds: [STRING], pattern: {source: "^(?:[a-f0-9]{40}|[a-f0-9]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+      {
+        name: "symbols"
+        rule: {
+          kinds: [ARRAY]
+          items: {
+            kinds: [OBJECT]
+            required: ["symbol", "file"]
+            additional: false
+            properties: [
+              {name: "symbol", rule: {kinds: [STRING], minLength: 1, description: "The exported symbol's name, as graft reported it"}},
+              {name: "file", rule: {kinds: [STRING], minLength: 1, description: "The file the symbol is exported from, repository-relative"}},
+              {name: "kind", rule: {kinds: [STRING], minLength: 1, description: "graft's kind for the symbol (function, interface, field, export, ...); graft's vocabulary, not footprint's"}},
+              {name: "signature", rule: {kinds: [STRING], description: "The signature at head, verbatim from graft, newlines and all"}},
+              {name: "previous_signature", rule: {kinds: [STRING], description: "The signature at base, present only on a signature change graft reported one for"}},
+              {
+                name: "call_site_counts"
+                rule: {
+                  kinds: [OBJECT]
+                  description: "Observed matching lines partitioned by Footprint's file classifier, including declarations and retaining any limits of the underlying scan."
+                  required: ["test", "non_test"]
+                  additional: false
+                  properties: [{name: "test", rule: {kinds: [INTEGER], minimum: 0}}, {name: "non_test", rule: {kinds: [INTEGER], minimum: 0}}]
+                }
+              },
+              {
+                name: "call_sites"
+                rule: {
+                  kinds: [ARRAY]
+                  description: "Where the symbol's name occurs as a whole word in the tracked, non-binary files of the working tree, ordered by file then line, one entry per line however many times it occurs on that line. Each one names the system that contains it and carries its row's mitigation. Empty means the scan found none, which is reported rather than dropped; absent means no scan ran, which `call_site_scan.reason` states."
+                  items: {
+                    kinds: [OBJECT]
+                    required: ["file", "line", "system", "mitigation", "mitigation_basis"]
+                    additional: false
+                    properties: [{name: "file", rule: {kinds: [STRING], minLength: 1, description: "Repository-relative path, as `git ls-files` printed it"}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1, description: "1-based line number, as `grep -n` would print it"}}, {name: "system", rule: {kinds: [STRING], minLength: 1, description: "The workspace package containing the file, its first directory when outside a package, or \"(unassigned)\" when it has neither."}}, {name: "mitigation", rule: {kinds: [STRING], minLength: 1, description: "This row's mitigation, derived from two reported facts and nothing else -- whether the call site is in the symbol's own declaring file, and what footprint's classification calls the file. Exactly one of three forms: the literal \"None needed\"; \"Call site in <system>, outside the changed file.\"; or \"Call site outside every known system, outside the changed file.\". Never a judgement about importance, risk or coverage, and never advice: footprint reports and does not judge."}}, {name: "mitigation_basis", rule: {choices: [{text: "declaring_file"}, {text: "test_file"}, {text: "other_system"}, {text: "unassigned"}], description: "Which fact chose the mitigation, so the derivation is checkable from the record. declaring_file: the call site is in the very file the symbol is exported from. test_file: footprint's classification calls the call site's file a test. other_system: any other call site, inside a system. unassigned: any other call site, in no system. The first two are \"None needed\"."}}]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1, description: "The git range compared, as given to git diff"})
+  target_identifier_matches: WireValue @wire(required: false, rule: {
+      description: "Whole-word identifier matches measured in the pinned target tree after complete added-line evidence."
+      kinds: [OBJECT]
+      required: ["target_commit", "repository", "status", "symbols", "skipped_candidate_files"]
+      additional: false
+      properties: [
+        {name: "target_commit", rule: {reference: "commit"}},
+        {name: "repository", rule: {kinds: [STRING, NULL]}},
+        {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+        {name: "skipped_candidate_files", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "reason", rule: {reference: "contribution_failure"}},
+        {
+          name: "symbols"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["symbol", "matches"]
+              additional: false
+              properties: [
+                {name: "symbol", rule: {kinds: [STRING], minLength: 1}},
+                {
+                  name: "matches"
+                  rule: {
+                    kinds: [ARRAY]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["file", "line"]
+                      additional: false
+                      properties: [{name: "file", rule: {kinds: [STRING], minLength: 1}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    })
+  contributions: WireValue @wire(required: false, rule: {
+      description: "File introductions and line attribution from local Git history at the selected diff base. Lines are indexed in the working tree and include the corresponding base line when one aligns."
+      kinds: [OBJECT]
+      required: ["base_commit", "files"]
+      additional: false
+      properties: [
+        {name: "base_commit", rule: {one: [{reference: "commit"}, {kinds: [NULL]}]}},
+        {name: "unavailable", rule: {reference: "contribution_failure"}},
+        {
+          name: "files"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["path", "file_author", "lines"]
+              additional: false
+              properties: [
+                {name: "path", rule: {kinds: [STRING], minLength: 1}},
+                {name: "previous_path", rule: {kinds: [STRING], minLength: 1}},
+                {name: "file_author", rule: {kinds: [STRING, NULL]}},
+                {
+                  name: "lines"
+                  rule: {
+                    kinds: [ARRAY]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["line", "base_line", "contributor"]
+                      additional: false
+                      properties: [{name: "line", rule: {kinds: [INTEGER], minimum: 1}}, {name: "base_line", rule: {kinds: [INTEGER, NULL], minimum: 1}}, {name: "contributor", rule: {kinds: [STRING, NULL]}}]
+                    }
+                  }
+                },
+                {name: "unavailable", rule: {reference: "contribution_failure"}}
+              ]
+            }
+          }
+        }
+      ]
+    })
+  codeowners: WireValue @wire(required: false, rule: {
+      description: "Declared owners from the pinned comparison base, with one entry per distinct identifier-match path. GitHub account and team permissions are outside this result."
+      one: [
+        {
+          kinds: [OBJECT]
+          required: ["status", "base_commit", "source", "files"]
+          additional: false
+          properties: [
+            {name: "status", rule: {literal: {text: "available"}}},
+            {name: "base_commit", rule: {reference: "commit"}},
+            {name: "source", rule: {choices: [{text: ".github/CODEOWNERS"}, {text: "CODEOWNERS"}, {text: "docs/CODEOWNERS"}]}},
+            {
+              name: "files"
+              rule: {
+                kinds: [ARRAY]
+                items: {
+                  kinds: [OBJECT]
+                  required: ["path", "owners"]
+                  additional: false
+                  properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "owners", rule: {kinds: [ARRAY], uniqueItems: true, items: {kinds: [STRING], minLength: 1}}}]
+                }
+              }
+            }
+          ]
+        },
+        {
+          kinds: [OBJECT]
+          required: ["status", "base_commit"]
+          additional: false
+          properties: [{name: "status", rule: {literal: {text: "missing"}}}, {name: "base_commit", rule: {reference: "commit"}}]
+        },
+        {
+          kinds: [OBJECT]
+          required: ["status", "base_commit", "reason"]
+          additional: false
+          properties: [
+            {name: "status", rule: {literal: {text: "unavailable"}}},
+            {name: "base_commit", rule: {one: [{reference: "commit"}, {kinds: [NULL]}]}},
+            {
+              name: "reason"
+              rule: {
+                kinds: [OBJECT]
+                required: ["code", "reason"]
+                additional: false
+                properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+              }
+            }
+          ]
+        }
+      ]
+    })
+  exports: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["available"]
+      properties: [
+        {name: "available", rule: {kinds: [BOOLEAN], description: "False when graft could not be resolved, failed, or answered under a contract version footprint does not read"}},
+        {
+          name: "reason"
+          rule: {
+            kinds: [OBJECT]
+            description: "Present when available is false: why the export surface could not be read"
+            required: ["code", "detail"]
+            properties: [{name: "code", rule: {choices: [{text: "graft.not_resolved"}, {text: "graft.exports_failed"}, {text: "graft.output_unreadable"}, {text: "graft.schema_mismatch"}, {text: "range.unresolved"}], description: "graft.not_resolved: no graft binary. graft.exports_failed: the subcommand exited non-zero. graft.output_unreadable: the answer was not JSON footprint could read. graft.schema_mismatch: a different _schema id or version. range.unresolved: the base of a three-dot range had no merge base."}}, {name: "detail", rule: {kinds: [STRING], minLength: 1, description: "What happened, in enough words to act on"}}]
+          }
+        },
+        {name: "base", rule: {kinds: [STRING], minLength: 1, description: "The base ref passed to graft: the merge base for a three-dot range, the given base otherwise"}},
+        {name: "head", rule: {kinds: [STRING], minLength: 1, description: "The head ref passed to graft"}},
+        {name: "added", rule: {reference: "symbols", description: "Exported symbols present at head and absent at base"}},
+        {
+          name: "added_export_mentions"
+          rule: {
+            description: "Whole-word matching lines for added names in tracked non-binary files outside their declaring file. Test paths follow Footprint's classification."
+            kinds: [OBJECT]
+            required: ["status", "symbols"]
+            additional: false
+            properties: [
+              {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+              {
+                name: "symbols"
+                rule: {
+                  kinds: [ARRAY]
+                  items: {
+                    kinds: [OBJECT]
+                    required: ["symbol", "file", "test_lines", "non_test_lines"]
+                    additional: false
+                    properties: [{name: "symbol", rule: {kinds: [STRING], minLength: 1}}, {name: "file", rule: {kinds: [STRING], minLength: 1}}, {name: "test_lines", rule: {kinds: [INTEGER], minimum: 0}}, {name: "non_test_lines", rule: {kinds: [INTEGER], minimum: 0}}]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {name: "removed", rule: {reference: "symbols", description: "Exported symbols present at base and absent at head"}},
+        {name: "signature_changed", rule: {reference: "symbols", description: "Exported symbols present at both ends whose signature differs; each carries previous_signature when graft reported one"}},
+        {
+          name: "counts"
+          rule: {
+            kinds: [OBJECT]
+            description: "The length of each list, so a reader needs no arithmetic; computed from the lists and nothing else"
+            required: ["added", "removed", "signature_changed"]
+            additional: false
+            properties: [{name: "added", rule: {kinds: [INTEGER], minimum: 0}}, {name: "removed", rule: {kinds: [INTEGER], minimum: 0}}, {name: "signature_changed", rule: {kinds: [INTEGER], minimum: 0}}, {name: "call_sites", rule: {kinds: [INTEGER], minimum: 0, description: "Every symbol's call sites added up. Present only when the scan ran: a count of call sites nobody looked for is not a figure."}}]
+          }
+        },
+        {name: "semver_impact", rule: {kinds: [STRING, NULL], description: "graft's own semver judgement for the surface change, passed through verbatim; null when graft reported none. footprint does not derive it."}},
+        {
+          name: "call_site_scan"
+          rule: {
+            description: "How the call sites on the symbols above were found, or why they were not. `method` is `identifier_scan`: every whole-word occurrence of the symbol's name in a tracked, non-binary file of the working tree, where a word character is a letter, a digit or an underscore in any script (`[\\p{L}\\p{N}_]`) on both sides -- `grep -w`'s own rule, which is what makes the independent grep oracle in footprint's test suite exact for an ASCII symbol name. When `available` is false no symbol carries `call_sites` at all, so a scan that did not run can never be read as one that found nothing."
+            kinds: [OBJECT]
+            required: ["available", "method"]
+            additional: false
+            properties: [
+              {name: "available", rule: {kinds: [BOOLEAN]}},
+              {name: "method", rule: {literal: {text: "identifier_scan"}}},
+              {name: "files_scanned", rule: {kinds: [INTEGER], minimum: 0, description: "Tracked files read and matched"}},
+              {
+                name: "files_skipped"
+                rule: {
+                  kinds: [OBJECT]
+                  description: "Tracked files the scan did not match, each for a stated reason"
+                  required: ["binary", "unreadable"]
+                  additional: false
+                  properties: [{name: "binary", rule: {kinds: [INTEGER], minimum: 0, description: "Files holding a NUL byte in their first 8192, skipped exactly as `grep -I` skips them"}}, {name: "unreadable", rule: {kinds: [INTEGER], minimum: 0, description: "Tracked files that could not be read, a file deleted from the working tree among them"}}]
+                }
+              },
+              {
+                name: "reason"
+                rule: {
+                  kinds: [OBJECT]
+                  description: "Present when available is false: why there are no call sites to show"
+                  required: ["code", "detail"]
+                  additional: false
+                  properties: [{name: "code", rule: {choices: [{text: "scan.not_run"}, {text: "scan.ls_files_failed"}], description: "scan.not_run: no scan was attached to this surface, so no tree was read. scan.ls_files_failed: `git ls-files -z` did not return a readable list of tracked paths."}}, {name: "detail", rule: {kinds: [STRING], minLength: 1}}]
+                }
+              }
+            ]
+            all: [{ifValue: {properties: [{name: "available", rule: {literal: {flag: false}}}], required: ["available"]}, thenValue: {required: ["available", "method", "reason"]}}, {ifValue: {properties: [{name: "available", rule: {literal: {flag: true}}}], required: ["available"]}, thenValue: {required: ["available", "method", "files_scanned", "files_skipped"]}}]
+          }
+        },
+        {
+          name: "call_site_systems"
+          rule: {
+            description: "How the call sites above group into systems, with the rule named on the record (flyingrobots/footprint#11). Present exactly when `call_site_scan.available` is true: a grouping of call sites nobody looked for is not a figure. The per-system `call_sites` counts sum to `counts.call_sites`, because every call site is in exactly one system, the unassigned group included."
+            kinds: [OBJECT]
+            required: ["rule", "rule_detail", "mitigation_rule", "unassigned", "systems"]
+            additional: false
+            properties: [
+              {name: "rule", rule: {choices: [{text: "path_prefix"}, {text: "workspace_package_or_path_prefix"}], description: "The rule used to assign a call site to a workspace package or the first path segment"}},
+              {
+                name: "unavailable_workspace_manifests"
+                rule: {
+                  kinds: [ARRAY]
+                  minItems: 1
+                  description: "Tracked workspace manifests that could not be read or decoded."
+                  items: {
+                    kinds: [OBJECT]
+                    required: ["path", "reason"]
+                    additional: false
+                    properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                }
+              },
+              {name: "rule_detail", rule: {kinds: [STRING], minLength: 1, description: "The rule in words, so the output explains its own grouping without a reader fetching this schema"}},
+              {name: "mitigation_rule", rule: {kinds: [STRING], minLength: 1, description: "How every row's mitigation was derived, in words, for the same reason"}},
+              {name: "unassigned", rule: {literal: {text: "(unassigned)"}, description: "The group holding every call site in no system -- a repository-root file outside a workspace package. Named and listed last, never dropped."}},
+              {
+                name: "systems"
+                rule: {
+                  kinds: [ARRAY]
+                  description: "One entry per system holding at least one call site, ordered by name with the unassigned group last so the grouping follows the tree rather than the order the scan found the sites in"
+                  items: {
+                    kinds: [OBJECT]
+                    required: ["system", "call_sites"]
+                    additional: false
+                    properties: [{name: "system", rule: {kinds: [STRING], minLength: 1, description: "The workspace package, first path segment, or \"(unassigned)\" for a site in no system"}}, {name: "call_sites", rule: {kinds: [INTEGER], minimum: 1}}]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          name: "contract"
+          rule: {
+            kinds: [OBJECT]
+            description: "The graft CLI contract that answered, so a reader knows which interface produced the list"
+            required: ["id", "version"]
+            additional: false
+            properties: [{name: "id", rule: {literal: {text: "graft.cli.struct_exports"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+          }
+        }
+      ]
+      all: [{ifValue: {properties: [{name: "available", rule: {literal: {flag: false}}}], required: ["available"]}, thenValue: {required: ["available", "reason"]}}, {ifValue: {properties: [{name: "available", rule: {literal: {flag: true}}}], required: ["available"]}, thenValue: {required: ["available", "base", "head", "added", "removed", "signature_changed", "counts", "semver_impact", "call_site_scan", "contract"]}}, {description: "A scan that ran lists every symbol's call sites, empty included: a symbol nothing references is never dropped, and the total is reported.", ifValue: {required: ["call_site_scan"], properties: [{name: "call_site_scan", rule: {required: ["available"], properties: [{name: "available", rule: {literal: {flag: true}}}]}}]}, thenValue: {required: ["call_site_systems"], properties: [{name: "added", rule: {items: {required: ["symbol", "file", "call_sites", "call_site_counts"]}}}, {name: "removed", rule: {items: {required: ["symbol", "file", "call_sites", "call_site_counts"]}}}, {name: "signature_changed", rule: {items: {required: ["symbol", "file", "call_sites", "call_site_counts"]}}}, {name: "counts", rule: {required: ["added", "removed", "signature_changed", "call_sites"]}}]}}, {description: "A scan that did not run carries no grouping at all, so an absent grouping can never be read as a change that reaches no system.", ifValue: {required: ["call_site_scan"], properties: [{name: "call_site_scan", rule: {required: ["available"], properties: [{name: "available", rule: {literal: {flag: false}}}]}}]}, thenValue: {not: {required: ["call_site_systems"]}}}]
+    })
+  unanalysed_languages: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      description: "Changed source files in languages footprint does not recognise as one graft's grammars can parse, grouped by extension with a count (flyingrobots/footprint#12). Present and empty when every changed file was in a supported language -- never omitted. Independent of exports.available: a parse failure in a supported language is never counted here, because this is extension-only and does not depend on whether graft ran or what it returned."
+      items: {
+        kinds: [OBJECT]
+        required: ["extension", "count"]
+        additional: false
+        properties: [{name: "extension", rule: {kinds: [STRING], minLength: 1, description: "The file extension, lowercase, dot included (e.g. \".hs\"); \"(none)\" when the changed file's basename carries none"}}, {name: "count", rule: {kinds: [INTEGER], minimum: 1}}]
+      }
+    })
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "SHA-256 over the canonical JSON of range, exports and unanalysed_languages (spec §7.1)"})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.blast_radius"}}}, {name: "version", rule: {literal: {text: "1.7.0"}}}]
+    })
+}
+
+type Overlap @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.10.0", title: "footprint.overlap 2.10.0", description: "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one, and merged pull requests sharing paths on the target. Open overlap comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted."}
+  rule: {kinds: [OBJECT]}
+  definitions: [
+      {
+        name: "touched"
+        rule: {
+          kinds: [OBJECT]
+          required: ["symbols", "outside"]
+          additional: false
+          properties: [{name: "symbols", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}, description: "The top-level symbols whose spans hold one of this side's changed lines, at the merge base for removed lines and at the head for added ones, sorted. A rename names both the old and the new symbol."}}, {name: "outside", rule: {kinds: [INTEGER], minimum: 0, description: "Changed lines outside every top-level symbol (comments, imports, top-level code), counted as git diff --numstat counts them: a modified line is one removed and one added. Whitespace-only lines are not counted."}}]
+        }
+      },
+      {
+        name: "fileLevel"
+        rule: {
+          kinds: [OBJECT]
+          required: ["path", "level"]
+          additional: false
+          one: [{properties: [{name: "level", rule: {literal: {text: "symbol-disjoint"}}}], required: ["a", "b"]}, {properties: [{name: "level", rule: {literal: {text: "symbol-overlapping"}}}], required: ["a", "b", "shared"]}, {properties: [{name: "level", rule: {literal: {text: "undetermined"}}}], required: ["code", "reason"]}]
+          properties: [
+            {name: "path", rule: {kinds: [STRING], minLength: 1}},
+            {name: "level", rule: {choices: [{text: "symbol-disjoint"}, {text: "symbol-overlapping"}, {text: "undetermined"}]}},
+            {name: "a", rule: {reference: "touched", description: "Side a: this change in overlapping, the edge's a in conflicts"}},
+            {name: "b", rule: {reference: "touched", description: "Side b: the other pull request in overlapping, the edge's b in conflicts"}},
+            {
+              name: "shared"
+              rule: {
+                kinds: [ARRAY]
+                minItems: 1
+                items: {kinds: [STRING], minLength: 1}
+                description: "The symbols both sides change"
+              }
+            },
+            {name: "code", rule: {choices: [{text: "symbols.not_analysed"}, {text: "graft.not_resolved"}, {text: "language.unsupported"}, {text: "graft.outline_failed"}, {text: "graft.outline_timeout"}, {text: "graft.outline_refused"}, {text: "graft.outline_partial"}, {text: "graft.outline_unreadable"}, {text: "budget.spent"}, {text: "gh.head_unknown"}, {text: "gh.head_moved"}, {text: "gh.base_unknown"}, {text: "git.head_missing"}, {text: "git.base_missing"}, {text: "git.merge_base"}, {text: "git.diff_failed"}, {text: "git.show_failed"}, {text: "git.binary"}, {text: "symbols.outside"}, {text: "symbols.file_unchanged"}, {text: "gh.remote_failed"}, {text: "gh.rate_limited"}, {text: "gh.timeout"}, {text: "gh.budget_spent"}, {text: "gh.compare_unpinned"}, {text: "gh.compare_incomplete"}, {text: "gh.patch_unavailable"}, {text: "gh.content_too_large"}, {text: "git.partial_clone"}], description: "Why the symbol level could not be decided; present only when undetermined"}},
+            {name: "reason", rule: {kinds: [STRING], minLength: 1}},
+            {
+              name: "github"
+              rule: {
+                kinds: [ARRAY]
+                minItems: 1
+                maxItems: 2
+                uniqueItems: true
+                items: {choices: [{text: "a"}, {text: "b"}]}
+                description: "The sides read over the GitHub API (gh api compare and contents, by exact commit id) because their commits are not in the local clone; absent when every side was read from local git"
+              }
+            }
+          ]
+        }
+      },
+      {
+        name: "symbolLevel"
+        rule: {
+          kinds: [OBJECT]
+          required: ["level", "files"]
+          additional: false
+          properties: [{name: "level", rule: {choices: [{text: "symbol-disjoint"}, {text: "symbol-overlapping"}, {text: "undetermined"}], description: "symbol-overlapping when any shared file is; symbol-disjoint only when every shared file is; otherwise undetermined"}}, {name: "files", rule: {kinds: [ARRAY], minItems: 1, items: {reference: "fileLevel"}}}]
+        }
+      },
+      {
+        name: "merge"
+        rule: {
+          description: "git merge-tree --write-tree on two commits (2.3.0, flyingrobots/footprint#80): clean, conflicted with the conflicted paths, or unavailable with a code and the reason. Textual evidence: a clean merge is not proof that the two changes work together."
+          one: [
+            {
+              kinds: [OBJECT]
+              required: ["result"]
+              additional: false
+              properties: [{name: "result", rule: {literal: {text: "clean"}}}]
+            },
+            {
+              kinds: [OBJECT]
+              required: ["result", "paths"]
+              additional: false
+              properties: [{name: "result", rule: {literal: {text: "conflicted"}}}, {name: "paths", rule: {description: "The conflicted paths, sorted, each once. Empty when git conflicts without naming a file, as a directory-rename split does.", kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}}]
+            },
+            {
+              kinds: [OBJECT]
+              required: ["result", "code", "reason"]
+              additional: false
+              properties: [{name: "result", rule: {literal: {text: "unavailable"}}}, {name: "code", rule: {choices: [{text: "merge.not_run"}, {text: "merge.budget_spent"}, {text: "git.merge_tree_unsupported"}, {text: "git.merge_tree_failed"}, {text: "git.timeout"}, {text: "git.head_missing"}, {text: "git.fetch_failed"}, {text: "git.head_moved"}, {text: "merge.scratch_failed"}, {text: "git.shallow_clone"}, {text: "git.partial_clone"}]}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+            }
+          ]
+        }
+      },
+      {
+        name: "stack"
+        rule: {
+          kinds: [OBJECT]
+          required: ["below", "above", "aboveUnconfirmed", "truncated", "base", "cycleAt"]
+          properties: [
+            {
+              name: "below"
+              rule: {
+                kinds: [ARRAY]
+                description: "Ancestor pull request numbers, nearest first."
+                items: {kinds: [INTEGER], minimum: 1}
+                uniqueItems: true
+              }
+            },
+            {
+              name: "above"
+              rule: {
+                kinds: [ARRAY]
+                description: "Descendants by distance and parent, nearest first."
+                items: {
+                  kinds: [OBJECT]
+                  required: ["number", "parent"]
+                  properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "parent", rule: {kinds: [INTEGER], minimum: 1}}]
+                  additional: false
+                }
+                uniqueItems: true
+              }
+            },
+            {
+              name: "base"
+              rule: {
+                description: "Terminal base branch. Null when the listing does not give a branch or the walk reaches a cycle."
+                one: [
+                  {kinds: [NULL]},
+                  {
+                    kinds: [OBJECT]
+                    required: ["branch", "match"]
+                    properties: [{name: "branch", rule: {kinds: [STRING], minLength: 1}}, {name: "match", rule: {choices: [{text: "none"}, {text: "ambiguous"}, {text: "unconfirmed"}]}}]
+                    additional: false
+                  }
+                ]
+              }
+            },
+            {name: "cycleAt", rule: {any: [{kinds: [NULL]}, {kinds: [INTEGER], minimum: 1}], description: "The first repeated PR while following base branches."}},
+            {name: "aboveUnconfirmed", rule: {kinds: [BOOLEAN], description: "Listed PRs target this head branch, with their stack parent unconfirmed."}},
+            {name: "truncated", rule: {kinds: [BOOLEAN], description: "The later branch listing reached the overlap limit."}}
+          ]
+          additional: false
+          ifValue: {properties: [{name: "cycleAt", rule: {kinds: [INTEGER]}}]}
+          thenValue: {properties: [{name: "base", rule: {kinds: [NULL]}}]}
+        }
+      }
+    ]
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1, description: "The git range whose files were compared against open and merged pull requests"})
+  overlap: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["available", "summary"]
+      one: [{properties: [{name: "available", rule: {literal: {flag: true}}}], required: ["self", "stack", "openPullRequests", "limit", "truncated", "overlapping", "conflicts", "waves", "undetermined", "symbolAnalysis", "baseMerge", "mergeAnalysis"]}, {properties: [{name: "available", rule: {literal: {flag: false}}}], required: ["code", "reason"], not: {required: ["stack"]}}]
+      properties: [
+        {name: "available", rule: {kinds: [BOOLEAN], description: "False when gh is absent, unauthenticated, rate-limited or unreadable; the section is stated, never omitted"}},
+        {name: "code", rule: {choices: [{text: "gh.not_found"}, {text: "gh.unauthenticated"}, {text: "gh.rate_limited"}, {text: "gh.no_remote"}, {text: "gh.list_failed"}, {text: "gh.list_unreadable"}], description: "Why the overlap is unavailable; present only when available is false"}},
+        {name: "reason", rule: {kinds: [STRING], minLength: 1, description: "gh's own message, or why gh could not be found"}},
+        {name: "summary", rule: {kinds: [STRING], minLength: 1, description: "The plain statement: the counts, or that there is no overlap, or the limitation. Never an empty section."}},
+        {name: "self", rule: {kinds: [INTEGER, NULL], description: "The pull request under review: the open pull request whose head commit is the range's head commit, with a unique same-repository branch match preferred on a commit tie or when the commit does not match. If multiple candidates remain, the smallest pull request number is used for overlap. Null when none matches."}},
+        {name: "stack", rule: {description: "Open PR base/head links around the evaluated pull request. Null when the latest listing does not uniquely identify the overlap's evaluated pull request.", one: [{kinds: [NULL]}, {reference: "stack"}]}},
+        {name: "openPullRequests", rule: {kinds: [INTEGER], minimum: 0, description: "How many open pull requests gh listed"}},
+        {name: "limit", rule: {kinds: [INTEGER], minimum: 1, description: "The gh pr list --limit used"}},
+        {name: "truncated", rule: {kinds: [BOOLEAN], description: "True when the list came back at the limit, so there may be more open pull requests than were considered"}},
+        {name: "overlapping", rule: {kinds: [ARRAY], description: "Open pull requests that change a file this change changes, ascending by number", items: {kinds: [OBJECT], required: ["number", "title", "isDraft", "sharedFiles", "symbolLevel", "merge"], properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "title", rule: {kinds: [STRING]}}, {name: "isDraft", rule: {kinds: [BOOLEAN], description: "An observation, not a verdict"}}, {name: "sharedFiles", rule: {kinds: [ARRAY], minItems: 1, items: {kinds: [STRING], minLength: 1}}}, {name: "symbolLevel", rule: {reference: "symbolLevel", description: "The shared files at the symbol level; side a is this change, side b this pull request"}}, {name: "merge", rule: {reference: "merge", description: "This change's head merged with this pull request's head."}}]}}},
+        {name: "conflicts", rule: {kinds: [ARRAY], description: "One edge per pair of open pull requests that change the same file, with the files named and each compared at the symbol level", items: {kinds: [OBJECT], required: ["a", "b", "sharedFiles", "reason", "symbolLevel", "merge"], properties: [{name: "a", rule: {kinds: [INTEGER], minimum: 1}}, {name: "b", rule: {kinds: [INTEGER], minimum: 1}}, {name: "sharedFiles", rule: {kinds: [ARRAY], minItems: 1, items: {kinds: [STRING], minLength: 1}}}, {name: "reason", rule: {kinds: [STRING], minLength: 1, description: "Why the edge exists, in prose"}}, {name: "symbolLevel", rule: {reference: "symbolLevel", description: "The shared files at the symbol level. A symbol-disjoint edge is reported and does not separate waves; it is not a claim that git will merge the two cleanly"}}, {name: "merge", rule: {reference: "merge", description: "The two heads merged. A conflict separates waves; a clean merge does not; unavailable falls back to the symbol level."}}]}}},
+        {name: "waves", rule: {kinds: [ARRAY], description: "File-overlap waves from greedy first-fit over the conflict graph. A clean merge does not separate a wave and a conflict does. Symbol overlap decides when merge evidence is unavailable. Stack prerequisites are separate and take precedence over these waves.", items: {kinds: [OBJECT], required: ["wave", "pullRequests"], properties: [{name: "wave", rule: {kinds: [INTEGER], minimum: 1}}, {name: "pullRequests", rule: {kinds: [ARRAY], minItems: 1, items: {kinds: [INTEGER], minimum: 1}}}]}}},
+        {name: "undetermined", rule: {kinds: [ARRAY], description: "Open pull requests whose changed files gh would not report. Kept out of the conflict graph and the waves rather than assumed disjoint.", items: {kinds: [OBJECT], required: ["number", "title", "reason"], properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "title", rule: {kinds: [STRING]}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]}}},
+        {
+          name: "symbolAnalysis"
+          rule: {
+            kinds: [OBJECT]
+            required: ["outlinesRun", "outlineBudget", "outlineTimeoutMs", "remoteCalls", "remoteBudget", "remoteTimeoutMs"]
+            additional: false
+            description: "How the symbol level was bounded this run: graft outline calls started, the most a run may start, and the timeout on each; and the same three for the read-only gh api calls that read a pull request whose commits are not in the local clone (flyingrobots/footprint#55). All zero when no analysis was run."
+            properties: [{name: "outlinesRun", rule: {kinds: [INTEGER], minimum: 0}}, {name: "outlineBudget", rule: {kinds: [INTEGER], minimum: 0}}, {name: "outlineTimeoutMs", rule: {kinds: [INTEGER], minimum: 0}}, {name: "remoteCalls", rule: {kinds: [INTEGER], minimum: 0}}, {name: "remoteBudget", rule: {kinds: [INTEGER], minimum: 0}}, {name: "remoteTimeoutMs", rule: {kinds: [INTEGER], minimum: 0}}]
+          }
+        },
+        {name: "baseMerge", rule: {reference: "merge", description: "This change's head merged with the current tip of its base."}},
+        {
+          name: "mergeAnalysis"
+          rule: {
+            kinds: [OBJECT]
+            additional: false
+            required: ["fetch", "mergesRun", "mergeBudget", "mergeTimeoutMs", "fetched", "fetchBudget", "fetchTimeoutMs"]
+            description: "How the merges were bounded this run: whether a missing pull request head was fetched read-only (false with --no-fetch), merges run and the most a run may run, fetches made and the most it may make, and the timeout on each."
+            properties: [{name: "fetch", rule: {kinds: [BOOLEAN]}}, {name: "mergesRun", rule: {kinds: [INTEGER], minimum: 0}}, {name: "mergeBudget", rule: {kinds: [INTEGER], minimum: 0}}, {name: "mergeTimeoutMs", rule: {kinds: [INTEGER], minimum: 0}}, {name: "fetched", rule: {kinds: [INTEGER], minimum: 0}}, {name: "fetchBudget", rule: {kinds: [INTEGER], minimum: 0}}, {name: "fetchTimeoutMs", rule: {kinds: [INTEGER], minimum: 0}}]
+          }
+        }
+      ]
+    })
+  merged_since_base: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["status", "merge_base", "target_commit", "target_ref", "target_branch", "repository", "pull_requests"]
+      additional: false
+      properties: [
+        {name: "status", rule: {choices: [{text: "complete"}, {text: "partial"}, {text: "unavailable"}]}},
+        {name: "merge_base", rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+        {name: "target_commit", rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+        {name: "target_ref", rule: {kinds: [STRING], minLength: 1}},
+        {name: "target_branch", rule: {kinds: [STRING, NULL], minLength: 1}},
+        {name: "repository", rule: {kinds: [STRING, NULL], minLength: 1}},
+        {
+          name: "pull_requests"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["number", "base_branch", "integration_commit", "shared_files"]
+              additional: false
+              properties: [
+                {name: "number", rule: {kinds: [INTEGER], minimum: 1}},
+                {name: "base_branch", rule: {kinds: [STRING], minLength: 1}},
+                {name: "integration_commit", rule: {kinds: [STRING], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+                {
+                  name: "shared_files"
+                  rule: {
+                    kinds: [ARRAY]
+                    minItems: 1
+                    uniqueItems: true
+                    items: {kinds: [STRING], minLength: 1}
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          name: "reason"
+          rule: {
+            kinds: [OBJECT]
+            required: ["code", "reason"]
+            additional: false
+            properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+          }
+        }
+      ]
+      ifValue: {properties: [{name: "status", rule: {literal: {text: "complete"}}}]}
+      thenValue: {not: {required: ["reason"]}, properties: [{name: "merge_base", rule: {kinds: [STRING]}}, {name: "target_commit", rule: {kinds: [STRING]}}]}
+      elseValue: {required: ["reason"]}
+    })
+  linked_issues: WireValue @wire(required: false, rule: {
+      kinds: [OBJECT]
+      required: ["status", "issues"]
+      additional: false
+      properties: [
+        {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+        {
+          name: "issues"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["repository", "number", "state", "pull_requests"]
+              additional: false
+              properties: [
+                {name: "repository", rule: {kinds: [STRING], minLength: 1}},
+                {name: "number", rule: {kinds: [INTEGER], minimum: 1}},
+                {name: "state", rule: {choices: [{text: "open"}, {text: "closed"}, {nullValue: true}]}},
+                {
+                  name: "pull_requests"
+                  rule: {
+                    kinds: [ARRAY]
+                    minItems: 1
+                    uniqueItems: true
+                    items: {kinds: [INTEGER], minimum: 1}
+                  }
+                },
+                {name: "blocked_by", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}},
+                {
+                  name: "unavailable"
+                  rule: {
+                    kinds: [OBJECT]
+                    required: ["code", "reason"]
+                    additional: false
+                    properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          name: "unavailable_pull_requests"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["number", "reason"]
+              additional: false
+              properties: [
+                {name: "number", rule: {kinds: [INTEGER], minimum: 1}},
+                {
+                  name: "reason"
+                  rule: {
+                    kinds: [OBJECT]
+                    required: ["code", "reason"]
+                    additional: false
+                    properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {name: "limit_reached", rule: {kinds: [BOOLEAN]}}
+      ]
+    })
+  new_uses: WireValue @wire(required: false, rule: {
+      kinds: [OBJECT]
+      required: ["request_limit", "requests_attempted", "max_patch_bytes", "listing_truncated", "wave_subject", "possible_subjects", "scanned", "hits", "unavailable"]
+      properties: [
+        {name: "request_limit", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "requests_attempted", rule: {kinds: [INTEGER], minimum: 0}},
+        {name: "max_patch_bytes", rule: {kinds: [INTEGER], minimum: 1}},
+        {name: "listing_truncated", rule: {kinds: [BOOLEAN]}},
+        {name: "wave_subject", rule: {kinds: [INTEGER, NULL], minimum: 1, description: "The evaluated open PR whose live head matched the report head when the patch reads finished."}},
+        {name: "possible_subjects", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}, description: "PRs excluded from the peer scan because a listing matched them to the evaluated change."}},
+        {name: "scanned", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}}},
+        {
+          name: "hits"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["number", "file", "line", "symbol"]
+              properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "file", rule: {kinds: [STRING], minLength: 1}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}, {name: "symbol", rule: {kinds: [STRING], minLength: 1}}]
+              additional: false
+            }
+          }
+        },
+        {
+          name: "unavailable"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["number", "code", "reason"]
+              properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+              additional: false
+            }
+          }
+        }
+      ]
+      additional: false
+      description: "Whole-word matches on added lines of open pull requests for names the evaluated change removes or re-signs. Limitations identify affected pull requests."
+    })
+  pull_timeline: WireValue @wire(required: false, rule: {
+      kinds: [OBJECT]
+      additional: false
+      required: ["evaluated_at", "pull_requests", "unavailable"]
+      properties: [
+        {name: "evaluated_at", rule: {kinds: [STRING], format: DATE_TIME}},
+        {
+          name: "subject"
+          rule: {
+            kinds: [OBJECT]
+            additional: false
+            required: ["number"]
+            properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "parent", rule: {kinds: [INTEGER], minimum: 1}}]
+          }
+        },
+        {
+          name: "pull_requests"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              additional: false
+              required: ["number", "title", "group", "opened_at", "merged_at"]
+              properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "title", rule: {kinds: [STRING]}}, {name: "group", rule: {choices: [{text: "stack"}, {text: "open"}, {text: "merged"}]}}, {name: "opened_at", rule: {kinds: [STRING], format: DATE_TIME}}, {name: "merged_at", rule: {kinds: [STRING, NULL], format: DATE_TIME}}, {name: "parent", rule: {kinds: [INTEGER], minimum: 1}}]
+            }
+          }
+        },
+        {
+          name: "unavailable"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              additional: false
+              required: ["number", "reason"]
+              properties: [
+                {name: "number", rule: {kinds: [INTEGER], minimum: 1}},
+                {
+                  name: "reason"
+                  rule: {
+                    kinds: [OBJECT]
+                    additional: false
+                    required: ["code", "reason"]
+                    properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    })
+  issue_mentions: WireValue @wire(required: false, rule: {
+      kinds: [OBJECT]
+      required: ["status", "terms"]
+      additional: false
+      properties: [
+        {name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}},
+        {name: "repository", rule: {kinds: [STRING], minLength: 1}},
+        {
+          name: "reason"
+          rule: {
+            kinds: [OBJECT]
+            required: ["code", "reason"]
+            additional: false
+            properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+          }
+        },
+        {
+          name: "terms"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["kind", "name", "status", "candidates", "issues"]
+              additional: false
+              properties: [
+                {name: "kind", rule: {choices: [{text: "path"}, {text: "symbol"}]}},
+                {name: "name", rule: {kinds: [STRING]}},
+                {name: "status", rule: {choices: [{text: "available"}, {text: "common"}, {text: "partial"}, {text: "unavailable"}]}},
+                {name: "candidates", rule: {kinds: [INTEGER, NULL], minimum: 0}},
+                {
+                  name: "reason"
+                  rule: {
+                    kinds: [OBJECT]
+                    required: ["code", "reason"]
+                    additional: false
+                    properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                },
+                {
+                  name: "issues"
+                  rule: {
+                    kinds: [ARRAY]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["number", "title"]
+                      additional: false
+                      properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "title", rule: {kinds: [STRING]}}]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    })
+  pull_contacts: WireValue @wire(required: false, rule: {
+      kinds: [OBJECT]
+      required: ["ownership", "pull_requests"]
+      additional: false
+      properties: [
+        {
+          name: "ownership"
+          rule: {
+            kinds: [OBJECT]
+            required: ["status", "base_commit"]
+            additional: false
+            properties: [
+              {name: "status", rule: {choices: [{text: "available"}, {text: "missing"}, {text: "unavailable"}]}},
+              {name: "base_commit", rule: {kinds: [STRING, NULL]}},
+              {name: "source", rule: {kinds: [STRING], minLength: 1}},
+              {
+                name: "reason"
+                rule: {
+                  kinds: [OBJECT]
+                  required: ["code", "reason"]
+                  additional: false
+                  properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                }
+              }
+            ]
+          }
+        },
+        {
+          name: "pull_requests"
+          rule: {
+            kinds: [ARRAY]
+            items: {
+              kinds: [OBJECT]
+              required: ["number", "relations", "author", "requested_reviewers", "reviewers_truncated", "declared_owners"]
+              additional: false
+              properties: [
+                {name: "number", rule: {kinds: [INTEGER], minimum: 1}},
+                {
+                  name: "relations"
+                  rule: {
+                    kinds: [ARRAY]
+                    minItems: 1
+                    uniqueItems: true
+                    items: {choices: [{text: "overlapping"}, {text: "stacked"}, {text: "merged"}]}
+                  }
+                },
+                {name: "author", rule: {kinds: [STRING, NULL]}},
+                {
+                  name: "requested_reviewers"
+                  rule: {
+                    kinds: [ARRAY, NULL]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["kind", "name"]
+                      additional: false
+                      properties: [{name: "kind", rule: {choices: [{text: "account"}, {text: "team"}]}}, {name: "name", rule: {kinds: [STRING], minLength: 1}}]
+                    }
+                  }
+                },
+                {name: "reviewers_truncated", rule: {kinds: [BOOLEAN]}},
+                {
+                  name: "declared_owners"
+                  rule: {
+                    kinds: [ARRAY]
+                    items: {
+                      kinds: [OBJECT]
+                      required: ["path", "owners"]
+                      additional: false
+                      properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "owners", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}}]
+                    }
+                  }
+                },
+                {
+                  name: "unavailable"
+                  rule: {
+                    kinds: [OBJECT]
+                    required: ["code", "reason"]
+                    additional: false
+                    properties: [{name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    })
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "SHA-256 over the canonical JSON of range, overlap and merged_since_base (spec §7.1). Unlike inv, it moves with live GitHub evidence."})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.overlap"}}}, {name: "version", rule: {literal: {text: "2.10.0"}}}]
+    })
+}
+
+type DependencyRegistry @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.dependency_registry/1.0.0", title: "footprint.dependency_registry 1.0.0"}
+  rule: {kinds: [OBJECT], additional: false}
+  definitions: [
+      {
+        name: "package"
+        rule: {
+          kinds: [OBJECT]
+          additional: false
+          required: ["name", "registry", "manifest", "requested", "facts", "limitations"]
+          properties: [{name: "name", rule: {kinds: [STRING], minLength: 1}}, {name: "registry", rule: {choices: [{text: "npm"}, {text: "crates.io"}, {text: "PyPI"}]}}, {name: "manifest", rule: {kinds: [STRING], minLength: 1}}, {name: "requested", rule: {kinds: [STRING]}}, {name: "lockfile", rule: {kinds: [STRING], minLength: 1}}, {name: "locked_version", rule: {kinds: [STRING], minLength: 1}}, {name: "previous_version", rule: {kinds: [STRING], minLength: 1}}, {name: "facts", rule: {kinds: [ARRAY], items: {reference: "fact"}}}, {name: "limitations", rule: {kinds: [ARRAY], items: {reference: "limitation"}}}]
+        }
+      },
+      {
+        name: "fact"
+        rule: {
+          kinds: [OBJECT]
+          additional: false
+          required: ["label", "value", "url", "field"]
+          properties: [{name: "label", rule: {kinds: [STRING], minLength: 1}}, {name: "value", rule: {kinds: [STRING, INTEGER]}}, {name: "url", rule: {kinds: [STRING], format: URI}}, {name: "field", rule: {kinds: [STRING], minLength: 1}}]
+        }
+      },
+      {
+        name: "limitation"
+        rule: {
+          kinds: [OBJECT]
+          additional: false
+          required: ["field", "reason"]
+          properties: [{name: "field", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}, {name: "url", rule: {kinds: [STRING], format: URI}}]
+        }
+      }
+    ]
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  packages: WireValue @wire(required: true, rule: {kinds: [ARRAY], items: {reference: "package"}})
+  unavailable_manifests: WireValue @wire(required: true, rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}})
+  markdown: WireValue @wire(required: false, rule: {kinds: [STRING]})
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      additional: false
+      required: ["id", "version"]
+      properties: [{name: "id", rule: {literal: {text: "footprint.dependency_registry"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+    })
+}
+
+type ConfigurationNames @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.configuration_names/1.0.0", title: "footprint.configuration_names 1.0.0"}
+  rule: {kinds: [OBJECT], additional: false}
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  base_commit: WireValue @wire(required: true, rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  head_commit: WireValue @wire(required: true, rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  names: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        kinds: [OBJECT]
+        additional: false
+        required: ["name", "kind", "novelty", "reads", "mentions"]
+        properties: [
+          {name: "name", rule: {kinds: [STRING], minLength: 1}},
+          {name: "kind", rule: {choices: [{text: "environment"}, {text: "flag"}]}},
+          {name: "novelty", rule: {choices: [{text: "new"}, {text: "unconfirmed"}]}},
+          {
+            name: "reads"
+            rule: {
+              kinds: [ARRAY]
+              minItems: 1
+              items: {
+                kinds: [OBJECT]
+                additional: false
+                required: ["path", "line"]
+                properties: [{name: "path", rule: {kinds: [STRING], minLength: 1}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}]
+              }
+            }
+          },
+          {
+            name: "mentions"
+            rule: {
+              kinds: [OBJECT]
+              additional: false
+              required: ["status", "files"]
+              properties: [{name: "status", rule: {choices: [{text: "available"}, {text: "partial"}, {text: "unavailable"}]}}, {name: "files", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}}]
+            }
+          }
+        ]
+      }
+    })
+  limitations: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        kinds: [OBJECT]
+        additional: false
+        required: ["stage", "reason"]
+        properties: [{name: "stage", rule: {choices: [{text: "added"}, {text: "base"}, {text: "mentions"}]}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}, {name: "path", rule: {kinds: [STRING], minLength: 1}}]
+      }
+    })
+  markdown: WireValue @wire(required: false, rule: {kinds: [STRING]})
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      additional: false
+      required: ["id", "version"]
+      properties: [{name: "id", rule: {literal: {text: "footprint.configuration_names"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+    })
+}
+
+type RevertScenarios @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.revert_scenarios/1.0.0", title: "footprint.revert_scenarios 1.0.0", description: "Textual revert results against the simulated subject integration on a pinned target and after each proposed wave."}
+  rule: {kinds: [OBJECT], additional: false}
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  range: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  target_commit: WireValue @wire(required: true, rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[a-f0-9]{40}|[a-f0-9]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  subject_commit: WireValue @wire(required: true, rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[a-f0-9]{40}|[a-f0-9]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  checkpoints: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        one: [
+          {
+            kinds: [OBJECT]
+            required: ["wave", "pull_requests", "result"]
+            properties: [{name: "wave", rule: {kinds: [INTEGER], minimum: 0}}, {name: "pull_requests", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}}}, {name: "result", rule: {literal: {text: "clean"}}}]
+            additional: false
+          },
+          {
+            kinds: [OBJECT]
+            required: ["wave", "pull_requests", "result", "paths"]
+            properties: [{name: "wave", rule: {kinds: [INTEGER], minimum: 0}}, {name: "pull_requests", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}}}, {name: "result", rule: {literal: {text: "conflicted"}}}, {name: "paths", rule: {kinds: [ARRAY], items: {kinds: [STRING], minLength: 1}}}]
+            additional: false
+          },
+          {
+            kinds: [OBJECT]
+            required: ["wave", "pull_requests", "result", "code", "reason"]
+            properties: [{name: "wave", rule: {kinds: [INTEGER], minimum: 0}}, {name: "pull_requests", rule: {kinds: [ARRAY], items: {kinds: [INTEGER], minimum: 1}}}, {name: "result", rule: {literal: {text: "unavailable"}}}, {name: "code", rule: {kinds: [STRING], minLength: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+            additional: false
+          }
+        ]
+      }
+      minItems: 1
+    })
+  excluded_pull_requests: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        kinds: [OBJECT]
+        required: ["number", "reason"]
+        properties: [{name: "number", rule: {kinds: [INTEGER], minimum: 1}}, {name: "reason", rule: {kinds: [STRING], minLength: 1}}]
+        additional: false
+      }
+    })
+  waves_limitation: WireValue @wire(required: true, rule: {kinds: [STRING, NULL], minLength: 1})
+  markdown: WireValue @wire(required: false, rule: {kinds: [STRING], description: "Rendered evidence in the receipt."})
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[a-f0-9]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      properties: [{name: "id", rule: {literal: {text: "footprint.revert_scenarios"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+      additional: false
+    })
+}
+
+type PersistedFormats @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.persisted_formats/1.0.0", title: "footprint.persisted_formats 1.0.0", description: "Pinned changed hunks with schema or migration paths, or changed type names occurring in decoder or recovery contexts."}
+  rule: {kinds: [OBJECT], additional: false}
+  definitions: [
+      {name: "text", rule: {kinds: [STRING], minLength: 1}},
+      {name: "commit", rule: {kinds: [STRING, NULL], pattern: {source: "^(?:[a-f0-9]{40}|[a-f0-9]{64})$", mode: ECMASCRIPT_UNICODE_SEARCH}}},
+      {
+        name: "range"
+        rule: {
+          kinds: [OBJECT]
+          required: ["start", "count"]
+          additional: false
+          properties: [{name: "start", rule: {kinds: [INTEGER], minimum: 0}}, {name: "count", rule: {kinds: [INTEGER], minimum: 0}}]
+        }
+      }
+    ]
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {reference: "text"})
+  range: WireValue @wire(required: true, rule: {reference: "text"})
+  base_commit: WireValue @wire(required: true, rule: {reference: "commit"})
+  head_commit: WireValue @wire(required: true, rule: {reference: "commit"})
+  hunks: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        kinds: [OBJECT]
+        required: ["path", "base", "head", "path_evidence", "lexical_types"]
+        additional: false
+        properties: [
+          {name: "path", rule: {reference: "text"}},
+          {name: "previous_path", rule: {reference: "text"}},
+          {name: "base", rule: {reference: "range"}},
+          {name: "head", rule: {reference: "range"}},
+          {name: "path_evidence", rule: {kinds: [ARRAY], items: {reference: "text"}}},
+          {
+            name: "lexical_types"
+            rule: {
+              kinds: [ARRAY]
+              items: {
+                kinds: [OBJECT]
+                required: ["name", "kind", "side", "decoder_mentions"]
+                additional: false
+                properties: [
+                  {name: "name", rule: {reference: "text"}},
+                  {name: "kind", rule: {reference: "text"}},
+                  {name: "side", rule: {choices: [{text: "base"}, {text: "head"}]}},
+                  {
+                    name: "decoder_mentions"
+                    rule: {
+                      kinds: [ARRAY]
+                      minItems: 1
+                      items: {
+                        kinds: [OBJECT]
+                        required: ["file", "line"]
+                        additional: false
+                        properties: [{name: "file", rule: {reference: "text"}}, {name: "line", rule: {kinds: [INTEGER], minimum: 1}}]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+        any: [{properties: [{name: "path_evidence", rule: {minItems: 1}}]}, {properties: [{name: "lexical_types", rule: {minItems: 1}}]}]
+      }
+    })
+  limitations: WireValue @wire(required: true, rule: {
+      kinds: [ARRAY]
+      items: {
+        kinds: [OBJECT]
+        required: ["code", "reason"]
+        additional: false
+        properties: [{name: "code", rule: {reference: "text"}}, {name: "reason", rule: {reference: "text"}}]
+      }
+    })
+  markdown: WireValue @wire(required: false, rule: {kinds: [STRING], description: "Rendered evidence in the receipt."})
+  digest: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[a-f0-9]{64}$", mode: ECMASCRIPT_UNICODE_SEARCH}})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.persisted_formats"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+    })
+}
+
+type Comment @contract(
+  document: {id: "https://flyingrobots.dev/footprint/schemas/footprint.comment/1.0.0", title: "footprint.comment 1.0.0", description: "What `footprint comment` did with the pull request's one Footprint comment: which comment it wrote, whether it created, updated or adopted it, and the Changelog row it appended. The comment's body is not repeated here; the comment itself is the record."}
+  rule: {kinds: [OBJECT], additional: false}
+) {
+  event: WireValue @wire(required: true, rule: {literal: {text: "result"}})
+  t: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 0})
+  seq: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  run: WireValue @wire(required: true, rule: {kinds: [STRING], minLength: 1})
+  pull_request: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1})
+  action: WireValue @wire(required: true, rule: {choices: [{text: "created"}, {text: "updated"}], description: "created: no Footprint comment existed and one was posted. updated: an existing one was edited in place. Under --dry-run, what would have been done."})
+  adopted: WireValue @wire(required: true, rule: {kinds: [BOOLEAN], description: "True when the comment updated carried no marker: the most recent comment by the current gh user that opened with '## Footprint', which now carries the marker"})
+  dry_run: WireValue @wire(required: true, rule: {kinds: [BOOLEAN], description: "True under --dry-run: nothing was written"})
+  comment: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "url"]
+      additional: false
+      properties: [{name: "id", rule: {kinds: [INTEGER, NULL], description: "The comment's id; null only for a dry run that would have created one"}}, {name: "url", rule: {kinds: [STRING, NULL], description: "The comment's html_url as GitHub answered the write; null under --dry-run"}}]
+    })
+  head_sha: WireValue @wire(required: true, rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{7}$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "The first 7 characters of the pull request's head commit when the command ran, as gh pr view reported it"})
+  row: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      description: "The Changelog row appended, before cell escaping"
+      required: ["timestamp", "sha", "change", "reason", "remarks"]
+      additional: false
+      properties: [{name: "timestamp", rule: {kinds: [STRING], pattern: {source: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$", mode: ECMASCRIPT_UNICODE_SEARCH}, description: "UTC, ISO-8601, to the second"}}, {name: "sha", rule: {kinds: [STRING], pattern: {source: "^[0-9a-f]{7}$", mode: ECMASCRIPT_UNICODE_SEARCH}}}, {name: "change", rule: {kinds: [STRING]}}, {name: "reason", rule: {kinds: [STRING]}}, {name: "remarks", rule: {kinds: [STRING], description: "As given, followed by a statement of adoption when the comment was adopted"}}]
+    })
+  changelog: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["rows", "carried", "dropped"]
+      additional: false
+      properties: [{name: "rows", rule: {kinds: [INTEGER], minimum: 1, description: "Rows the comment carries now, the new one included"}}, {name: "carried", rule: {kinds: [INTEGER], minimum: 0, description: "Rows the comment carried before this run"}}, {name: "dropped", rule: {kinds: [INTEGER], minimum: 0, description: "Older rows dropped to stay within the limit, this run's and every earlier run's, as the comment states"}}]
+    })
+  chars: WireValue @wire(required: true, rule: {kinds: [INTEGER], minimum: 1, description: "The length of the comment body written, in characters"})
+  limit: WireValue @wire(required: true, rule: {literal: {number: 65536}, description: "GitHub's maximum comment body; chars is at most this"})
+  _schema: WireValue @wire(required: true, rule: {
+      kinds: [OBJECT]
+      required: ["id", "version"]
+      additional: false
+      properties: [{name: "id", rule: {literal: {text: "footprint.comment"}}}, {name: "version", rule: {literal: {text: "1.0.0"}}}]
+    })
+}

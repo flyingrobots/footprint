@@ -244,6 +244,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
+- **Generated wire contracts** (flyingrobots/footprint#110). One annotated Wesley SDL
+  declares nine existing result contracts. CI checks generated TypeScript, Zod and
+  JSON Schema against the existing published versions.
+
 - **Git reads behind typed adapters** (flyingrobots/footprint#104). Symbol overlap batches
   local commit checks and reads the needed blob contents together for each comparison file.
   Scratch pruning uses one ref transaction. Composition keeps both native numstat passes

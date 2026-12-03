@@ -49,26 +49,40 @@ import type { TargetIdentifierMatches } from "../target-identifiers.ts";
 import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE, WORKSPACE_SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
+import type { WireFields } from "../wire-type.ts";
+import type { Wire as CompositionWire } from "./wire-contracts/footprint.composition.generated.types.ts";
+import type { Wire as LandingWire } from "./wire-contracts/footprint.landing.generated.types.ts";
+import type { Wire as BlastRadiusWire } from "./wire-contracts/footprint.blast_radius.generated.types.ts";
+import type { Wire as OverlapWire } from "./wire-contracts/footprint.overlap.generated.types.ts";
+import type { Wire as RevertScenariosWire } from "./wire-contracts/footprint.revert_scenarios.generated.types.ts";
+import type { Wire as PersistedFormatsWire } from "./wire-contracts/footprint.persisted_formats.generated.types.ts";
+import type { Wire as DependencyRegistryWire } from "./wire-contracts/footprint.dependency_registry.generated.types.ts";
+import type { Wire as ConfigurationNamesWire } from "./wire-contracts/footprint.configuration_names.generated.types.ts";
+import type { Wire as CommentWire } from "./wire-contracts/footprint.comment.generated.types.ts";
+type WirePayload<T> = {
+  readonly [K in keyof T as Exclude<K, "t" | "run" | "seq" | "_schema">]: WireFields<T[K]>;
+};
+
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
 
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
-export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const;
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const satisfies CompositionWire["_schema"];
 export const LANDING_SCHEMA = schema("footprint.landing");
-export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const;
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const satisfies LandingWire["_schema"];
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const satisfies BlastRadiusWire["_schema"];
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const satisfies OverlapWire["_schema"];
 export const PATCH_COMPARISONS_SCHEMA = schema("footprint.patch_comparisons");
 export const PATCH_COMPARISONS_TYPE = { id: "footprint.patch_comparisons", version: "1.0.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
-export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
+export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const satisfies DependencyRegistryWire["_schema"];
 export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
-export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const;
+export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const satisfies ConfigurationNamesWire["_schema"];
 export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
-export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
+export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const satisfies RevertScenariosWire["_schema"];
 export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
-export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
+export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const satisfies PersistedFormatsWire["_schema"];
 export const CREDENTIAL_EVIDENCE_SCHEMA = schema("footprint.credential_evidence");
 export const CREDENTIAL_EVIDENCE_TYPE = { id: "footprint.credential_evidence", version: "1.0.0" } as const;
 export const BOARD_SCHEMA = schema("footprint.integration_board");
@@ -76,7 +90,7 @@ export const BOARD_TYPE = { id: "footprint.integration_board", version: "1.0.0" 
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COCHANGE_SCHEMA = schema("footprint.cochanges");
 export const COCHANGE_TYPE = { id: "footprint.cochanges", version: "1.0.0" } as const;
-export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
+export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const satisfies CommentWire["_schema"];
 
 // ---------------------------------------------------------------------------------------------
 // The wire shapes. Key order is the order the bytes come out in, so it is part of the contract.
@@ -109,7 +123,7 @@ function hunkPlacementsPayload(placements: HunkPlacements) {
       const hunks = file.hunks.map(({ base, head, side, placement }) => ({
         base, head, side,
         placement: placement.kind === "symbol"
-          ? { kind: "symbol", name: placement.name, symbol_kind: placement.symbolKind }
+          ? { kind: "symbol" as const, name: placement.name, symbol_kind: placement.symbolKind }
           : placement,
       }));
       return { ...paths, hunks };
@@ -129,7 +143,7 @@ function markdownPlacementsPayload(placements: MarkdownHunkPlacements) {
         hunks: file.hunks.map(({ base, head, locations }) => ({
           base, head,
           locations: locations.map((location) => location.kind === "heading"
-            ? { kind: "heading", path: location.path, line: location.line, new: location.newHeading }
+            ? { kind: "heading" as const, path: location.path, line: location.line, new: location.newHeading }
             : location),
         })),
       };
@@ -185,13 +199,13 @@ export function compositionRecord(
       merged_pull_requests: containment.mergedPullRequests,
     },
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<CompositionWire>;
 }
 
 /** The landing plan's own result, emitted in the same run after the composition (spec §7.1). */
 export function landingRecord(range: string, landing: Landing) {
   const semantic = { range, before_merge: landing.before_merge, after_merge: landing.after_merge };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<LandingWire>;
 }
 
 /**
@@ -262,7 +276,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       unavailable: timeline.unavailable,
     } }),
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies Omit<WirePayload<OverlapWire>, "overlap"> & { overlap: Overlap };
 }
 
 function revertScenariosRecord(range: string, scenarios: RevertScenarios) {
@@ -277,18 +291,17 @@ function revertScenariosRecord(range: string, scenarios: RevertScenarios) {
     excluded_pull_requests: scenarios.excluded,
     waves_limitation: scenarios.wavesLimitation,
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<RevertScenariosWire>;
 }
 
 function codeownersPayload(codeowners: Codeowners) {
-  const base = { status: codeowners.status, base_commit: codeowners.base };
   switch (codeowners.status) {
     case "available":
-      return { ...base, source: codeowners.source, files: Array.from(codeowners.files, ([path, owners]) => ({ path, owners })) };
+      return { status: codeowners.status, base_commit: codeowners.base, source: codeowners.source, files: Array.from(codeowners.files, ([path, owners]) => ({ path, owners })) };
     case "unavailable":
-      return { ...base, reason: codeowners.reason };
+      return { status: codeowners.status, base_commit: codeowners.base, reason: codeowners.reason };
     case "missing":
-      return base;
+      return { status: codeowners.status, base_commit: codeowners.base };
   }
 }
 
@@ -318,7 +331,7 @@ export function exportsRecord(range: string, exports: Exports, unanalysed: reado
       skipped_candidate_files: target.skippedFiles, ...(target.reason === undefined ? {} : { reason: target.reason }),
     } }),
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<BlastRadiusWire>;
 }
 
 function exportsPayload(exports: Exports) {
@@ -375,7 +388,7 @@ function systemsPayload(surface: ExportSurface) {
 }
 
 /** How the call sites were found, or why they were not. Always stated, like every other section. */
-function scanPayload(scan: CallSiteScan) {
+function scanPayload(scan: CallSiteScan): WireFields<NonNullable<BlastRadiusWire["exports"]["call_site_scan"]>> {
   if (!scan.available) return { available: false, method: SCAN_METHOD, reason: { ...scan.reason } };
   return {
     available: true,
@@ -439,7 +452,7 @@ export function commentRecord(o: CommentOutcome) {
     changelog: { rows: o.changelog.rows, carried: o.changelog.carried, dropped: o.changelog.dropped },
     chars: o.chars,
     limit: o.limit,
-  };
+  } satisfies WirePayload<CommentWire>;
 }
 
 export function registryRecord(range: string, evidence: DependencyRegistryResult) {
@@ -451,12 +464,12 @@ export function registryRecord(range: string, evidence: DependencyRegistryResult
     facts, limitations,
   }));
   const semantic = { range, packages, unavailable_manifests: evidence.unavailableManifests };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<DependencyRegistryWire>;
 }
 
 export function configurationRecord(range: string, evidence: ConfigurationEvidence) {
   const semantic = { range, base_commit: evidence.base, head_commit: evidence.head, names: evidence.names, limitations: evidence.limitations };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<ConfigurationNamesWire>;
 }
 
 function patchRange(range: PatchRange) {
@@ -537,7 +550,7 @@ function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
     })),
     limitations: evidence.limitations,
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<PersistedFormatsWire>;
 }
 
 function credentialEvidenceRecord(range: string, evidence: CredentialEvidence) {
@@ -591,13 +604,15 @@ export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
 type ResultValidator = (record: Record<string, unknown>, schemaRef: Parameters<Run["result"]>[1]) => boolean;
 
 async function redactedResultValidator(): Promise<ResultValidator> {
-  const [{ default: Ajv2020 }, { default: addFormats }] = await Promise.all([
-    import("ajv/dist/2020.js"), import("ajv-formats"),
+  const [{ default: Ajv2020 }, { default: addFormats }, { generatedValidators }] = await Promise.all([
+    import("ajv/dist/2020.js"), import("ajv-formats"), import("./wire-contracts/validators.ts"),
   ]);
   const ajv = new Ajv2020({ strict: false });
   addFormats(ajv);
   const validators = new Map<string, ReturnType<typeof ajv.compile>>();
   return (record, schemaRef) => {
+    const generated = generatedValidators.get(schemaRef.id);
+    if (generated !== undefined) return generated.safeParse(record).success;
     const key = `${schemaRef.id}@${schemaRef.version}`;
     const validator = validators.get(key) ?? ajv.compile(schema(schemaRef.id));
     validators.set(key, validator);

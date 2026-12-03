@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
+import { generatedValidators } from "../src/adapters/wire-contracts/validators.ts";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { canonical, SCHEMAS } from "@flyingrobots/parley-emit";
@@ -76,6 +77,8 @@ function validateAll(text: string, stream: string): Line[] {
     const v = byPair.get(key);
     if (!v) throw new Error(`${stream}:${i + 1} no schema for ${key}`);
     if (!v(obj)) throw new Error(`${stream}:${i + 1} ${key}: ${ajv.errorsText(v.errors)}`);
+    const generated = generatedValidators.get(obj._schema.id)?.safeParse(obj);
+    if (generated?.success === false) throw new Error(`${stream}:${i + 1} ${key}: generated validator rejected the CLI result`);
     return obj;
   });
 }

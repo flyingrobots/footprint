@@ -1,18 +1,9 @@
+import type { Wire as CompositionWire } from "./adapters/wire-contracts/footprint.composition.generated.types.ts";
+import type { WireFields } from "./wire-type.ts";
 import type { FileChange } from "./footprint.ts";
 
-type WhitespacePath = { readonly path: string } & (
-  | { readonly status: "measured"; readonly added: number; readonly removed: number }
-  | { readonly status: "not_applicable" }
-  | { readonly status: "unavailable"; readonly reason: "increased_count" | "identity_changed" | "numstat_failed" }
-);
-
-export interface WhitespaceEvidence {
-  readonly status: "available" | "partial" | "unavailable";
-  readonly added: number;
-  readonly removed: number;
-  readonly files: readonly WhitespacePath[];
-  readonly reason?: string;
-}
+export type WhitespaceEvidence = WireFields<CompositionWire["whitespace"]>;
+type WhitespacePath = WhitespaceEvidence["files"][number];
 
 export function compareWhitespace(
   original: readonly FileChange[], normalized: readonly FileChange[] | null,

@@ -9,6 +9,7 @@
 // graft is run, and its answer decoded, by src/adapters/graft.ts behind the GraftPort
 // (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
+import type { Wire as BlastRadiusWire } from "./adapters/wire-contracts/footprint.blast_radius.generated.types.ts";
 import { classify } from "./classify.ts";
 import { SCAN_METHOD, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
 import {
@@ -173,7 +174,7 @@ export function addedExportMentions(surface: ExportSurface) {
     }
     return [{ symbol, file, testLines, nonTestLines }];
   });
-  const status = !scan.available || symbols.length === 0 ? "unavailable"
+  const status: NonNullable<BlastRadiusWire["exports"]["added_export_mentions"]>["status"] = !scan.available || symbols.length === 0 ? "unavailable"
     : scan.skipped.unreadable > 0 || symbols.length !== surface.added.length ? "partial"
     : "available";
   return { status, symbols };

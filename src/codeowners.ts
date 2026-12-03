@@ -5,7 +5,7 @@ const FILES = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] as const;
 const MAX_BYTES = 3 * 1024 * 1024;
 
 export type Codeowners =
-  | { readonly status: "available"; readonly base: CommitId; readonly source: string; readonly files: ReadonlyMap<string, readonly string[]> }
+  | { readonly status: "available"; readonly base: CommitId; readonly source: typeof FILES[number]; readonly files: ReadonlyMap<string, readonly string[]> }
   | { readonly status: "missing"; readonly base: CommitId }
   | { readonly status: "unavailable"; readonly base: CommitId | null; readonly reason: Failure };
 

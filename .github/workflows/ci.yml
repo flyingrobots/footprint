@@ -33,6 +33,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check generated wire contracts
+        run: bun run contracts:check
+      - name: Test the contract profile
+        working-directory: tools/wire-contracts
+        run: cargo test --locked --quiet
+
       - name: Run the gate
         env:
           # flyingrobots/footprint#25: fail loudly, not quietly, when graft is expected to answer

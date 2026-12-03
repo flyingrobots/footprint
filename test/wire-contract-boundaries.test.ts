@@ -27,7 +27,7 @@ function generatedValidator(id: string): Promise<z.ZodType> {
   const existing = generatedValidators.get(id);
   if (existing !== undefined) return existing;
   const load = async () => {
-    const path = pathToFileURL(join(import.meta.dir, "../src/generated/contracts", `${id}.zod.ts`));
+    const path = pathToFileURL(join(import.meta.dir, "../src/adapters/wire-contracts", `${id}.generated.zod.ts`));
     const module: unknown = await import(path.href);
     if (typeof module !== "object" || module === null || !("Wire" in module)
         || !(module.Wire instanceof z.ZodType)) {

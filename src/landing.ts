@@ -9,6 +9,8 @@
 // Everything here is a pure function of a changed-file list and the text of those documents, so
 // the derivation is testable without git and without a network.
 
+import type { Wire as LandingWire } from "./adapters/wire-contracts/footprint.landing.generated.types.ts";
+import type { WireFields } from "./wire-type.ts";
 import { join } from "node:path";
 import { classify } from "./classify.ts";
 import { codeSpan } from "./cell.ts";
@@ -17,11 +19,8 @@ import type { FilesPort } from "./ports/index.ts";
 /** The documents footprint reads, in the order it reads them. */
 export const LANDING_DOCUMENTS = ["RELEASE.md", "AGENTS.md"] as const;
 
-export type GuardKind = "migration" | "flag" | "version";
-export interface Guard {
-  readonly path: string;
-  readonly kind: GuardKind;
-}
+export type Guard = BeforeMerge["guards"][number];
+export type GuardKind = Guard["kind"];
 
 /**
  * The guard rule. A guard is a **path pattern**, not a judgement: footprint cannot tell whether a
@@ -76,44 +75,13 @@ function contractPath(path: string): boolean {
     (directories.includes("schemas") && file.endsWith(".json"));
 }
 
-export type BeforeMergeKind = "migration" | "generated" | "regenerate" | "contract";
-export interface BeforeMergeItem {
-  readonly kind: BeforeMergeKind;
-  readonly paths: readonly string[];
-  readonly says: string;
-}
-
-export interface BeforeMerge {
-  readonly items: readonly BeforeMergeItem[];
-  readonly guards: readonly Guard[];
-  readonly unguarded: boolean;
-  readonly unguarded_because: string;
-}
-
-export interface DeclaredStep {
-  readonly step: string;
-  readonly file: string;
-  readonly heading: string;
-}
-
-export interface DocumentRead {
-  readonly file: string;
-  readonly present: boolean;
-  readonly headings: readonly string[];
-}
-
-export interface AfterMerge {
-  readonly read: readonly DocumentRead[];
-  readonly steps: readonly DeclaredStep[];
-  readonly declared: boolean;
-  readonly nothing_to_do: boolean;
-  readonly statement: string;
-}
-
-export interface Landing {
-  readonly before_merge: BeforeMerge;
-  readonly after_merge: AfterMerge;
-}
+export type Landing = WireFields<Pick<LandingWire, "before_merge" | "after_merge">>;
+export type BeforeMerge = Landing["before_merge"];
+export type BeforeMergeItem = BeforeMerge["items"][number];
+export type BeforeMergeKind = BeforeMergeItem["kind"];
+export type AfterMerge = Landing["after_merge"];
+export type DeclaredStep = AfterMerge["steps"][number];
+export type DocumentRead = AfterMerge["read"][number];
 
 export interface LandingDoc {
   readonly file: string;
