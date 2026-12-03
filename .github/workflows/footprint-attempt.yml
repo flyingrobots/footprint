@@ -15,6 +15,9 @@ on:
       phase:
         required: true
         type: number
+      retired-workflow:
+        required: false
+        type: string
     outputs:
       observed-head:
         value: ${{ jobs.publish.outputs.observed-head }}
@@ -167,11 +170,31 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           REPORT_PATH: ${{ runner.temp }}/footprint-report/footprint-report.md
+          RETIRED_WORKFLOW: ${{ inputs.retired-workflow }}
         shell: bash
         run: |
           if ! grep -q '^export function comparePublications(' "$GITHUB_WORKSPACE/footprint-tool/src/report-freshness.ts" 2>/dev/null; then
             echo 'The pinned Footprint tool predates managed publication. The evaluation is available as an artifact.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+
+          retired_issuer=''
+          if [ -n "${RETIRED_WORKFLOW:-}" ]; then
+            prefix='.github/workflows/'
+            filename=${RETIRED_WORKFLOW#"$prefix"}
+            if [[ $filename == "$RETIRED_WORKFLOW" || $filename == */* ||
+                  $filename == *@* || $filename == *[[:cntrl:]]* ||
+                  ( $filename != *.yml && $filename != *.yaml ) ]]; then
+              echo 'Use the retired top-level workflow path under .github/workflows.' >&2
+              exit 1
+            fi
+            retired_ref="$GITHUB_REPOSITORY/$RETIRED_WORKFLOW"
+            if [[ $retired_ref == "${GITHUB_WORKFLOW_REF%%@*}" ]]; then
+              echo 'The retired workflow must differ from the current workflow.' >&2
+              exit 1
+            fi
+            checksum=$(printf '%s' "$retired_ref" | sha256sum)
+            retired_issuer=${checksum%% *}
           fi
 
           read_snapshot() {
@@ -188,7 +211,8 @@ jobs:
           diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
           live_observation="$RUNNER_TEMP/footprint-comment-observed-snapshot"
           write_report() {
-            bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
+            FOOTPRINT_RETIRED_ISSUER="$retired_issuer" \
+              bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
               --report "$REPORT_PATH" --reason "$1" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics"
           }
 

@@ -9,6 +9,10 @@ on:
         description: Trusted version of flyingrobots/footprint to run
         required: true
         type: string
+      retired-workflow:
+        description: Path of this repository's disabled former Footprint publisher
+        required: false
+        type: string
 
 permissions: {}
 
@@ -26,6 +30,7 @@ jobs:
     uses: ./.github/workflows/footprint-attempt.yml
     with:
       tool-ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+      retired-workflow: ${{ inputs.retired-workflow }}
       base: ${{ github.event.pull_request.base.sha }}
       head: ${{ github.event.pull_request.head.sha }}
       phase: 0
@@ -39,6 +44,7 @@ jobs:
     uses: ./.github/workflows/footprint-attempt.yml
     with:
       tool-ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+      retired-workflow: ${{ inputs.retired-workflow }}
       base: ${{ needs.initial.outputs.observed-base }}
       head: ${{ needs.initial.outputs.observed-head }}
       phase: 1

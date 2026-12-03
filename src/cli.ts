@@ -62,6 +62,7 @@ import { systemClock, systemEnvironment, systemFiles } from "./adapters/system.t
 
 /** The host's files, clock and environment: the one place footprint builds these adapters. */
 const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: systemEnvironment() };
+const retiredPublicationIssuer = SYSTEM.environment.get("FOOTPRINT_RETIRED_ISSUER") || undefined;
 
 // Parley resolves the invocation before running its handler. Share the pinned base and
 // target so a ref moving between those phases cannot make the receipt describe another tree.
@@ -547,7 +548,9 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
-    return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null };
+    return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null,
+      ...(retiredPublicationIssuer === undefined ? {} : { retired_publication_issuer: retiredPublicationIssuer }),
+    };
   }
   const given = (parsed.ok ? parsed.positionals[0] : args.find((a) => !a.startsWith("-"))) ?? null;
   const spec = given ?? (await defaultBase());
@@ -583,6 +586,6 @@ function ghFor(cwd: string, allowance?: RemoteAllowance): GhPort | null {
 
 const status = await runCli(process.argv.slice(2), {
   footprint,
-  comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd) }),
+  comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd), retiredPublicationIssuer }),
 }, { resolved, inputs });
 process.exit(status);
