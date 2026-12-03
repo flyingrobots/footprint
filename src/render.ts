@@ -221,8 +221,10 @@ function reportStatuses(
   }
   if (merge?.conflict !== undefined) {
     const { left, right, paths } = merge.conflict;
-    const pathScope = paths.length === 0 ? "Git reported no individual path."
-      : `Reported paths include ${layoutPathList(paths)}.`;
+    const first = paths[0];
+    const remaining = paths.length - 1;
+    const pathScope = first === undefined ? "Git reported no individual path."
+      : `Git reported ${codeSpan(first)}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
@@ -304,14 +306,17 @@ export function compositionSections(
   const evaluation = identity === undefined ? "" : renderEvaluation(identity);
   const otherEvidence = also.length === 0 ? ""
     : details("See what supports the other statuses", also.map(({ heading, explanation }) => `**${heading}**\n\n${explanation}`).join("\n\n"));
-  const notes = [warning, otherEvidence, flags === "" ? "" : details("See the composition observations", flags),
+  const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
     renderTargetContainment(containment), "The sections below show the evidence for this range."];
   const targetLimit = containment?.addedLines.status === "unavailable"
     ? `Added-line comparison was unavailable for ${containment.addedLines.unavailablePaths.length} changed paths.`
     : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
       ? "No added lines to compare."
       : "";
-  const openingCore = noMentions(`# Footprint\n\n${section(title, scope, otherStatuses, limitations, targetLimit, headline, evaluation)}`);
+  const fullCore = noMentions(`# Footprint\n\n${section(title, scope, otherStatuses, limitations, targetLimit, headline, evaluation, otherEvidence)}`);
+  const openingCore = also.length === 0 || fullCore.length <= budget
+    ? fullCore
+    : noMentions(`# Footprint\n\n${section(title, scope, "Other statuses were omitted to fit the report.", limitations, targetLimit, headline, evaluation)}`);
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
   const opening = boundedOpening(openingCore, notes, identityOpening, budget);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
