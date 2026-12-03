@@ -2188,10 +2188,12 @@ describe("attributable CI test results", () => {
     };
     git("switch", "--detach", "signature");
     const names = ["a", "b"].map((letter) => ["gh", "p", "_", letter.repeat(36)].join(""));
-    writeFileSync(join(clone, "synthetic.txt"), [`Bearer ${base}`, ...names, ""].join("\n"));
+    const alias = ["gh", "p", "_", "c".repeat(36)].join("");
+    writeFileSync(join(clone, "synthetic.txt"), [`Bearer ${base}`, ...names, alias, ""].join("\n"));
     git("add", "synthetic.txt");
     git("-c", "user.name=Test Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "CI redaction fixture");
     const head = pin("HEAD");
+    git("branch", alias, head);
     const caseNames = [...names.map((name) => "case " + name), "case credential-withheld-1"];
     const check = (id: number, sha: string, outcome: string) => ({
       id, app: { id: 42 }, head_sha: sha, status: "completed",
@@ -2215,8 +2217,12 @@ describe("attributable CI test results", () => {
       },
     }));
     const env = { PATH: tools, FAKE_GH_STATE: state };
-    const args = ["signature~1..HEAD", "--no-fetch", "--ci-checks", "42:92:93"];
+    const args = [`signature~1..${alias}`, "--no-fetch", "--ci-checks", "42:92:93"];
     const result = await cli(args, clone, env);
+    if (result.status !== 0) {
+      const codes = validateAll(result.stderr, "stderr").map(({ event, code }) => ({ event, code }));
+      throw new Error(JSON.stringify(codes));
+    }
     expect(result.status).toBe(0);
     const lines = validateAll(result.stdout, "stdout");
     const evidence = lines.find((line) => line._schema.id === "footprint.test_results");
@@ -2224,6 +2230,8 @@ describe("attributable CI test results", () => {
       base_commit: null, head_commit: head,
       sources: { base: { state: "observed", checked_out_commit: null }, head: { state: "observed", checked_out_commit: head } },
     });
+    const { event, t, seq, run, _schema, digest, ...semantic } = evidence!;
+    expect(digest === createHash("sha256").update(canonical(semantic)).digest("hex")).toBe(true);
     const comparisons = evidence?.comparisons as readonly { name: string; outcome: string }[];
     const labels = comparisons.map(({ name }) => name);
     expect(comparisons.map(({ outcome }) => outcome)).toEqual(["passed-to-failed", "failed-to-passed", "unchanged"]);
@@ -2240,7 +2248,7 @@ describe("attributable CI test results", () => {
     expect(human.stdout).toContain(`| \`${labels[0]}\` |`);
     expect(human.stdout).toContain(`| \`${labels[1]}\` |`);
     const output = result.stdout + result.stderr + JSON.stringify(receipt) + human.stdout;
-    for (const secret of [...names, base]) expect(output.includes(secret)).toBe(false);
+    for (const secret of [...names, base, alias]) expect(output.includes(secret)).toBe(false);
     expect(human.stdout.includes(base.slice(0, 12))).toBe(false);
   });
 

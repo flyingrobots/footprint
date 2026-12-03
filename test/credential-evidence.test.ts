@@ -117,3 +117,16 @@ test("only previously measured added values are withheld, even with several dete
     expect(boundary.redactText(`isolated ${material} ${prior}`)).toBe(`isolated credential-withheld ${prior}`);
   }
 });
+
+
+test("distinct redaction labels remain separate next to literal digits", () => {
+  const boundary = credentialBoundary();
+  const values = Array.from({ length: 11 }, (_, index) => ["gh", "p", "_", String(index).padStart(36, "a")].join(""));
+  for (const value of values) boundary.detector.onAddedLine(value);
+  const adjacent = values[0]! + "1";
+  const another = values[10]!;
+  const redact = boundary.distinctRedactor(JSON.stringify([adjacent, another]));
+  const all = boundary.distinctRedactor(JSON.stringify([adjacent, ...values]));
+  expect(redact(adjacent) === redact(another)).toBe(false);
+  expect(all(adjacent) === all(another)).toBe(false);
+});
