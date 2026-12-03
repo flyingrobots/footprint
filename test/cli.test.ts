@@ -250,6 +250,79 @@ describe("added credential evidence (#120)", () => {
   });
 });
 
+describe("historical configuration credentials (#224)", () => {
+  test("withholds selected JSON and YAML history while preserving locations and ordinary values", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "config-credential-history-"));
+    const repeated = "ghp_" + "A".repeat(36);
+    const removedKey = "gho_" + "B".repeat(36);
+    const nestedKeyA = "ghu_" + "C".repeat(36);
+    const nestedKeyB = "ghs_" + "D".repeat(36);
+    const yamlValue = "xoxb-" + "E".repeat(12);
+    function git(...args: string[]) {
+      const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+      expect(run.exitCode).toBe(0);
+    }
+    git("init", "-q", "-b", repeated);
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+      auth: repeated,
+      [removedKey]: "ordinary key evidence",
+      section: { [nestedKeyA]: "first", [nestedKeyB]: "second", "credential-withheld": "ordinary placeholder" },
+      label: "before",
+    }, null, 2) + "\n");
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n`);
+    git("add", ".");
+    git("commit", "-qm", "synthetic before settings");
+    git("checkout", "-qb", "candidate");
+    writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
+    writeFileSync(join(dir, "settings.yaml"), "items:\n  - ordinary\n");
+    git("add", ".");
+    git("commit", "-qm", "synthetic after settings");
+
+    const args = [`${repeated}..candidate`, "--target", "candidate", "--no-fetch"];
+    const wire = await cli(args, dir);
+    const human = await cli([...args, "--human"], dir);
+    const badImpact = await cli([...args, "--impact", repeated], dir);
+    expect(wire.status).toBe(0);
+    expect(human.status).toBe(0);
+    expect(badImpact.status).not.toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const receipt = receiptOf(output);
+    const bundle = resultsInBundle(receipt, receiptPathOf(output));
+    const badOutput = validateAll(badImpact.stdout, "stdout");
+    expect(validateAll(badImpact.stderr, "stderr")).toMatchObject([{ code: "impact.invalid" }]);
+    const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
+      badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
+    for (const [index, view] of views.entries()) {
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue].filter((sample) => view.includes(sample)).length;
+      expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
+    }
+
+    const composition = output.find(({ _schema }) => _schema.id === "footprint.composition");
+    const receiptComposition = bundle.find(({ _schema }) => _schema.id === "footprint.composition");
+    const credentials = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(credentials?.findings).toEqual([]);
+    expect(receiptComposition?.config_placements).toEqual(composition?.config_placements);
+    expect(receiptComposition?.digest).toBe(composition?.digest);
+    const config = composition?.config_placements as { files: { path: string; hunks: { edits: unknown[] }[] }[] };
+    const json = config.files.find(({ path }) => path === "settings.json");
+    const edits = json?.hunks.flatMap(({ edits }) => edits);
+    expect(edits).toContainEqual({
+      path: ["auth"], before: { kind: "value", value: "credential-withheld" },
+      after: { kind: "value", value: "rotated" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["label"], before: { kind: "value", value: "before" },
+      after: { kind: "value", value: "after" }, dependency_bump: false,
+    });
+    const placementText = JSON.stringify(config);
+    for (const marker of ["ordinary key evidence", "first", "second", "ordinary placeholder"]) expect(placementText).toContain(marker);
+    expect(human.stdout).toContain("settings.json");
+    expect(human.stdout).toContain("settings.yaml");
+    expect(human.stdout).toContain("historical credential withheld");
+    expect(human.stdout).not.toContain("㊙️ Possible secret");
+  });
+});
+
 function captions(markdown: string): Map<string, number[]> {
   const found = new Map<string, number[]>();
   const lines = markdown.split("\n");
