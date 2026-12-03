@@ -2,7 +2,7 @@ import { codeSpan } from "../../cell.ts";
 import { changedLines } from "../../symbols.ts";
 import type { Failure } from "../../symbols.ts";
 import type { GitReadPort, SymbolGitPort } from "../../ports/git.ts";
-import { runBounded } from "../bounded.ts";
+import { runBounded, type Bounded } from "../bounded.ts";
 
 const TIMEOUT_MS = 20_000;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -33,55 +33,68 @@ function decodeBlobs(ids: readonly string[], output: string): ReadonlyMap<string
   return start === output.length ? answers : invalid;
 }
 
+/** Exit 1 with quiet, empty output is Git's absence response for these lookup commands. */
+function oidRead(result: Bounded, code: string, operation: string): string | null | Failure {
+  if (!result.ok) return { code, reason: result.reason };
+  const value = result.out.trim();
+  if (result.code === 0 && OID.test(value)) return value;
+  if (result.code === 1 && value === "" && result.err === "") return null;
+  const reason = result.err.trim().split("\n")[0] || (result.code === 0 ? "an invalid object ID" : `exit ${result.code}`);
+  return { code, reason: `${operation} failed: ${reason}` };
+}
+
 export function gitReadQueries(
-  cwd: string, { executable = "git", borrowObjects }: { executable?: string; borrowObjects?: string } = {},
+  cwd: string,
+  { executable = "git", borrowObjects, timeoutMs = TIMEOUT_MS }: {
+    readonly executable?: string;
+    readonly borrowObjects?: string;
+    readonly timeoutMs?: number;
+  } = {},
 ): GitReadPort & SymbolGitPort {
   const env = { ...process.env, GIT_NO_LAZY_FETCH: "1",
     ...(borrowObjects === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: borrowObjects }) };
   const run = (args: readonly string[], label: string, stdin?: string) =>
-    runBounded([executable, ...args], cwd, TIMEOUT_MS, label, env, undefined, stdin);
+    runBounded([executable, ...args], cwd, timeoutMs, label, env, undefined, stdin);
   return {
     async trackedFiles() {
-      const result = await run(["ls-files", "-z"], "git ls-files");
+      const result = await runBounded([executable, "ls-files", "-z"], cwd, timeoutMs, "git ls-files", env, new TextDecoder("utf-8", { ignoreBOM: true }));
       return result.ok && result.code === 0 ? result.out.split("\0").filter((path) => path !== "") : null;
     },
     async mergeBase(base, head) {
-      const result = await run(["merge-base", base, head], "git merge-base");
-      const oid = result.ok && result.code === 0 ? result.out.trim() : "";
-      return OID.test(oid) ? oid : null;
+      const label = `git merge-base ${base} ${head}`;
+      return oidRead(await run(["merge-base", base, head], label), "git.merge_base", label);
     },
     async commits(ids) {
       // Full object IDs are safe in Git's line protocol. Git answers each request independently.
       const unique = [...new Set(ids)];
       if (unique.length === 0) return new Map();
-      if (!unique.every((id) => OID.test(id))) return { code: "git.presence_failed", reason: "The commit check requires full object IDs." };
+      if (!unique.every((id) => OID.test(id))) return { code: "git.show_failed", reason: "The commit check requires full object IDs." };
       const names = unique.map((id) => `${id}^{commit}`);
       const result = await run(["cat-file", "--batch-check=%(objectname) %(objecttype)"], "git cat-file commit checks", names.join("\n") + "\n");
-      if (!result.ok || result.code !== 0) return { code: "git.presence_failed", reason: result.ok ? result.err.trim() || "Git could not check commit presence." : result.reason };
+      if (!result.ok || result.code !== 0) return { code: "git.show_failed", reason: result.ok ? `Git could not check commit presence: ${result.err.trim().split("\n")[0] || `exit ${result.code}`}` : result.reason };
       const rows = result.out.split("\n");
       if (rows.pop() !== "" || rows.length !== names.length) {
-        return { code: "git.presence_failed", reason: "Git returned an incomplete commit presence result." };
+        return { code: "git.show_failed", reason: "Git returned an incomplete commit presence result." };
       }
       const commits = new Map<string, boolean>();
       for (const [i, oid] of unique.entries()) {
         const row = rows[i] ?? "";
         if (/^(?:[0-9a-f]{40}|[0-9a-f]{64}) commit$/.test(row)) commits.set(oid, true);
         else if (row === `${names[i]} missing`) commits.set(oid, false);
-        else return { code: "git.presence_failed", reason: "Git returned an invalid commit presence result." };
+        else return { code: "git.show_failed", reason: "Git returned an invalid commit presence result." };
       }
       return commits;
     },
     async blobId(commit, path) {
-      const result = await run(["rev-parse", "--verify", "--quiet", `${commit}:${path}`], "git resolve blob");
-      const oid = result.ok && result.code === 0 ? result.out.trim() : "";
-      return OID.test(oid) ? oid : null;
+      const label = `git read the object at ${codeSpan(path)} in ${commit.slice(0, 12)}`;
+      return oidRead(await run(["rev-parse", "--verify", "--quiet", `${commit}:${path}`], label), "git.show_failed", label);
     },
     async blobs(ids) {
       const unique = [...new Set(ids)];
       if (unique.length === 0) return new Map();
       if (!unique.every((id) => OID.test(id))) return { code: "git.show_failed", reason: "The blob read requires full object IDs." };
       const latin1 = { decode(chunk?: Uint8Array) { return chunk === undefined ? "" : Buffer.from(chunk).toString("latin1"); } };
-      const result = await runBounded([executable, "cat-file", "--batch"], cwd, TIMEOUT_MS, "git cat-file blobs", env, latin1, unique.join("\n") + "\n");
+      const result = await runBounded([executable, "cat-file", "--batch"], cwd, timeoutMs, "git cat-file blobs", env, latin1, unique.join("\n") + "\n");
       if (!result.ok || result.code !== 0) return { code: "git.show_failed", reason: result.ok ? result.err.trim() || "Git could not read the blobs." : result.reason };
       return decodeBlobs(unique, result.out);
     },

@@ -104,7 +104,7 @@ export async function rangeBase(git: Pick<GitReadPort, "mergeBase">, range: stri
   if (!threeDot) return { ok: true, ref: base };
   const sha = await git.mergeBase(base, head);
   if (sha === null) return { ok: false, detail: `git merge-base ${base} ${head} found no common commit` };
-  return { ok: true, ref: sha };
+  return typeof sha === "string" ? { ok: true, ref: sha } : { ok: false, detail: sha.reason };
 }
 
 /** The two ends of a range, and whether it was written with three dots (merge-base semantics). */

@@ -137,6 +137,16 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     expect(await failed.blobId(head, unusual)).toMatchObject({ code: "git.show_failed", reason: expect.stringContaining("fixture object database failure") });
   });
 
+  test("read deadlines report a failure before Git answers", async () => {
+    const { repo, base, head, unusual } = history();
+    const executable = join(repo, ".git", "waiting-git");
+    writeFileSync(executable, "#!/bin/sh\nexec /bin/sleep 15\n");
+    chmodSync(executable, 0o755);
+    const git = gitReadQueries(repo, { executable, timeoutMs: 150 });
+    expect(await git.mergeBase(base, head)).toMatchObject({ code: "git.merge_base", reason: expect.stringContaining("150 ms") });
+    expect(await git.blobId(head, unusual)).toMatchObject({ code: "git.show_failed", reason: expect.stringContaining("150 ms") });
+  });
+
   test("tracked paths preserve an initial UTF-8 BOM as part of the filename", async () => {
     const repo = mkdtempSync(join(tmpdir(), "footprint-tracked-bom-"));
     const filename = "\uFEFFtracked.ts";

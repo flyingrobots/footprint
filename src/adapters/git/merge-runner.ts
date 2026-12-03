@@ -414,8 +414,8 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
           ? [{ number: n, name: ref[1], oid: ref[3] }] : [];
       }).sort((x, y) => x.number - y.number);
       if (gone.length === 0) return { pruned: [] };
-      // An expected OID keeps a concurrent fetch from being removed. Git either applies the
-      // transaction or leaves every ref in place, so a failed prune never reports a deletion.
+      // An expected OID guards against a concurrent fetch. Report deletion only after Git
+      // confirms completion. An interrupted wait may leave the outcome unknown.
       const stdin = ["start", ...gone.map(({ name, oid }) => `delete ${name} ${oid}`), "prepare", "commit", ""].join("\n");
       const result = await spawnGit([git, "update-ref", "--stdin"], scratchDir, fetchTimeoutMs, iso, stdin);
       return result.code === 0 ? { pruned: gone.map(({ number }) => number) }

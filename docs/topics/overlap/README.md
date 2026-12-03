@@ -178,7 +178,7 @@ symbol. Two pull requests that change different methods of one class are reporte
 | `gh.head_moved` | the head commit differed, or was missing, when `gh pr list` was asked again after the file lists, so the files and the commit are not one snapshot |
 | `gh.base_unknown` | `gh` did not report the base commit (`baseRefOid`); a local branch tip is not a substitute |
 | `git.head_missing` | the head commit is not in the local repository and the GitHub API fallback was not available (no base commit reported); `git fetch origin pull/<n>/head` makes it available. A fork's pull request is usually the case |
-| `git.base_missing`, `git.merge_base` | the base commit is not in the local repository and the fallback was not available (`git fetch origin` makes it available), or it has no common commit with the head |
+| `git.base_missing`, `git.merge_base` | the base commit is not in the local repository and the fallback was not available (`git fetch origin` makes it available), or Git found no common commit or could not read the merge base |
 | `gh.remote_failed` | a `gh api` call for a commit the clone lacks failed; the reason carries gh's message and the local `git fetch` remedy |
 | `gh.rate_limited` | a `gh api` call hit the rate limit; no further call is made that run |
 | `gh.timeout` | a `gh api` call did not answer within its timeout and was stopped |
@@ -188,7 +188,7 @@ symbol. Two pull requests that change different methods of one class are reporte
 | `gh.patch_unavailable` | the compare lists the file without a patch (binary, very large) or as renamed |
 | `gh.content_too_large` | the file's content at a commit is over 1 MiB |
 | `symbols.file_unchanged` | the side is listed as changing the file, but its own diff changes no line of it, so the list and the commits disagree |
-| `git.diff_failed`, `git.show_failed`, `git.binary` | git could not give the lines or the content, or the file is binary |
+| `git.diff_failed`, `git.show_failed`, `git.binary` | Git could not give the changed lines, complete the local object check, or read the content, or the file is binary |
 | `symbols.outside` | both sides change lines outside every symbol, which no symbol can tell apart |
 | `symbols.not_analysed` | no symbol analysis was run, as in a library call to `computeOverlap` that did not pass one |
 

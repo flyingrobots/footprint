@@ -309,9 +309,10 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
   };
 
   const outlineLocal = async (
-    id: string | null, rev: string, path: string, blobs: Awaited<ReturnType<SymbolGitPort["blobs"]>>,
+    id: string | null | Failure, rev: string, path: string, blobs: Awaited<ReturnType<SymbolGitPort["blobs"]>>,
   ): Promise<readonly Span[] | Failure> => {
     if (id === null) return { code: "git.show_failed", reason: `${codeSpan(path)} does not exist at ${rev.slice(0, 12)}` };
+    if (typeof id !== "string") return id;
     // Graft can choose different grammars for two paths with the same content.
     const key = `${id}\0${path}`;
     let p = outlines.get(key);
@@ -364,7 +365,7 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
     const ends: Array<[string, readonly number[], readonly number[]]> = [[side.base, lines.old, lines.blank.old], [side.head, lines.new, lines.blank.new]];
     const needed = ends.filter(([, changed]) => changed.length > 0);
     const ids = viaRemote ? [] : await Promise.all(needed.map(([rev]) => input.git.blobId(rev, path)));
-    const uncached = [...new Set(ids.flatMap((id) => id === null || outlines.has(`${id}\0${path}`) ? [] : [id]))];
+    const uncached = [...new Set(ids.flatMap((id) => typeof id !== "string" || outlines.has(`${id}\0${path}`) ? [] : [id]))];
     const toRead = uncached.slice(0, Math.max(0, budget - outlinesRun));
     const blobs = toRead.length === 0 ? new Map<string, string | Failure>() : await input.git.blobs(toRead);
     const names = new Set<string>();
@@ -455,6 +456,7 @@ async function resolvePullSide(git: SymbolGitPort, p: PullRequest | undefined, r
     return viaGitHub({ code: "git.base_missing", reason: `the base commit ${base.slice(0, 12)} of #${p.number}${p.baseBranch === undefined ? "" : ` (${p.baseBranch})`} is not in the local repository; git fetch origin makes it available` });
   }
   const sha = await git.mergeBase(base, head);
-  if (sha !== null) return { ok: true, base: sha, head, label: `#${p.number}` };
+  if (typeof sha === "string") return { ok: true, base: sha, head, label: `#${p.number}` };
+  if (sha !== null) return { ok: false, ...sha };
   return { ok: false, code: "git.merge_base", reason: `git merge-base ${base.slice(0, 12)} ${head.slice(0, 12)} found no common commit for #${p.number}` };
 }
