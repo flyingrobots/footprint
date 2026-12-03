@@ -33,6 +33,7 @@ import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-menti
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
+import { intersectingPulls, readPullContacts } from "./pull-contacts.ts";
 import { readContributions } from "./contributions.ts";
 import type { Contributions } from "./contributions.ts";
 import { parseArgs } from "./args.ts";
@@ -307,6 +308,14 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
   if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
   const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
+  const contactInputs = intersectingPulls(overlap, merged);
+  const contacts = gh === null || contactInputs.length === 0 ? undefined : await readPullContacts({
+    async pullRoles(number) {
+      const metadata = await gh.remote.pullIssueLinks(number);
+      if ("code" in metadata) return metadata;
+      return metadata.roles ?? { code: "gh.pull_roles_unavailable", reason: "GitHub did not supply pull request authorship and review requests." };
+    },
+  }, await readCodeowners(hunkGit, baseId, contactInputs.flatMap(({ sharedPaths }) => sharedPaths)), contactInputs);
   let issueMentions: IssueMentionSearch | undefined;
   if (gh !== null && changes.length > 0) {
     const repo = await gh.repository();
@@ -324,7 +333,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions) });
+    ...(contacts === undefined ? {} : { contacts }),
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts) });
 }
 
 /**
