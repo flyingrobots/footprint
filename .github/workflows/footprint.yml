@@ -22,6 +22,8 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    outputs:
+      artifact-name: ${{ steps.artifact.outputs.name }}
     steps:
       - name: Check out the evaluated history
         id: history
@@ -65,10 +67,13 @@ jobs:
       - name: Explain fork publication
         if: github.event.pull_request.head.repo.full_name != github.repository
         run: echo 'Footprint evaluated this fork pull request. Comment publication requires a same-repository pull request.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Name the saved report
+        id: artifact
+        run: printf 'name=footprint-report-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - name: Save the report
         uses: actions/upload-artifact@v4
         with:
-          name: footprint-report-${{ github.run_attempt }}
+          name: ${{ steps.artifact.outputs.name }}
           path: ${{ runner.temp }}/footprint-report.md
           if-no-files-found: error
 
@@ -99,7 +104,7 @@ jobs:
       - name: Read the saved report
         uses: actions/download-artifact@v4
         with:
-          name: footprint-report-${{ github.run_attempt }}
+          name: ${{ needs.evaluate.outputs.artifact-name }}
           path: ${{ runner.temp }}/footprint-report
       - name: Set the Actions publisher identity
         id: identity
@@ -112,6 +117,17 @@ jobs:
           #!/usr/bin/env bash
           if [[ $# == 4 && $1 == api && $2 == user && $3 == --jq && $4 == .login ]]; then
             printf '%s\n' 'github-actions[bot]'
+            exit 0
+          fi
+          if [[ -n ${FOOTPRINT_EXPECTED_HEAD:-} && $# == 7 && $1 == pr && $2 == view &&
+                $4 == --json && $5 == headRefOid && $6 == --jq && $7 == .headRefOid ]]; then
+            observed=$("$FOOTPRINT_REAL_GH" "$@") || exit $?
+            if [[ $observed != "$FOOTPRINT_EXPECTED_HEAD" ]]; then
+              printf '%s\n' "$observed" > "$FOOTPRINT_OBSERVED_HEAD_PATH"
+              echo 'The pull request head moved before comment publication.' >&2
+              exit 1
+            fi
+            printf '%s\n' "$observed"
             exit 0
           fi
           exec "$FOOTPRINT_REAL_GH" "$@"
@@ -142,9 +158,15 @@ jobs:
           esac
           status=0
           diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
-          bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
+          live_observation="$RUNNER_TEMP/footprint-comment-observed-head"
+          FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_OBSERVED_HEAD_PATH="$live_observation" bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
             --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics" || status=$?
           cat "$diagnostics" >&2
+          if [ -s "$live_observation" ]; then
+            printf 'Footprint evaluated %s. GitHub reported %s before publication. The head update has its own workflow run.\n' \
+              "$HEAD_SHA" "$(cat "$live_observation")" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.other_author")' "$diagnostics" > /dev/null; then
             echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
