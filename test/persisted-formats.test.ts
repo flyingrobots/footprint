@@ -1,6 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { measurePersistedFormats, renderPersistedFormats } from "../src/persisted-formats.ts";
 import type { FileChange } from "../src/footprint.ts";
+import { rustTestItemLines } from "../src/test-declarations.ts";
 
 setDefaultTimeout(0);
 
@@ -73,4 +74,17 @@ test("ignores explicit Rust test-only contexts and shows the matched side of a r
   const report = await measurePersistedFormats(changed, { base: "base", head: "head" }, git, graft, new Set());
   expect(report?.hunks.map(({ path }) => path)).toEqual(["src/record.schema.json"]);
   expect(renderPersistedFormats(report)).toContain("`schemas/record.schema.json`");
+});
+
+test("inner Rust test guards cover the enclosing module and preserve following production code", () => {
+  expect(rustTestItemLines("#![cfg(test)]\nstruct TestOnly;")).toEqual([{ start: 1, end: 2 }]);
+  const nested = [
+    "mod harness {",
+    "    #![cfg(test)]",
+    "    struct TestOnly;",
+    "    fn decode() -> TestOnly { TestOnly }",
+    "}",
+    "struct Production;",
+  ].join("\n");
+  expect(rustTestItemLines(nested)).toEqual([{ start: 2, end: 5 }]);
 });
