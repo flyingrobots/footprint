@@ -53,8 +53,8 @@ function framedPatch(patch: string): string | null {
   if (patch === "") return patch;
   const rows = patch.split("\n");
   if (rows.pop() !== "") return null;
-  let hunk: { base: number; head: number; previousLine: boolean } | null = null;
-  const complete = () => hunk === null || (hunk.base === 0 && hunk.head === 0);
+  let hunk: { base: number; head: number; edited: boolean; previousPrefix: "+" | "-" | " " | null } | null = null;
+  const complete = () => hunk === null || (hunk.edited && hunk.base === 0 && hunk.head === 0);
 
   for (const [index, line] of rows.entries()) {
     if (line.startsWith("diff --git ")) {
@@ -64,11 +64,13 @@ function framedPatch(patch: string): string | null {
       if (!complete()) return null;
       const header = parseHunkHeader(line);
       if (header === null) return null;
-      hunk = { base: header.base.count, head: header.head.count, previousLine: false };
+      hunk = { base: header.base.count, head: header.head.count, edited: false, previousPrefix: null };
     } else if (hunk !== null) {
-      if (line.startsWith("\\ ")) {
-        if (!hunk.previousLine) return null;
-        hunk.previousLine = false;
+      if (line.startsWith("\\")) {
+        const prefix = hunk.previousPrefix;
+        if (line !== "\\ No newline at end of file" || prefix === null ||
+            (prefix !== "+" && hunk.base !== 0) || (prefix !== "-" && hunk.head !== 0)) return null;
+        hunk.previousPrefix = null;
         continue;
       }
       const prefix = line[0] ?? " ";
@@ -76,7 +78,8 @@ function framedPatch(patch: string): string | null {
       if (prefix !== "+") hunk.base -= 1;
       if (prefix !== "-") hunk.head -= 1;
       if (hunk.base < 0 || hunk.head < 0) return null;
-      hunk.previousLine = true;
+      hunk.previousPrefix = prefix;
+      hunk.edited ||= prefix !== " ";
       if (line === "") rows[index] = " ";
     }
   }
@@ -156,10 +159,11 @@ export function gitReadQueries(
     },
     async changedLines(base, head, path) {
       // Keep the diff root-relative and literal, with the same raw content as the blob sent to Graft.
-      const result = await run([
-        "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames",
+      // Git translates its end-of-file marker and binary notice. Read both in a fixed locale.
+      const result = await runBounded([
+        executable, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames",
         base, head, "--", `:(top,literal)${path}`,
-      ], "git read changed lines");
+      ], cwd, timeoutMs, "git read changed lines", { ...env, LC_ALL: "C" });
       const label = `git diff ${base.slice(0, 12)} ${head.slice(0, 12)} -- ${codeSpan(path)}`;
       if (result.ok && result.code === 0) {
         const patch = framedPatch(result.out);
