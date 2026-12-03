@@ -107,14 +107,18 @@ async function comment(w: ReturnType<typeof world>, args: string[], opts: { gh?:
     inputs: () => [],
     resolved: async (resolvedArgs, command) => ({ command, args: resolvedArgs }),
   };
-  const status = await runCli(["comment", ...args], {
-    async footprint() { throw new Error("The comment fixture entered the wrong command"); },
-    comment: (ctx, resolvedArgs) => commentCommand(ctx, resolvedArgs, {
-      files: memoryFiles({ [w.report]: w.reportText }),
-      clock: fixedClock(Date.now()),
-      gh: opts.gh === false ? null : w.gh,
-    }),
-  }, hooks);
+  const status = await runCli(
+    ["comment", ...args],
+    {
+      async footprint() { throw new Error("The comment fixture entered the wrong command"); },
+      comment: (ctx, resolvedArgs) => commentCommand(ctx, resolvedArgs, {
+        files: memoryFiles({ [w.report]: w.reportText }),
+        clock: fixedClock(Date.now()),
+        gh: opts.gh === false ? null : w.gh,
+      }),
+    },
+    hooks,
+  );
   await w.refresh();
   return { stdout, stderr, status };
 }

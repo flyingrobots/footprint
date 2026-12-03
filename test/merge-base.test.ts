@@ -21,10 +21,14 @@ for (const exe of ["git", "node"]) {
 /** main gains later.ts after feature was cut; feature adds mine.ts and never touches later.ts. */
 async function fixture(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "footprint-mb-repo-"));
-  await importHistory(dir, { "base.ts": "export function base(): number {\n  return 1;\n}\n" }, {
-    feature: { files: { "mine.ts": "export function mine(): number {\n  return 2;\n}\n" } },
-    later: { ref: "main", files: { "later.ts": "export function later(): number {\n  return 3;\n}\n" } },
-  }, { checkout: "feature" });
+  await importHistory(
+    dir,
+    { "base.ts": "export function base(): number {\n  return 1;\n}\n" }, {
+      feature: { files: { "mine.ts": "export function mine(): number {\n  return 2;\n}\n" } },
+      later: { ref: "main", files: { "later.ts": "export function later(): number {\n  return 3;\n}\n" } },
+    },
+    { checkout: "feature" },
+  );
   return dir;
 }
 

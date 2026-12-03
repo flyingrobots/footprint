@@ -1192,20 +1192,24 @@ describe("the CLI speaks the Parley output protocol", () => {
       const headFiles = { "a.txt": header + headA, "b.txt": header + headB };
       const landed = { ...headFiles, "a.txt": header + "target note\nfirst\nrepeat\nanother note\nrepeat\n" };
       const later = { ...headFiles, "a.txt": header + "later edit\nfirst\nrepeat\nanother note\nrepeat\n" };
-      const { main: comparisonBase, heads } = await importHistory(dir, {
-        "a.txt": header, "b.txt": header, "empty.txt": "",
-      }, {
-        candidate: { files: headFiles, message: "implement candidate" },
-        landed: { files: landed, message: "implement with extra lines" },
-        mergeLanded: { ref: "main", merges: ["landed"], files: landed, message: "Merge pull request #42 from example/landed" },
-        later: { from: "mergeLanded", files: later, message: "adjust target notes" },
-        mergeLater: { ref: "main", from: "mergeLanded", merges: ["later"], files: later, message: "Merge pull request #88 from example/later" },
-        "repeat-on-main": { from: "mergeLater", files: { "b.txt": header + headB + headB }, message: "add a second copy of a line already on main" },
-        "empty-deletion": { files: { "empty.txt": null }, message: "remove the empty path" },
-        missing: { files: { ...headFiles, "b.txt": null, "empty.txt": null }, message: "the second path and the empty path were removed" },
-        partial: { files: { ...headFiles, "b.txt": header + " keep indentation\n" }, message: "the second path has different indentation" },
-        reordered: { files: { ...headFiles, "a.txt": header + "repeat\nfirst\nrepeat\n" }, message: "the first path lost one repeat" },
-      }, { checkout: "reordered" });
+      const { main: comparisonBase, heads } = await importHistory(
+        dir,
+        {
+          "a.txt": header, "b.txt": header, "empty.txt": "",
+        }, {
+          candidate: { files: headFiles, message: "implement candidate" },
+          landed: { files: landed, message: "implement with extra lines" },
+          mergeLanded: { ref: "main", merges: ["landed"], files: landed, message: "Merge pull request #42 from example/landed" },
+          later: { from: "mergeLanded", files: later, message: "adjust target notes" },
+          mergeLater: { ref: "main", from: "mergeLanded", merges: ["later"], files: later, message: "Merge pull request #88 from example/later" },
+          "repeat-on-main": { from: "mergeLater", files: { "b.txt": header + headB + headB }, message: "add a second copy of a line already on main" },
+          "empty-deletion": { files: { "empty.txt": null }, message: "remove the empty path" },
+          missing: { files: { ...headFiles, "b.txt": null, "empty.txt": null }, message: "the second path and the empty path were removed" },
+          partial: { files: { ...headFiles, "b.txt": header + " keep indentation\n" }, message: "the second path has different indentation" },
+          reordered: { files: { ...headFiles, "a.txt": header + "repeat\nfirst\nrepeat\n" }, message: "the first path lost one repeat" },
+        },
+        { checkout: "reordered" },
+      );
       const head = heads.candidate!;
       const target = heads.mergeLater!;
       git("branch", "comment", target);
