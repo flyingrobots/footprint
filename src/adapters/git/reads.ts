@@ -53,23 +53,35 @@ function framedPatch(patch: string): string | null {
   if (patch === "") return patch;
   const rows = patch.split("\n");
   if (rows.pop() !== "") return null;
+  const newFile = () => ({ baseAfter: 0, headAfter: 0, baseEnded: false, headEnded: false });
+  let file = newFile();
   let hunk: { base: number; head: number; edited: boolean; previousPrefix: "+" | "-" | " " | null } | null = null;
   const complete = () => hunk === null || (hunk.edited && hunk.base === 0 && hunk.head === 0);
 
   for (const [index, line] of rows.entries()) {
     if (line.startsWith("diff --git ")) {
       if (!complete()) return null;
+      file = newFile();
       hunk = null;
     } else if (line.startsWith("@@")) {
       if (!complete()) return null;
       const header = parseHunkHeader(line);
       if (header === null) return null;
+      if ((file.baseEnded && header.base.count > 0) || (file.headEnded && header.head.count > 0)) return null;
+      // Convert one-based ranges and empty-range anchors to zero-based half-open intervals.
+      const baseStart = header.base.count === 0 ? header.base.start : header.base.start - 1;
+      const headStart = header.head.count === 0 ? header.head.start : header.head.start - 1;
+      if (baseStart < file.baseAfter || headStart < file.headAfter) return null;
+      file.baseAfter = baseStart + header.base.count;
+      file.headAfter = headStart + header.head.count;
       hunk = { base: header.base.count, head: header.head.count, edited: false, previousPrefix: null };
     } else if (hunk !== null) {
       if (line.startsWith("\\")) {
         const prefix = hunk.previousPrefix;
         if (line !== "\\ No newline at end of file" || prefix === null ||
             (prefix !== "+" && hunk.base !== 0) || (prefix !== "-" && hunk.head !== 0)) return null;
+        file.baseEnded ||= prefix !== "+";
+        file.headEnded ||= prefix !== "-";
         hunk.previousPrefix = null;
         continue;
       }
