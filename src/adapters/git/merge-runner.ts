@@ -16,6 +16,7 @@
 // Refs of pull requests no longer open are pruned there. Every call is bounded: a budget of merges
 // and of fetches per run, and a timeout on each.
 
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -113,6 +114,11 @@ export function defaultCacheDir(env: Record<string, string | undefined> = proces
   const xdg = env.XDG_CACHE_HOME;
   return join(xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), ".cache"), "footprint");
 }
+
+const ScratchRef = z.tuple([
+  z.string().regex(/^refs\/footprint\/pull\/(?:0|[1-9]\d*)$/),
+  z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+]);
 
 const short = (commit: string) => commit.slice(0, 12);
 
@@ -405,14 +411,22 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     async prune(open) {
       if (scratchDir === "" || !owned()) return { pruned: [] };
       const keep = new Set(open);
-      const refs = await inScratch(["for-each-ref", "--format=%(refname)", "refs/footprint/pull/"], fetchTimeoutMs);
-      if (refs.code !== 0) return { pruned: [] };
-      const gone = refs.out.split("\n").flatMap((ref) => {
-        const n = Number(/^refs\/footprint\/pull\/(\d+)$/.exec(ref)?.[1] ?? NaN);
-        return Number.isInteger(n) && !keep.has(n) ? [n] : [];
-      }).sort((x, y) => x - y);
-      for (const n of gone) await inScratch(["update-ref", "-d", `refs/footprint/pull/${n}`], fetchTimeoutMs);
-      return { pruned: gone };
+      const refs = await inScratch(["for-each-ref", "--format=%(refname) %(objectname)", "refs/footprint/pull/"], fetchTimeoutMs);
+      if (refs.code !== 0) return { pruned: [], reason: refs.err.trim() || "Git could not list the scratch refs." };
+      const gone = refs.out.split("\n").flatMap((row) => {
+        const ref = ScratchRef.safeParse(row.split(" "));
+        if (!ref.success) return [];
+        const [name, oid] = ref.data;
+        const n = Number(name.slice("refs/footprint/pull/".length));
+        return Number.isSafeInteger(n) && !keep.has(n) ? [{ number: n, name, oid }] : [];
+      }).sort((x, y) => x.number - y.number);
+      if (gone.length === 0) return { pruned: [] };
+      // An expected OID guards against a concurrent fetch. Report deletion only after Git
+      // confirms completion. An interrupted wait may leave the outcome unknown.
+      const stdin = ["start", ...gone.map(({ name, oid }) => `delete ${name} ${oid}`), "prepare", "commit", ""].join("\n");
+      const result = await spawnGit([git, "update-ref", "--stdin"], scratchDir, fetchTimeoutMs, iso, stdin);
+      return result.code === 0 ? { pruned: gone.map(({ number }) => number) }
+        : { pruned: [], reason: result.err.trim() || "Git could not delete the stale scratch refs." };
     },
     analysis: () => ({ mergesRun, mergeBudget, mergeTimeoutMs, ...fetcher.analysis() }),
   };

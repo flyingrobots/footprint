@@ -9,7 +9,7 @@ import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readNewUses, type NewUses } from "./new-uses.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
-import { $ } from "bun";
+import { gitReadQueries } from "./adapters/git/reads.ts";
 import { compose } from "./footprint.ts";
 import { compareWhitespace } from "./whitespace.ts";
 import { gitNumstat } from "./adapters/git/numstat.ts";
@@ -96,8 +96,9 @@ function defaultBase(): Promise<string | null> {
 }
 
 async function detectDefaultBase(): Promise<string | null> {
+  const git = gitIdentity(".");
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
-    if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
+    if (await git.resolve(ref) !== null) return ref;
   }
   return null;
 }
@@ -179,6 +180,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // and the clone's .git/info/attributes, still apply, and with them diff.<driver>.binary for a
   // driver they name; so does core.useReplaceRefs. -z gives each path verbatim, a rename under its
   // new path.
+  const readGit = gitReadQueries(ctx.cwd);
   const numstat = gitNumstat(ctx.cwd);
   const diff = await numstat.numstat(pinned, false);
   if ("exitCode" in diff) {
@@ -191,7 +193,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ? compareWhitespace(changes, null, ambiguous, "Git could not read numstat with whitespace and blank lines ignored.")
     : compareWhitespace(changes, whitespaceDiff.changes, new Set([...ambiguous, ...whitespaceDiff.ambiguous]));
   const head = headId ?? ends.head;
-  const baseRef = await rangeBase(ctx.cwd, pinned);
+  const baseRef = await rangeBase(readGit, pinned);
 
   // graft runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#106).
   const graftAt = await resolveGraft(SYSTEM.environment.get("FOOTPRINT_GRAFT"));
@@ -258,8 +260,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
-  const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
-  const surface = await attachCallSites(graftSurface, ctx.cwd, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
+  const graftSurface = await exportSurface(graft, readGit, pinned);
+  const surface = await attachCallSites(graftSurface, ctx.cwd, readGit, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
     const symbols = surfaceSymbols(surface.surface).length;
@@ -292,7 +294,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
     ? null
-    : ends.threeDot ? baseRef : await rangeBase(ctx.cwd, baseId + "..." + headId);
+    : ends.threeDot ? baseRef : await rangeBase(readGit, baseId + "..." + headId);
   let contributions: Contributions | undefined;
   if (sites.length > 0) {
     contributions = contributionBase?.ok === true
@@ -330,7 +332,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
-  const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
+  const targetBase = targetCommit === null || headId === null ? null : await rangeBase(readGit, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
   const merged = await mergedTarget(
@@ -467,7 +469,8 @@ async function crossPullRequest(
   // Refs of pull requests no longer open go; only from a complete list, or an open pull request
   // past the list's limit would lose its ref.
   if (!(pulls.pullRequests.length >= pulls.limit)) {
-    const { pruned } = await runner.prune(pulls.pullRequests.map((p) => p.number));
+    const { pruned, reason } = await runner.prune(pulls.pullRequests.map((p) => p.number));
+    if (reason !== undefined) out.warning({ code: "git.scratch_prune_failed", problem: reason, remedy: "The scratch refs can be pruned on the next evaluation." });
     if (pruned.length > 0) out.step(`pruned ${pruned.length} fetched head${pruned.length === 1 ? "" : "s"} of pull requests no longer open`, `refs/footprint/pull/<n> deleted from the scratch repository ${runner.scratchDir} for ${pruned.map((n) => `#${n}`).join(", ")}, which gh no longer lists as open`);
   }
   const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
@@ -485,14 +488,13 @@ async function crossPullRequest(
   let symbols: Symbols | undefined;
   try {
     symbols = await analyseSymbols({
-      repo: ctx.cwd,
+      git: gitReadQueries(ctx.cwd, runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
       prs: pulls.pullRequests,
       conflicts: fileLevel.conflicts,
       overlapping: fileLevel.overlapping,
       range: baseRef.ok ? { base: baseRef.ref, head: headRef.commit ?? headRef.ref } : { code: "git.merge_base", reason: `${baseRef.detail}, so this change has no merge base to compare symbols from` },
       outliner,
       remote: gh.remote,
-      ...(runner.scratchDir === "" ? {} : { borrowObjects: join(runner.scratchDir, "objects") }),
       // A partial clone is never read for blobs: a git older than 2.45 ignores GIT_NO_LAZY_FETCH
       // and would fetch them into the clone (bot review of #98).
       partialClone: isPartialClone(ctx.cwd, process.env),

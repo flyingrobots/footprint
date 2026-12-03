@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { $ } from "bun";
 import { z } from "zod";
-import { GRAFT_TIMEOUT_MS, drain, killedBy, killGroup, runBounded } from "../bounded.ts";
+import { GRAFT_TIMEOUT_MS, drain, killedBy, killGroup, runBounded } from "./bounded.ts";
 import { notRunScan } from "../callsites.ts";
 import { codeSpan } from "../cell.ts";
 import { GRAFT_EXPORTS_CONTRACT, unavailableExports, type ExportedSymbol, type Exports } from "../exports.ts";

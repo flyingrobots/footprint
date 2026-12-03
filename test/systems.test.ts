@@ -5,6 +5,7 @@
 // live case is OUT-14e: it scans this repository for the symbols of the real signature change at
 // 543477a and holds every mitigation it produces to an allowlist of forms this file declares for
 // itself, so a padded mitigation written into `src/` cannot pass by agreeing with `src/`.
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -309,7 +310,7 @@ describe("no row carries a mitigation that was not derived", () => {
   // OUT-14e
   test("every mitigation of the real DoD-run surface is one of three derived forms", async () => {
     const surface = available(parseExportSurfaceText(SIGNATURE_CHANGE));
-    const scan = await scanCallSites(ROOT, surfaceSymbols(surface).map((s) => s.symbol));
+    const scan = await scanCallSites(ROOT, surfaceSymbols(surface).map((s) => s.symbol), gitReadQueries(ROOT));
     const e = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), scan);
     const sites = wireSites(e);
     expect(sites.length).toBeGreaterThan(50);

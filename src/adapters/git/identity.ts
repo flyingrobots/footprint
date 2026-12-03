@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { runBounded } from "../../bounded.ts";
+import { runBounded } from "../bounded.ts";
 import type { GitIdentityPort, TrackingBranch } from "../../ports/git.ts";
 
 const GIT_READ_TIMEOUT_MS = 20_000;

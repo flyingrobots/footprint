@@ -48,7 +48,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   records lexical matches for removed or re-signed exports, their locations and scan limits.
 
 - **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
-  splits each scanned export’s lexical matching lines by file classification.
+  splits each scanned export’s lexical matching lines by file classification. Its
+  `scan.ls_files_failed` description covers both command failures and unreadable index output.
 
 - **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
   Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
@@ -220,6 +221,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   updated.
 
 ### Changed
+
+- **Git reads behind typed adapters** (flyingrobots/footprint#104). Symbol overlap batches
+  local commit checks and reads the needed blob contents together for each comparison file.
+  Scratch pruning uses one ref transaction. Composition keeps both native numstat passes
+  and their existing attributes and rename handling.
 
 - **Overlap merges share a Git process per merge base** (flyingrobots/footprint#105). Fetching and
   merging sit behind separate ports. The pinned `@git-stunts/plumbing` release candidate runs

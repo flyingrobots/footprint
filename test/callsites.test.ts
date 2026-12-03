@@ -8,6 +8,7 @@
 //   test/fixtures/graft.struct_exports.signature_change.json
 //     `graft struct exports 543477a~1 543477a --json` on this repository, the commit where the
 //     exported `render` in src/render.ts gained `review?: StructuralReview | null`.
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,7 +108,7 @@ test("added exports use the whole-word grep oracle outside their declaring file"
   gitAdd(dir, paths);
   const names = ["tested", "reused", "alone", "defaultPort"];
   const added = names.map((symbol) => ({ symbol, file: "api.ts" }));
-  const scan = await scanCallSites(dir, names);
+  const scan = await scanCallSites(dir, names, gitReadQueries(dir));
   const surface = { ...available(parseExportSurfaceText(SIGNATURE_CHANGE)), added, signatureChanged: [] };
   const exports = withCallSites({ available: true, surface }, scan);
   const counts = names.map((symbol) => {
@@ -126,7 +127,7 @@ test("added exports use the whole-word grep oracle outside their declaring file"
   expect(report).not.toContain("| `defaultPort` | `api.ts` | 0 |");
 
   unlinkSync(join(dir, "index.ts"));
-  const partial = withCallSites({ available: true, surface }, await scanCallSites(dir, names));
+  const partial = withCallSites({ available: true, surface }, await scanCallSites(dir, names, gitReadQueries(dir)));
   expect(exportsRecord("base..head", partial, []).exports).toMatchObject({ added_export_mentions: { status: "partial" } });
   expect(blastRadius(partial)).not.toContain("Added exports with no non-test matches outside their declaring files");
 });
@@ -214,7 +215,7 @@ describe("call sites are checked against an independent grep oracle", () => {
     expect(changed.previousSignature).toContain("render(c: Composition, changes: readonly FileChange[], range: string)");
     expect(changed.signature).toContain("review?: StructuralReview | null");
 
-    const scan = scanned(await scanCallSites(ROOT, symbols.map((s) => s.symbol)));
+    const scan = scanned(await scanCallSites(ROOT, symbols.map((s) => s.symbol), gitReadQueries(ROOT)));
     expect(scan.filesScanned).toBeGreaterThan(10);
     for (const s of symbols) {
       const mine = pairs(sitesFor(scan, s.symbol) ?? []);
@@ -224,7 +225,7 @@ describe("call sites are checked against an independent grep oracle", () => {
   });
 
   test("sites are ordered by file then line, so the digest does not follow the filesystem", async () => {
-    const scan = scanned(await scanCallSites(ROOT, ["render"]));
+    const scan = scanned(await scanCallSites(ROOT, ["render"], gitReadQueries(ROOT)));
     const sites = sitesFor(scan, "render") ?? [];
     const sorted = [...sites].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
     expect(sites).toEqual(sorted);
@@ -233,7 +234,7 @@ describe("call sites are checked against an independent grep oracle", () => {
   test("a symbol nothing references is listed with an empty list, not dropped", async () => {
     // Built at runtime: spelled out, the name would occur in this very file and be found.
     const absent = `zzAbsent${"Symbol"}InThisRepository`;
-    const scan = scanned(await scanCallSites(ROOT, ["render", absent]));
+    const scan = scanned(await scanCallSites(ROOT, ["render", absent], gitReadQueries(ROOT)));
     expect(sitesFor(scan, absent)).toEqual([]);
     expect((sitesFor(scan, "render") ?? []).length).toBeGreaterThan(0);
     expect(grepOracle(absent).size).toBe(0);
@@ -248,7 +249,7 @@ describe("the scan over a real git repository", () => {
       writeFileSync(join(dir, "gone.ts"), "export function render(x) {}\n");
       gitAdd(dir, ["kept.ts", "gone.ts"]);
       unlinkSync(join(dir, "gone.ts"));
-      const scan = scanned(await scanCallSites(dir, ["render"]));
+      const scan = scanned(await scanCallSites(dir, ["render"], gitReadQueries(dir)));
       expect(scan.skipped.unreadable).toBe(1);
       expect(scan.filesScanned).toBe(1);
       expect(sitesFor(scan, "render")).toEqual([{ file: "kept.ts", line: 1 }]);
@@ -264,7 +265,7 @@ describe("the scan over a real git repository", () => {
       writeFileSync(join(dir, "blob.bin"), Buffer.concat([Buffer.from([0x00, 0x01, 0x02]), Buffer.from(name), Buffer.from([0x00])]));
       writeFileSync(join(dir, "kept.ts"), "render(x);\n");
       gitAdd(dir, ["blob.bin", "kept.ts"]);
-      const scan = scanned(await scanCallSites(dir, ["render"]));
+      const scan = scanned(await scanCallSites(dir, ["render"], gitReadQueries(dir)));
       expect(scan.skipped.binary).toBe(1);
       expect(scan.filesScanned).toBe(1);
       expect(sitesFor(scan, "render")).toEqual([{ file: "kept.ts", line: 1 }]);
@@ -277,7 +278,7 @@ describe("the scan over a real git repository", () => {
   test("a scan that could not list the tracked files is stated, not an empty list", async () => {
     const dir = mkdtempSync(join(tmpdir(), "footprint-not-a-repo-"));
     try {
-      const scan = await scanCallSites(dir, ["render"]);
+      const scan = await scanCallSites(dir, ["render"], gitReadQueries(dir));
       expect(scan.available).toBe(false);
       if (scan.available) throw new Error("unreachable");
       expect(scan.reason.code).toBe("scan.ls_files_failed");
@@ -289,7 +290,7 @@ describe("the scan over a real git repository", () => {
   });
 
   test("no symbol to look up means no tree is read at all", async () => {
-    const scan = scanned(await scanCallSites(ROOT, []));
+    const scan = scanned(await scanCallSites(ROOT, [], gitReadQueries(ROOT)));
     expect(scan.filesScanned).toBe(0);
     expect(scan.skipped).toEqual({ binary: 0, unreadable: 0 });
   });
