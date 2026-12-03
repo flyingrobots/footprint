@@ -7,8 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
-- **Comment readback verification** (flyingrobots/footprint#86). After a write, Footprint
-  compares the saved comment and reports a warning when the body differs or the read fails.
+- **Layout warnings** (flyingrobots/footprint#69). The human report opening identifies source
+  extensions under documentation directories and tracked paths under `build/` or `out/`.
 
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
@@ -19,6 +19,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
+
+- **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
+  reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
 
 - **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
@@ -122,6 +125,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 - **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
   the evaluated pull request in the stack and shows any proposed conflict waves separately.
+
+- **Comment readback verification** (flyingrobots/footprint#86). After a write, Footprint
+  compares the saved comment and reports a warning when the body differs or the read fails.
 
 ### Fixed
 
