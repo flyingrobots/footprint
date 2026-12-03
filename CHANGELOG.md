@@ -34,6 +34,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.
 
+- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
+  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
+  with test and non-test counts and scan availability.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 

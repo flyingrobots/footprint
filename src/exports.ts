@@ -153,6 +153,26 @@ export function surfaceSymbols(surface: ExportSurface): readonly ExportedSymbol[
   return [...surface.added, ...surface.removed, ...surface.signatureChanged];
 }
 
+export function addedExportMentions(surface: ExportSurface) {
+  if (surface.added.length === 0) return undefined;
+  const scan = surface.callSiteScan;
+  const symbols = surface.added.flatMap(({ symbol, file, callSites }) => {
+    if (callSites === undefined) return [];
+    let testLines = 0;
+    let nonTestLines = 0;
+    for (const site of callSites) {
+      if (site.file === file) continue;
+      if (site.mitigationBasis === "test_file") testLines += 1;
+      else nonTestLines += 1;
+    }
+    return [{ symbol, file, testLines, nonTestLines }];
+  });
+  const status = !scan.available || symbols.length === 0 ? "unavailable"
+    : scan.skipped.unreadable > 0 || symbols.length !== surface.added.length ? "partial"
+    : "available";
+  return { status, symbols };
+}
+
 /**
  * One row per (symbol, call site) pair: what a blast-radius table is a table of
  * (flyingrobots/footprint#11). Empty when no scan has been attached, which is the same thing the
