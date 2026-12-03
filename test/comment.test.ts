@@ -431,3 +431,16 @@ test("an unversioned report cannot erase a published evaluation identity", async
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
 });
+
+test("a stale evaluation cannot replace a report of the live head", async () => {
+  const live = "# Footprint\n\n## Status and facts\n\n**Live evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + live, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  const stale = "# Footprint\n\n## Status and facts\n\n**Stale evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  writeFileSync(w.report, stale);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
