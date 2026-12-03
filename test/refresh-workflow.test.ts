@@ -1,8 +1,11 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import { compose } from "../src/footprint.ts";
+import { compositionSections } from "../src/render.ts";
+import { readEvaluation } from "../src/report-freshness.ts";
 
 setDefaultTimeout(0);
 
@@ -32,6 +35,75 @@ test("one serialized workflow performs a bounded refresh using the observed head
   expect(attempt.jobs.publish.permissions).toEqual({ contents: "read", "pull-requests": "write" });
   expect(attempt.jobs.publish.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
   expect(attempt.jobs.publish.outputs["observed-head"]).toContain("steps.publish.outputs.observed-head");
+});
+
+test("managed evaluation cleans its preamble and retains identity in the stored comment", () => {
+  const workflow = read("footprint-attempt.yml");
+  const evaluate = workflow.jobs.evaluate.steps.find(({ name }: { name?: string }) => name === "Evaluate the pinned pull request");
+  const publish = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "publish");
+  const root = resolve(import.meta.dir, "..");
+  const workspace = mkdtempSync(join(tmpdir(), "footprint-managed-preamble-"));
+  try {
+    const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: root }).stdout.toString().trim();
+    expect(head).toMatch(/^[a-f0-9]{40}$/);
+    const evaluatedAt = "2026-12-02T08:07:06.123Z";
+    const changes = [{ path: "src/example.ts", added: 1, removed: 0, binary: false }];
+    const review = { files: [], breakingChanges: ["removed exported function"] };
+    const opening = compositionSections(
+      compose(changes), changes, "base..head", review,
+      undefined, undefined, undefined, undefined, undefined, undefined, { head, evaluatedAt },
+    ).opening;
+    const rawReport = join(workspace, "rendered.md");
+    const artifact = join(workspace, "footprint-report.md");
+    const state = join(workspace, "state.json");
+    const tools = join(workspace, "evaluate-bin");
+    mkdirSync(tools);
+    symlinkSync(root, join(workspace, "footprint-tool"));
+    writeFileSync(rawReport, "\n".repeat(8) + opening + "\n");
+    writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base: head, comments: [], calls: [] }));
+
+    // The renderer supplies eight blank separators. The actual workflow decides what reaches the artifact.
+    const bun = join(tools, "bun");
+    writeFileSync(bun, '#!/bin/sh\nexec cat "$EVALUATE_RENDERED_FIXTURE"\n');
+    chmodSync(bun, 0o755);
+    if (process.platform === "darwin") {
+      // The hosted job uses GNU sed; BSD sed requires an explicit empty backup suffix.
+      const sed = join(tools, "sed");
+      writeFileSync(sed, "#!/bin/sh\ntest \"$1\" = -i || exit 1\nshift\nexec /usr/bin/sed -i '' \"$@\"\n");
+      chmodSync(sed, 0o755);
+    }
+
+    const env = {
+      ...process.env, EVALUATE_RENDERED_FIXTURE: rawReport,
+      BASE_SHA: head, HEAD_SHA: head, PHASE: "0", RUNNER_TEMP: workspace, GITHUB_WORKSPACE: workspace,
+      GITHUB_WORKFLOW_REF: "o/r/.github/workflows/footprint-publish.yml@refs/heads/main",
+      GITHUB_RUN_NUMBER: "10", GITHUB_RUN_ATTEMPT: "1", GITHUB_OUTPUT: join(workspace, "output"),
+      GITHUB_STEP_SUMMARY: join(workspace, "summary"), GITHUB_SERVER_URL: "https://github.com",
+      GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2", REPORT_PATH: artifact, EVENT_ACTION: "synchronize",
+      PR_NUMBER: "7", XDG_STATE_HOME: workspace, FAKE_GH_STATE: state,
+      FOOTPRINT_REAL_GH: join(root, "test/fixtures/fake-gh/gh"),
+    };
+    const evaluation = Bun.spawnSync(
+      ["/bin/bash", "-e", "-c", evaluate.run],
+      { cwd: root, env: { ...env, PATH: [tools, process.env.PATH].join(":") } },
+    );
+    expect(evaluation.exitCode, evaluation.stderr.toString()).toBe(0);
+    const saved = readFileSync(artifact, "utf8");
+    expect(saved).toStartWith("# Footprint\n");
+    expect(readEvaluation(saved)).toEqual({ head, evaluatedAt });
+
+    const published = Bun.spawnSync(
+      ["/bin/bash", "-e", "-c", publish.run],
+      { cwd: workspace, env: { ...env, PATH: [join(root, "test/fixtures/fake-gh"), process.env.PATH].join(":") } },
+    );
+    expect(published.exitCode, published.stderr.toString()).toBe(0);
+    const stored = JSON.parse(readFileSync(state, "utf8")).comments as { body: string }[];
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.body).toStartWith("<!-- footprint:report -->\n# Footprint\n");
+    expect(readEvaluation(stored[0]?.body ?? "")).toEqual({ head, evaluatedAt });
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
 });
 
 test("the publish step shows movement, then the refresh replaces its notice in place", () => {
