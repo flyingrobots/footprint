@@ -1773,6 +1773,42 @@ describe("the CLI speaks the Parley output protocol", () => {
     receiptOf(s);
   });
 
+  test("a failed local presence batch keeps a valid overlap result with its diagnostic", async () => {
+    const repo = historyClone();
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "presence-gh-"));
+    const realGit = Bun.which("git")!;
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync([realGit, ...args], { cwd: repo, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    const shim = join(tools, "git");
+    writeFileSync(shim, `#!/bin/sh\ncase "$1 $2" in "cat-file --batch-check="*) echo 'fixture presence transport failed' >&2; exit 128;; esac\nexec "${realGit}" "$@"\n`);
+    chmodSync(shim, 0o755);
+    symlinkSync(join(BIN, "node"), join(tools, "node"));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const base = git("rev-parse", "signature~1");
+    const head = git("rev-parse", "signature");
+    const peer = git("rev-parse", "tests");
+    const path = git("diff", "--name-only", base, head).split("\n").find((name) => name.endsWith(".ts"));
+    if (path === undefined) throw new Error("The signature fixture must change a TypeScript file.");
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head, pr: 100, comments: [], calls: [],
+      pulls: [{ number: 80, title: "peer", isDraft: false, headRefOid: peer, headRefName: "peer", baseRefName: "main", baseRefOid: base, isCrossRepository: false }],
+      files: { 80: [path] }, repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+    }));
+    const run = await cli([RANGE, "--no-fetch"], repo, { PATH: tools, FAKE_GH_STATE: state });
+    expect(run.status).toBe(0);
+    const lines = validateAll(run.stdout, "stdout");
+    expect(lines.find((line) => line._schema.id === "footprint.overlap")).toMatchObject({
+      overlap: { overlapping: [{ number: 80, symbolLevel: { level: "undetermined", files: [{
+        path, code: "git.show_failed", reason: expect.stringContaining("fixture presence transport failed"),
+      }] } }] },
+    });
+  });
+
   test("an explicit target produces a baseline revert even when gh is unavailable", async () => {
     const result = await cli([RANGE, "--target", "signature~1", "--no-fetch"]);
     expect(result.status).toBe(0);

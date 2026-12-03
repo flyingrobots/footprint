@@ -121,6 +121,31 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     }
   });
 
+  test("Git distinguishes absent evidence from a failed merge base or blob read", async () => {
+    const { repo, base, head, unusual } = history();
+    const rootTree = git(repo, ["rev-parse", "HEAD^{tree}"]);
+    const unrelated = git(repo, ["commit-tree", rootTree, "-m", "independent root"]);
+    const normal = gitReadQueries(repo);
+    expect(await normal.mergeBase(base, unrelated)).toBeNull();
+    expect(await normal.blobId(head, "absent.ts")).toBeNull();
+
+    const executable = join(repo, ".git", "failed-git");
+    writeFileSync(executable, "#!/bin/sh\nprintf '%s\\n' 'fixture object database failure' >&2\nexit 128\n");
+    chmodSync(executable, 0o755);
+    const failed = gitReadQueries(repo, { executable });
+    expect(await failed.mergeBase(base, head)).toMatchObject({ code: "git.merge_base", reason: expect.stringContaining("fixture object database failure") });
+    expect(await failed.blobId(head, unusual)).toMatchObject({ code: "git.show_failed", reason: expect.stringContaining("fixture object database failure") });
+  });
+
+  test("tracked paths preserve an initial UTF-8 BOM as part of the filename", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "footprint-tracked-bom-"));
+    const filename = "\uFEFFtracked.ts";
+    git(repo, ["init", "-qb", "main"]);
+    writeFileSync(join(repo, filename), "const tracked = true;\n");
+    git(repo, ["add", "--", filename]);
+    expect(await gitReadQueries(repo).trackedFiles()).toEqual([filename]);
+  });
+
   test("effective remote URLs retain Git's insteadOf rewrites", async () => {
     const { repo } = history();
     git(repo, ["config", "remote.origin.url", "fixture:team/project.git"]);
