@@ -195,7 +195,7 @@ test("the opening warns about source under docs and tracked build or out paths",
   const paths = ["src/docs/parser.ts", "src/build/index.ts", "app/out/handler.go", "packages/x/build/assets.json"];
   const changes = paths.map((path) => ({ path, added: 1, removed: 0, binary: false }));
   const composition = compose(changes);
-  expect(composition.byCategory.map(({ category, files }) => [category, files])).toEqual([["generated", 3], ["docs", 1]]);
+  expect(composition.byCategory.map(({ category, files }) => [category, files])).toEqual([["docs", 1], ["generated", 3]]);
   const report = render(composition, changes, "base..head", null);
   const opening = report.split("## Evidence", 1)[0];
   expect(opening).toContain("> [!WARNING]");
