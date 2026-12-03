@@ -31,6 +31,7 @@ import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
+import type { TestComparisonResult } from "../test-results.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import type { Wire as CommentWire } from "../adapters/wire-contracts/footprint.comment.generated.types.ts";
@@ -66,6 +67,7 @@ export type FootprintResult =
   | { readonly kind: "persisted_formats"; readonly range: string; readonly evidence: PersistedFormats; readonly markdown: string }
   | { readonly kind: "cochanges"; readonly range: string; readonly evidence: CoChanges; readonly markdown: string }
   | { readonly kind: "credential_evidence"; readonly range: string; readonly evidence: CredentialEvidence; readonly markdown: string }
+  | { readonly kind: "test_results"; readonly range: string; readonly evidence: TestComparisonResult; readonly markdown: string }
   | { readonly kind: "integration_board"; readonly board: IntegrationBoard; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 

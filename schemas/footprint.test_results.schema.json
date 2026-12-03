@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.test_results/1.0.0",
+  "title": "footprint.test_results 1.0.0",
+  "description": "Attributed comparisons of per-test results and limitations for two evaluated revisions.",
+  "type": "object",
+  "required": [
+    "event",
+    "t",
+    "seq",
+    "run",
+    "range",
+    "repository",
+    "base_commit",
+    "head_commit",
+    "sources",
+    "comparisons",
+    "limitations",
+    "digest",
+    "_schema"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "event": {"const": "result"},
+    "t": {"type": "integer", "minimum": 0},
+    "seq": {"type": "integer", "minimum": 1},
+    "run": {"$ref": "#/$defs/text"},
+    "range": {"$ref": "#/$defs/text"},
+    "repository": {"anyOf": [{"$ref": "#/$defs/text"}, {"type": "null"}]},
+    "base_commit": {"anyOf": [{"$ref": "#/$defs/commit"}, {"type": "null"}]},
+    "head_commit": {"anyOf": [{"$ref": "#/$defs/commit"}, {"type": "null"}]},
+    "sources": {
+      "type": "object",
+      "required": ["base", "head"],
+      "additionalProperties": false,
+      "properties": {"base": {"$ref": "#/$defs/source"}, "head": {"$ref": "#/$defs/source"}}
+    },
+    "comparisons": {"type": "array", "items": {"$ref": "#/$defs/comparison"}},
+    "limitations": {"type": "array", "items": {"$ref": "#/$defs/limitation"}},
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "_schema": {
+      "type": "object",
+      "required": ["id", "version"],
+      "additionalProperties": false,
+      "properties": {"id": {"const": "footprint.test_results"}, "version": {"const": "1.0.0"}}
+    },
+    "markdown": {"type": "string", "description": "Rendered evidence in the receipt."}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "commit": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+    "positive": {"type": "integer", "minimum": 1},
+    "strings": {"type": "array", "items": {"type": "string"}},
+    "source_reason": {
+      "enum": [
+        "no-provider",
+        "not-found",
+        "provider-error",
+        "unreadable",
+        "untrusted-publisher",
+        "pending",
+        "budget-exhausted",
+        "rate-limited",
+        "unresolved-comparison"
+      ]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "reason"],
+          "additionalProperties": false,
+          "properties": {"state": {"const": "unavailable"}, "reason": {"$ref": "#/$defs/source_reason"}}
+        },
+        {
+          "type": "object",
+          "required": ["state", "repository", "checked_out_commit", "run", "source", "jobs"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"const": "observed"},
+            "repository": {"$ref": "#/$defs/text"},
+            "checked_out_commit": {"anyOf": [{"$ref": "#/$defs/commit"}, {"type": "null"}]},
+            "run": {"$ref": "#/$defs/text"},
+            "source": {"type": "string", "format": "uri"},
+            "jobs": {"type": "array", "items": {"$ref": "#/$defs/job"}},
+            "unattributed_jobs": {"$ref": "#/$defs/positive"}
+          }
+        }
+      ]
+    },
+    "context": {
+      "type": "object",
+      "required": ["target", "suite", "shard", "options", "matrix"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {"$ref": "#/$defs/text"},
+        "suite": {"$ref": "#/$defs/text"},
+        "shard": {"$ref": "#/$defs/text"},
+        "options": {"$ref": "#/$defs/strings"},
+        "matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "value"],
+            "additionalProperties": false,
+            "properties": {"name": {"$ref": "#/$defs/text"}, "value": {"type": "string"}}
+          }
+        }
+      }
+    },
+    "invocation": {
+      "type": "object",
+      "required": ["job", "attempt", "invocation", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "job": {"$ref": "#/$defs/text"},
+        "attempt": {"$ref": "#/$defs/positive"},
+        "invocation": {"$ref": "#/$defs/positive"},
+        "outcome": {"enum": ["passed", "failed", "skipped"]}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["context", "name", "parameters", "base", "head", "outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "context": {"$ref": "#/$defs/context"},
+        "name": {"$ref": "#/$defs/text"},
+        "parameters": {"$ref": "#/$defs/strings"},
+        "base": {"type": "array", "items": {"$ref": "#/$defs/invocation"}},
+        "head": {"type": "array", "items": {"$ref": "#/$defs/invocation"}},
+        "outcome": {"enum": ["passed-to-failed", "failed-to-passed", "shared-failure", "unchanged", "unpaired"]}
+      }
+    },
+    "limitation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["side", "reason"],
+          "additionalProperties": false,
+          "properties": {"side": {"enum": ["base", "head"]}, "reason": {"$ref": "#/$defs/source_reason"}}
+        },
+        {
+          "type": "object",
+          "required": ["side", "reason", "expected_commit", "checked_out_commit"],
+          "additionalProperties": false,
+          "properties": {
+            "side": {"enum": ["base", "head"]},
+            "reason": {"const": "revision-mismatch"},
+            "expected_commit": {"anyOf": [{"$ref": "#/$defs/commit"}, {"type": "null"}]},
+            "checked_out_commit": {"anyOf": [{"$ref": "#/$defs/commit"}, {"type": "null"}]}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["side", "reason", "repository"],
+          "additionalProperties": false,
+          "properties": {
+            "side": {"enum": ["base", "head"]},
+            "reason": {"const": "repository-mismatch"},
+            "repository": {"$ref": "#/$defs/text"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["side", "reason", "context", "job", "attempt"],
+          "additionalProperties": false,
+          "properties": {
+            "side": {"enum": ["base", "head"]},
+            "reason": {"enum": ["missing-artifact", "cancelled", "setup-failed", "absent-shard", "unreadable"]},
+            "context": {"$ref": "#/$defs/context"},
+            "job": {"$ref": "#/$defs/text"},
+            "attempt": {"$ref": "#/$defs/positive"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["side", "reason", "context", "attempt"],
+          "additionalProperties": false,
+          "properties": {
+            "side": {"enum": ["base", "head"]},
+            "reason": {"const": "ambiguous-job-attempt"},
+            "context": {"$ref": "#/$defs/context"},
+            "attempt": {"$ref": "#/$defs/positive"}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["side", "reason", "count"],
+          "additionalProperties": false,
+          "properties": {
+            "side": {"enum": ["base", "head"]},
+            "reason": {"const": "unattributed-jobs"},
+            "count": {"$ref": "#/$defs/positive"}
+          }
+        }
+      ]
+    },
+    "job": {
+      "type": "object",
+      "required": ["job", "attempt", "context", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "job": {"$ref": "#/$defs/text"},
+        "attempt": {"$ref": "#/$defs/positive"},
+        "context": {"$ref": "#/$defs/context"},
+        "result": {"$ref": "#/$defs/job_result"}
+      }
+    },
+    "job_result": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "cases"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {"const": "results"},
+            "cases": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "parameters", "outcomes"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"$ref": "#/$defs/text"},
+                  "parameters": {"$ref": "#/$defs/strings"},
+                  "outcomes": {"type": "array", "items": {"enum": ["passed", "failed", "skipped"]}, "minItems": 1}
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["state"],
+          "additionalProperties": false,
+          "properties": {"state": {"enum": ["missing-artifact", "cancelled", "setup-failed", "absent-shard", "unreadable"]}}
+        }
+      ]
+    }
+  }
+}

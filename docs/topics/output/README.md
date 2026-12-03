@@ -30,8 +30,8 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-The composition, landing plan, and blast radius come first. Dependency registry evidence,
-configuration names, revert scenarios, and persisted-format signals follow when applicable,
+The composition, landing plan, and blast radius come first. CI test results, dependency registry
+evidence, configuration names, revert scenarios, and persisted-format signals follow when applicable,
 in that order. Credential evidence and patch comparisons follow. Cross-pull-request overlap completes the run. Each result type has its own schema
 and version.
 
@@ -219,6 +219,41 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
+### `footprint.test_results` 1.0.0
+
+Use `--ci-checks <app-id>:<base-check-id>:<head-check-id>` to compare repository CI results.
+Each value is a positive GitHub ID. Pass `-` in place of one check ID when that check is unavailable.
+For `base...head`, the compared base is the merge base. For `base..head`, it is the named base.
+The JSON Lines result records both commits, the evidence sources, each test's observations,
+the comparison outcome, and any limitations.
+
+Use a dedicated GitHub App that the repository operator trusts to publish CI test evidence.
+Select the app and check IDs from trusted configuration outside the proposed change. The App must
+attach each check to the actual checked-out revision and verify job and shard attribution before
+publishing. Footprint uses the check's App ID and commit from GitHub, then requires the supplied
+checkout in the payload to equal that commit. A check attached to a synthetic merge commit remains
+evidence for that synthetic commit. [GitHub check runs](https://docs.github.com/en/rest/checks/runs).
+
+The completed check's `output.summary` is a JSON object with `version: 1`, the full
+`checkedOutCommit`, the CI `run` identifier, and a nonempty `jobs` array. Each job has a
+`job` identifier, positive `attempt` number, a `context`, and a `result`. The context contains
+`target`, `suite`, `shard`, ordered `options` and `matrix` entries with `name` and `value`.
+For `result.state: "results"`, each entry in `cases` gives its `name`, ordered `parameters`
+and chronological `outcomes` from `passed`, `failed` and `skipped`. For an unavailable job,
+set `state` to `missing-artifact`, `cancelled`, `setup-failed`, `absent-shard` or `unreadable`.
+Include expected shards with unavailable evidence so completed shards remain interpretable.
+
+Footprint pairs the same test name and parameters within the same target, suite, shard, options
+and matrix. It compares the highest recorded attempt for that context and the last invocation
+of the test in that attempt. Earlier observations remain visible. An unavailable or ambiguous
+latest attempt leaves the comparison unpaired. A pass at base and failure at head describes
+what CI observed for those commits. The structured result retains rows beyond the Markdown
+display budget.
+
+When an added-line credential finding also occurs in CI metadata, the report uses distinct labels
+for withheld text within that evaluation. A withheld checkout or expected commit ID is represented
+by null in the structured result. The remaining attributable evidence stays available.
+
 ### `footprint.dependency_registry` 1.0.0
 
 Emitted when the pinned manifest comparison identifies changed direct dependencies or unreadable manifests.
@@ -385,6 +420,8 @@ below the threshold.
 ## On-demand integration board
 
 Run `footprint board --human` from a clone with GitHub CLI access to the repository. The board links each observed open PR and identifies the evaluated base and head, the evaluation time, and which comparisons were skipped. It publishes no GitHub content.
+
+To compare a local branch named `board` with `HEAD`, run `footprint refs/heads/board --human`. The qualified ref selects the per-range report.
 
 Each listing requests up to 24 open PRs. File and merge checks use matching base and head observations across the two listings. The board uses at most 36 pair slots in PR-number order. Use `--pair-budget <n>` to select a lower limit, including zero, or `--no-fetch` to restrict Git's merge checks to objects already available in the clone or Footprint scratch repository.
 

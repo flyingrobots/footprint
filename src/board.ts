@@ -45,6 +45,7 @@ export interface IntegrationBoard {
   readonly repository: GhRepository | null;
   readonly evaluatedAt: string;
   readonly listing: { readonly limit: number; readonly incomplete: boolean; readonly unavailable: Failure | null };
+  readonly openListings: { readonly initial: readonly number[] | null; readonly confirmation: readonly number[] | null };
   readonly pulls: readonly BoardPull[];
   readonly pairBudget: number;
   readonly compared: number;
@@ -106,6 +107,7 @@ export async function readIntegrationBoard(
   if ("code" in pulls) {
     return {
       repository, evaluatedAt, listing: { limit: BOARD_PULL_LIMIT, incomplete: true, unavailable: pulls },
+      openListings: { initial: null, confirmation: null },
       pulls: [], pairBudget, compared: 0, pairs: [], groups: [], ungrouped: [],
     };
   }
@@ -185,6 +187,7 @@ export async function readIntegrationBoard(
         ? { code: "board.confirmation_unavailable", reason: "GitHub did not supply the confirmation listing." }
         : null,
     },
+    openListings: { initial: [...first.keys()], confirmation: pulls.branchSnapshot === null ? null : [...latest.keys()] },
     pulls: boardPulls, pairBudget, compared: queue.length, pairs, ...waveGroups(boardPulls, pairs),
   };
 }

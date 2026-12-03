@@ -47,6 +47,9 @@ import { readTargetIdentifiers } from "./target-identifiers.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
+import { githubTestEvidence, type TestCheckSelection } from "./adapters/gh-remote.ts";
+import { compareTestResults, testStatusEvidence, unavailableTestResults, type TestComparisonResult } from "./test-results.ts";
+import { renderTestResults } from "./render-test-results.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
@@ -112,8 +115,38 @@ async function detectDefaultBase(): Promise<string | null> {
   return null;
 }
 
-const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch] [--no-registry]";
-const parseFootprintArgs = (args: readonly string[]) => parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
+const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch] [--no-registry] [--ci-checks <app-id>:<base-check-id>:<head-check-id>]";
+
+const FOOTPRINT_OPTIONS = ["--max-chars", "--impact", "--target", "--ci-checks"] as const;
+const FOOTPRINT_SWITCHES = ["--no-fetch", "--no-registry"] as const;
+
+function ciChecks(text: string): TestCheckSelection | null {
+  const parts = /^([1-9][0-9]*):(-|[1-9][0-9]*):(-|[1-9][0-9]*)$/.exec(text);
+  if (parts === null) return null;
+  const app = Number(parts[1]);
+  const base = parts[2] === "-" ? undefined : Number(parts[2]);
+  const head = parts[3] === "-" ? undefined : Number(parts[3]);
+  if (!Number.isSafeInteger(app) || (base === undefined && head === undefined)) return null;
+  if ((base !== undefined && !Number.isSafeInteger(base)) || (head !== undefined && !Number.isSafeInteger(head))) return null;
+  return { app, ...(base === undefined ? {} : { base }), ...(head === undefined ? {} : { head }) };
+}
+
+async function collectTestEvidence(
+  cwd: string, gh: GhPort | null, allowance: RemoteAllowance,
+  selection: TestCheckSelection, base: string | null, head: string | null,
+): Promise<TestComparisonResult> {
+  const repo = await gh?.repository();
+  if (gh === null || repo === undefined || "code" in repo) {
+    return unavailableTestResults({ repository: null, base, head }, "provider-error");
+  }
+  const repository = repo.nameWithOwner;
+  if (base === null || head === null) {
+    return unavailableTestResults({ repository, base, head }, "unresolved-comparison");
+  }
+  return compareTestResults(githubTestEvidence(gh.location, cwd, selection, allowance, gh.remote), { repository, base, head });
+}
+
+const parseFootprintArgs = (args: readonly string[]) => parseArgs(args, FOOTPRINT_OPTIONS, FOOTPRINT_SWITCHES);
 
 async function readPinnedComparison(cwd: string, range: string, targetRef: string, detector: CredentialDetector) {
   const ends = rangeEnds(range);
@@ -206,6 +239,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   }
   // The bound on the --human report (flyingrobots/footprint#59): GitHub's 65536 unless a caller
   // needs room beside it, as `footprint comment` does for the Changelog.
+  const selectionText = parsed.flags["--ci-checks"];
+  const testSelection = selectionText === undefined ? null : ciChecks(selectionText);
+  if (selectionText !== undefined && testSelection === null) {
+    out.error({ code: "args.invalid", problem: "--ci-checks requires a positive app ID and at least one positive check ID", remedy: "use --ci-checks <app-id>:<base-check-id>:<head-check-id>, with - for an unavailable side" });
+    return;
+  }
   const maxCharsText = parsed.flags["--max-chars"];
   const maxChars = maxCharsText === undefined ? REPORT_LIMIT : /^[0-9]+$/.test(maxCharsText) ? Number(maxCharsText) : NaN;
   if (!(maxChars >= MIN_REPORT_CHARS && maxChars <= REPORT_LIMIT)) {
@@ -312,6 +351,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const registryBudget = hasRegistryEvidence ? Math.min(4096, Math.floor(maxChars / 5)) : 0;
   const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
   const configurationBudget = configuration === undefined ? 0 : 2048;
+  const testBudget = testSelection === null ? 0 : Math.min(4096, Math.floor(maxChars / 8));
   const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
@@ -320,7 +360,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
   const identity = { head: headId, evaluatedAt };
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
-    placements, whitespace, moves, identity, undefined, undefined, credentials.findings.length);
+    placements, whitespace, moves, identity, undefined, undefined, credentials.findings.length, testSelection === null ? undefined : { availability: "pending" });
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -368,7 +408,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
   const cochangeSize = cochangeMarkdown === "" ? 0 : cochangeMarkdown.length + 2;
   const otherEvidenceSize = registryBudget + configurationBudget + persistedMarkdown.length + credentialMarkdown.length + cochangeSize;
-  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - otherEvidenceSize - REPORT_SUMMARY_BUDGET - 4);
+  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - otherEvidenceSize - testBudget - REPORT_SUMMARY_BUDGET - 4);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -405,6 +445,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
+  const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
+    baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
+  const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(range, testEvidence);
+  if (testEvidence !== undefined) {
+    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
+  }
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
   const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus, draft } = await crossPullRequest(
@@ -473,12 +519,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   ));
   const patchMarkdown = patches === undefined ? "" : renderPullPatchComparisons(patches);
   if (patches !== undefined) out.result({ kind: "patch_comparisons", range, evidence: patches, markdown: patchMarkdown });
+  const testStatus = testEvidence === undefined ? undefined : testStatusEvidence(testEvidence, redactTests);
   const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
     placements, whitespace, moves, identity, mergeStatus, {
       landing,
       ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
       ...(draft === undefined ? {} : { draft }),
-    }, credentials.findings.length);
+    }, credentials.findings.length, testStatus);
   out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
@@ -638,12 +685,16 @@ async function crossPullRequest(
   };
   const borrowObjects = runner.scratchDir === "" ? undefined : join(runner.scratchDir, "objects");
   const patchGit = gitPatchReads(ctx.cwd, PATCH_LIMITS.bytes, borrowObjects);
-  const patchQueries = gitReadQueries(ctx.cwd, { borrowObjects });
+  const patchQueries = gitReadQueries(ctx.cwd, { borrowObjects, originalHistory: true });
   const collectPatchComparisons = () => readPullPatchComparisons({
     ...patchGit,
     async peerRange({ number, baseTip, head }) {
       const missing = await runner.ensure({ commit: head, pr: number });
-      if (missing?.result === "unavailable") return { code: missing.code, reason: missing.reason };
+      // The merge runner refuses shallow history. Patch reads can still use pinned local
+      // commits with available parents and mark the boundary rows unavailable.
+      if (missing?.result === "unavailable" && missing.code !== "git.shallow_clone") {
+        return { code: missing.code, reason: missing.reason };
+      }
       const base = await patchQueries.mergeBase(baseTip, head);
       if (typeof base === "string") return { base, head };
       return base ?? { code: "git.patch_merge_base_unavailable", reason: "Git found no common ancestor for the pinned PR revisions." };
@@ -700,7 +751,7 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   }
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : FOOTPRINT_OPTIONS, command === "comment" ? [] : FOOTPRINT_SWITCHES);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
     return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null,
@@ -726,13 +777,14 @@ async function resolved(args: string[], command: string): Promise<Record<string,
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
     ...(flags["--no-fetch"] === undefined ? {} : { no_fetch: true }),
     ...(flags["--no-registry"] === undefined ? {} : { no_registry: true }),
+    ...(flags["--ci-checks"] === undefined ? {} : { ci_checks: flags["--ci-checks"] }),
   };
 }
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
   if (command === "board") return [];
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : FOOTPRINT_OPTIONS, command === "comment" ? [] : FOOTPRINT_SWITCHES);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
   return path === undefined ? [] : [{ path }];
