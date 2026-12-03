@@ -4,7 +4,7 @@
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { compose, type FileChange } from "../src/footprint.ts";
 import { landingPlan } from "../src/landing.ts";
-import { unavailableOverlap } from "../src/overlap.ts";
+import { computeOverlap, unavailableOverlap } from "../src/overlap.ts";
 import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -36,6 +36,15 @@ const UNGUARDED: FileChange[] = [{ path: "src/app.ts", added: 3, removed: 1, bin
 const WITH_MIGRATION: FileChange[] = [...UNGUARDED, { path: "migrations/001_init.sql", added: 10, removed: 0, binary: false }];
 
 describe("no alert is rendered inside <details> (flyingrobots/footprint#82)", () => {
+  test("an unresolved shared path is visible at the top level of intersecting work", () => {
+    const peer = { number: 7, title: "peer", isDraft: false, files: ["src/a.ts"] };
+    const overlap = computeOverlap(["src/a.ts"], [peer]);
+    const markdown = renderOverlap(overlap);
+    expect(alertsAndDepth(markdown)).toEqual([{ line: "> [!IMPORTANT]", insideDetails: false }]);
+    expect(markdown.split("<details>", 1)[0]).toContain("#7 · `src/a.ts` · Symbol overlap undetermined.");
+    expect(markdown).toContain("GitHub auto-merge then waits for both.");
+  });
+
   test("every alert in a report is outside every collapsed block, and there is at least one", () => {
     const alerts = [UNGUARDED, WITH_MIGRATION].flatMap((c) => alertsAndDepth(report(c)));
     expect(alerts.length).toBeGreaterThanOrEqual(1); // witnesses: a report with no alert proves nothing
