@@ -16,10 +16,13 @@ test("one serialized workflow performs a bounded refresh using the observed head
   expect(workflow.concurrency.queue).toBe("max");
   expect(Object.keys(workflow.jobs)).toEqual(["initial", "refresh"]);
   expect(workflow.jobs.initial.with.phase).toBe(0);
+  expect(workflow.on.workflow_call.inputs["retired-workflow"].required).toBe(false);
+  expect(workflow.jobs.initial.with["retired-workflow"]).toContain("inputs.retired-workflow");
   const refresh = workflow.jobs.refresh;
   expect(refresh.needs).toBe("initial");
   expect(refresh.if).toContain("needs.initial.outputs.observed-head");
   expect(refresh.with.phase).toBe(1);
+  expect(refresh.with["retired-workflow"]).toContain("inputs.retired-workflow");
   expect(refresh.with.head).toContain("needs.initial.outputs.observed-head");
   expect(refresh.with.base).toContain("needs.initial.outputs.observed-base");
 
@@ -134,4 +137,70 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(stalePreview.exitCode, stalePreview.stderr.toString()).toBe(0);
   expect(comments()[0]?.body).toBe(preview.body);
   expect(readFileSync(output, "utf8")).toBe("observed-head=" + head + "\nobserved-base=" + base + "\n");
+});
+
+test("a consumer can hand off a managed comment to a replacement workflow", () => {
+  const workflow = read("footprint-attempt.yml");
+  const publish = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "publish");
+  const root = resolve(import.meta.dir, "..");
+  const workspace = mkdtempSync(join(tmpdir(), "footprint-consumer-handoff-"));
+  symlinkSync(root, join(workspace, "footprint-tool"));
+  const state = join(workspace, "gh.json");
+  const report = join(workspace, "report.md");
+  const repository = "consumer/application";
+  const original = ".github/workflows/review-old.yml";
+  const replacement = ".github/workflows/review-new.yml";
+  const unrelated = ".github/workflows/unrelated.yml";
+  const head = "a".repeat(40);
+  const base = "b".repeat(40);
+  const issuer = (path: string) => Bun.CryptoHasher.hash("sha256", repository + "/" + path, "hex");
+  writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base, comments: [], calls: [] }));
+
+  function run(path: string, retired: string, number: number) {
+    writeFileSync(report, [
+      "# Footprint",
+      "",
+      "Evaluated head `" + head + "` · `2026-12-03T05:06:07.123Z`",
+      "",
+      "Evidence from " + path,
+      "",
+      "<!-- footprint:publication/1: " + issuer(path) + " " + number + " 1 0 -->",
+    ].join("\n"));
+    return Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
+      cwd: workspace,
+      env: {
+        ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
+        XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
+        GITHUB_OUTPUT: join(workspace, "output"), GITHUB_STEP_SUMMARY: join(workspace, "summary"),
+        RUNNER_TEMP: workspace, GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: repository,
+        GITHUB_WORKFLOW_REF: repository + "/" + path + "@refs/pull/7/merge", GITHUB_RUN_ID: String(number),
+        REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7",
+        HEAD_SHA: head, BASE_SHA: base, PHASE: "0", RETIRED_WORKFLOW: retired,
+      },
+    });
+  }
+  const comments = () => JSON.parse(readFileSync(state, "utf8")).comments as { id: number; body: string }[];
+
+  const first = run(original, "", 20);
+  expect(first.exitCode, first.stderr.toString()).toBe(0);
+  const initial = comments();
+  expect(initial).toHaveLength(1);
+  expect(initial[0]?.body).toContain(issuer(original));
+
+  const wrongPredecessor = run(replacement, unrelated, 1);
+  expect(wrongPredecessor.exitCode).not.toBe(0);
+  expect(wrongPredecessor.stderr.toString()).toContain("comment.publication_unconfirmed");
+  expect(comments()).toEqual(initial);
+
+  const adopt = run(replacement, original, 1);
+  expect(adopt.exitCode, adopt.stderr.toString()).toBe(0);
+  const adopted = comments();
+  expect(adopted).toHaveLength(1);
+  expect(adopted[0]?.id).toBe(initial[0]?.id);
+  expect(adopted[0]?.body).toContain(issuer(replacement));
+
+  const old = run(original, "", 21);
+  expect(old.exitCode).not.toBe(0);
+  expect(old.stderr.toString()).toContain("comment.publication_unconfirmed");
+  expect(comments()).toEqual(adopted);
 });
