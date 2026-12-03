@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.patch_comparisons/1.0.0",
+  "title": "footprint.patch_comparisons 1.0.0",
+  "description": "Whitespace-insensitive commit and complete patch matches between pinned open pull requests.",
+  "type": "object",
+  "required": [
+    "event",
+    "t",
+    "seq",
+    "run",
+    "range",
+    "mode",
+    "limits",
+    "subject",
+    "listing",
+    "comparisons",
+    "skipped",
+    "digest",
+    "_schema"
+  ],
+  "properties": {
+    "event": {
+      "const": "result"
+    },
+    "t": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "run": {
+      "type": "string"
+    },
+    "range": {
+      "type": "string"
+    },
+    "mode": {
+      "const": "stable"
+    },
+    "limits": {
+      "type": "object",
+      "required": [
+        "peers",
+        "commits",
+        "bytes"
+      ],
+      "properties": {
+        "peers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "commits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "subject": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/range"
+        },
+        {
+          "$ref": "#/$defs/failure"
+        }
+      ]
+    },
+    "listing": {
+      "type": "object",
+      "required": [
+        "truncated",
+        "unavailable",
+        "possible_subjects"
+      ],
+      "properties": {
+        "truncated": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "possible_subjects": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pull_request",
+          "base_tip",
+          "peer",
+          "commits",
+          "complete"
+        ],
+        "properties": {
+          "pull_request": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "base_tip": {
+            "$ref": "#/$defs/commit"
+          },
+          "peer": {
+            "$ref": "#/$defs/range"
+          },
+          "commits": {
+            "type": "object",
+            "required": [
+              "status",
+              "subject",
+              "peer",
+              "pairs"
+            ],
+            "properties": {
+              "status": {
+                "enum": [
+                  "complete",
+                  "partial",
+                  "unavailable"
+                ]
+              },
+              "subject": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/scope"
+                  },
+                  {
+                    "$ref": "#/$defs/failure"
+                  }
+                ]
+              },
+              "peer": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/scope"
+                  },
+                  {
+                    "$ref": "#/$defs/failure"
+                  }
+                ]
+              },
+              "pairs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "subject",
+                    "peer"
+                  ],
+                  "properties": {
+                    "subject": {
+                      "$ref": "#/$defs/commit"
+                    },
+                    "peer": {
+                      "$ref": "#/$defs/commit"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "complete": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "status"
+                ],
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "matched",
+                      "different"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status",
+                  "subject_empty",
+                  "peer_empty"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "empty"
+                  },
+                  "subject_empty": {
+                    "type": "boolean"
+                  },
+                  "peer_empty": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "status",
+                  "subject",
+                  "peer"
+                ],
+                "properties": {
+                  "status": {
+                    "const": "unavailable"
+                  },
+                  "subject": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/failure"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "peer": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/failure"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "pull_request",
+          "reason"
+        ],
+        "properties": {
+          "pull_request": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "$ref": "#/$defs/failure"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "_schema": {
+      "type": "object",
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "const": "footprint.patch_comparisons"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "additionalProperties": false
+    },
+    "markdown": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "code",
+        "reason"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "range": {
+      "type": "object",
+      "required": [
+        "base_commit",
+        "head_commit"
+      ],
+      "properties": {
+        "base_commit": {
+          "$ref": "#/$defs/commit"
+        },
+        "head_commit": {
+          "$ref": "#/$defs/commit"
+        }
+      },
+      "additionalProperties": false
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "limited",
+        "inspected",
+        "unavailable"
+      ],
+      "properties": {
+        "limited": {
+          "type": "boolean"
+        },
+        "inspected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "commit",
+              "reason"
+            ],
+            "properties": {
+              "commit": {
+                "$ref": "#/$defs/commit"
+              },
+              "reason": {
+                "$ref": "#/$defs/failure"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

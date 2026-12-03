@@ -13,7 +13,8 @@ export function renderEvaluation({ head, evaluatedAt }: EvaluationIdentity): str
 }
 
 export function readEvaluation(body: string): EvaluationIdentity | undefined {
-  for (const line of body.split(/\r?\n/, 12)) {
+  // Parley can emit a blank separator for each result before the report body.
+  for (const line of body.trimStart().split(/\r?\n/, 12)) {
     const match = EVALUATION_LINE.exec(line);
     if (match?.[2] !== undefined && Number.isFinite(Date.parse(match[2]))) {
       return { head: match[1] ?? null, evaluatedAt: match[2] };
