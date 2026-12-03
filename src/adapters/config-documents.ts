@@ -151,9 +151,9 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
     throw new Error(`Nonrepresentable mapping key at line ${value.start}.`);
   }
 
-  const anchorOrigins = new Map<YamlNode, string>();
+  const anchorOrigins = new Map<YamlNode, string | null>();
   function convert(
-    node: YamlNode | null, key?: YamlNode, aliasSpans?: readonly ConfigSpan[], sourcePath?: readonly string[],
+    node: YamlNode | null, key?: YamlNode, aliasSpans?: readonly ConfigSpan[], sourcePath?: readonly string[] | null,
   ): ConfigNode {
     const keySpan = key === undefined ? undefined : nodeSpan(key);
     const span = {
@@ -166,7 +166,7 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
     }
     if (node === null) return scalar(null, span);
     if (sourcePath !== undefined && !isAlias(node) && node.anchor !== undefined) {
-      anchorOrigins.set(node, JSON.stringify(sourcePath));
+      anchorOrigins.set(node, sourcePath === null ? null : JSON.stringify(sourcePath));
     }
     active.add(node);
     try {
@@ -183,8 +183,9 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
       }
       if (isScalar(node)) return scalar(node.value, span, node.source?.replaceAll("_", ""));
       if (isSeq(node)) {
-        const items = node.items.map((item, index) => convert(isNode(item) ? item : null, undefined, aliasSpans,
-          sourcePath === undefined ? undefined : [...sourcePath, `index:${index}`]));
+        // A sequence slot can be reused between commits, so its origin is positional.
+        const items = node.items.map((item) => convert(isNode(item) ? item : null, undefined, aliasSpans,
+          sourcePath === undefined ? undefined : null));
         return { kind: "array", items, ...span };
       }
       if (isMap(node)) {
@@ -194,7 +195,7 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
         for (const { key, value } of node.items) {
           const keyNode = isNode(key) ? key : null;
           const decodedKey = mappingKey(keyNode);
-          const childPath = sourcePath === undefined ? undefined : [...sourcePath, `key:${configKeyIdentity(decodedKey)}`];
+          const childPath = sourcePath == null ? sourcePath : [...sourcePath, configKeyIdentity(decodedKey)];
           property(entries, decodedKey, convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans, childPath), ambiguousKeys);
         }
         return { kind: "object", entries, ...span };
