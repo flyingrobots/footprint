@@ -1,6 +1,10 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
+import { dependencyRegistry } from "./adapters/registry.ts";
+import { readDependencyRegistry } from "./dependency-registry.ts";
+import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
 import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
@@ -8,7 +12,7 @@ import { $ } from "bun";
 import { compose } from "./footprint.ts";
 import { compareWhitespace } from "./whitespace.ts";
 import { gitNumstat } from "./adapters/git/numstat.ts";
-import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
@@ -91,12 +95,12 @@ async function detectDefaultBase(): Promise<string | null> {
   return null;
 }
 
-const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch]";
+const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch] [--no-registry]";
 
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
   const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
-  const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch"]);
+  const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
     return;
@@ -210,6 +214,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
+  const dependencyInputs = "code" in hunkRange
+    ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
+    : await gitDependencyInputs(hunkGit).changedDependencies(changes, hunkRange.base, hunkRange.head, ambiguous);
+  const hasRegistryEvidence = dependencyInputs.dependencies.length + dependencyInputs.unavailableManifests.length > 0;
+  const registryBudget = hasRegistryEvidence ? Math.min(4096, Math.floor(maxChars / 5)) : 0;
   const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
   const configurationBudget = configuration === undefined ? 0 : 2048;
   const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
@@ -265,7 +274,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - configurationBudget);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -300,7 +309,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // Cross-pull-request overlap follows the blast radius and applicable additional results.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const gh = ghFor(ctx.cwd);
+  const allowance = remoteAllowance();
+  const gh = ghFor(ctx.cwd, allowance);
   const overlap = await crossPullRequest(ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
@@ -341,6 +351,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
         reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
       };
     }
+  }
+  if (hasRegistryEvidence) {
+    const registry = parsed.flags["--no-registry"] === undefined ? dependencyRegistry(allowance) : null;
+    const evidence = await readDependencyRegistry(dependencyInputs, registry);
+    out.result({ kind: "dependency_registry", range, evidence, markdown: renderDependencyRegistry(evidence, registryBudget) });
   }
   if (configuration !== undefined) out.result({
     kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
@@ -476,7 +491,7 @@ async function crossPullRequest(
 async function resolved(args: string[], command: string): Promise<Record<string, unknown>> {
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
     return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null };
@@ -495,21 +510,22 @@ async function resolved(args: string[], command: string): Promise<Record<string,
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
     ...(flags["--no-fetch"] === undefined ? {} : { no_fetch: true }),
+    ...(flags["--no-registry"] === undefined ? {} : { no_registry: true }),
   };
 }
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
   return path === undefined ? [] : [{ path }];
 }
 
 /** gh where it is installed, run in `cwd`; null when it is not on PATH. */
-function ghFor(cwd: string): GhPort | null {
+function ghFor(cwd: string, allowance?: RemoteAllowance): GhPort | null {
   const at = resolveGh();
-  return at === null ? null : ghCli(at, cwd);
+  return at === null ? null : ghCli(at, cwd, allowance === undefined ? {} : { allowance });
 }
 
 const status = await runCli(process.argv.slice(2), {
