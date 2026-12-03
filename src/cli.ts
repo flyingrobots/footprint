@@ -301,7 +301,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
         code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
       } };
   }
-  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment, composition.added)
+  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment)
     ? await readTargetIdentifiers(hunkGit, git, { ...targetPin, commit: targetCommit }, graftSurface)
     : undefined;
   const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions, targetIdentifiers);

@@ -147,20 +147,25 @@ const FILES_SHOWN = 200;
 const COMPOSITION_SEPARATORS = 4;
 
 function renderTargetContainment(result: TargetContainment | undefined): string {
-  if (result === undefined || (result.containedFiles.length === 0 && result.unavailableFiles.length === 0)) return "";
+  if (result === undefined || result.status === "no_changes") return "";
+  const { status, matchedPaths, unavailablePaths, introducingPullRequests } = result.addedLines;
   const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
-  if (result.containedFiles.length > 0) {
-    lines.push("Paths whose added lines occur in order on the target, or whose file deletion is present:");
-    lines.push(result.containedFiles.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
-    if (result.containedFiles.length > 12) lines.push(`${result.containedFiles.length - 12} more contained paths in the result.`);
+  if (status === "no_additions") lines.push("No added lines to compare.");
+  if (status === "missing") lines.push("Some added lines were missing or out of order on the target.");
+  if (matchedPaths.length > 0) {
+    lines.push("Paths whose added lines occur in order on the target:");
+    lines.push(matchedPaths.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (matchedPaths.length > 12) lines.push(`${matchedPaths.length - 12} more matching paths.`);
   }
-  if (result.unavailableFiles.length > 0) {
-    lines.push(`Containment could not be measured for ${result.unavailableFiles.length} changed ${result.unavailableFiles.length === 1 ? "path" : "paths"}.`);
+  if (unavailablePaths.length > 0) {
+    lines.push("Unavailable added-line comparison paths:");
+    lines.push(unavailablePaths.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (unavailablePaths.length > 12) lines.push(`${unavailablePaths.length - 12} more unavailable paths.`);
   }
-  if (result.mergedPullRequests.length > 0) {
-    lines.push(`Target history attributes some or all of this evidence to ${result.mergedPullRequests.map((number) => `#${number}`).join(", ")}.`);
+  if (introducingPullRequests.length > 0) {
+    lines.push(`Target history links the introduction of matching added lines to ${introducingPullRequests.map((number) => `#${number}`).join(", ")}.`);
   }
-  return details("See target containment", lines.join("\n\n"));
+  return details("See the added-line comparison", lines.join("\n\n"));
 }
 
 interface WherePlacements {
@@ -201,10 +206,12 @@ export function compositionSections(
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
 ): CompositionSections {
-  const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
+  const targetMatch = hasTargetAdditions(containment) ? containment : undefined;
+  const title = targetMatch === undefined ? "Status and facts" : "🔁 Added lines found on target";
+  const scope = targetMatch === undefined ? "" : `This checks added lines only. Every line added from ${codeSpan(targetMatch.comparedRange.base)} to ${codeSpan(targetMatch.comparedRange.head)} occurs in order per changed path on ${codeSpan(targetMatch.targetRef)} at ${codeSpan(targetMatch.targetCommit)}.`;
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
-    : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
+    : `**${gut.headline}** · ${codeSpan(range)}`;
   const layoutPaths = [...new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))].sort();
   const sourcePaths = layoutPaths.filter(docsSource);
   const buildPaths = layoutPaths.filter((path) => /(?:^|\/)(?:build|out)\//.test(path));
@@ -222,10 +229,10 @@ export function compositionSections(
   const evaluation = identity === undefined ? "" : renderEvaluation(identity);
   const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
     renderTargetContainment(containment), "The sections below show the evidence for this range."];
-  const complete = `# Footprint\n\n${section("Status and facts", headline, evaluation, ...notes)}`;
+  const complete = `# Footprint\n\n${section(title, scope, headline, evaluation, ...notes)}`;
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
   const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
-    ? [identityOpening, clamp([headline, ...notes].filter(Boolean).join("\n\n"),
+    ? [identityOpening, clamp([scope, headline, ...notes].filter(Boolean).join("\n\n"),
       budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
     : clamp(complete, budget, "the report opening", true);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
