@@ -49,7 +49,7 @@ test("decodes requested team reviewers and preserves incomplete evidence", () =>
     { requestedReviewer: { __typename: "Team", slug: "reviewers", organization: { login: "example" } } },
     { requestedReviewer: { __typename: "User", login: "reviewer" } },
     { requestedReviewer: null },
-    { requestedReviewer: { __typename: "EnterpriseTeam" } },
+    { requestedReviewer: { __typename: "EnterpriseTeam", combinedSlug: "enterprise/systems" } },
   ] };
   expect(decodePullIssueLinks(JSON.stringify({
     data: { repository: { pullRequest: {
@@ -58,7 +58,7 @@ test("decodes requested team reviewers and preserves incomplete evidence", () =>
     } } },
   }))).toMatchObject({ roles: {
     author: "author",
-    requestedReviewers: [{ kind: "team", name: "example/reviewers" }, { kind: "account", name: "reviewer" }],
+    requestedReviewers: [{ kind: "team", name: "example/reviewers" }, { kind: "account", name: "reviewer" }, { kind: "team", name: "enterprise/systems" }],
     reviewersTruncated: true,
   } });
 });
@@ -74,5 +74,36 @@ test("an absent CODEOWNERS file does not hide PR roles", async () => {
   ])).toMatchObject({
     ownership: { status: "missing", base: "base" },
     pulls: [{ number: 8, author: "author", requestedReviewers: [], declaredOwners: [] }],
+  });
+});
+
+test("preserves the known author when reviewer and closing-reference evidence are unavailable", () => {
+  const decoded = decodePullIssueLinks(JSON.stringify({
+    data: { repository: { pullRequest: {
+      bodyHTML: '<a href="/example/footprint/issues/7">#7</a>',
+      author: { login: "author" }, reviewRequests: null, closingIssuesReferences: null,
+    } } },
+  }));
+  expect(decoded).toMatchObject({
+    references: [{ repository: "example/footprint", number: 7 }],
+    closing: [],
+    truncated: true,
+    roles: { author: "author", requestedReviewers: null },
+  });
+});
+
+test("preserves known reviewers when PR author evidence is unavailable", () => {
+  const decoded = decodePullIssueLinks(JSON.stringify({
+    data: { repository: { pullRequest: {
+      bodyHTML: "", author: null,
+      reviewRequests: {
+        nodes: [{ requestedReviewer: { __typename: "User", login: "reviewer" } }],
+        pageInfo: { hasNextPage: false },
+      },
+      closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+    } } },
+  }));
+  expect(decoded).toMatchObject({
+    roles: { author: null, requestedReviewers: [{ kind: "account", name: "reviewer" }], reviewersTruncated: false },
   });
 });
