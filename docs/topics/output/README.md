@@ -26,7 +26,7 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 The composition, landing plan, and blast radius come first. Dependency registry evidence,
 configuration names, revert scenarios, and persisted-format signals follow when applicable,
-in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+in that order. Patch comparisons come next. Cross-pull-request overlap completes the run. Each result type has its own schema
 and version.
 
 ### `footprint.composition` 1.7.0
@@ -254,6 +254,16 @@ The two signals come from [the persisted-format study](../../research/persisted-
 They indicate where to inspect the change. A claim about persistence or decoder behavior
 requires evidence from the producer or consumer. The result reports scan limitations alongside
 the measured evidence.
+
+### `footprint.patch_comparisons` 1.0.0
+
+This result reports whitespace-insensitive patch matches with other open PRs. Git’s `patch-id --stable` can match changes that differ in whitespace inside a string. That mode supports a patch match under its normalization rule.
+
+Commit matches list pairs of commit IDs. Git compares each commit against its first parent. Complete patch comparisons cover the evaluated subject range and each peer’s pinned head against its merge base with the observed base tip. A commit match can survive in history after a revert. A complete match can exist when separate commits were regrouped.
+
+The wire result pins each compared range, gives the commit-patch coverage on both sides, and records each unavailable comparison by PR or commit. A skipped or incomplete comparison remains qualified in the human report. The comparison considers at most eight peers, reads at most twelve historical commits per range, and accepts at most 256 KiB per patch. It uses the existing scratch fetch allowance for missing peer heads and honors `--no-fetch`.
+
+See [Git patch ID modes](https://git-scm.com/docs/git-patch-id) for the normalization rule.
 
 ### `footprint.overlap` 2.10.0
 

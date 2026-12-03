@@ -26,9 +26,12 @@ function commitRanges(text: string): readonly CommitPatchRange[] | Failure {
   return rows;
 }
 
-export function gitPatchReads(cwd: string, maxPatchBytes: number): PatchGitPort {
+export function gitPatchReads(cwd: string, maxPatchBytes: number, borrowObjects?: string): PatchGitPort {
   const { GIT_DIFF_OPTS: _options, ...git } = process.env;
-  const env = { ...git, GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
+  const env = {
+    ...git, GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1",
+    ...(borrowObjects === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: borrowObjects }),
+  };
 
   return {
     async patchId(base, head) {

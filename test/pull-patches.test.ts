@@ -1,5 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { PullRequest } from "../src/overlap.ts";
+import { renderPullPatchComparisons } from "../src/pull-patch-render.ts";
 import { readPullPatchComparisons } from "../src/pull-patches.ts";
 
 setDefaultTimeout(0);
@@ -50,4 +51,23 @@ test("compares only PRs whose revisions are confirmed and identifies every skipp
       { number: 5, reason: { code: "gh.patch_basis_unconfirmed" } },
     ],
   });
+});
+
+
+test("unavailable Git reads never turn into a no-match finding", async () => {
+  const failed = { code: "git.patch_unavailable", reason: "The Git objects were unavailable." };
+  const pointed = { number: 2, title: "Peer", isDraft: false, files: [], headCommit: peer, baseCommit: base };
+  const reads: Parameters<typeof readPullPatchComparisons>[0] = {
+    async peerRange() { return { base, head: peer }; },
+    async commitRanges() { return failed; },
+    async patchId() { return failed; },
+  };
+  const result = await readPullPatchComparisons(
+    reads, { pullRequests: [pointed], branchSnapshot: [pointed], limit: 5 },
+    { commit: subject, branch: null }, { base, head: subject },
+  );
+  const report = renderPullPatchComparisons(result);
+  expect(report).toContain("Commit evidence was incomplete or unavailable for 1 compared PR.");
+  expect(report).toContain("Complete patches were unavailable for 1");
+  expect(report).not.toContain("No patch matches were found");
 });

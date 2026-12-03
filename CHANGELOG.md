@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Open PR patch comparisons** (flyingrobots/footprint#162). The separate
+  `footprint.patch_comparisons` result reports whitespace-insensitive stable patch matches
+  for historical commit pairs and complete PR patches, with pinned inputs and comparison limits.
+
 - **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
   the first supported observation, lists the remainder in priority order, and states the scope
   of the added-line comparison and unavailable evidence.

@@ -35,6 +35,8 @@ import type { TestDeclarations } from "../test-declarations.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
+import type { PullPatchComparisons } from "../pull-patches.ts";
+import type { PatchEvidence, PatchRange } from "../patch-comparison.ts";
 import type { Codeowners } from "../codeowners.ts";
 import type { Contributions } from "../contributions.ts";
 import type { TargetIdentifierMatches } from "../target-identifiers.ts";
@@ -51,6 +53,8 @@ export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
+export const PATCH_COMPARISONS_SCHEMA = schema("footprint.patch_comparisons");
+export const PATCH_COMPARISONS_TYPE = { id: "footprint.patch_comparisons", version: "1.0.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
 export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
 export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
@@ -427,6 +431,45 @@ export function configurationRecord(range: string, evidence: ConfigurationEviden
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+function patchRange(range: PatchRange) {
+  return { base_commit: range.base, head_commit: range.head };
+}
+
+function patchCoverage(coverage: PatchEvidence["commits"]) {
+  if ("code" in coverage) return coverage;
+  return {
+    limited: coverage.limited,
+    inspected: coverage.entries.length,
+    unavailable: coverage.entries.flatMap(({ commit, patch }) => patch !== null && typeof patch === "object"
+      ? [{ commit, reason: patch }]
+      : []),
+  };
+}
+
+export function patchComparisonsRecord(range: string, evidence: PullPatchComparisons) {
+  const semantic = {
+    range,
+    mode: "stable",
+    limits: evidence.limits,
+    subject: "code" in evidence.subject ? evidence.subject : patchRange(evidence.subject),
+    listing: { truncated: evidence.listingTruncated, unavailable: evidence.listing, possible_subjects: evidence.possibleSubjects },
+    comparisons: evidence.comparisons.map(({ number, baseTip, patch }) => ({
+      pull_request: number,
+      base_tip: baseTip,
+      peer: patchRange(patch.peer),
+      commits: {
+        status: patch.commits.status, pairs: patch.commits.matches,
+        subject: patchCoverage(patch.commits.subject), peer: patchCoverage(patch.commits.peer),
+      },
+      complete: patch.complete.status === "empty"
+        ? { status: patch.complete.status, subject_empty: patch.complete.subjectEmpty, peer_empty: patch.complete.peerEmpty }
+        : patch.complete,
+    })),
+    skipped: evidence.skipped.map(({ number, reason }) => ({ pull_request: number, reason })),
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
   const semantic = {
     range, base_commit: evidence.base, head_commit: evidence.head,
@@ -486,6 +529,7 @@ interface Human {
   landing: string;
   blast: string;
   overlap: string;
+  patchComparisons: string;
   registry: string;
   configuration: string;
   reverts: string;
@@ -551,6 +595,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           }
           run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
+        case "patch_comparisons":
+          human.patchComparisons = r.markdown;
+          run.result(patchComparisonsRecord(r.range, r.evidence), PATCH_COMPARISONS_TYPE, { markdown: r.markdown });
+          return;
         case "dependency_registry":
           human.registry = r.markdown;
           run.result(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
@@ -599,7 +647,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", patchComparisons: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -618,7 +666,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...PATCH_COMPARISONS_TYPE, schema: PATCH_COMPARISONS_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -640,7 +688,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id !== OVERLAP_TYPE.id) return "";
       const { opening, evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
-      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([opening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });

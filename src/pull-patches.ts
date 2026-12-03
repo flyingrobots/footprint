@@ -56,13 +56,19 @@ async function patchEvidence(reads: PatchGitPort, range: PatchRange, limit: numb
   return { range, commits: { entries, limited: history.limited }, complete };
 }
 
+export function unavailablePullPatchComparisons(
+  subject: PatchRange | Failure, reason: Failure, limits: PatchLimits = PATCH_LIMITS,
+): PullPatchComparisons {
+  return { limits, subject, listing: reason, listingTruncated: false, possibleSubjects: [], comparisons: [], skipped: [] };
+}
+
 export async function readPullPatchComparisons(
   reads: PatchReads, pulls: PullsResult, subjectHead: RangeHead, subject: PatchRange | Failure,
   limits: PatchLimits = PATCH_LIMITS,
 ): Promise<PullPatchComparisons> {
   const result = { limits, subject };
   if ("code" in pulls) {
-    return { ...result, listing: pulls, listingTruncated: false, possibleSubjects: [], comparisons: [], skipped: [] };
+    return unavailablePullPatchComparisons(subject, pulls, limits);
   }
   const { first, latest, peers, possibleSubjects } = listingEvidence(pulls, subjectHead);
   const listingTruncated = pulls.pullRequests.length >= pulls.limit || latest.size >= pulls.limit;
