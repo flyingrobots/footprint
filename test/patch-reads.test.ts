@@ -57,7 +57,7 @@ test("a missing object or byte cap yields unavailable patch evidence", async () 
   }
 });
 
-test("a shallow boundary is unavailable commit history even when its endpoint objects are present", async () => {
+test("a shallow boundary preserves readable commit ranges and marks only the boundary unavailable", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "footprint-shallow-patch-"));
   const clone = join(scratch, "clone");
   try {
@@ -79,7 +79,13 @@ test("a shallow boundary is unavailable commit history even when its endpoint ob
     });
     expect(fetched.exitCode, fetched.stderr.toString()).toBe(0);
     expect(await reads.patchId(main, newer)).toMatch(/^[0-9a-f]{40}$/);
-    expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({ code: "git.patch_history_shallow" });
+    expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({
+      entries: [
+        { commit: newer, parent: boundary },
+        { commit: boundary, unavailable: { code: "git.patch_history_shallow" } },
+      ],
+      limited: false,
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
