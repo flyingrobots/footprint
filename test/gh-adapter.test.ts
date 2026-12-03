@@ -500,6 +500,18 @@ describe("GitHub CI test evidence", () => {
     });
   });
 
+  test("keeps an identifiable retry whose result is missing", () => {
+    const later = { job: "linux-2", attempt: 2, context };
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], later] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [
+        payload.jobs[0], { ...later, result: { state: "unreadable" } },
+      ] },
+    });
+  });
+
   test("reports unidentifiable jobs without losing an attributable sibling", () => {
     const evidence = decode({ ...check,
       output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], { job: "no-context" }] }) },
