@@ -194,6 +194,7 @@ for (const [id, version] of [
   ["composition", "1.7.0"],
   ["landing", "1.1.0"],
   ["blast_radius", "1.7.0"],
+  ["credential_evidence", "1.0.0"],
   ["overlap", "2.10.0"],
   ["cochanges", "1.0.0"],
 ] as const) {
