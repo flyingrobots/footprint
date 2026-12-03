@@ -16,6 +16,7 @@ import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
+import type { NewUses } from "./new-uses.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
@@ -978,7 +979,7 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses): string {
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
   const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
     const text = overlapCallout(o, peers);
@@ -991,7 +992,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     timelineBudget, "the intersecting work timeline", true,
   );
   const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
-  const supplements = [merged, linked, issueMentions, contacts].filter((part) => part !== undefined).length;
+  const supplements = [merged, linked, issueMentions, contacts, newUses].filter((part) => part !== undefined).length;
   const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
@@ -1014,10 +1015,37 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const occupied = [mergedText, issueText, linkedText, contactText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const newUsesText = newUses === undefined ? "" : clamp(
+    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits), supplementBudget).text,
+    supplementBudget, "added-line export name matches", true,
+  );
+  const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, sectionBudget - occupied);
-  const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [alert, open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls, newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null), remaining).text, remaining, "the overlap section", true);
+  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }): Rendered<"hits" | "unavailable"> {
+  const hits = result.hits.slice(0, limits.hits).map(({ number, file, line, symbol }) =>
+    `- #${number} · ${codeSpan(file + ":" + line)} · ${codeSpan(symbol)}`);
+  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, reason }) =>
+    `- #${number} · ${evidenceText(reason)}`);
+  const omittedHits = result.hits.length - hits.length;
+  const omittedPulls = result.unavailable.length - unavailable.length;
+  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
+  const text = [
+    scope,
+    "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",
+    ...(result.listingTruncated ? ["GitHub’s open PR list reached its limit. Other PRs may be outside the scan."] : []),
+    ...(result.possibleSubjects.length > 1 ? ["Multiple PRs matched the evaluated head. The scan excluded those candidates and their numbers are in the overlap result."] : []),
+    ...(hits.length > 0 ? [hits.join("\n")] : []),
+    ...(omittedHits > 0 ? [`${omittedHits} more matches in the overlap result.`] : []),
+    ...(unavailable.length > 0 ? ["**PR diffs with incomplete or unavailable evidence**", unavailable.join("\n")] : []),
+    ...(omittedPulls > 0 ? [`${omittedPulls} more PRs with incomplete or unavailable evidence in the overlap result.`] : []),
+  ].join("\n\n");
+  return { text: details("See added-line export name matches", text), sizes: {
+    hits: hits.join("\n").length, unavailable: unavailable.join("\n").length,
+  } };
 }
 
 export function renderConfigurationEvidence(result: ConfigurationEvidence, budget: number): string {
@@ -1402,7 +1430,7 @@ function overlapCallout(o: OverlapAvailable, limit: number): string {
   ].join("\n");
 }
 
-function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
+function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
@@ -1455,13 +1483,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    const label = o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
-    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    const label = includesNameEdges ? "Proposed waves" : o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
+    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
   const method = "The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
     ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.`;
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one stays together at the textual level. Merge waves are greedy first-fit over the recorded edges: a proposal, not a minimum, and not a gate.`;
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);

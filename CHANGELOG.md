@@ -40,6 +40,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.
 
+- **Export names in other open PRs’ added lines** (flyingrobots/footprint#88). Overlap 2.10.0
+  records lexical matches for removed or re-signed exports, their locations and scan limits.
+
 - **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
   splits each scanned export’s lexical matching lines by file classification.
 

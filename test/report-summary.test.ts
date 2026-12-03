@@ -23,6 +23,7 @@ test("a fresh runner can recover the bounded summary and compare supported obser
   expect(compareReports(true, out, { ...out, receipt: null })).toBe("No change in the computed figures");
   expect(compareReports(true, out, { ...out, subject: NEXT, added: 36 })).toBe("Evaluated head changed. Added lines 30 → 36");
   expect(compareReports(true, out, { ...out, target: NEXT })).toBe("Comparison target changed. No change in the computed figures");
+  expect(compareReports(true, out, { ...out, intersecting: 2 })).toBe("Shared-file pull request count 0 → 2");
   expect(compareReports(true, out, { ...out, open: null })).toBe("Open pull request count unavailable");
 });
 
