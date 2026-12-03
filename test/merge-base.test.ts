@@ -1,9 +1,10 @@
 // flyingrobots/footprint#39: the structural section of a three-dot range compares from the merge
 // base, as the composition and exports sections do, not from the base ref's tip.
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { importHistory } from "./fixtures/git-history.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -17,25 +18,17 @@ for (const exe of ["git", "node"]) {
   if (found !== null) symlinkSync(found, join(BIN, exe));
 }
 
-async function git(cwd: string, ...args: string[]): Promise<void> {
-  const p = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
-  const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]);
-  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
-}
-
 /** main gains later.ts after feature was cut; feature adds mine.ts and never touches later.ts. */
 async function fixture(): Promise<string> {
   const dir = mkdtempSync(join(tmpdir(), "footprint-mb-repo-"));
-  await git(dir, "init", "-q", "-b", "main");
-  writeFileSync(join(dir, "base.ts"), "export function base(): number {\n  return 1;\n}\n");
-  await git(dir, "add", "."); await git(dir, "commit", "-q", "-m", "base");
-  await git(dir, "checkout", "-q", "-b", "feature");
-  writeFileSync(join(dir, "mine.ts"), "export function mine(): number {\n  return 2;\n}\n");
-  await git(dir, "add", "."); await git(dir, "commit", "-q", "-m", "feature adds mine");
-  await git(dir, "checkout", "-q", "main");
-  writeFileSync(join(dir, "later.ts"), "export function later(): number {\n  return 3;\n}\n");
-  await git(dir, "add", "."); await git(dir, "commit", "-q", "-m", "main gains later");
-  await git(dir, "checkout", "-q", "feature");
+  await importHistory(
+    dir,
+    { "base.ts": "export function base(): number {\n  return 1;\n}\n" }, {
+      feature: { files: { "mine.ts": "export function mine(): number {\n  return 2;\n}\n" } },
+      later: { ref: "main", files: { "later.ts": "export function later(): number {\n  return 3;\n}\n" } },
+    },
+    { checkout: "feature" },
+  );
   return dir;
 }
 

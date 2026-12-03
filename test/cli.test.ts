@@ -1,6 +1,7 @@
 // The CLI against a real git history: every stream of a real run validates line by line. The
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
+import { importHistory } from "./fixtures/git-history.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -676,6 +677,19 @@ describe("workspace package call-site grouping (#138)", () => {
 });
 
 describe("the CLI speaks the Parley output protocol", () => {
+  test("comment startup emits gh.not_found when gh is absent from PATH", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "comment-without-gh-"));
+    const path = join(dir, "report.md");
+    writeFileSync(path, "# Footprint\n\nA saved report.\n");
+    const tools = join(dir, "bin");
+    mkdirSync(tools);
+    const { status, stderr } = await cli([
+      "comment", "7", "--report", path, "--change", "First report", "--reason", "Review",
+    ], dir, { PATH: tools, FOOTPRINT_GH: "" });
+    expect(status).toBe(2);
+    expect(validateAll(stderr, "stderr").find((line) => line.event === "error")?.code).toBe("gh.not_found");
+  });
+
   test("report provenance uses the pinned head for two-dot and three-dot ranges", async () => {
     const head = Bun.spawnSync(["git", "rev-parse", "signature"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
     const digestBefore = await shared([RANGE]);
@@ -846,7 +860,7 @@ describe("the CLI speaks the Parley output protocol", () => {
   describe("merged target overlap", () => {
     let history: ReturnType<typeof mergedHistory> | undefined;
 
-    function mergedHistory() {
+    async function mergedHistory() {
       const dir = mkdtempSync(join(OUTLINE_SCRATCH, "merged-target-"));
       function git(...args: string[]): string {
         const result = Bun.spawnSync(
@@ -856,45 +870,33 @@ describe("the CLI speaks the Parley output protocol", () => {
         if (!result.success) throw Error(result.stderr.toString());
         return result.stdout.toString().trim();
       }
-      function commit(message: string, files: Readonly<Record<string, string>>): string {
-        for (const [file, content] of Object.entries(files)) writeFileSync(join(dir, file), content);
-        git("add", "--", ...Object.keys(files));
-        git("commit", "-qm", message);
-        return git("rev-parse", "HEAD");
-      }
-      git("init", "-qb", "main");
+      const { main: base, heads } = await importHistory(dir, {
+        "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n", "module.ts": "export const value = 0;\n",
+      }, {
+        candidate: { files: { "a.txt": "candidate a\n", "b.txt": "candidate b\n", "module.ts": "export const value = 1;\n" } },
+        ordinary: { files: { "a.txt": "main a\n" }, message: "ordinary branch" },
+        mergeOrdinary: { ref: "main", merges: ["ordinary"], files: { "a.txt": "main a\n" }, message: "merge ordinary" },
+        irrelevant: { from: "mergeOrdinary", files: { "other.txt": "unrelated\n" }, message: "unrelated branch" },
+        mergeUnrelated: { ref: "main", from: "mergeOrdinary", merges: ["irrelevant"], files: { "other.txt": "unrelated\n" }, message: "merge unrelated" },
+        squashed: { from: "mergeUnrelated", files: { "b.txt": "main b\n" }, message: "squash source" },
+        squash: { ref: "main", from: "mergeUnrelated", files: { "b.txt": "main b\n" }, message: "squash without a PR number in the subject" },
+        direct: { ref: "main", from: "squash", files: { "b.txt": "direct push\n" }, message: "direct push" },
+        crowded: { files: { "a.txt": null, "a.txt/child": "first\n" }, message: "replace the file with a directory" },
+        ...Object.fromEntries(Array.from({ length: 66 }, (_, index) => [`child-${index}`, {
+          ref: "crowded", from: index === 0 ? "crowded" : `child-${index - 1}`, files: { "a.txt/child": `${index}\n` }, message: "child-only change",
+        }])),
+      });
+      const head = heads.candidate!;
+      const ordinary = heads.mergeOrdinary!;
+      const unrelated = heads.mergeUnrelated!;
+      const squash = heads.squash!;
+      const direct = heads.direct!;
+      const crowded = heads.crowded!;
       git("remote", "add", "origin", "https://github.com/example/project.git");
-      const base = commit("initial", { "a.txt": "base\n", "b.txt": "base\n", "other.txt": "base\n", "module.ts": "export const value = 0;\n" });
-      git("switch", "-qc", "candidate");
-      const head = commit("candidate", { "a.txt": "candidate a\n", "b.txt": "candidate b\n", "module.ts": "export const value = 1;\n" });
-      git("switch", "-qc", "ordinary", base);
-      commit("ordinary branch", { "a.txt": "main a\n" });
-      git("switch", "-q", "main");
-      git("merge", "--no-ff", "-qm", "merge ordinary", "ordinary");
-      const ordinary = git("rev-parse", "HEAD");
-      git("switch", "-qc", "irrelevant");
-      commit("unrelated branch", { "other.txt": "unrelated\n" });
-      git("switch", "-q", "main");
-      git("merge", "--no-ff", "-qm", "merge unrelated", "irrelevant");
-      const unrelated = git("rev-parse", "HEAD");
-      git("switch", "-qc", "squashed");
-      commit("squash source", { "b.txt": "main b\n" });
-      git("switch", "-q", "main");
-      git("merge", "-q", "--squash", "squashed");
-      git("commit", "-qm", "squash without a PR number in the subject");
-      const squash = git("rev-parse", "HEAD");
-      const direct = commit("direct push", { "b.txt": "direct push\n" });
       git("update-ref", "refs/remotes/origin/main", direct);
       git("branch", "--track", "integration", "origin/main");
       git("remote", "add", "foreign", "https://github.com/other/project.git");
       git("update-ref", "refs/remotes/foreign/release", direct);
-
-      git("switch", "-qc", "crowded", base);
-      git("rm", "-q", "a.txt");
-      mkdirSync(join(dir, "a.txt"));
-      const crowded = commit("replace the file with a directory", { "a.txt/child": "first\n" });
-      for (let index = 0; index < 66; index++) commit("child-only change", { "a.txt/child": `${index}\n` });
-      git("switch", "-q", "main");
       return { dir, base, head, ordinary, unrelated, squash, direct, crowded };
     }
 
@@ -904,7 +906,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     }
 
     async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean; roles?: boolean } = {}) {
-      const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
+      const repo = await (options.moveCheckout ? mergedHistory() : history ??= mergedHistory());
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
       symlinkSync(process.execPath, join(tools, "bun"));
@@ -1174,7 +1176,7 @@ describe("the CLI speaks the Parley output protocol", () => {
   describe("target containment", () => {
     let fixture: ReturnType<typeof targetHistory> | undefined;
 
-    function targetHistory() {
+    async function targetHistory() {
       const dir = mkdtempSync(join(OUTLINE_SCRATCH, "target-containment-"));
       function git(...args: string[]): string {
         const result = Bun.spawnSync(
@@ -1185,68 +1187,39 @@ describe("the CLI speaks the Parley output protocol", () => {
         return result.stdout.toString().trim();
       }
 
-      function commitFiles(message: string, a: string, b: string | null) {
-        writeFileSync(join(dir, "a.txt"), a);
-        if (b === null) git("rm", "-q", "b.txt");
-        else writeFileSync(join(dir, "b.txt"), b);
-        git("add", "--", "a.txt");
-        if (b !== null) git("add", "--", "b.txt");
-        git("commit", "-qm", message);
-      }
-
       const header = "original heading\n";
       const headA = "first\nrepeat\nrepeat\n";
       const headB = "  keep indentation\n";
-      git("init", "-q", "-b", "main");
-      writeFileSync(join(dir, "empty.txt"), "");
-      git("add", "--", "empty.txt");
-      commitFiles("seed text", header, header);
-      const comparisonBase = git("rev-parse", "HEAD");
-
-      git("switch", "-qc", "candidate");
-      commitFiles("implement candidate", header + headA, header + headB);
-      const head = git("rev-parse", "HEAD");
-
-      git("switch", "-qc", "mixed-change", comparisonBase);
-      commitFiles("add text and remove an old line", headA, header + headB);
-
-      git("switch", "-qc", "deletion-only", comparisonBase);
-      commitFiles("remove an old line", "", header);
-
-      git("switch", "-qc", "inline-tests", comparisonBase);
-      writeFileSync(join(dir, "inline.ts"), 'import { test } from "bun:test";\ntest("inline case", () => {});\n');
-      git("add", "--", "inline.ts");
-      git("commit", "-qm", "add an inline test to a source file");
-
-      git("switch", "-qc", "landed", comparisonBase);
-      commitFiles("implement with extra lines", header + "target note\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
-      git("switch", "-q", "main");
-      git("merge", "-q", "--no-ff", "-m", "Merge pull request #42 from example/landed", "landed");
-
-      git("switch", "-qc", "later");
-      commitFiles("adjust target notes", header + "later edit\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
-      git("switch", "-q", "main");
-      git("merge", "-q", "--no-ff", "-m", "Merge pull request #88 from example/later", "later");
-      const target = git("rev-parse", "main");
+      const headFiles = { "a.txt": header + headA, "b.txt": header + headB };
+      const landed = { ...headFiles, "a.txt": header + "target note\nfirst\nrepeat\nanother note\nrepeat\n" };
+      const later = { ...headFiles, "a.txt": header + "later edit\nfirst\nrepeat\nanother note\nrepeat\n" };
+      const { main: comparisonBase, heads } = await importHistory(
+        dir,
+        {
+          "a.txt": header, "b.txt": header, "empty.txt": "",
+        }, {
+          candidate: { files: headFiles, message: "implement candidate" },
+          "mixed-change": { files: { ...headFiles, "a.txt": headA }, message: "add text and remove an old line" },
+          "deletion-only": { files: { "a.txt": "" }, message: "remove an old line" },
+          "inline-tests": { files: {
+            "inline.ts": 'import { test } from "bun:test";\ntest("inline case", () => {});\n',
+          }, message: "add an inline test to a source file" },
+          landed: { files: landed, message: "implement with extra lines" },
+          mergeLanded: { ref: "main", merges: ["landed"], files: landed, message: "Merge pull request #42 from example/landed" },
+          later: { from: "mergeLanded", files: later, message: "adjust target notes" },
+          mergeLater: { ref: "main", from: "mergeLanded", merges: ["later"], files: later, message: "Merge pull request #88 from example/later" },
+          "repeat-on-main": { from: "mergeLater", files: { "b.txt": header + headB + headB }, message: "add a second copy of a line already on main" },
+          "empty-deletion": { files: { "empty.txt": null }, message: "remove the empty path" },
+          missing: { files: { ...headFiles, "b.txt": null, "empty.txt": null }, message: "the second path and the empty path were removed" },
+          partial: { files: { ...headFiles, "b.txt": header + " keep indentation\n" }, message: "the second path has different indentation" },
+          reordered: { files: { ...headFiles, "a.txt": header + "repeat\nfirst\nrepeat\n" }, message: "the first path lost one repeat" },
+        },
+        { checkout: "reordered" },
+      );
+      const head = heads.candidate!;
+      const target = heads.mergeLater!;
+      const partial = heads.partial!;
       git("branch", "comment", target);
-
-      git("switch", "-qc", "repeat-on-main");
-      commitFiles("add a second copy of a line already on main", readFileSync(join(dir, "a.txt"), "utf8"), header + headB + headB);
-
-      git("switch", "-qc", "empty-deletion", comparisonBase);
-      git("rm", "-q", "empty.txt");
-      git("commit", "-qm", "remove the empty path");
-
-      git("switch", "-qc", "missing", comparisonBase);
-      git("rm", "-q", "empty.txt");
-      commitFiles("the second path and the empty path were removed", header + headA, null);
-
-      git("switch", "-qc", "partial", comparisonBase);
-      commitFiles("the second path has different indentation", header + headA, header + " keep indentation\n");
-      const partial = git("rev-parse", "HEAD");
-
-      git("switch", "-qc", "reordered", comparisonBase);
-      commitFiles("the first path lost one repeat", header + "repeat\nfirst\nrepeat\n", header + headB);
 
       // Build raw Git tree paths through the index so the host filesystem need not allow them.
       function rawCommit(name: string, paths: readonly Uint8Array[]) {
@@ -1280,7 +1253,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     }
 
     async function fromRange(range: string, target?: string) {
-      const repo = fixture ??= targetHistory();
+      const repo = await (fixture ??= targetHistory());
       const args = [range, "--no-fetch"];
       if (target !== undefined) args.push("--target", target);
       const run = await cli(args, repo.dir);
@@ -1293,7 +1266,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     }
 
     test("measures the target tip while deriving added lines from the merge base", async () => {
-      const repo = fixture ??= targetHistory();
+      const repo = await (fixture ??= targetHistory());
       const { result, markdown } = await fromRange("main...candidate");
       expect(result?.target_containment).toMatchObject({
         target_ref: "main",
@@ -1315,7 +1288,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("accepts an integration target apart from the range's comparison base", async () => {
-      const repo = fixture ??= targetHistory();
+      const repo = await (fixture ??= targetHistory());
       const { result } = await fromRange(`${repo.comparisonBase}..${repo.head}`, "main");
       expect(result?.target_containment).toMatchObject({
         target_ref: "main", target_commit: repo.target, status: "contained",
@@ -1329,7 +1302,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("shows only the measured added lines when the target retains a requested deletion", async () => {
-      const { dir, target } = fixture ??= targetHistory();
+      const { dir, target } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli(["main...mixed-change", "--target", "main", "--human", "--no-fetch"], dir);
       expect(status).toBe(0);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n\n");
@@ -1340,7 +1313,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("shows that there are no added lines to compare for a deletion-only diff", async () => {
-      const { dir } = fixture ??= targetHistory();
+      const { dir } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli(["main...deletion-only", "--target", "main", "--human", "--no-fetch"], dir);
       expect(status).toBe(0);
       expect(stdout).toContain("No added lines to compare");
@@ -1348,7 +1321,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("reports no test-classified files for a source file that adds an inline test", async () => {
-      const { dir } = fixture ??= targetHistory();
+      const { dir } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli(["main...inline-tests", "--target", "main", "--no-fetch", "--human"], dir);
       expect(status).toBe(0);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 😱 No test files changed\n\n");
@@ -1356,7 +1329,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("opens with a recorded text conflict and identifies the tested heads and path", async () => {
-      const { dir, partial, head } = fixture ??= targetHistory();
+      const { dir, partial, head } = await (fixture ??= targetHistory());
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "status-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
       symlinkSync(process.execPath, join(tools, "bun"));
@@ -1378,7 +1351,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
-      const { dir, comparisonBase, partial, head } = fixture ??= targetHistory();
+      const { dir, comparisonBase, partial, head } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
       expect(status).toBe(0);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
@@ -1390,7 +1363,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("names an unavailable path without promoting the partial match to a status", async () => {
-      const { dir } = fixture ??= targetHistory();
+      const { dir } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli(["raw-distinct-target...raw-distinct-head", "--human", "--no-fetch"], dir);
       expect(status).toBe(0);
       expect(stdout).toContain("Unavailable added-line comparison paths");
@@ -1420,7 +1393,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("accepts a flag-first target whose branch is named comment", async () => {
-      const repo = fixture ??= targetHistory();
+      const repo = await (fixture ??= targetHistory());
       const run = await cli(["--target", "comment", "main...candidate", "--no-fetch"], repo.dir);
       expect(run.status).toBe(0);
       const results = validateAll(run.stdout, "stdout");
@@ -1430,7 +1403,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
 
     test("keeps the default target selected at receipt resolution when a higher-priority ref appears", async () => {
-      const repo = targetHistory();
+      const repo = await targetHistory();
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "moving-default-"));
       symlinkSync(join(BIN, "node"), join(tools, "node"));
       writeFileSync(join(tools, "git"), [
