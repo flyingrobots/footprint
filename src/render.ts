@@ -1129,8 +1129,18 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
 
   const conflicts = new Set(o.conflicts.filter(({ symbolLevel, merge }) => separatesWaves(symbolLevel, merge)).flatMap(({ a, b }) => [a, b]));
   const proposed = o.waves.flatMap(({ wave, pullRequests }) => pullRequests.filter((number) => conflicts.has(number)).map((number) => ({ wave, number })));
-  const waveRows = proposed.slice(0, Math.min(limit, 8));
-  if (new Set(waveRows.map(({ wave }) => wave)).size > 1) {
+  const waveLimit = Math.min(limit, 8);
+  const representatives = new Map<number, number>();
+  for (const { wave, number } of proposed) {
+    if (!representatives.has(wave)) representatives.set(wave, number);
+  }
+  const selected = new Set([...representatives.values()].slice(0, waveLimit));
+  for (const { number } of proposed) {
+    if (selected.size >= waveLimit) break;
+    selected.add(number);
+  }
+  const waveRows = proposed.filter(({ number }) => selected.has(number));
+  if (representatives.size > 1 && waveRows.length > 1) {
     const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
     for (const { number, wave } of waveRows) {
       wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
@@ -1138,6 +1148,8 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
     notes.push(graph("wave-proposal", wavesGraph), "Wave labels are a proposal. The shared root is schematic.",
       caption("Figure", "Proposed conflict waves.", "The greedy first-fit wave calculation and the recorded file, symbol and text-merge comparisons."));
     if (waveRows.length < proposed.length) notes.push("Additional proposed wave entries are in the overlap result.");
+  } else if (representatives.size > 1) {
+    notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
   }
   return details("See how the stack is ordered", notes.join("\n\n"));
 }
