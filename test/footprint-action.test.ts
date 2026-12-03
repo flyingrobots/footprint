@@ -93,7 +93,7 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
   };
   writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, comments: [existing], calls: [] }));
   writeFileSync(report, "# Footprint\n\nThe superseded report artifact.");
-  const completed = Bun.spawnSync(["/bin/bash", "-eo", "pipefail", "-c", publish.run], {
+  const run = () => Bun.spawnSync(["/bin/bash", "-eo", "pipefail", "-c", publish.run], {
     cwd: workspace,
     env: {
       ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
@@ -103,6 +103,7 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
       REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: evaluated,
     },
   });
+  const completed = run();
   expect(completed.exitCode, completed.stderr.toString()).toBe(0);
   const result = JSON.parse(readFileSync(state, "utf8"));
   expect(result.comments).toHaveLength(1);
@@ -113,4 +114,27 @@ test("a superseded evaluation appends to the saved comment and keeps its report"
   expect(body).toContain("First report | Current evaluate");
   expect(body).toContain("Superseded evaluation | New commits pushed | Evaluated " + evaluated);
   expect(body).toContain("https://github.com/o/r/actions/runs/2");
+
+  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, comments: [], calls: [] }));
+  const first = run();
+  expect(first.exitCode, first.stderr.toString()).toBe(0);
+  const initial = JSON.parse(readFileSync(state, "utf8")).comments;
+  expect(initial).toHaveLength(1);
+  expect(initial[0].body).toContain("The evaluation of " + evaluated + " finished after the PR advanced to " + head);
+  expect(initial[0].body).toContain("Superseded evaluation | New commits pushed | Evaluated " + evaluated);
+
+  const legacy = existing.body.slice(MARKER.length + 1);
+  const padded = "  " + MARKER + "  " + existing.body.slice(MARKER.length);
+  for (const current of [legacy, padded]) {
+    writeFileSync(state, JSON.stringify({
+      login: existing.login, pr: 7, head, comments: [{ ...existing, body: current }], calls: [],
+    }));
+    const updated = run();
+    expect(updated.exitCode, updated.stderr.toString()).toBe(0);
+    const saved = JSON.parse(readFileSync(state, "utf8")).comments;
+    expect(saved).toHaveLength(1);
+    expect(saved[0].id).toBe(existing.id);
+    expect(saved[0].body).toContain(visible);
+    expect(saved[0].body).toContain("Superseded evaluation");
+  }
 });
