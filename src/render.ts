@@ -586,6 +586,13 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const visible = before.items.slice(0, limit);
   const warnings: string[] = [];
   const rows: string[] = [];
+  const versionPaths = before.guards.filter(({ kind }) => kind === "version")
+    .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
+  const versionPath = versionPaths[0];
+  if (versionPath !== undefined) {
+    const rest = versionPaths.length - 1;
+    rows.push(`- Version file matched: ${versionPath}${rest === 0 ? "" : ` and ${rest} more`}.`);
+  }
   for (const item of visible) {
     const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
     if (item.kind === "migration" || item.kind === "regenerate") {
