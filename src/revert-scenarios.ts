@@ -23,6 +23,7 @@ export interface RevertScenarios {
   readonly target: string | null;
   readonly subject: string | null;
   readonly checkpoints: readonly RevertCheckpoint[];
+  readonly subjectMerge?: MergeResult;
   readonly excluded: readonly ExcludedPull[];
   readonly wavesLimitation: string | null;
 }
@@ -93,6 +94,7 @@ export async function measureReverts(
   return {
     target: target?.commit ?? null, subject: subject?.commit ?? null, checkpoints,
     excluded: excluded.sort((a, b) => a.number - b.number), wavesLimitation,
+    ...(integrated === null ? {} : { subjectMerge: "commit" in integrated ? { result: "clean" } : integrated }),
   };
 }
 

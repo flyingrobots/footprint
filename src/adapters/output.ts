@@ -568,6 +568,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
+          if (r.finalComposition !== undefined) human.composition = r.finalComposition;
           human.overlap = r.markdown;
           if (human.summary !== undefined) {
             const complete = r.overlap.available && !r.overlap.truncated;
@@ -664,17 +665,16 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
     },
     retention: { count: 50 },
-    // Print the opening as soon as it is known. The final result completes the report in reader
-    // order. Empty strings emit only a separator; null would invoke Parley's default prose.
+    // The final overlap result supplies the subject merge evidence for the opening.
+    // Empty renderings leave separators. Null would use Parley's default prose.
     human: (line) => {
       if (line.event !== "result") return null;
       const id = (line._schema as { id?: string } | undefined)?.id;
       if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
-      if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
-      const { evidence, changedFiles } = human.composition;
+      const { opening, evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
-      const report = numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.testResults, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.testResults, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });
