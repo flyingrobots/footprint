@@ -480,4 +480,11 @@ the body HTML rendered by GitHub, then merges references that resolve to the sam
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 
-The JSON Lines result is `footprint.overlap` 2.7.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-270).
+The intersecting work timeline charts each measured pull request from its GitHub opening
+time to its merge time or the saved evaluation time. Lifetimes retain seconds so a
+same-minute merge stays visible. The axis displays minutes and merge milestones show the
+actual merge endpoints. The Stack order section uses Mermaid's `after` for branch dependencies.
+The ordering markers leave the measured lifetime bars in place. The report accounts for
+unavailable dates and measured pull requests omitted for space.
+
+The JSON Lines result is `footprint.overlap` 2.9.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-290).

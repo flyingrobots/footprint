@@ -19,6 +19,7 @@
 // commits is a failure with a code, never an empty answer.
 
 import type { Failure } from "./symbols.ts";
+import type { PullDates } from "./pull-timeline.ts";
 import type { IssueSearchPage, IssueSearchPort } from "./open-issue-mentions.ts";
 
 /** At most this many `gh api` calls per run: a compare per pull request and a contents read per end of each shared file. */
@@ -50,6 +51,7 @@ export interface IssueReference {
 
 export interface PullIssueLinks {
   readonly references: readonly IssueReference[];
+  readonly dates?: PullDates;
   readonly closing: readonly IssueReference[];
   readonly truncated?: boolean;
 }

@@ -16,6 +16,7 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import type { TargetContainment } from "./target-containment.ts";
@@ -831,28 +832,51 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch): string {
-  const issueBudget = Math.floor(budget / 4);
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, timeline?: PullTimeline): string {
+  const supplements = [merged, linked, issueMentions, timeline].filter((part) => part !== undefined).length;
+  const supplementBudget = Math.floor(budget / Math.max(3, supplements * 2));
+  const timelineText = timeline === undefined ? "" : clamp(
+    shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), supplementBudget).text,
+    supplementBudget, "the intersecting work timeline", true,
+  );
+  const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
     shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), issueBudget).text,
     issueBudget, "open issue mentions", true,
   );
-  const linkedBudget = Math.floor(budget / 4);
+  const linkedBudget = supplementBudget;
   const linkedText = linked === undefined ? "" : clamp(
     shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
   );
-  const mergedBudget = Math.floor(budget / 3);
+  const mergedBudget = supplementBudget;
   const mergedText = merged === undefined ? "" : clamp(
     shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
     mergedBudget,
     "merged pull requests on the target",
     true,
   );
-  const occupied = [mergedText, issueText, linkedText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const occupied = [mergedText, issueText, linkedText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, budget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, linkedText, issueText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, timelineText, linkedText, issueText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"> {
+  const chart = pullTimelineChart(timeline, limit);
+  const omitted = timeline.pulls.length - Math.min(timeline.pulls.length, limit);
+  const notes: string[] = [];
+  if (chart !== "") notes.push(
+    "```mermaid\n" + chart + "\n```",
+    "Open bars end at the saved evaluation time. Very short merged spans may appear as a merge marker. Stack order markers record branch dependencies.",
+    caption("Figure", "When intersecting pull requests were open.", "GitHub pull request opening and merge times, verified stack branches, and the saved evaluation time."),
+  );
+  if (timeline.unavailable.length > 0) notes.push(
+    "Usable dates were unavailable for " + timeline.unavailable.slice(0, 5).map(({ number }) => "#" + number).join(", ") +
+    (timeline.unavailable.length > 5 ? " and " + (timeline.unavailable.length - 5) + " more" : "") + ". See the overlap result for the reasons.",
+  );
+  if (omitted > 0) notes.push("Measured dates for " + omitted + (omitted === 1 ? " more pull request are" : " more pull requests are") + " in the overlap result.");
+  return { text: details("See when intersecting work was open", notes.join("\n\n")), sizes: { pulls: chart.length } };
 }
 
 function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {

@@ -1,5 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { pullTimelineChart, type PullTimeline } from "../src/pull-timeline.ts";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import { overlapRecord, OVERLAP_SCHEMA, OVERLAP_TYPE } from "../src/adapters/output.ts";
+import { computeOverlap } from "../src/overlap.ts";
+import type { MergedTarget } from "../src/merged-target.ts";
+import { renderOverlap } from "../src/render.ts";
+import { numberCaptions } from "../src/report-sources.ts";
+import { pullTimelineChart, readPullTimeline, type PullTimeline } from "../src/pull-timeline.ts";
 
 setDefaultTimeout(0);
 
@@ -47,4 +54,41 @@ test("keeps an omitted parent out of chart references", () => {
   expect(chart).not.toContain("after pr");
   expect(chart).not.toContain("Other open work");
   expect(pullTimelineChart({ ...timeline, pulls: [] }, 1)).toBe("");
+});
+
+test("a lifetime read deduplicates intersecting work and records missing evidence", async () => {
+  const open = [
+    { number: 2, title: "Parent", isDraft: false, files: ["changed.ts"], headBranch: "parent", baseBranch: "main", crossRepository: false },
+    { number: 3, title: "Child", isDraft: false, files: ["changed.ts"], headBranch: "child", baseBranch: "parent", crossRepository: false },
+    { number: 7, title: "Other open", isDraft: false, files: ["changed.ts"], headBranch: "other", baseBranch: "main", crossRepository: false },
+  ];
+  const overlap = computeOverlap(["changed.ts"], open, { self: 3 });
+  const merged: MergedTarget = {
+    status: "complete", mergeBase: "b".repeat(40), targetCommit: "a".repeat(40), targetRef: "main", targetBranch: "main", repository: "example/footprint",
+    pullRequests: [{ number: 9, baseBranch: "main", integrationCommit: "a".repeat(40), sharedFiles: ["changed.ts"] }],
+  };
+  const calls: number[] = [];
+  const result = await readPullTimeline(async (number) => {
+    calls.push(number);
+    const dates = timeline.pulls.find((pull) => pull.number === number);
+    if (number === 7 || dates === undefined) return { code: "gh.timeout", reason: "GitHub timed out." };
+    return { closing: [], references: [], dates: { openedAt: dates.openedAt, mergedAt: dates.mergedAt, title: dates.title, state: dates.mergedAt === null ? "OPEN" : "MERGED" } };
+  }, overlap, merged, evaluatedAt);
+  expect(calls).toEqual([2, 7, 9]);
+  expect(result).toMatchObject({
+    evaluatedAt,
+    pulls: [{ number: 2, group: "stack" }, { number: 9, group: "merged" }],
+    unavailable: [{ number: 7, reason: { code: "gh.timeout" } }],
+  });
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const validate = ajv.compile(OVERLAP_SCHEMA);
+  const record = overlapRecord("base..head", overlap, merged, undefined, undefined, result);
+  expect(validate({ ...record, t: 1, seq: 1, run: "r", _schema: OVERLAP_TYPE })).toBe(true);
+  expect(record.pull_timeline?.evaluated_at).toBe(evaluatedAt);
+  const markdown = numberCaptions(renderOverlap(overlap, 8192, merged, undefined, undefined, result), true);
+  expect(markdown).toContain("```mermaid\ngantt");
+  expect(markdown).toContain("Usable dates were unavailable for #7");
+  expect(markdown).toContain("| Figure 1 | When intersecting pull requests were open.");
+  expect(markdown.length).toBeLessThanOrEqual(8192);
 });
