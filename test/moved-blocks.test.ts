@@ -1,8 +1,11 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import { COMPOSITION_SCHEMA } from "../src/adapters/output.ts";
 import { matchMovedBlocks, type ChangedBlock } from "../src/moved-blocks.ts";
 import { ISOLATED_GIT_ENV } from "./history.ts";
 
@@ -24,14 +27,15 @@ function oracle(before: Readonly<Record<string, string>>, after: Readonly<Record
     "-c", "color.diff.oldMoved=magenta", "-c", "color.diff.newMoved=cyan",
     "diff", "-U0", "--no-renames", "--color=always", "--color-moved=blocks", "--color-moved-ws=no",
   );
-  return {
+  return { dir, git, counts: {
     added: patch.split("\n").filter((line) => line.startsWith("\u001b[36m+")).length,
     removed: patch.split("\n").filter((line) => line.startsWith("\u001b[35m-")).length,
-  };
+  } };
 }
 
 function measured(removed: readonly ChangedBlock[], added: readonly ChangedBlock[]) {
   const files = matchMovedBlocks(removed, added);
+  if ("code" in files) throw Error(files.reason);
   return {
     files,
     added: files.reduce((total, file) => total + file.added, 0),
@@ -41,7 +45,7 @@ function measured(removed: readonly ChangedBlock[], added: readonly ChangedBlock
 
 test("matches Git block counts and names a cross-file source", () => {
   const count = measured([{ path: "old.ts", lines: moved }], [{ path: "new.ts", lines: moved }]);
-  const reference = oracle(
+  const { counts: reference } = oracle(
     { "old.ts": oldGuard + moved.join(""), "new.ts": newGuard },
     { "old.ts": oldGuard, "new.ts": newGuard + moved.join("") },
   );
@@ -55,7 +59,7 @@ test("matches Git block counts and names a cross-file source", () => {
 test("counts both sides of an in-file move once", () => {
   const fixed = ["unchanged first anchor in the middle\n", "unchanged second anchor in the middle\n", "unchanged third anchor in the middle\n"].join("");
   const count = measured([{ path: "old.ts", lines: moved }], [{ path: "old.ts", lines: moved }]);
-  const reference = oracle({ "old.ts": oldGuard + moved.join("") + fixed }, { "old.ts": oldGuard + fixed + moved.join("") });
+  const { counts: reference } = oracle({ "old.ts": oldGuard + moved.join("") + fixed }, { "old.ts": oldGuard + fixed + moved.join("") });
   expect(reference).toEqual({ added: 2, removed: 2 });
   expect(count).toEqual({ ...reference, files: [{ path: "old.ts", added: 2, removed: 2, sources: ["old.ts"] }] });
 });
@@ -64,7 +68,7 @@ test("ignores isolated boilerplate and reindented text", () => {
   const removed = ["}\n", ...moved];
   const added = ["}\n", ...moved.map((line) => "  " + line)];
   const count = measured([{ path: "old.ts", lines: removed }], [{ path: "new.ts", lines: added }]);
-  const reference = oracle(
+  const { counts: reference } = oracle(
     { "old.ts": oldGuard + removed.join(""), "new.ts": newGuard },
     { "old.ts": oldGuard, "new.ts": newGuard + added.join("") },
   );
@@ -74,7 +78,7 @@ test("ignores isolated boilerplate and reindented text", () => {
 
 test("counts duplicate destinations with one observed removal", () => {
   const count = measured([{ path: "old.ts", lines: moved }], [{ path: "new.ts", lines: moved }, { path: "copy.ts", lines: moved }]);
-  const reference = oracle(
+  const { counts: reference } = oracle(
     { "old.ts": oldGuard + moved.join(""), "new.ts": newGuard, "copy.ts": newGuard },
     { "old.ts": oldGuard, "new.ts": newGuard + moved.join(""), "copy.ts": newGuard + moved.join("") },
   );
@@ -84,4 +88,65 @@ test("counts duplicate destinations with one observed removal", () => {
     { path: "new.ts", added: 2, removed: 0, sources: ["old.ts"] },
     { path: "old.ts", added: 0, removed: 2, sources: [] },
   ] });
+});
+
+test("agrees with Git for deterministic cross-file shuffles", () => {
+  const lines = Array.from({ length: 8 }, (_, index) => "uniqueMovedLine" + index + "HasSufficientAlphanumericText\n");
+  for (let seed = 1; seed < 9; seed += 1) {
+    const order = [...lines];
+    let state = seed;
+    for (let index = order.length - 1; index > 0; index -= 1) {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      const swap = state % (index + 1);
+      [order[index], order[swap]] = [order[swap]!, order[index]!];
+    }
+    const added = [{ path: "first.ts", lines: order.slice(0, 3) }, { path: "second.ts", lines: order.slice(3) }];
+    const { counts: reference } = oracle(
+      { "old.ts": oldGuard + lines.join(""), "first.ts": newGuard, "second.ts": newGuard },
+      { "old.ts": oldGuard, "first.ts": newGuard + added[0]!.lines.join(""), "second.ts": newGuard + added[1]!.lines.join("") },
+    );
+    const actual = measured([{ path: "old.ts", lines }], added);
+    expect({ added: actual.added, removed: actual.removed }).toEqual(reference);
+  }
+});
+
+test("the CLI retains numstat totals and records the source paths and matched subset", () => {
+  const { dir, git, counts } = oracle(
+    { "old.ts": oldGuard + moved.join(""), "new.ts": newGuard },
+    { "old.ts": oldGuard, "new.ts": newGuard + moved.join("") + "Unmatched addition.\n" },
+  );
+  git("add", ".");
+  git("-c", "user.name=Footprint Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "head");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const gitPath = Bun.which("git");
+  if (gitPath === null) throw Error("Git fixture needs git");
+  symlinkSync(gitPath, join(bin, "git"));
+  const invoke = (...flags: string[]) => execFileSync(process.execPath, [
+    join(import.meta.dir, "../src/cli.ts"), "HEAD^..HEAD", "--no-fetch", ...flags,
+  ], { cwd: dir, env: { ...ISOLATED_GIT_ENV, PATH: bin, FOOTPRINT_GRAFT: "/missing-graft" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const records = invoke().trim().split("\n").map((line) => JSON.parse(line));
+  const result = records.find((record) => record.event === "result" && record._schema.id === "footprint.composition");
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  expect(ajv.validate(COMPOSITION_SCHEMA, result)).toBe(true);
+  expect(result.composition).toMatchObject({ added: 3, removed: 2 });
+  expect(result.moved_blocks).toMatchObject({
+    status: "available", ...counts,
+    files: [{ path: "new.ts", added: 2, removed: 0, sources: ["old.ts"] }, { path: "old.ts", added: 0, removed: 2 }],
+  });
+  expect(invoke("--human")).toContain("2 of 3 added lines match moved blocks from `old.ts`.");
+});
+
+test("counts matching removals across multiple possible source files", () => {
+  const partial = moved.slice(0, 1);
+  const removed = [{ path: "old.ts", lines: moved }, { path: "other.ts", lines: partial }];
+  const added = [{ path: "new.ts", lines: moved }];
+  const { counts: reference } = oracle(
+    { "old.ts": oldGuard + moved.join(""), "other.ts": oldGuard + partial.join(""), "new.ts": newGuard },
+    { "old.ts": oldGuard, "other.ts": oldGuard, "new.ts": newGuard + moved.join("") },
+  );
+  const actual = measured(removed, added);
+  expect({ added: actual.added, removed: actual.removed }).toEqual(reference);
+  expect(actual.files[0]?.sources).toEqual(["old.ts", "other.ts"]);
 });
