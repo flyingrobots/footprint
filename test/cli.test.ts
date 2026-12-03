@@ -132,6 +132,84 @@ function resultsInBundle(receipt: Line[], receiptPath: string): Line[] {
   return out;
 }
 
+describe("added credential evidence (#120)", () => {
+  // These fabricated strings exercise the shared package's published detector shapes.
+  const samples = [
+    ["aws.access_key_id", "AKIA" + "Z".repeat(16)],
+    ["github.token", "ghp_" + "a".repeat(36)],
+    ["github.fine_grained_pat", "github_pat_" + "b".repeat(22) + "_" + "c".repeat(59)],
+    ["slack.token", "xoxb-" + "D".repeat(12)],
+    ["google.api_key", "AIza" + "e".repeat(35)],
+    ["pem.private_key", "-----BEGIN " + "PRIVATE KEY-----"],
+    ["jwt", "eyJ" + "f".repeat(10) + "." + "g".repeat(10) + "." + "h".repeat(10)],
+    ["http.bearer_token", "Bearer " + "k".repeat(20)],
+    ["npm.token", "npm_" + "l".repeat(36)],
+    ["stripe.live_key", "sk_live_" + "m".repeat(16)],
+  ] as const;
+  const repeated = "ghs_" + "n".repeat(36);
+
+  function fixture(includeBinary = true): string {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "credential-evidence-"));
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+      expect(result.exitCode).toBe(0);
+    };
+    git("init", "-q", "-b", "main");
+    const text = join(dir, "old.txt");
+    const kept = "gho_" + "o".repeat(36);
+    const removed = "ghu_" + "r".repeat(36);
+    const filler = Array.from({ length: 80 }, (_, i) => `unchanged rename fixture line ${i}`);
+    writeFileSync(text, [kept, removed, ...filler, ""].join("\n"));
+    writeFileSync(join(dir, "settings.json"), '{"ordinary":"before"}\n');
+    git("add", ".");
+    git("commit", "-qm", "fixture base");
+    git("checkout", "-qb", "candidate");
+    git("mv", "old.txt", "renamed.txt");
+    writeFileSync(join(dir, "renamed.txt"), [kept, ...samples.map(([, sample]) => sample),
+      "ghr_", "s".repeat(36), "a".repeat(40), ...filler, ""].join("\n"));
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ ordinary: repeated, [repeated]: "visible" }) + "\n");
+    if (includeBinary) writeFileSync(join(dir, "blob.bin"), "\0" + repeated + "\n");
+    git("add", ".");
+    git("commit", "-qm", "synthetic credential shape controls");
+    return dir;
+  }
+
+  test("reports each published credential shape at the added head line without any value in CLI output", async () => {
+    const dir = fixture();
+    const args = ["main..candidate", "--target", "main", "--no-fetch"];
+    const wire = await cli(args, dir);
+    const human = await cli([...args, "--human"], dir);
+    const raw = wire.stdout + wire.stderr + human.stdout + human.stderr;
+    expect(wire.status).toBe(0);
+    expect(human.status).toBe(0);
+    for (const sample of [...samples.map(([, sample]) => sample), repeated]) expect(raw.includes(sample)).toBe(false);
+
+    const output = validateAll(wire.stdout, "stdout");
+    const result = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(result?._schema.version).toBe("1.0.0");
+    expect(result?.findings).toEqual([
+      ...samples.map(([detector], i) => ({ path: "renamed.txt", line: i + 2, detector })),
+      { path: "settings.json", line: 1, detector: "github.token" },
+    ]);
+    expect(result?.binary_files).toBe(1);
+    const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
+    const recorded = receipt.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(recorded?.findings).toEqual(result?.findings);
+    for (const sample of [...samples.map(([, sample]) => sample), repeated]) {
+      expect(JSON.stringify(receipt).includes(sample)).toBe(false);
+    }
+    expect(human.stdout).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
+    expect(human.stdout).toContain("Skipped 1 binary file.");
+  });
+
+  test("an already present added-line match takes priority over possible secret", async () => {
+    const result = await cli(["main..candidate", "--target", "candidate", "--no-fetch", "--human"], fixture(false));
+    expect(result.status).toBe(0);
+    expect(result.stdout).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
+    expect(result.stdout).toMatch(/^\*\*Also found\*\*.*㊙️ Possible secret/m);
+  });
+});
+
 function captions(markdown: string): Map<string, number[]> {
   const found = new Map<string, number[]>();
   const lines = markdown.split("\n");
