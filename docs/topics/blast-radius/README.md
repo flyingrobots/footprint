@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.5.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.6.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot

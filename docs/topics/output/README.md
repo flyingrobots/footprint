@@ -150,7 +150,11 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.5.0
+### `footprint.blast_radius` 1.6.0
+
+When exports are added, `exports.added_export_mentions` carries the number of matching test and
+non-test lines for each added name outside its declaring file. Unreadable tracked files make
+the counts partial. An unavailable scan produces no counts.
 
 The export-surface diff and the call sites of every symbol in it, grouped by the system that
 contains them, the third result line of the run, after the landing plan (`schemas/footprint.blast_radius.schema.json`). What it lists, the graft
@@ -388,7 +392,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.5.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

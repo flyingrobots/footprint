@@ -106,7 +106,8 @@ describe("the --human report is bounded to the comment limit", () => {
   test("each system's table names how many call sites it omitted, and the counts add up", () => {
     const e = fixture({ ...BIG, commonSites: 0 });
     const md = blastRadius(e, [], 20_000);
-    const groups = md.split(/\n\n(?=\*\*`)/).filter((g) => /^\*\*`[^`]+`\*\* — \d+ call sites?/.test(g));
+    const callSites = md.slice(md.indexOf("<summary>Call sites by system")).split("</details>", 1)[0] ?? "";
+    const groups = callSites.split(/\n\n(?=\*\*`)/).filter((g) => /^\*\*`[^`]+`\*\* — \d+ call sites?/.test(g));
     expect(groups.length).toBe(SYSTEMS.length);
     for (const g of groups) {
       const title = /^\*\*`[^`]+`\*\* — (\d+) call site/.exec(g)!;

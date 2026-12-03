@@ -34,6 +34,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Export names in other open PRs’ added lines** (flyingrobots/footprint#88). Overlap 2.10.0
   records lexical matches for removed or re-signed exports, their locations and scan limits.
 
+- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
+  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
+  with test and non-test counts and scan availability.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 

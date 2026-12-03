@@ -9,7 +9,7 @@ import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/par
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
-import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
+import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
@@ -45,7 +45,7 @@ export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" 
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.6.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
@@ -305,11 +305,18 @@ function exportsPayload(exports: Exports) {
   const s = exports.surface;
   const scan = s.callSiteScan;
   const sites = scan.available ? surfaceSymbols(s).reduce((n, x) => n + (x.callSites?.length ?? 0), 0) : null;
+  const mentions = addedExportMentions(s);
   return {
     available: true,
     base: s.base,
     head: s.head,
     added: s.added.map(wire),
+    ...(mentions === undefined ? {} : { added_export_mentions: {
+      status: mentions.status,
+      symbols: mentions.symbols.map(({ symbol, file, testLines, nonTestLines }) => ({
+        symbol, file, test_lines: testLines, non_test_lines: nonTestLines,
+      })),
+    } }),
     removed: s.removed.map(wire),
     signature_changed: s.signatureChanged.map(wire),
     counts: {
