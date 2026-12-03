@@ -24,9 +24,9 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-The composition, landing plan, and blast radius come first. Configuration names follow when
-applicable, and cross-pull-request overlap completes the run. Each result type has its own schema
-and version.
+The composition, landing plan, and blast radius come first. Dependency registry evidence and
+configuration names follow when applicable, in that order. Cross-pull-request overlap completes
+the run. Each result type has its own schema and version.
 
 ### `footprint.composition` 1.7.0
 

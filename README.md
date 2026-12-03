@@ -46,7 +46,8 @@ One run writes the core JSON Lines results and any applicable additional results
 | `footprint.composition` | Status and facts, Evidence, Where it changed, test declaration evidence | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, Graft's structural summary, named test declarations, and source, Markdown and configuration hunk placements in JSON Lines |
 | `footprint.landing` | Landing | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
 | `footprint.blast_radius` | Blast radius, What it adds | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
-| `footprint.configuration_names` | What it adds | New literal environment reads and flag definitions, with other tracked paths that mention the names |
+| `footprint.dependency_registry` | Registry evidence for changed dependencies | Exact lockfile pins and available public registry facts for changed direct dependencies |
+| `footprint.configuration_names` | Configuration names | New literal environment reads and flag definitions, with other tracked paths that mention the names |
 | `footprint.overlap` | Intersecting work | Open pull requests sharing files, symbol comparisons, proposed merge waves, and pull requests stacked above or below this one |
 
 _Table 2. Result types and where their evidence appears. Each reports limits specific to its measurement._
