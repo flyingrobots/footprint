@@ -108,6 +108,7 @@ async function comment(w: ReturnType<typeof world>, args: string[], opts: { gh?:
     history: null,
     inputs: () => [],
     resolved: async (resolvedArgs, command) => ({ command, args: resolvedArgs }),
+    async prepareCredentials() { throw new Error("The comment fixture entered credential preparation"); },
   };
   const status = await runCli(
     ["comment", ...args],

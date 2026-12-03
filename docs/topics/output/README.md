@@ -32,7 +32,7 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 The composition, landing plan, and blast radius come first. CI test results, dependency registry
 evidence, configuration names, revert scenarios, and persisted-format signals follow when applicable,
-in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+in that order. Credential evidence follows, and cross-pull-request overlap completes the run. Each result type has its own schema
 and version.
 
 ### `footprint.composition` 1.7.0
@@ -291,6 +291,16 @@ The two signals come from [the persisted-format study](../../research/persisted-
 They indicate where to inspect the change. A claim about persistence or decoder behavior
 requires evidence from the producer or consumer. The result reports scan limitations alongside
 the measured evidence.
+
+### `footprint.credential_evidence` 1.0.0
+
+Footprint checks added head lines from pinned zero-context Git hunks against `@flyingrobots/secret-shapes` 0.1.0. A finding records the destination path, head line, and matched detector. Each detector appears once per line. Paths that themselves match a supported shape are withheld in this result.
+
+The schema is `schemas/footprint.credential_evidence.schema.json`. `base_commit` and `head_commit` identify the comparison. `scanned_lines` counts the added text lines actually checked, `binary_files` counts skipped binaries, and `unavailable` gives the reason for each unreadable or unverified path. The file read limit is 2 MiB. Footprint checks a single line at a time and does not scan removed lines, unchanged text, or earlier history. Zero matches apply to the measured scope and supported shapes.
+
+The human report can place **㊙️ Possible secret** immediately after the higher-priority **🔁 Added lines found on target** observation in the status order. The structured result and its receipt carry only locations and detector names. If an added-line match also occurs in another result, report section, or diagnostic, Footprint replaces the captured value there before writing it. The digest describes the evidence as emitted.
+
+Footprint measures the pinned range before Parley records the invocation, so Parley can withhold a measured value that also occurs in the raw arguments or receipt location. Git still reads the actual revision. In structured evidence, a commit identity withheld for this reason appears as null where the existing schema permits it. Footprint uses Ajv and `ajv-formats` to validate changed records and receipt copies against their shipped schemas. Parley’s built-in subset does not handle the local references, uniqueness rules, or URI and date formats those schemas use. When a record cannot represent the withheld value within its schema, Footprint leaves out the record and emits `credential_evidence.result_withheld` with its result type.
 
 ### `footprint.overlap` 2.10.0
 

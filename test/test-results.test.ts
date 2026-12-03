@@ -143,7 +143,7 @@ describe("CI test result comparison", () => {
     const comparison = await compare(observed(request.base, [both("passed")]), observed(request.head, [both("failed")]));
     const opening = compositionSections(
       compose([]), [], "base..head", null, 2_000,
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, testStatusEvidence(comparison),
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, testStatusEvidence(comparison),
     ).opening;
     expect(opening).toContain("💔 Breaks tests");
     expect(opening).toContain("short failure");

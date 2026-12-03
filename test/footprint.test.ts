@@ -419,7 +419,7 @@ describe("human status headings (#126)", () => {
     const composition = compose(changes);
     const opening = (status: "available" | "partial" | "unavailable") => compositionSections(
       composition, changes, "base...head", null, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, { targetMeasured: true }, undefined, { availability: status },
+      undefined, undefined, undefined, undefined, { targetMeasured: true }, undefined, undefined, { availability: status },
     ).opening;
     expect(opening("available")).toContain("See CI test results for the measured comparison.");
     expect(opening("partial")).toContain("CI test results cover only part of the comparison.");
@@ -431,14 +431,18 @@ describe("human status headings (#126)", () => {
     const composition = compose(changes);
     const baseCommit = "a".repeat(40);
     const headCommit = "b".repeat(40);
-    const view = compositionSections(
+    const renderOpening = (credentialCount: number) => compositionSections(
       composition, changes, "base..head", { files: [], breakingChanges: ["removed exported function"] },
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, { targetMeasured: true },
-      undefined, { availability: "available", passedToFailed: { names: ["parses the fixture"], baseCommit, headCommit } },
+      undefined, credentialCount, { availability: "available", passedToFailed: { names: ["parses the fixture"], baseCommit, headCommit } },
     );
+    const view = renderOpening(0);
     expect(view.opening).toStartWith("# Footprint\n\n## 💔 Breaks tests");
     expect(view.opening).toContain(`CI reports that \`parses the fixture\` passed at the evaluated base \`${baseCommit}\` and failed at the evaluated head \`${headCommit}\`.`);
     expect(view.opening).toContain("**Also found** · 💥 Breaking changes");
+    const credentialOpening = renderOpening(1).opening;
+    expect(credentialOpening).toStartWith("# Footprint\n\n## ㊙️ Possible secret");
+    expect(credentialOpening).toContain("**Also found** · 💔 Breaks tests");
   });
 
   test("the fallback puts unavailable evidence beside the heading", () => {

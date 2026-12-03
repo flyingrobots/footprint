@@ -232,6 +232,7 @@ interface StatusObservation {
 function reportStatuses(
   composition: Composition, review: StructuralReview | null | undefined,
   target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
+  credentialFindings: number,
   tests: TestStatusEvidence | undefined,
 ): readonly StatusObservation[] {
   const observations: StatusObservation[] = [];
@@ -241,6 +242,10 @@ function reportStatuses(
       explanation: `This checks added lines only. Every line added from ${codeSpan(target.comparedRange.base)} to ${codeSpan(target.comparedRange.head)} occurs in order per changed path on ${codeSpan(target.targetRef)} at ${codeSpan(target.targetCommit)}.`,
     });
   }
+  if (credentialFindings > 0) observations.push({
+    heading: "㊙️ Possible secret",
+    explanation: `Supported detectors found ${credentialFindings} ${credentialFindings === 1 ? "match" : "matches"} on measured added lines. The values are withheld.`,
+  });
   if (merge?.conflict !== undefined) {
     const { left, right, paths } = merge.conflict;
     const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
@@ -315,9 +320,10 @@ export function compositionSections(
   identity?: EvaluationIdentity,
   merge?: MergeStatusEvidence,
   badges?: ReportBadgeEvidence,
+  credentialFindings = 0,
   testComparison?: TestStatusEvidence,
 ): CompositionSections {
-  const [first, ...also] = reportStatuses(c, review, containment, merge, testComparison);
+  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings, testComparison);
   const title = first?.heading ?? "🦶 Treads lightly";
   const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
