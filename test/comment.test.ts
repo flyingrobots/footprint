@@ -565,6 +565,7 @@ test("a withheld evaluation head retains its timestamp through rendering and man
   }
   const [ordinary, withheld] = reports;
   expect(readEvaluation(ordinary ?? "")).toEqual({ head: HEAD, evaluatedAt });
+  expect(withheld?.split("\n")).toContain(`Evaluated head unavailable · \`${evaluatedAt}\``);
   expect(readEvaluation(withheld ?? "")).toEqual({ head: null, evaluatedAt });
   expect(withheld?.includes(HEAD)).toBe(false);
   expect(decodeSummary(withheld ?? "")?.subject).toBeNull();
