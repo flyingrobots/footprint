@@ -162,6 +162,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Require compatible branch evidence for the Draft report badge (flyingrobots/footprint#230).
+
 - **Managed evaluation identity** (flyingrobots/footprint#221). Status reports keep the evaluated
   head and timestamp in the preamble read by the publisher.
 

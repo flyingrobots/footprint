@@ -95,7 +95,7 @@ export function pullContext(pulls: Pulls, head: RangeHead): {
   const stack = matches.length === 1 && matches[0] === self && branchAgrees && !uncertainPeer && (!alternate || exact)
     ? pullStack(latest, self, latest.length >= pulls.limit)
     : null;
-  const draft = exact && matches.length === 1 && matches[0] === self ? match?.isDraft : undefined;
+  const draft = exact && branchAgrees && matches.length === 1 && matches[0] === self ? match?.isDraft : undefined;
   return { self, stack, ...(draft === undefined ? {} : { draft }) };
 }
 
