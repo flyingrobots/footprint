@@ -487,6 +487,28 @@ describe("GitHub CI test evidence", () => {
     expect(evidence).toEqual({ state: "unavailable", reason: "unreadable" });
   });
 
+  test("retains valid jobs when another job's results are unreadable", () => {
+    const invalid = { ...payload.jobs[1], result: { state: "results", cases: [{ name: "bad", parameters: [], outcomes: ["bogus"] }] } };
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], invalid] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [
+        payload.jobs[0],
+        { context: { shard: "shard-2" }, result: { state: "unreadable" } },
+      ] },
+    });
+  });
+
+  test("reports unidentifiable jobs without losing an attributable sibling", () => {
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], { job: "no-context" }] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [payload.jobs[0]], unattributedJobs: 1 },
+    });
+  });
+
   test("reports an uncompleted publisher check as pending", () => {
     expect(decode({ ...check, status: "in_progress" })).toEqual({ state: "unavailable", reason: "pending" });
   });

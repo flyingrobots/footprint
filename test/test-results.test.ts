@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { TestContext, TestJobAttempt, TestOutcome, TestPort, TestRequest, TestSide } from "../src/ports/tests.ts";
 import { compareTestResults } from "../src/test-results.ts";
+import { testResultsRecord } from "../src/adapters/output.ts";
 
 // No deadline on any test, as enforced by test/no-deadline.test.ts.
 setDefaultTimeout(0);
@@ -47,6 +48,25 @@ describe("CI test result comparison", () => {
       comparisons: [{ outcome: "unpaired", base: [{ outcome: "passed" }], head: [] }],
       evidence: { head: { state: "observed", revision: { checkedOutCommit: synthetic } } },
       limitations: [{ side: "head", reason: "revision-mismatch", checkedOutCommit: synthetic, expectedCommit: request.head }],
+    });
+  });
+
+  test("keeps synthetic checkout jobs and retries in the wire evidence", async () => {
+    const synthetic = "c".repeat(40);
+    const absent = { ...result(["passed"], { ...linux, shard: "2" }), result: { state: "absent-shard" } } as const;
+    const comparison = await compare(
+      observed(request.base, [result(["passed"])]),
+      observed(synthetic, [result(["failed", "passed"]), absent]),
+    );
+    expect(testResultsRecord("base..head", comparison)).toMatchObject({
+      sources: { head: {
+        checked_out_commit: synthetic,
+        jobs: [
+          { result: { cases: [{ outcomes: ["failed", "passed"] }] } },
+          { context: { shard: "2" }, result: { state: "absent-shard" } },
+        ],
+      } },
+      comparisons: [{ outcome: "unpaired", head: [] }],
     });
   });
 

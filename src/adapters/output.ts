@@ -446,7 +446,7 @@ function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
-function testResultsRecord(range: string, result: TestComparisonResult) {
+export function testResultsRecord(range: string, result: TestComparisonResult) {
   const source = (side: TestSide) => {
     if (side.state === "unavailable") return side;
     const { repository, checkedOutCommit, run, source } = side.revision;
