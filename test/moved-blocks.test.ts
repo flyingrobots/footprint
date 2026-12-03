@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { gitHunks } from "../src/adapters/git/hunks.ts";
 import { COMPOSITION_SCHEMA } from "../src/adapters/output.ts";
 import { collectMovedBlocks, matchMovedBlocks, type ChangedBlock } from "../src/moved-blocks.ts";
 import { ISOLATED_GIT_ENV } from "./history.ts";
@@ -173,16 +174,38 @@ test("agrees with Git when short lines can join two competing blocks", () => {
 test("refuses an oversized blob before Git emits its patch", async () => {
   const change = { path: "big.txt", added: 1, removed: 1, binary: false };
   const calls: string[] = [];
-  const evidence = await collectMovedBlocks([change], { base: "base", head: "head" }, {
+  const git = {
     async diffHunks() {
       calls.push("patch");
       return { code: "unexpected.patch", reason: "The large patch should stay unread." };
     },
-    async readComparableFile(commit, _path, limit) {
+    async readComparableFile(commit: string, _path: string, limit?: number) {
       calls.push(commit + ":" + limit);
       return { code: "git.hunk_content_too_large", reason: "The limit rejected the blob." };
     },
-  }, new Set());
+  };
+  const evidence = await collectMovedBlocks([change], { base: "base", head: "head" }, git, new Set());
   expect(calls).toEqual(["base:524288"]);
   expect(evidence).toMatchObject({ status: "unavailable", unmeasured: ["big.txt"] });
+});
+
+test("Git normalizes a missing final LF but keeps carriage returns", async () => {
+  const text = "long enough for Git to count as a moved block";
+  for (const [ending, expected] of [["", 1], ["\r\n", 0]] as const) {
+    const { dir, git, counts } = oracle(
+      { "old.ts": oldGuard + text + ending, "new.ts": newGuard },
+      { "old.ts": oldGuard, "new.ts": newGuard + text + "\n" },
+    );
+    const base = git("rev-parse", "HEAD").trim();
+    git("add", ".");
+    git("-c", "user.name=Footprint Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "head");
+    const head = git("rev-parse", "HEAD").trim();
+    const changes = [
+      { path: "new.ts", added: 1, removed: 0, binary: false },
+      { path: "old.ts", added: 0, removed: 1, binary: false },
+    ];
+    const actual = await collectMovedBlocks(changes, { base, head }, gitHunks(dir), new Set());
+    expect(counts).toEqual({ added: expected, removed: expected });
+    expect(actual).toMatchObject({ status: "available", ...counts });
+  }
 });
