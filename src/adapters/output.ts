@@ -27,6 +27,7 @@ import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
+import type { PersistedFormats } from "../persisted-formats.ts";
 import type { PullContacts } from "../pull-contacts.ts";
 import type { NewUses } from "../new-uses.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
@@ -56,6 +57,8 @@ export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
 export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const;
 export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
 export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
+export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
+export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -424,6 +427,21 @@ export function configurationRecord(range: string, evidence: ConfigurationEviden
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
+  const semantic = {
+    range, base_commit: evidence.base, head_commit: evidence.head,
+    hunks: evidence.hunks.map(({ path, previousPath, base, head, pathEvidence, types }) => ({
+      path, ...(previousPath === undefined ? {} : { previous_path: previousPath }), base, head,
+      path_evidence: pathEvidence,
+      lexical_types: types.map(({ name, kind, side, decoderMentions }) => ({
+        name, kind, side, decoder_mentions: decoderMentions,
+      })),
+    })),
+    limitations: evidence.limitations,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 /** What `footprint comment --human` prints for its result. */
 export function commentProse(o: CommentOutcome): string {
   const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
@@ -471,6 +489,7 @@ interface Human {
   registry: string;
   configuration: string;
   reverts: string;
+  persistedFormats: string;
   comment: CommentOutcome | null;
   summary?: ReportSummary;
 }
@@ -543,6 +562,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           human.reverts = r.markdown;
           run.result(revertScenariosRecord(r.range, r.scenarios), REVERT_SCENARIOS_TYPE, { markdown: r.markdown });
           return;
+        case "persisted_formats":
+          human.persistedFormats = r.markdown;
+          run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
+          return;
         case "comment":
           human.comment = r.outcome;
           run.result(commentRecord(r.outcome), COMMENT_TYPE);
@@ -575,7 +598,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -594,7 +617,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -617,7 +640,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
-      const report = numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });

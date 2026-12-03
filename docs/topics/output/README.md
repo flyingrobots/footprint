@@ -25,8 +25,9 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 ## The results
 
 The composition, landing plan, and blast radius come first. Dependency registry evidence,
-configuration names, and revert scenarios follow when applicable, in that order.
-Cross-pull-request overlap completes the run. Each result type has its own schema and version.
+configuration names, revert scenarios, and persisted-format signals follow when applicable,
+in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+and version.
 
 ### `footprint.composition` 1.7.0
 
@@ -237,6 +238,19 @@ Footprint subtracts the simulated subject integration from the target and from e
 wave. The scratch merge uses the integrated subject as its explicit ancestor and the pinned
 pre-integration target as the inverse side. If open pull request evidence is unavailable, an
 explicit target still permits the baseline simulation. The fallback records why waves are missing.
+
+### `footprint.persisted_formats` 1.0.0
+
+The result records one row per measured hunk with an observed signal. Schema and migration path
+matches name the changed path on the applicable side. For lexical candidates, the result names
+the changed type, side, and whole-word locations in decoder or recovery contexts in that pinned
+tree. The scan excludes declaration spans, test files, fixture or fuzz directories, and Rust
+items with explicit `#[test]` or `#[cfg(test)]` attributes and modules with `#![cfg(test)]`.
+
+The two signals come from [the persisted-format study](../../research/persisted-format-signals.md).
+They indicate where to inspect the change. A claim about persistence or decoder behavior
+requires evidence from the producer or consumer. The result reports scan limitations alongside
+the measured evidence.
 
 ### `footprint.overlap` 2.10.0
 

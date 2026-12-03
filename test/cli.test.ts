@@ -37,6 +37,7 @@ byPair.set("footprint.overlap@2.10.0", ajv.compile(OVERLAP));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
+byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -1765,7 +1766,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -1786,6 +1787,43 @@ describe("the CLI speaks the Parley output protocol", () => {
     const report = await cli([RANGE, "--target", "signature~1", "--no-fetch", "--human"]);
     expect(report.stdout).toContain("| Target alone | — | Clean text merge |");
     expect(report.stdout).toContain("gh is not installed or not on PATH");
+  });
+
+  test("persisted-format signals carry exact hunk and decoder locations", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "persisted-formats-"));
+    function git(...args: string[]): string {
+      const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stderr: "pipe" });
+      if (run.exitCode !== 0) throw Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    }
+    git("init", "-qb", "main");
+    mkdirSync(join(dir, "src"));
+    mkdirSync(join(dir, "schemas"));
+    writeFileSync(join(dir, "src/codec.ts"), 'import type { Durable } from "./store.ts";\nexport const read = () => decode<Durable>();\n');
+    writeFileSync(join(dir, "src/store.ts"), "export interface Durable { value: string }\n");
+    writeFileSync(join(dir, "schemas/record.schema.json"), '{"type":"string"}\n');
+    git("add", "-A");
+    git("commit", "--no-gpg-sign", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, "src/store.ts"), "export interface Durable { value: string; at: number }\n");
+    writeFileSync(join(dir, "schemas/record.schema.json"), '{"type":"number"}\n');
+    git("add", "-A");
+    git("commit", "--no-gpg-sign", "-qm", "update format");
+    const head = git("rev-parse", "HEAD");
+    const run = await cli([`${base}..${head}`, "--no-fetch"], dir);
+    expect(run.status).toBe(0);
+    const wire = validateAll(run.stdout, "stdout");
+    const evidence = wire.find((record) => record._schema.id === "footprint.persisted_formats");
+    expect(evidence).toMatchObject({ base_commit: base, head_commit: head });
+    expect(evidence?.hunks).toMatchObject([
+      { path: "schemas/record.schema.json", path_evidence: ["schemas/record.schema.json"] },
+      { path: "src/store.ts", lexical_types: [
+        { name: "Durable", side: "base", decoder_mentions: [{ file: "src/codec.ts", line: 2 }] },
+        { name: "Durable", side: "head", decoder_mentions: [{ file: "src/codec.ts", line: 2 }] },
+      ] },
+    ]);
+    const receipt = receiptOf(wire).find((record) => record._schema.id === "footprint.persisted_formats");
+    expect(receipt?.markdown).toContain("Decoder or recovery name match");
   });
 
   test("overlap is the fourth result, after the blast radius, and states its limitation when gh is unavailable", async () => {
@@ -1850,6 +1888,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
-    expect(out.filter((o) => o.event === "result" && o._schema.id !== "footprint.dependency_registry" && o._schema.id !== "footprint.configuration_names").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats"]);
+    expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
   });
 });

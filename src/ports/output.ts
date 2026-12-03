@@ -4,6 +4,7 @@
 import type { SkippedFiles } from "../callsites.ts";
 import type { DependencyRegistryResult } from "./dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
+import type { PersistedFormats } from "../persisted-formats.ts";
 import type { ChangelogRow } from "../comment.ts";
 import type { Exports } from "../exports.ts";
 import type { Codeowners } from "../codeowners.ts";
@@ -56,6 +57,7 @@ export type FootprintResult =
   | { readonly kind: "dependency_registry"; readonly range: string; readonly evidence: DependencyRegistryResult; readonly markdown: string }
   | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
   | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
+  | { readonly kind: "persisted_formats"; readonly range: string; readonly evidence: PersistedFormats; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */
