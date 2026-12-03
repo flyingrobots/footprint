@@ -40,8 +40,8 @@ export interface GitPort {
   trackingBranch(ref: string): Promise<TrackingBranch>;
   /** Whether a revision names a commit at all, without resolving it to one. */
   exists(revision: string): Promise<boolean>;
-  /** The best common ancestor of two commits, or null when they share none. */
-  mergeBase(a: CommitId, b: CommitId): Promise<CommitId | null>;
+  /** The best common ancestor, null for unrelated history, or a failure to read it. */
+  mergeBase(a: CommitId, b: CommitId): Promise<CommitId | null | Failure>;
   /** Per-file added and removed lines from `base` to `head`, renames followed. */
   changedFiles(base: CommitId, head: CommitId): Promise<readonly FileChange[] | Failure>;
   /** The lines one file's change touches, on each side. */
@@ -57,6 +57,16 @@ export interface GitPort {
   remotes(): Promise<readonly RemoteUrl[]>;
   /** What the clone cannot answer: a shallow clone lacks history, a partial clone lacks objects. */
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
+}
+
+export type GitReadPort = Pick<GitPort, "mergeBase" | "trackedFiles">;
+
+export interface SymbolGitPort extends Pick<GitPort, "mergeBase" | "changedLines"> {
+  /** Presence of each pinned commit, with a distinct failure for an unreadable batch. */
+  commits(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, boolean> | Failure>;
+  /** The object ID at an exact commit and path, or null when Git reports it absent. */
+  blobId(commit: CommitId, path: string): Promise<CommitId | null | Failure>;
+  blobs(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, string | Failure> | Failure>;
 }
 
 export type NumstatEvidence =

@@ -28,7 +28,7 @@ import type { RemoteAllowance } from "../remote.ts";
 
 import { $ } from "bun";
 import { z } from "zod";
-import { runBounded } from "../bounded.ts";
+import { runBounded } from "./bounded.ts";
 import type { PullComment } from "../comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../pulls.ts";
 import type { GhFailure, GhPort, GhRepository, WrittenComment } from "../ports/index.ts";

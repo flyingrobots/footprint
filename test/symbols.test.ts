@@ -4,6 +4,7 @@
 // fixed inputs. The impure half runs against throwaway git repositories under $TMPDIR and the
 // installed graft, so the golden case is a real `graft read outline` answer rather than a mock:
 // a fixture standing in for graft would pass while graft's jump table drifted underneath it.
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { $ } from "bun";
@@ -106,7 +107,7 @@ async function analysed(dir: string, prs: PullRequest[], opts: { graft?: string 
   const owned = opts.outliner === undefined && graft !== null ? graftOutliner(graft) : null;
   try {
     const symbols = await analyseSymbols({
-      repo: dir,
+      git: gitReadQueries(dir),
       prs,
       conflicts: fileLevel.conflicts,
       overlapping: [],
@@ -511,7 +512,7 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
 
   async function levels(repoDir: string, prs: PullRequest[], opts: { outliner?: Outliner; budget?: number; borrowObjects?: string } = {}) {
     const fileLevel = computeOverlap([], prs);
-    const symbols = await analyseSymbols({ repo: repoDir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }), ...(opts.borrowObjects === undefined ? {} : { borrowObjects: opts.borrowObjects }) });
+    const symbols = await analyseSymbols({ git: gitReadQueries(repoDir, opts.borrowObjects === undefined ? {} : { borrowObjects: opts.borrowObjects }), prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: opts.outliner ?? standIn, ...(opts.budget === undefined ? {} : { outlineBudget: opts.budget }) });
     return { overlap: computeOverlap([], prs, { symbols }), symbols };
   }
 

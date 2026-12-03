@@ -9,9 +9,8 @@
 // graft is run, and its answer decoded, by src/adapters/graft.ts behind the GraftPort
 // (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
-import { $ } from "bun";
 import { classify } from "./classify.ts";
-import { SCAN_METHOD, scanCallSites, sitesFor, trackedFiles, type CallSiteScan } from "./callsites.ts";
+import { SCAN_METHOD, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
 import {
   MITIGATION_RULE,
   SYSTEM_RULE,
@@ -26,6 +25,7 @@ import {
 } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { GraftPort } from "./ports/index.ts";
+import type { GitReadPort } from "./ports/git.ts";
 
 
 /** The one graft contract this reads. A different version is stated as unavailable. */
@@ -81,12 +81,12 @@ export function unavailableExports(code: UnavailableCode, detail: string): Expor
  * A three-dot range is compared from the merge base, matching the composition's own semantics, so
  * exported symbols the default branch moved elsewhere are not reported as this change's doing.
  */
-export async function exportSurface(graft: GraftPort | null, repo: string, range: string): Promise<Exports> {
+export async function exportSurface(graft: GraftPort | null, git: Pick<GitReadPort, "mergeBase">, range: string): Promise<Exports> {
   if (graft === null) {
     return unavailableExports("graft.not_resolved", "graft could not be resolved through the package dependency, PATH or FOOTPRINT_GRAFT");
   }
   const { head } = rangeEnds(range);
-  const resolved = await rangeBase(repo, range);
+  const resolved = await rangeBase(git, range);
   if (!resolved.ok) return unavailableExports("range.unresolved", `${resolved.detail}, so there is no merge base to compare the export surface from`);
   // Under a deadline (flyingrobots/footprint#100): a graft that stalls is stopped, and the section
   // is unavailable with the reason rather than holding the run.
@@ -99,13 +99,12 @@ export async function exportSurface(graft: GraftPort | null, repo: string, range
  * (flyingrobots/footprint#39), and the written base itself for a two-dot range. Every graft call
  * in a run takes its base from here, so the sections cannot disagree about what was compared.
  */
-export async function rangeBase(repo: string, range: string): Promise<{ ok: true; ref: string } | { ok: false; detail: string }> {
+export async function rangeBase(git: Pick<GitReadPort, "mergeBase">, range: string): Promise<{ ok: true; ref: string } | { ok: false; detail: string }> {
   const { base, head, threeDot } = rangeEnds(range);
   if (!threeDot) return { ok: true, ref: base };
-  const mb = await $`git -C ${repo} merge-base ${base} ${head}`.quiet().nothrow();
-  const sha = mb.text().trim();
-  if (mb.exitCode !== 0 || sha === "") return { ok: false, detail: `git merge-base ${base} ${head} found no common commit` };
-  return { ok: true, ref: sha };
+  const sha = await git.mergeBase(base, head);
+  if (sha === null) return { ok: false, detail: `git merge-base ${base} ${head} found no common commit` };
+  return typeof sha === "string" ? { ok: true, ref: sha } : { ok: false, detail: sha.reason };
 }
 
 /** The two ends of a range, and whether it was written with three dots (merge-base semantics). */
@@ -198,13 +197,13 @@ export function surfaceCallSiteRows(surface: ExportSurface): readonly SystemRow[
  * files of the working tree. An unavailable surface is returned unchanged and no tree is read.
  */
 export async function attachCallSites(
-  exports: Exports, repo: string, readWorkspace?: (paths: readonly string[]) => Promise<WorkspaceLayout>,
+  exports: Exports, repo: string, git: Pick<GitReadPort, "trackedFiles">, readWorkspace?: (paths: readonly string[]) => Promise<WorkspaceLayout>,
 ): Promise<Exports> {
   if (!exports.available) return exports;
   const symbols = surfaceSymbols(exports.surface).map((s) => s.symbol);
-  if (readWorkspace === undefined || symbols.length === 0) return withCallSites(exports, await scanCallSites(repo, symbols));
-  const paths = await trackedFiles(repo);
-  const scan = await scanCallSites(repo, symbols, paths);
+  if (readWorkspace === undefined || symbols.length === 0) return withCallSites(exports, await scanCallSites(repo, symbols, git));
+  const paths = await git.trackedFiles();
+  const scan = await scanCallSites(repo, symbols, git, paths);
   const workspace = paths === null ? undefined : await readWorkspace(paths);
   return withCallSites(exports, scan, workspace);
 }

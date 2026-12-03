@@ -326,7 +326,7 @@ all**, so a scan that did not run can never be read as one that found nothing:
 | `reason.code` | When |
 | --- | --- |
 | `scan.not_run` | The surface was parsed without a scan attached; no tree was read |
-| `scan.ls_files_failed` | `git ls-files -z` exited non-zero, so there was no file list to scan |
+| `scan.ls_files_failed` | `git ls-files -z` did not return a readable list of tracked paths |
 
 The second also emits a `callsites.scan_failed` warning on stderr, and the run still exits 0. With
 no symbol to look up, nothing is read at all: the scan reports `files_scanned: 0` honestly rather
@@ -357,7 +357,7 @@ detail:
 | `reason.code` | When |
 | --- | --- |
 | `graft.not_resolved` | No graft binary through the package dependency, `PATH` or `FOOTPRINT_GRAFT` |
-| `graft.exports_failed` | The subcommand could not start, exited non-zero (the detail carries its first line of stderr, or `(no message)`), was killed by a signal (the detail names it), or did not answer within 60 seconds (`GRAFT_TIMEOUT_MS` in `src/bounded.ts`) and was stopped, with its process group (flyingrobots/footprint#100) |
+| `graft.exports_failed` | The subcommand could not start, exited non-zero (the detail carries its first line of stderr, or `(no message)`), was killed by a signal (the detail names it), or did not answer within 60 seconds (`GRAFT_TIMEOUT_MS` in `src/adapters/bounded.ts`) and was stopped, with its process group (flyingrobots/footprint#100) |
 | `graft.output_unreadable` | The answer was not JSON, carried no `added`/`removed`/`changed` arrays, or held an entry with no `symbol` or no `filePath` |
 | `graft.schema_mismatch` | A different `_schema` id or version; the detail names both what graft said and what footprint reads |
 | `range.unresolved` | A three-dot range whose ends have no merge base |
