@@ -60,3 +60,20 @@ test("draws no order graph when the listing has waves but no verified dependency
   expect(markdown).toContain("The listing shows no required stack order for this pull request.");
   expect(markdown).toContain("Wave 2");
 });
+
+test("samples from multiple proposed waves before counting omitted entries", () => {
+  const { parent, own, child } = { parent: pulls[0]!, own: pulls[1]!, child: pulls[2]! };
+  const peers = Array.from({ length: 8 }, (_, index) => ({
+    number: 10 + index, title: "Independent peer " + index, isDraft: false, files: ["file-" + index],
+    headBranch: "peer/" + index, baseBranch: "main", crossRepository: false,
+  }));
+  const lastPeer = {
+    number: 50, title: "Conflicts with every peer", isDraft: false, files: peers.flatMap(({ files }) => files),
+    headBranch: "peer/final", baseBranch: "main", crossRepository: false,
+  };
+  const markdown = renderOverlap(computeOverlap(["subject.ts"], [parent, own, child, ...peers, lastPeer], { self: 3 }));
+  const figures = diagrams(markdown);
+  expect(figures).toHaveLength(2);
+  expect(figures[1]).toContain('commit id:"PR 50" tag:"Wave 2"');
+  expect(markdown).toContain("Additional proposed wave entries are in the overlap result.");
+});
