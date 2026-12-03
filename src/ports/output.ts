@@ -15,6 +15,7 @@ import type { LinkedIssues } from "../linked-issues.ts";
 import type { TargetIdentifierMatches } from "../target-identifiers.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { PullContacts } from "../pull-contacts.ts";
+import type { PullPatchComparisons } from "../pull-patches.ts";
 import type { NewUses } from "../new-uses.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { Composition, FileChange } from "../footprint.ts";
@@ -56,6 +57,7 @@ export type FootprintResult =
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
   | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly codeowners?: Codeowners; readonly contributions?: Contributions; readonly targetIdentifiers?: TargetIdentifierMatches; readonly markdown: string }
   | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly linked?: LinkedIssues; readonly issueMentions?: IssueMentionSearch; readonly contacts?: PullContacts; readonly timeline?: PullTimeline; readonly newUses?: NewUses; readonly finalComposition?: CompositionSections; readonly markdown: string }
+  | { readonly kind: "patch_comparisons"; readonly range: string; readonly evidence: PullPatchComparisons; readonly markdown: string }
   | { readonly kind: "dependency_registry"; readonly range: string; readonly evidence: DependencyRegistryResult; readonly markdown: string }
   | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
   | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }

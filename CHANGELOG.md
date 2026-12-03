@@ -14,11 +14,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
   applicable composition, export, Landing and draft observations.
 
+- **Open PR patch comparisons** (flyingrobots/footprint#162). The separate
+  `footprint.patch_comparisons` result reports whitespace-insensitive stable patch matches
+  for historical commit pairs and complete PR patches, with pinned inputs and comparison limits.
+
 - **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
   the first supported observation, lists the remainder in priority order, and states the scope
   of the added-line comparison and unavailable evidence.
 
 - **Added credential evidence** (flyingrobots/footprint#120). `footprint.credential_evidence` 1.0.0 reports named detector matches with redacted locations and scan coverage. The human report can surface **㊙️ Possible secret**.
+- **Historical configuration values** (flyingrobots/footprint#224). Withhold supported credential shapes from selected before-side JSON and YAML evidence and historical text selected through a YAML alias. Preserve hunk locations and ordinary values.
 
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.

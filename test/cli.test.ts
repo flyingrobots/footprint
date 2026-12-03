@@ -36,6 +36,7 @@ byPair.set("footprint.composition@1.7.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.1.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.7.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.10.0", ajv.compile(OVERLAP));
+byPair.set("footprint.patch_comparisons@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.patch_comparisons.schema.json"), "utf8"))));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
@@ -43,7 +44,7 @@ byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileS
 byPair.set("footprint.cochanges@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.cochanges.schema.json"), "utf8"))));
 byPair.set("footprint.credential_evidence@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.credential_evidence.schema.json"), "utf8"))));
 
-const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.overlap"];
+const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.patch_comparisons", "footprint.overlap"];
 const CHANGED_RANGE_RESULTS = [...STANDARD_RESULTS, "footprint.cochanges"];
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -232,6 +233,35 @@ describe("added credential evidence (#120)", () => {
     expect(human.stdout).toContain(expectedPartner.path);
   });
 
+  test("keeps captured values from the GitHub issue search transport", async () => {
+    const dir = fixture(false);
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "issue-credential-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync([join(BIN, "git"), ...args], { cwd: dir, env: ISOLATED_GIT_ENV });
+      expect(result.exitCode).toBe(0);
+      return result.stdout.toString().trim();
+    };
+    writeFileSync(join(dir, repeated + ".txt"), "ordinary text\n");
+    git("add", "--", repeated + ".txt");
+    git("commit", "-qm", "synthetic issue search term");
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head: git("rev-parse", "HEAD"), pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+    }));
+    const result = await cli(["main..candidate", "--no-fetch", "--human"], dir, { PATH: tools, FAKE_GH_STATE: state });
+    expect(result.status).toBe(0);
+    const { calls } = JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] };
+    const issueCalls = calls.filter(({ args }) => args.includes("search/issues"));
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes("CHANGELOG.md")))).toBe(true);
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes(repeated)))).toBe(false);
+    expect(result.stdout).toContain("Some terms were withheld from GitHub issue search.");
+    expect(result.stdout.includes(repeated)).toBe(false);
+  });
+
   test("an already present added-line match takes priority over possible secret", async () => {
     const result = await cli(["main..candidate", "--target", "candidate", "--no-fetch", "--human"], fixture(false));
     expect(result.status).toBe(0);
@@ -251,6 +281,20 @@ describe("added credential evidence (#120)", () => {
     expect(JSON.stringify(head).includes(repeated)).toBe(false);
   });
 
+  test("withholds a captured revision before shortening the history endpoints", async () => {
+    const dir = fixture(false, "candidate", true);
+    const rev = Bun.spawnSync([join(BIN, "git"), "rev-parse", "main"], { cwd: dir, env: ISOLATED_GIT_ENV });
+    expect(rev.exitCode).toBe(0);
+    const shortened = rev.stdout.toString().trim().slice(0, 12);
+    const run = await cli(["main..candidate", "--no-fetch", "--human"], dir);
+    expect(run.status).toBe(0);
+    const window = run.stdout.split("\n").find((line) => line.startsWith("Topological window from "));
+    expect(typeof window).toBe("string");
+    expect(window?.includes(shortened)).toBe(false);
+    expect(window).toBe("Topological window from withheld through withheld.");
+    expect(run.stdout).toContain("Examined 1 commits");
+  });
+
   test("withholding a measured value cannot corrupt a typed commit field", async () => {
     const dir = fixture(false, "candidate", true);
     const result = await cli(["main..candidate", "--no-fetch"], dir);
@@ -266,6 +310,120 @@ describe("added credential evidence (#120)", () => {
     expect(human.status).toBe(0);
     expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
     expect(decodeSummary(human.stdout)?.base).toBeNull();
+  });
+});
+
+describe("historical configuration credentials (#224)", () => {
+  test("withholds selected JSON and YAML history while preserving locations and ordinary values", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "config-credential-history-"));
+    const repeated = "ghp_" + "A".repeat(36);
+    const removedKey = "gho_" + "B".repeat(36);
+    const nestedKeyA = "ghu_" + "C".repeat(36);
+    const nestedKeyB = "ghs_" + "D".repeat(36);
+    const yamlValue = "xoxb-" + "E".repeat(12);
+    const yamlParent = "ghp_" + "F".repeat(36);
+    const aliasValue = "xoxb-" + "G".repeat(12);
+    const aliasKey = "ghp_" + "H".repeat(36);
+    const flowValue = "xoxb-" + "I".repeat(12);
+    const flowKey = "ghp_" + "J".repeat(36);
+    function git(...args: string[]) {
+      const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+      expect(run.exitCode).toBe(0);
+    }
+    git("init", "-q", "-b", repeated);
+    const beforeJson = {
+      auth: repeated,
+      [removedKey]: "ordinary key evidence",
+      section: { [nestedKeyA]: "first", [nestedKeyB]: "second", "credential-withheld": "ordinary placeholder" },
+      label: "before",
+    };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(beforeJson, null, 2) + "\n");
+    const parentKey = `"\\x67${yamlParent.slice(1)}":`;
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n${parentKey}\n  existing: ordinary\n`);
+    const anchor = `existing: &prior\n  ${aliasKey}: ${aliasValue}\n  ordinary: retain\n`;
+    writeFileSync(join(dir, "aliases.yaml"), anchor);
+    const flow = `existing: &flow {"\\x67${flowKey.slice(1)}": "\\x78${flowValue.slice(1)}", ordinary: `;
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}before}\n`);
+    git("add", ".");
+    git("commit", "-qm", "synthetic before settings");
+    git("checkout", "-qb", "candidate");
+    writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - ordinary\n${parentKey}\n  existing: ordinary\n  new: visible\n`);
+    writeFileSync(join(dir, "aliases.yaml"), `label: changed\n${anchor}new: *prior\n`);
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}after}\nnew: *flow\n`);
+    git("add", ".");
+    git("commit", "-qm", "synthetic after settings");
+
+    const args = [`${repeated}..candidate`, "--target", "candidate", "--no-fetch"];
+    const wire = await cli(args, dir);
+    const human = await cli([...args, "--human"], dir);
+    const badImpact = await cli([...args, "--impact", flowValue], dir);
+    expect(wire.status).toBe(0);
+    expect(human.status).toBe(0);
+    expect(badImpact.status).not.toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const receipt = receiptOf(output);
+    const bundle = resultsInBundle(receipt, receiptPathOf(output));
+    const badOutput = validateAll(badImpact.stdout, "stdout");
+    expect(validateAll(badImpact.stderr, "stderr")).toMatchObject([{ code: "impact.invalid" }]);
+    const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
+      badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
+    for (const [index, view] of views.entries()) {
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent, aliasValue, aliasKey, flowValue, flowKey]
+        .filter((sample) => view.includes(sample)).length;
+      expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
+    }
+
+    const composition = output.find(({ _schema }) => _schema.id === "footprint.composition");
+    const receiptComposition = bundle.find(({ _schema }) => _schema.id === "footprint.composition");
+    const credentials = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(credentials?.findings).toEqual([]);
+    expect(receiptComposition?.config_placements).toEqual(composition?.config_placements);
+    expect(receiptComposition?.digest).toBe(composition?.digest);
+    const { event, t, seq, run, _schema, digest, ...semantic } = composition!;
+    expect(digest).toBe(createHash("sha256").update(canonical(semantic)).digest("hex"));
+    const config = composition?.config_placements as { files: { path: string; hunks: { edits: unknown[] }[] }[] };
+    const json = config.files.find(({ path }) => path === "settings.json");
+    const edits = json?.hunks.flatMap(({ edits }) => edits);
+    expect(edits).toContainEqual({
+      path: ["auth"], before: { kind: "value", value: "credential-withheld" },
+      after: { kind: "value", value: "rotated" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["label"], before: { kind: "value", value: "before" },
+      after: { kind: "value", value: "after" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["section"], before: { kind: "value", value: {
+        "credential-withheld [2]": "first", "credential-withheld [3]": "second", "credential-withheld": "ordinary placeholder",
+      } },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["credential-withheld"], before: { kind: "value", value: "ordinary key evidence" },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    const yaml = config.files.find(({ path }) => path === "settings.yaml");
+    expect(yaml?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["credential-withheld", "new"], before: { kind: "absent" },
+      after: { kind: "value", value: "visible" }, dependency_bump: false,
+    });
+    const aliases = config.files.find(({ path }) => path === "aliases.yaml");
+    expect(aliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "retain" } },
+      dependency_bump: false,
+    });
+    const editedAliases = config.files.find(({ path }) => path === "edited-alias.yaml");
+    expect(editedAliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "after" } },
+      dependency_bump: false,
+    });
+    expect(human.stdout).toContain("settings.json");
+    expect(human.stdout).toContain("settings.yaml");
+    expect(human.stdout).toContain("historical credential-shaped text withheld");
+    expect(human.stdout).not.toContain("㊙️ Possible secret");
   });
 });
 
@@ -1921,12 +2079,69 @@ describe("the CLI speaks the Parley output protocol", () => {
   });
 
 
+  test("the CLI reports historical matches and complete PR matches separately", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "patch-comparisons-"));
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "patch-tools-"));
+    for (const executable of ["git", "node"]) {
+      const found = Bun.which(executable);
+      if (found !== null) symlinkSync(found, join(tools, executable));
+    }
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const { main, heads } = await importHistory(dir, { "example.ts": 'value = "old"\n' }, {
+      first: { files: { "example.ts": 'value = "a b"\n' } },
+      subject: { from: "first", files: { "extra.ts": "true\n" } },
+      unspaced: { files: { "example.ts": 'value = "ab"\n' } },
+      reverted: { from: "unspaced", files: { "example.ts": 'value = "old"\n' } },
+      regrouped: { files: { "example.ts": 'value = "a b"\n', "extra.ts": "true\n" } },
+    });
+    const { first, subject, unspaced, reverted, regrouped } = heads;
+    if (first === undefined || subject === undefined || unspaced === undefined || reverted === undefined || regrouped === undefined) {
+      throw new Error("Fixture commits were not created");
+    }
+    const listed = (number: number, branch: string, head: string) => ({
+      number, title: branch, headRefName: branch, headRefOid: head,
+      baseRefName: "main", baseRefOid: main, isDraft: false, isCrossRepository: false,
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      repository: { nameWithOwner: "example/footprint", url: "https://github.com/example/footprint" },
+      pulls: [listed(1, "subject", subject), listed(2, "reverted", reverted), listed(3, "regrouped", regrouped)],
+      calls: [], files: { 1: ["example.ts", "extra.ts"], 2: [], 3: ["example.ts", "extra.ts"] },
+    }));
+    const range = main + "..." + subject;
+    const args = [range, "--no-fetch"];
+    const env = { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: "/missing-graft" };
+    const wire = await cli(args, dir, env);
+    expect(wire.status, wire.stderr).toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const result = output.find((line) => line._schema.id === "footprint.patch_comparisons");
+    expect(result).toMatchObject({
+      mode: "stable", subject: { base_commit: main, head_commit: subject },
+      comparisons: [
+        { pull_request: 2, commits: { status: "complete", pairs: [{ subject: first, peer: unspaced }] }, complete: { status: "empty" } },
+        { pull_request: 3, commits: { status: "complete", pairs: [] }, complete: { status: "matched" } },
+      ],
+    });
+    const history = output.find((line) => line._schema.id === "footprint.cochanges");
+    expect(history).toMatchObject({ status: "available", target_commit: main });
+    const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
+    expect(receipt.find((line) => line._schema.id === "footprint.patch_comparisons")?.markdown).toContain("#3 matching complete PR patches");
+    expect(receipt.find((line) => line._schema.id === "footprint.cochanges")?.markdown).toContain("## Often changed together");
+    const human = await cli([...args, "--human"], dir, env);
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("</details>\n\nGit stable patch IDs give whitespace-insensitive patch matches.");
+    expect(human.stdout).toContain("#2 matching commit patches");
+    expect(human.stdout).toContain("#3 matching complete PR patches");
+    expect(human.stdout).toContain("## Often changed together");
+  });
+
   test("the landing result follows the composition result in the same run", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.patch_comparisons@1.0.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1938,7 +2153,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.after_merge.statement.length).toBeGreaterThan(0);
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(6);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(7);
   });
 
   test("--human puts the landing plan after the changed files", async () => {
@@ -1961,7 +2176,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -2061,12 +2276,16 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt?.markdown).toContain("Decoder or recovery name match");
   });
 
-  test("overlap states its limitation when gh is unavailable", async () => {
+  test("overlap follows patch comparisons and states its limitation when gh is unavailable", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
-    const overlap = out.filter((o) => o.event === "result")[4] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
+    const overlap = out.find((o) => o.event === "result" && o._schema.id === "footprint.overlap") as (Line & {
+      overlap: { available: boolean; code: string; reason: string; summary: string };
+      digest: string;
+    }) | undefined;
+    if (overlap === undefined) throw new Error("Expected the overlap result");
     expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.10.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
