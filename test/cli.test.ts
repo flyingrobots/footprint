@@ -1336,7 +1336,9 @@ describe("the CLI speaks the Parley output protocol", () => {
       symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
       const state = join(tools, "state.json");
       writeFileSync(state, JSON.stringify({
-        login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+        login: "fixture", head, pr: 100, comments: [], calls: [],
+        pulls: [{ number: 100, title: "candidate", isDraft: true, headRefOid: head, headRefName: "candidate", baseRefName: "partial", baseRefOid: partial, isCrossRepository: false }],
+        files: { 100: ["a.txt", "b.txt"] },
         repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
       }));
       const { status, stdout } = await cli(["partial...candidate", "--target", "partial", "--no-fetch", "--human"], dir, {
@@ -1348,6 +1350,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toContain(partial);
       expect(opening).toContain(head);
       expect(opening).toContain("`b.txt`");
+      expect(opening).toMatch(/^📚 Docs only · 🐣 Draft$/m);
     });
 
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {

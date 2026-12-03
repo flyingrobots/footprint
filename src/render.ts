@@ -203,6 +203,26 @@ export interface MergeStatusEvidence {
   };
 }
 
+export interface ReportBadgeEvidence {
+  readonly landing?: Landing;
+  readonly exportAdditions?: readonly ExportedSymbol[];
+  readonly draft?: boolean;
+}
+
+export function renderReportBadges(composition: Composition, evidence: ReportBadgeEvidence): string {
+  const docsOnly = composition.files > 0 && composition.byCategory.every(({ category }) => category === "docs");
+  const generated = composition.byCategory.find(({ category }) => category === "generated");
+  const before = evidence.landing?.before_merge;
+  return [
+    docsOnly ? "📚 Docs only" : "",
+    generated !== undefined && generated.share >= 50 ? "🤖 Mostly generated" : "",
+    (evidence.exportAdditions?.length ?? 0) > 0 ? "✨ Export additions (visibility unverified)" : "",
+    before?.items.some(({ kind }) => kind === "migration") ? "🗄️ Migration" : "",
+    before?.guards.some(({ kind }) => kind === "version") ? "🚢 Version file matched" : "",
+    evidence.draft === true ? "🐣 Draft" : "",
+  ].filter(Boolean).join(" · ");
+}
+
 interface StatusObservation {
   readonly heading: string;
   readonly explanation: string;
@@ -281,6 +301,7 @@ export function compositionSections(
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
   merge?: MergeStatusEvidence,
+  badges?: ReportBadgeEvidence,
 ): CompositionSections {
   const [first, ...also] = reportStatuses(c, review, containment, merge);
   const title = first?.heading ?? "🦶 Treads lightly";
@@ -288,6 +309,7 @@ export function compositionSections(
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
   const limitations = merge?.targetMeasured === true ? "Test results were unavailable."
     : "Test results and target mergeability were unavailable.";
+  const badgeLine = badges === undefined ? "" : renderReportBadges(c, badges);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}`;
@@ -315,10 +337,10 @@ export function compositionSections(
     : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
       ? "No added lines to compare."
       : "";
-  const fullCore = noMentions(`# Footprint\n\n${section(title, evaluation, scope, otherStatuses, limitations, targetLimit, headline, otherEvidence)}`);
+  const fullCore = noMentions(`# Footprint\n\n${section(title, evaluation, scope, otherStatuses, badgeLine, limitations, targetLimit, headline, otherEvidence)}`);
   const openingCore = also.length === 0 || fullCore.length <= budget
     ? fullCore
-    : noMentions(`# Footprint\n\n${section(title, evaluation, scope, "Other statuses were omitted to fit the report.", limitations, targetLimit, headline)}`);
+    : noMentions(`# Footprint\n\n${section(title, evaluation, scope, "Other statuses were omitted to fit the report.", badgeLine, limitations, targetLimit, headline)}`);
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
   const opening = boundedOpening(openingCore, notes, identityOpening, budget);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
@@ -564,6 +586,13 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const visible = before.items.slice(0, limit);
   const warnings: string[] = [];
   const rows: string[] = [];
+  const versionPaths = before.guards.filter(({ kind }) => kind === "version")
+    .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
+  const versionPath = versionPaths[0];
+  if (versionPath !== undefined) {
+    const rest = versionPaths.length - 1;
+    rows.push(`- Version file matched: ${versionPath}${rest === 0 ? "" : ` and ${rest} more`}.`);
+  }
   for (const item of visible) {
     const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
     if (item.kind === "migration" || item.kind === "regenerate") {
