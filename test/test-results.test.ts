@@ -1,6 +1,9 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { TestContext, TestJobAttempt, TestOutcome, TestPort, TestRequest, TestSide } from "../src/ports/tests.ts";
-import { compareTestResults } from "../src/test-results.ts";
+import { compareTestResults, testStatusEvidence } from "../src/test-results.ts";
+import { renderTestResults } from "../src/render-test-results.ts";
+import { compose } from "../src/footprint.ts";
+import { compositionSections } from "../src/render.ts";
 import { testResultsRecord } from "../src/adapters/output.ts";
 
 // No deadline on any test, as enforced by test/no-deadline.test.ts.
@@ -125,6 +128,28 @@ describe("CI test result comparison", () => {
   test("keeps skipped tests separate from completed failure", async () => {
     const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["skipped"])]));
     expect(comparison).toMatchObject({ comparisons: [{ outcome: "unpaired", head: [{ outcome: "skipped" }] }] });
+  });
+
+  test("an oversized CI row does not hide a later measured failure", async () => {
+    const both = (outcome: TestOutcome): TestJobAttempt => ({
+      ...result([outcome]),
+      result: { state: "results", cases: [
+        { name: "long".repeat(3000), parameters: [], outcomes: [outcome] },
+        { name: "short failure", parameters: [], outcomes: [outcome] },
+      ] },
+    });
+    const comparison = await compare(observed(request.base, [both("passed")]), observed(request.head, [both("failed")]));
+    const opening = compositionSections(
+      compose([]), [], "base..head", null, 2_000,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, testStatusEvidence(comparison),
+    ).opening;
+    expect(opening).toContain("💔 Breaks tests");
+    expect(opening).toContain("short failure");
+    const markdown = renderTestResults(comparison, 2_000);
+    expect(markdown).toContain("short failure");
+    expect(markdown).toContain("Additional CI test evidence is available");
+    expect(markdown.length).toBeLessThanOrEqual(2_000);
+    expect(comparison.comparisons).toHaveLength(2);
   });
 
   test("names a failure shared by the base and head", async () => {
