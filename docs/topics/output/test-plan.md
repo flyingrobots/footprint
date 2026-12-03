@@ -1,5 +1,7 @@
 # Output — test plan
 
+The [date-time compatibility record](date-time-compatibility.md) defines the validator migration cases for the overlap timeline.
+
 Evidence lives in `test/cli.test.ts`, which runs the CLI as a subprocess against the history
 fixture, `test/fixtures/history.bundle` (flyingrobots/footprint#70): six tagged commits with a fixed
 author and date, built by `scripts/make-history-fixture.ts` and cloned once per test process by
