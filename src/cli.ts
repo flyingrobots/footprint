@@ -479,8 +479,9 @@ async function crossPullRequest(
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
   if (self === null && !mergeOpts.explicitTarget) return { overlap };
+  const revertSubject = mine === null || self === null ? mine : { ...mine, pr: self };
   const revertScenarios = await measureReverts(
-    runner, revertTarget, mine, overlap.waves, sideOf, overlap.undetermined,
+    runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
     overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
   );
   return { overlap, revertScenarios };

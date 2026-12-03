@@ -198,7 +198,7 @@ instead, because leaving it out would read as a symbol that was never looked up.
 
 When Footprint identifies the open subject pull request or receives `--target`, this result
 records the pinned target and subject commits, the target-alone checkpoint, and one checkpoint
-per proposed wave. Each checkpoint carries its wave's pull request numbers and the result of a
+per proposed wave that contains other pull requests. Each checkpoint carries their numbers and the result of a
 text merge. Conflicts include paths. A failed or bounded forward integration identifies
 excluded pull requests and leaves dependent checkpoints unavailable.
 

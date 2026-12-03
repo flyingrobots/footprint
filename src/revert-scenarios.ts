@@ -55,13 +55,19 @@ export async function measureReverts(
   let forwardProblem = integrated === null
     ? "The target or subject commit could not be pinned."
     : "commit" in integrated ? null : reason(integrated);
+  async function checkpoint(current: Side, integration: Side, original: Side): Promise<MergeResult> {
+    const reverted = await runner.revert(current, integration, original);
+    return reverted.result === "clean" ? { result: "clean" } : reverted;
+  }
   checkpoints.push({
     wave: 0, pullRequests: [],
     result: current !== null && target !== null
-      ? await runner.revert(current, current, target)
+      ? await checkpoint(current, current, target)
       : unavailable(forwardProblem ?? "Subject integration was unavailable."),
   });
-  for (const { wave, pullRequests } of waves) {
+  for (const { wave, pullRequests: planned } of waves) {
+    const pullRequests = planned.filter((number) => number !== subject?.pr);
+    if (pullRequests.length === 0) continue;
     for (const number of pullRequests) {
       if (current === null) {
         excluded.push({ number, reason: forwardProblem ?? "The preceding integration was unavailable." });
@@ -80,7 +86,7 @@ export async function measureReverts(
     checkpoints.push({
       wave, pullRequests,
       result: current !== null && subjectIntegration !== null && target !== null
-        ? await runner.revert(current, subjectIntegration, target)
+        ? await checkpoint(current, subjectIntegration, target)
         : unavailable(forwardProblem ?? "The complete proposed wave could not be integrated."),
     });
   }
