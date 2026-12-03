@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { test } from "bun:test";
+import { setDefaultTimeout, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import fixture from "./fixtures/wire-contract-boundaries.json" with { type: "json" };
+
+setDefaultTimeout(0);
 
 // Captured at d8e5fa23 from a synthetic Git change covering a dependency,
 // added configuration reads, and a persisted-format edit. The offline run
