@@ -8,6 +8,7 @@ import { gitIdentity } from "../src/adapters/git/identity.ts";
 import { stripGitRepositoryLocation } from "../src/git-environment.ts";
 import type { Failure } from "../src/symbols.ts";
 import { fakeGitReads } from "./fakes/git-reads.ts";
+import { importHistory } from "./fixtures/git-history.ts";
 
 setDefaultTimeout(0);
 
@@ -21,40 +22,48 @@ function git(cwd: string, args: string[], input?: string): string {
   return result.stdout.toString().trim();
 }
 
-function history() {
+async function history(batchSize = 0) {
   const repo = mkdtempSync(join(tmpdir(), "footprint-git-reads-"));
   const unusual = "source path\nwith newline.ts";
   const original = "const first = 'café';\n";
   const revised = "const first = '雪';\n";
-  git(repo, ["init", "-qb", "main"]);
-  writeFileSync(join(repo, unusual), original);
-  writeFileSync(join(repo, "binary.dat"), "before\0after");
-  writeFileSync(join(repo, "rename\nold.txt"), "pure rename\n");
-  writeFileSync(join(repo, "spacing.txt"), "a b\n\n");
-  writeFileSync(join(repo, "attributes.txt"), "before\n");
-  writeFileSync(join(repo, ".gitattributes"), "attributes.txt diff=fixture\n");
-  git(repo, ["add", "-A"]);
-  git(repo, ["commit", "-qm", "base"]);
-  const base = git(repo, ["rev-parse", "HEAD"]);
-  git(repo, ["mv", "rename\nold.txt", "rename\nnew.txt"]);
-  writeFileSync(join(repo, unusual), revised);
-  writeFileSync(join(repo, "binary.dat"), "other\0after");
-  writeFileSync(join(repo, "spacing.txt"), "a  b\n\n\n");
-  writeFileSync(join(repo, "attributes.txt"), "after\n");
-  git(repo, ["add", "-A"]);
-  git(repo, ["commit", "-qm", "head"]);
-  const head = git(repo, ["rev-parse", "HEAD"]);
+  const batch = Array.from({ length: batchSize }, (_, n) => ({ name: `batch-${n}`, contents: `object ${n}: café\0雪\n` }));
+  const { main: base, heads } = await importHistory(repo, {
+    [unusual]: original, "binary.dat": "before\0after", "rename\nold.txt": "pure rename\n",
+    "spacing.txt": "a b\n\n", "attributes.txt": "before\n", ".gitattributes": "attributes.txt diff=fixture\n",
+  }, {
+    candidate: { ref: "main", files: {
+      [unusual]: revised, "binary.dat": "other\0after", "rename\nold.txt": null,
+      "rename\nnew.txt": "pure rename\n", "spacing.txt": "a  b\n\n\n", "attributes.txt": "after\n",
+      ...Object.fromEntries(batch.map(({ name, contents }) => [name, contents])),
+    } },
+    ...Object.fromEntries(batch.map(({ name }) => [name, { from: "candidate", files: {} }])),
+  });
+  const head = heads.candidate!;
   git(repo, ["config", "diff.fixture.binary", "true"]);
   git(repo, ["config", "diff.renames", "false"]);
   git(repo, ["config", "diff.algorithm", "histogram"]);
   const before = git(repo, ["rev-parse", `${base}:${unusual}`]);
   const after = git(repo, ["rev-parse", `${head}:${unusual}`]);
-  return { repo, base, head, unusual, original, revised, before, after };
+  const commits = batch.map(({ name }) => heads[name]!);
+  const blobsByName = new Map<string, string>();
+  if (batchSize > 0) {
+    for (const row of git(repo, ["ls-tree", "-z", head]).split("\0")) {
+      const match = /^100644 blob ([a-f0-9]{40})\t(batch-\d+)$/.exec(row);
+      if (match !== null) blobsByName.set(match[2]!, match[1]!);
+    }
+  }
+  const blobs = batch.map(({ name }) => {
+    const blob = blobsByName.get(name);
+    if (blob === undefined) throw new Error(`Missing batch fixture blob ${name}`);
+    return blob;
+  });
+  return { repo, base, head, unusual, original, revised, before, after, commits, blobs };
 }
 
 describe("Git read operations (flyingrobots/footprint#104)", () => {
   test("the same unusual path, mixed object answers and changed lines pass through the fake and real Git", async () => {
-    const { repo, base, head, unusual, original, revised, before, after } = history();
+    const { repo, base, head, unusual, original, revised, before, after } = await history();
     const missing = "f".repeat(40);
     const lines = { binary: false, hunks: 1, old: [1], new: [1], blank: { old: [], new: [] } };
     const tracked = [".gitattributes", "attributes.txt", "binary.dat", "rename\nnew.txt", unusual, "spacing.txt"];
@@ -80,7 +89,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("normal and whitespace-filtered composition preserve rename, binary and attributes semantics", async () => {
-    const { repo, base, head } = history();
+    const { repo, base, head } = await history();
     const native = gitNumstat(repo);
     const result = await native.numstat(`${base}..${head}`, false);
     if (!("changes" in result)) throw new Error(result.detail);
@@ -96,7 +105,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("larger commit and blob batches each use one process, including when a member is missing", async () => {
-    const { repo, head } = history();
+    const { repo, commits, blobs } = await history(40);
     const real = Bun.which("git")!;
     const tooling = join(repo, ".git", "process-spy");
     mkdirSync(tooling);
@@ -105,9 +114,6 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     writeFileSync(executable, `#!/bin/sh\nprintf '%s\\n' "$*" >> "${calls}"\nexec "${real}" "$@"\n`);
     chmodSync(executable, 0o755);
     const checked = gitReadQueries(repo, { executable });
-    const tree = git(repo, ["rev-parse", "HEAD^{tree}"]);
-    const blobs = Array.from({ length: 40 }, (_, n) => git(repo, ["hash-object", "-w", "--stdin"], `object ${n}: café\0雪\n`));
-    const commits = Array.from({ length: 40 }, (_, n) => git(repo, ["commit-tree", tree, "-p", head, "-m", `fixture ${n}`]));
     const absent = "f".repeat(40);
     for (const count of [1, 40]) {
       writeFileSync(calls, "");
@@ -124,7 +130,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("Git distinguishes absent evidence from a failed merge base or blob read", async () => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const rootTree = git(repo, ["rev-parse", "HEAD^{tree}"]);
     const unrelated = git(repo, ["commit-tree", rootTree, "-m", "independent root"]);
     const normal = gitReadQueries(repo);
@@ -140,7 +146,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("read deadlines report a failure before Git answers", async () => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const executable = join(repo, ".git", "waiting-git");
     writeFileSync(executable, "#!/bin/sh\nwhile :; do /bin/sleep 60; done\n");
     chmodSync(executable, 0o755);
@@ -159,7 +165,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("an unframed ls-files response cannot supply tracked paths", async () => {
-    const { repo } = history();
+    const { repo } = await history();
     const executable = join(repo, ".git", "malformed-index");
     writeFileSync(executable, "#!/bin/sh\nprintf '%s' 'unterminated.ts'\n");
     chmodSync(executable, 0o755);
@@ -167,7 +173,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("a diff with unsafe coordinates cannot supply changed lines", async () => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const executable = join(repo, ".git", "malformed-diff");
     writeFileSync(executable, "#!/bin/sh\nprintf '%s\\n' '@@ -9007199254740992 +1 @@' '-old' '+new'\n");
     chmodSync(executable, 0o755);
@@ -176,7 +182,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("truncated and malformed hunks cannot supply changed lines", async () => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const executable = join(repo, ".git", "malformed-hunks");
     const reads = gitReadQueries(repo, { executable });
     for (const header of ["@@ -1,2 +1,2 @@", "@@ unexpected header @@"]) {
@@ -195,7 +201,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     ["anchor beyond old-side EOF", "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -3,0 +4 @@\n+later addition\n"],
     ["anchor beyond new-side EOF", "@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n@@ -4 +3,0 @@\n-later removal\n"],
   ])("rejects %s while reading changed lines", async (_name, patch) => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const executable = join(repo, ".git", "invalid-hunk-body");
     writeFileSync(executable, `#!/bin/sh\n/bin/cat <<'PATCH'\n${patch}PATCH\n`);
     chmodSync(executable, 0o755);
@@ -204,7 +210,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("adjacent hunks accept an empty range anchored exactly at EOF", async () => {
-    const { repo, base, head, unusual } = history();
+    const { repo, base, head, unusual } = await history();
     const executable = join(repo, ".git", "adjacent-hunks");
     const patch = "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -1,0 +2 @@\n+adjacent addition\n";
     writeFileSync(executable, `#!/bin/sh\n/bin/cat <<'PATCH'\n${patch}PATCH\n`);
@@ -215,7 +221,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("legitimate blank context and no-newline markers retain their line coordinates", async () => {
-    const { repo } = history();
+    const { repo } = await history();
     const path = "context.txt";
     writeFileSync(join(repo, path), "original first\ncontext\n\ncontext\noriginal last");
     git(repo, ["add", "--", path]);
@@ -236,7 +242,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   });
 
   test("effective remote URLs retain Git's insteadOf rewrites", async () => {
-    const { repo } = history();
+    const { repo } = await history();
     git(repo, ["config", "remote.origin.url", "fixture:team/project.git"]);
     git(repo, ["config", "url.https://example.invalid/.insteadOf", "fixture:"]);
     expect(await gitIdentity(repo).remotes()).toContainEqual({ name: "origin", url: "https://example.invalid/team/project.git" });

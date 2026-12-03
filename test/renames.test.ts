@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseNumstat } from "../src/footprint.ts";
+import { importHistory } from "./fixtures/git-history.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -28,44 +29,37 @@ function git(...args: string[]): string {
   return r.stdout.toString();
 }
 
-function write(path: string, text: string): void {
-  mkdirSync(join(repo, path, ".."), { recursive: true });
-  writeFileSync(join(repo, path), text);
-}
-
-// Fixed identity, dates and config, so the fixture is the same on every machine (no user config).
-beforeAll(() => {
+// Fixed identity, dates and config, so the fixture is the same on every machine.
+beforeAll(async () => {
   repo = mkdtempSync(join(tmpdir(), "footprint-renames-"));
-  git("init", "-q", "-b", "main");
-  for (const [k, v] of [["user.name", "Fixture"], ["user.email", "fixture@example.invalid"], ["commit.gpgsign", "false"], ["core.quotepath", "true"]]) git("config", k!, v!);
   const body = Array.from({ length: 40 }, (_, i) => `export const line${i} = ${i};`).join("\n") + "\n";
-  write("src/auth.ts", body);
-  write("lib/old.py", Array.from({ length: 40 }, (_, i) => `x${i} = ${i}`).join("\n") + "\n");
-  write("README.md", "# fixture\n");
-  // Eight 4-line blocks; the head reorders them and edits one line. git's diff algorithms disagree
+  const python = Array.from({ length: 40 }, (_, i) => `x${i} = ${i}`).join("\n") + "\n";
+  // Eight 4-line blocks; the head reorders them and edits one line. The diff algorithms disagree
   // on this file (myers 20/20, histogram 28/28), so it shows whether user config moves the figures.
-  write("src/alg.txt", BLOCKS.flat().join("\n") + "\n");
-  git("add", "-A");
-  // A submodule (a gitlink; the commit need not exist), so diff.ignoreSubmodules has a row to drop.
-  git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,sub");
-  git("commit", "-q", "-m", "base");
-  git("tag", "base");
-  mkdirSync(join(repo, "src/auth"), { recursive: true });
-  mkdirSync(join(repo, "docs"), { recursive: true });
-  git("mv", "src/auth.ts", "src/auth/index.ts");
-  git("mv", "lib/old.py", "docs/notes.md");
-  // Inexact renames: diff.renameLimit applies only to these, so the config test depends on -l1000.
-  writeFileSync(join(repo, "src/auth/index.ts"), body + "export const added = 1;\n");
-  writeFileSync(join(repo, "docs/notes.md"), Array.from({ length: 40 }, (_, i) => `x${i} = ${i}`).join("\n") + "\nx40 = 40\n");
-  writeFileSync(join(repo, "src/copy.ts"), body);
   const moved = [7, 1, 5, 3, 0, 6, 2, 4].flatMap((i) => BLOCKS[i]!);
   moved[9] = "edited";
-  write("src/alg.txt", moved.join("\n") + "\n");
-  git("update-index", "--cacheinfo", "160000,2222222222222222222222222222222222222222,sub");
-  write("docs/café.md", "accent\n");
-  write("docs/a\tb.md", "tab\n");
-  git("add", "-A");
-  git("commit", "-q", "-m", "rename");
+  const { main } = await importHistory(repo, {
+    "src/auth.ts": body,
+    "lib/old.py": python,
+    "README.md": "# fixture\n",
+    "src/alg.txt": BLOCKS.flat().join("\n") + "\n",
+    // A gitlink whose commit need not exist, so diff.ignoreSubmodules has a row to drop.
+    sub: { gitlink: "1111111111111111111111111111111111111111" },
+  }, {
+    rename: { ref: "main", files: {
+      "src/auth.ts": null,
+      "lib/old.py": null,
+      // Inexact renames make the config test depend on the adapter's explicit rename limit.
+      "src/auth/index.ts": body + "export const added = 1;\n",
+      "docs/notes.md": python + "x40 = 40\n",
+      "src/copy.ts": body,
+      "src/alg.txt": moved.join("\n") + "\n",
+      sub: { gitlink: "2222222222222222222222222222222222222222" },
+      "docs/café.md": "accent\n",
+      "docs/a\tb.md": "tab\n",
+    } },
+  });
+  git("tag", "base", main);
 });
 
 describe("changed paths from real git output (flyingrobots/footprint#66)", () => {

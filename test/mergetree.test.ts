@@ -15,6 +15,7 @@ import { gitHeadFetch, unlocated } from "../src/adapters/fetch/git.ts";
 import type { FetchPort } from "../src/ports/fetch.ts";
 import type { MergeResult } from "../src/merge.ts";
 import type { MergeBatchPort } from "../src/ports/merge-batch.ts";
+import { importHistory } from "./fixtures/git-history.ts";
 import { FakeFetch } from "./fakes/fetch.ts";
 import { FakeMergeBatches } from "./fakes/merge-batches.ts";
 
@@ -36,30 +37,24 @@ function git(cwd: string, ...a: string[]): string {
 }
 const lines = (tag: string, at: number) => Array.from({ length: 10 }, (_, i) => (i === at ? `${tag}\n` : `line ${i}\n`)).join("");
 
-beforeAll(() => {
+beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), "footprint-mt-work-"));
   origin = mkdtempSync(join(tmpdir(), "footprint-mt-origin-"));
   git(origin, "init", "-q", "--bare", "-b", "main");
-  git(work, "init", "-q", "-b", "main");
-  writeFileSync(join(work, "f.txt"), lines("", -1));
-  writeFileSync(join(work, "g.txt"), lines("", -1));
-  writeFileSync(join(work, "h.txt"), lines("", -1));
-  // Committed attributes are the repository's own merge rules and must be honored (ADR 0001):
-  // h.txt merges by union. g.txt names a driver no configuration footprint reads defines, so git's
-  // built-in text merge applies, unless a user's configuration leaks in and defines it.
-  writeFileSync(join(work, ".gitattributes"), "h.txt merge=union\ng.txt merge=custom\n");
-  git(work, "add", "-A");
-  git(work, "commit", "-q", "-m", "base");
-  git(work, "push", "-q", origin, "main");
-  // #1 and #2 change the same line of f.txt: they conflict. #3 and #4 change different lines of
-  // g.txt: they share the file and merge cleanly.
-  for (const [n, file, tag, at] of [[1, "f.txt", "one", 0], [2, "f.txt", "two", 0], [3, "g.txt", "three", 0], [4, "g.txt", "four", 9], [5, "h.txt", "five", 0], [6, "h.txt", "six", 0]] as const) {
-    git(work, "checkout", "-q", "-B", `b${n}`, "main");
-    writeFileSync(join(work, file), lines(tag, at));
-    git(work, "commit", "-q", "-am", `pr ${n}`);
-    head[n] = git(work, "rev-parse", "HEAD");
-    git(work, "push", "-q", origin, `HEAD:refs/pull/${n}/head`);
-  }
+  const sameLine = [[1, "f.txt", "one", 0], [2, "f.txt", "two", 0]] as const;
+  const differentLines = [[3, "g.txt", "three", 0], [4, "g.txt", "four", 9]] as const;
+  const union = [[5, "h.txt", "five", 0], [6, "h.txt", "six", 0]] as const;
+  const pulls = [...sameLine, ...differentLines, ...union];
+  // Committed attributes are the repository's own merge rules and must be honored (ADR 0001).
+  // h.txt merges by union. g.txt uses the built-in text merge unless a leaked driver defines custom.
+  const history = await importHistory(work, {
+    "f.txt": lines("", -1),
+    "g.txt": lines("", -1),
+    "h.txt": lines("", -1),
+    ".gitattributes": "h.txt merge=union\ng.txt merge=custom\n",
+  }, Object.fromEntries(pulls.map(([n, file, tag, at]) => [`b${n}`, { files: { [file]: lines(tag, at) } }])));
+  for (const [n] of pulls) head[n] = history.heads[`b${n}`]!;
+  git(work, "push", "-q", origin, "main", ...pulls.map(([n]) => `b${n}:refs/pull/${n}/head`));
   clone = mkdtempSync(join(tmpdir(), "footprint-mt-clone-"));
   git(clone, "clone", "-q", `file://${origin}`, ".");
 });
@@ -71,27 +66,15 @@ const run = (fetch = true) => mergeRunner({ repo: clone, fetch, cacheDir: cache(
 
 test("reverts the integrated subject while preserving unrelated target and wave work", async () => {
   const repository = mkdtempSync(join(tmpdir(), "footprint-revert-target-"));
-  git(repository, "init", "-qb", "main");
-  function commit(message: string): string {
-    git(repository, "add", "-A");
-    git(repository, "commit", "-qm", message);
-    return git(repository, "rev-parse", "HEAD");
-  }
-  writeFileSync(join(repository, "subject.txt"), "before\n");
-  writeFileSync(join(repository, "elsewhere.txt"), "original\n");
-  const base = commit("base");
-  git(repository, "switch", "-qc", "subject");
-  writeFileSync(join(repository, "subject.txt"), "before\nadded\n");
-  const subject = commit("subject additions");
-  git(repository, "switch", "-q", "main");
-  writeFileSync(join(repository, "elsewhere.txt"), "target\n");
-  const target = commit("unrelated target update");
-  git(repository, "switch", "-qc", "peer");
-  writeFileSync(join(repository, "elsewhere.txt"), "later wave\n");
-  const peer = commit("later target update");
-  git(repository, "switch", "-qc", "dependent", subject);
-  writeFileSync(join(repository, "subject.txt"), "before\nchanged by peer\n");
-  const dependent = commit("peer modifies the added line");
+  const { main: base, heads } = await importHistory(repository, {
+    "subject.txt": "before\n", "elsewhere.txt": "original\n",
+  }, {
+    subject: { files: { "subject.txt": "before\nadded\n" } },
+    target: { ref: "main", files: { "elsewhere.txt": "target\n" } },
+    peer: { from: "target", files: { "elsewhere.txt": "later wave\n" } },
+    dependent: { from: "subject", files: { "subject.txt": "before\nchanged by peer\n" } },
+  }, { checkout: "dependent" });
+  const [subject, target, peer, dependent] = [heads.subject!, heads.target!, heads.peer!, heads.dependent!];
   const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
   const integrated = await runner.integrate({ commit: target }, { commit: subject });
   if (!("commit" in integrated)) throw Error("The pinned target and subject should integrate");
@@ -113,13 +96,11 @@ test("reverts the integrated subject while preserving unrelated target and wave 
 
 test("reverts an added file and names peers skipped by the merge budget", async () => {
   const repository = mkdtempSync(join(tmpdir(), "footprint-revert-add-"));
-  git(repository, "init", "-qb", "main");
-  git(repository, "commit", "-q", "--allow-empty", "-m", "base");
-  const target = { commit: git(repository, "rev-parse", "HEAD") };
-  writeFileSync(join(repository, "added.txt"), "new file\n");
-  git(repository, "add", "added.txt");
-  git(repository, "commit", "-qm", "add");
-  const subject = { commit: git(repository, "rev-parse", "HEAD") };
+  const { main, heads } = await importHistory(repository, {}, { added: {
+    ref: "main", files: { "added.txt": "new file\n" },
+  } });
+  const target = { commit: main };
+  const subject = { commit: heads.added! };
   const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache(), mergeBudget: 4 });
   const integrated = await runner.integrate(target, subject);
   if (!("commit" in integrated)) throw Error("Expected the subject to integrate");
@@ -136,13 +117,11 @@ test("reverts an added file and names peers skipped by the merge budget", async 
 
 test("revert scenarios exclude the evaluated subject from the proposed later waves", async () => {
   const repository = mkdtempSync(join(tmpdir(), "footprint-revert-self-"));
-  git(repository, "init", "-qb", "main");
-  git(repository, "commit", "-q", "--allow-empty", "-m", "base");
-  const target = { commit: git(repository, "rev-parse", "HEAD") };
-  writeFileSync(join(repository, "added.txt"), "new file\n");
-  git(repository, "add", "added.txt");
-  git(repository, "commit", "-qm", "add");
-  const subject = { commit: git(repository, "rev-parse", "HEAD"), pr: 19 };
+  const { main, heads } = await importHistory(repository, {}, { added: {
+    ref: "main", files: { "added.txt": "new file\n" },
+  } });
+  const target = { commit: main };
+  const subject = { commit: heads.added!, pr: 19 };
   const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
   const waves = [{ wave: 1, pullRequests: [19] }];
   const report = await measureReverts(runner, target, subject, waves, () => subject, [], null);
@@ -152,19 +131,13 @@ test("revert scenarios exclude the evaluated subject from the proposed later wav
 
 test("a wave that edits a deleted file leaves its revert checkpoint unavailable", async () => {
   const repository = mkdtempSync(join(tmpdir(), "footprint-revert-delete-"));
-  git(repository, "init", "-qb", "main");
-  writeFileSync(join(repository, "conflict.txt"), "original\n");
-  git(repository, "add", "conflict.txt");
-  git(repository, "commit", "-qm", "base");
-  const target = { commit: git(repository, "rev-parse", "HEAD") };
-  git(repository, "switch", "-qc", "subject");
-  git(repository, "rm", "-q", "conflict.txt");
-  git(repository, "commit", "-qm", "delete file");
-  const subject = { commit: git(repository, "rev-parse", "HEAD") };
-  git(repository, "switch", "-q", "main");
-  writeFileSync(join(repository, "conflict.txt"), "peer edits file\n");
-  git(repository, "commit", "-qam", "edit");
-  const peer = { commit: git(repository, "rev-parse", "HEAD") };
+  const { main, heads } = await importHistory(repository, { "conflict.txt": "original\n" }, {
+    subject: { files: { "conflict.txt": null } },
+    peer: { ref: "main", files: { "conflict.txt": "peer edits file\n" } },
+  });
+  const target = { commit: main };
+  const subject = { commit: heads.subject! };
+  const peer = { commit: heads.peer! };
   const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
   const waves = [{ wave: 1, pullRequests: [75] }];
   const report = await measureReverts(runner, target, subject, waves, () => peer, [], null);
@@ -432,21 +405,15 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     const o256 = mkdtempSync(join(tmpdir(), "footprint-mt-o256-"));
     const w256 = mkdtempSync(join(tmpdir(), "footprint-mt-w256-"));
     git(o256, "init", "-q", "--bare", "--object-format=sha256", "-b", "main");
-    git(w256, "init", "-q", "--object-format=sha256", "-b", "main");
-    writeFileSync(join(w256, "g.txt"), lines("", -1));
-    git(w256, "add", "-A"); git(w256, "commit", "-q", "-m", "base"); git(w256, "push", "-q", o256, "main");
-    const h: Record<number, string> = {};
-    for (const [n, at] of [[1, 0], [2, 9]] as const) {
-      git(w256, "checkout", "-q", "-B", `b${n}`, "main");
-      writeFileSync(join(w256, "g.txt"), lines(`s${n}`, at));
-      git(w256, "commit", "-q", "-am", `pr ${n}`);
-      h[n] = git(w256, "rev-parse", "HEAD");
-      git(w256, "push", "-q", o256, `HEAD:refs/pull/${n}/head`);
-    }
+    const { heads } = await importHistory(w256, { "g.txt": lines("", -1) }, {
+      b1: { files: { "g.txt": lines("s1", 0) } },
+      b2: { files: { "g.txt": lines("s2", 9) } },
+    }, { objectFormat: "sha256" });
+    git(w256, "push", "-q", o256, "main", "b1:refs/pull/1/head", "b2:refs/pull/2/head");
     const c256 = mkdtempSync(join(tmpdir(), "footprint-mt-c256-"));
     git(c256, "clone", "-q", `file://${o256}`, ".");
     const r = mergeRunner({ repo: c256, fetch: true, cacheDir: cache() });
-    expect(await r.merge({ commit: h[1]!, pr: 1 }, { commit: h[2]!, pr: 2 })).toEqual({ result: "clean" });
+    expect(await r.merge({ commit: heads.b1!, pr: 1 }, { commit: heads.b2!, pr: 2 })).toEqual({ result: "clean" });
   });
 
   test("the fetch goes to the repository gh lists, not to origin when origin is a fork", async () => {
@@ -615,20 +582,17 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     const o = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-o-"));
     const w = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-w-"));
     git(o, "init", "-q", "--bare", "-b", "main");
-    git(w, "init", "-q", "-b", "main");
-    mkdirSync(join(w, "src"));
-    for (const f of ["a", "b", "c", "d"]) writeFileSync(join(w, "src", f), `${f}\n`);
-    git(w, "add", "-A"); git(w, "commit", "-q", "-m", "base"); git(w, "push", "-q", o, "main");
-    git(w, "checkout", "-q", "-b", "split");
-    mkdirSync(join(w, "one")); mkdirSync(join(w, "two"));
-    git(w, "mv", "src/a", "one/a"); git(w, "mv", "src/b", "one/b"); git(w, "mv", "src/c", "two/c"); git(w, "mv", "src/d", "two/d");
-    git(w, "commit", "-q", "-m", "split");
-    const s = git(w, "rev-parse", "HEAD");
-    git(w, "checkout", "-q", "-b", "add", "main");
-    writeFileSync(join(w, "src", "e"), "e\n");
-    git(w, "add", "-A"); git(w, "commit", "-q", "-m", "add");
-    const e = git(w, "rev-parse", "HEAD");
-    git(w, "push", "-q", o, `${s}:refs/pull/1/head`, `${e}:refs/pull/2/head`);
+    const { heads } = await importHistory(w, {
+      "src/a": "a\n", "src/b": "b\n", "src/c": "c\n", "src/d": "d\n",
+    }, {
+      split: { files: {
+        "src/a": null, "src/b": null, "src/c": null, "src/d": null,
+        "one/a": "a\n", "one/b": "b\n", "two/c": "c\n", "two/d": "d\n",
+      } },
+      add: { files: { "src/e": "e\n" } },
+    });
+    const [s, e] = [heads.split!, heads.add!];
+    git(w, "push", "-q", o, "main", "split:refs/pull/1/head", "add:refs/pull/2/head");
     const c = mkdtempSync(join(tmpdir(), "footprint-mt-dirsplit-c-"));
     git(c, "clone", "-q", `file://${o}`, ".");
     const m = await mergeRunner({ repo: c, fetch: true, cacheDir: cache() }).merge({ commit: s, pr: 1 }, { commit: e, pr: 2 });
