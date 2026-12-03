@@ -444,3 +444,25 @@ test("a stale evaluation cannot replace a report of the live head", async () => 
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
 });
+
+test("a delayed managed run cannot replace a later publication generation", async () => {
+  const issuer = "e".repeat(64);
+  const saved = (time: string, generation: string) =>
+    "# Footprint\n\n## Status and facts\n\n**Managed evidence.**\n\nEvaluated head `" + HEAD + "` · `" + time +
+    "`\n\n<!-- footprint:publication/1: " + issuer + " " + generation + " -->\n";
+  const existing: Comment = {
+    id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + saved("2026-12-02T08:08:06.123Z", "11 1 0"),
+  };
+  const w = world([existing]);
+  writeFileSync(w.report, saved("2026-12-02T08:09:06.123Z", "10 2 1"));
+  const old = await comment(w, [...run1, "--report", w.report]);
+  expect(old.status).not.toBe(0);
+  expect(validateAll(old.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+
+  writeFileSync(w.report, saved("2026-12-02T08:08:06.124Z", "11 1 1"));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  expect(w.state().comments[0]?.body).toContain("11 1 1 -->");
+});
