@@ -45,7 +45,8 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   const head = "b".repeat(40);
   const base = "c".repeat(40);
   const issuer = "d".repeat(64);
-  writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base, comments: [], calls: [] }));
+  const intermediate = "e".repeat(40);
+  writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base, headReads: [intermediate], comments: [], calls: [] }));
   const writeReport = (revision: string, phase: number) => writeFileSync(report,
     "# Footprint\n\n## Status and facts\n\nEvaluation evidence.\n\nEvaluated head `" + revision +
     "` · `2026-12-02T08:08:06.12" + phase + "Z`\n\n<!-- footprint:publication/1: " + issuer + " 10 1 " + phase + " -->\n");
@@ -70,6 +71,7 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(stale?.body).toContain("PR head moved since evaluation");
   expect(stale?.body).toContain(prior);
   expect(stale?.body).toContain(head);
+  expect(stale?.body).not.toContain(intermediate);
 
   writeReport(head, 1);
   const retry = run(head, "1");
