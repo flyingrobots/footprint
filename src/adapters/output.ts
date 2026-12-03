@@ -4,8 +4,9 @@
 // serves --human from the Markdown each result carries. It also defines the tool (its commands,
 // effects and the schemas it emits) and runs it, so the command handlers never see parley's Run.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/parley-emit";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { canonical, defineTool, main, sha256, type MainOptions, type Run } from "@flyingrobots/parley-emit";
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
@@ -662,7 +663,7 @@ export interface CliHooks {
  * the default command: `footprint <range>` names none, so it is named here unless the first
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
-export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
+export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks & MainOptions): Promise<number> {
   const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const boundary = credentialBoundary();
   const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
@@ -671,7 +672,8 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
   const after = dash === -1 ? [] : argv.slice(dash + 1);
   const args = own.filter((arg) => !writerFlags.has(arg));
   const named = args[0] === "comment" ? "comment" : "footprint";
-  const cwd = process.cwd();
+  const cwd = resolve(hooks.cwd ?? process.cwd());
+  const env = hooks.env ?? process.env;
   let preparationFailed = false;
   if (named === "footprint" && !own.some((arg) => arg === "--schema" || arg === "--help" || arg === "-h")) {
     try { await hooks.prepareCredentials([...args, ...after], cwd, boundary.detector); }
@@ -680,7 +682,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
   // Parley collects declared values before writing the receipt head. Only measured matching
   // values present in the invocation or receipt location enter this private environment copy.
   const invocationSecrets = boundary.invocationSecrets([
-    ...argv, cwd, process.env.XDG_STATE_HOME ?? "", process.env.HOME ?? "", process.env.PARLEY_SESSION ?? "",
+    ...argv, cwd, env.XDG_STATE_HOME ?? "", hooks.home ?? homedir(), hooks.session ?? env.PARLEY_SESSION ?? "",
   ]);
   const secretNames = Object.keys(invocationSecrets);
   const validate = boundary.hasMatches() ? await redactedResultValidator() : undefined;
@@ -743,8 +745,8 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       throw new Error(boundary.redactText(error instanceof Error ? error.message : String(error)));
     }
   }, {
-    inputs: hooks.inputs,
+    ...hooks,
     resolved: async (args, command) => boundary.project(await hooks.resolved(args, command)).value as Record<string, unknown>,
-    ...(secretNames.length === 0 ? {} : { env: { ...process.env, ...invocationSecrets } }),
+    ...(secretNames.length === 0 ? {} : { env: { ...env, ...invocationSecrets } }),
   });
 }
