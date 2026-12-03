@@ -286,3 +286,18 @@ test("does not attach an unused workspace declaration to an unrelated Cargo memb
   expect(result.dependencies).toMatchObject([{ name: "syn", reason: "exact_version_unavailable" }]);
   expect(result.dependencies[0]?.locked).toBeUndefined();
 });
+
+test("npm workspace configuration cannot override an observed private route", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ workspaces: ["apps/*"] })],
+    ["head:.npmrc", "@example:registry=https://packages.example.invalid/\nomit-lockfile-registry-resolved=true\n"],
+    ["head:apps/demo/.npmrc", "@example:registry=https://registry.npmjs.org/\n"],
+    ["head:apps/demo/package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "1.2.3" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "apps/demo/package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "exact_version_unavailable" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
