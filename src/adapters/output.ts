@@ -521,7 +521,7 @@ export interface CommandContext {
   /** `--dry-run`: report what would be written, write nothing. */
   readonly dryRun: boolean;
   readonly credentials: CredentialDetector;
-  readonly redactTestEvidence: (evidence: TestComparisonResult) => (text: string) => string;
+  readonly redactTestEvidence: (range: string, evidence: TestComparisonResult) => (text: string) => string;
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
@@ -666,7 +666,7 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
         case "test_results":
           human.testResults = r.markdown;
           emit(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: numberCaptions(r.markdown) },
-            boundary.distinctRedactor(JSON.stringify(r.evidence)));
+            boundary.distinctRedactor(JSON.stringify([r.range, r.evidence])));
           return;
         case "comment":
           human.comment = r.outcome;
@@ -776,7 +776,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     cwd: run.cwd,
     dryRun: run.dryRun,
     credentials: boundary.detector,
-    redactTestEvidence: (evidence) => boundary.distinctRedactor(JSON.stringify(evidence)),
+    redactTestEvidence: (range, evidence) => boundary.distinctRedactor(JSON.stringify([range, evidence])),
   });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {
     const ctx = context(run);

@@ -405,7 +405,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
     baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
-  const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(testEvidence);
+  const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(range, testEvidence);
   if (testEvidence !== undefined) {
     out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
   }

@@ -46,7 +46,8 @@ export function credentialBoundary() {
     while (scope.includes(prefix) || values.some((value) => prefix.includes(value))) {
       prefix = `hidden-${++suffix}-`;
     }
-    const labels = new Map(values.map((value, index) => [value, prefix + (index + 1)]));
+    // The closing delimiter keeps a replacement distinguishable from a literal digit beside it.
+    const labels = new Map(values.map((value, index) => [value, `${prefix}${index + 1}-end`]));
     const matches = new RegExp(values.map((value) => RegExp.escape(value)).join("|"), "g");
     return (text) => text.replace(matches, (value) => labels.get(value) ?? value);
   }
