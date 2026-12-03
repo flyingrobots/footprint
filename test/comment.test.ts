@@ -12,6 +12,7 @@ import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parseChangelog, rowLine } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
+import { showObservedHead } from "../src/report-freshness.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -465,4 +466,17 @@ test("a delayed managed run cannot replace a later publication generation", asyn
   writeFileSync(w.report, saved("2026-12-02T08:08:06.124Z", "11 1 1"));
   expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
   expect(w.state().comments[0]?.body).toContain("11 1 1 -->");
+});
+
+
+test("reusing a saved report replaces a prior movement notice", () => {
+  const evaluation = { head: HEAD, evaluatedAt: "2026-12-02T08:07:06.123Z" };
+  const third = "c".repeat(40);
+  const report = "# Footprint\n\nEvaluated head `" + HEAD + "` · `" + evaluation.evaluatedAt + "`\n";
+  const first = showObservedHead(report, evaluation, NEXT_HEAD);
+  const second = showObservedHead(first, evaluation, third);
+  expect(second.match(/PR head moved since evaluation/g)).toHaveLength(1);
+  expect(second).toContain(third);
+  expect(second).not.toContain(NEXT_HEAD);
+  expect(showObservedHead(second, evaluation, HEAD)).toBe(report);
 });
