@@ -201,12 +201,14 @@ pinned head. A missing base or mention observation remains explicit.
 
 The source patterns cover `process.env.NAME`, `Bun.env.NAME`, `std::env::var("NAME")`,
 `os.getenv("NAME")`, `os.environ["NAME"]`, and long flags in recognized Commander, Clap and argparse
-definitions. The scanner follows literal source patterns. Runtime-computed names and indirect reads
-are outside the scan. The result contains names and locations only.
+definitions. For example, Commander accepts the long alias in `-p, --port <value>`. The scan skips
+computed names, indirect reads, JavaScript template literals and JSX expressions. The result
+contains names and locations only.
 
 ### `footprint.overlap` 2.9.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.9.0
+The overlap result follows the blast radius and any applicable additional results. Its schema is
+`footprint.overlap` 2.9.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 

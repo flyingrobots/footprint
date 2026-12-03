@@ -290,7 +290,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contributions === undefined ? {} : { contributions }),
     ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
-  // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
+  // Cross-pull-request overlap follows the blast radius and applicable additional results.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const gh = ghFor(ctx.cwd);
   const overlap = await crossPullRequest(ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });

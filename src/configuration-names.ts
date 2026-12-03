@@ -47,7 +47,64 @@ function literalEnd(text: string, start: number, delimiter: string): number {
   return text.length;
 }
 
-function lex(text: string, language: Language): readonly Token[] {
+function templateEnd(text: string, start: number): number {
+  const expressions: number[] = [];
+  let index = start + 1;
+  while (index < text.length) {
+    const character = text[index];
+    const depth = expressions.at(-1);
+    if (character === "\\") {
+      index += 2;
+      continue;
+    }
+    if (depth === undefined || depth === 0) {
+      if (character === "`") {
+        if (depth === undefined) return index + 1;
+        expressions.pop();
+      } else if (text.startsWith("${", index)) {
+        expressions.push(1);
+        index += 2;
+        continue;
+      }
+    } else if (character === "`") {
+      expressions.push(0);
+    } else if (character === '"' || character === "'") {
+      index = literalEnd(text, index + 1, character) + 1;
+      continue;
+    } else if (character === "{") {
+      expressions[expressions.length - 1] = depth + 1;
+    } else if (character === "}") {
+      if (depth === 1) expressions.pop();
+      else expressions[expressions.length - 1] = depth - 1;
+    } else if (text.startsWith("/*", index)) {
+      index = blockEnd(text, index, false);
+      continue;
+    } else if (text.startsWith("//", index)) {
+      const end = text.indexOf("\n", index);
+      index = end === -1 ? text.length : end;
+      continue;
+    }
+    index += 1;
+  }
+  return text.length;
+}
+
+function jsxEnd(text: string, start: number): number {
+  const tag = /<\/?(?:[A-Za-z][\w.:-]*\b|(?=>))[^<>]*>/g;
+  tag.lastIndex = start;
+  const first = tag.exec(text);
+  if (first?.index !== start || first[0].startsWith("</")) return start;
+  if (first[0].endsWith("/>")) return tag.lastIndex;
+  let depth = 1;
+  for (let match = tag.exec(text); match !== null; match = tag.exec(text)) {
+    if (match[0].startsWith("</")) depth -= 1;
+    else if (!match[0].endsWith("/>")) depth += 1;
+    if (depth === 0) return tag.lastIndex;
+  }
+  return start;
+}
+
+function lex(text: string, language: Language, jsx: boolean): readonly Token[] {
   const tokens: Token[] = [];
   const word = /[A-Za-z_$][A-Za-z0-9_$]*/y;
   const raw = /r(#*)"/y;
@@ -87,7 +144,20 @@ function lex(text: string, language: Language): readonly Token[] {
         continue;
       }
     }
-    if (first === '"' || first === "'" || (first === "`" && language === "javascript")) {
+    if (language === "javascript" && first === "`") {
+      tokens.push({ kind: "punctuation", text: "quoted", line: startingLine });
+      consume(templateEnd(text, index));
+      continue;
+    }
+    if (jsx && first === "<") {
+      const end = jsxEnd(text, index);
+      if (end > index) {
+        tokens.push({ kind: "punctuation", text: "markup", line: startingLine });
+        consume(end);
+        continue;
+      }
+    }
+    if (first === '"' || first === "'") {
       // A Rust lifetime starts with an apostrophe and has no matching single quote.
       if (language === "rust" && first === "'" && /^'[A-Za-z_][\w]*(?![\w'])/.test(text.slice(index, index + 96))) {
         consume(index + 1);
@@ -96,7 +166,7 @@ function lex(text: string, language: Language): readonly Token[] {
       const delimiter = language === "python" && text.startsWith(first.repeat(3), index) ? first.repeat(3) : first;
       const start = index + delimiter.length;
       const close = literalEnd(text, start, delimiter);
-      if (close < text.length && first !== "`" && delimiter.length === 1) {
+      if (close < text.length && delimiter.length === 1) {
         tokens.push({ kind: "literal", text: text.slice(start, close), line: startingLine });
       } else {
         tokens.push({ kind: "punctuation", text: "quoted", line: startingLine });
@@ -130,7 +200,7 @@ function lex(text: string, language: Language): readonly Token[] {
 export function configurationNames(path: string, text: string): readonly ConfigurationName[] {
   const language = languageAt(path);
   if (language === null) return [];
-  const tokens = lex(text, language);
+  const tokens = lex(text, language, /\.[jt]sx$/i.test(path));
   const found: ConfigurationName[] = [];
   function matches(index: number, pattern: readonly string[]): boolean {
     return pattern.every((part, offset) => {
@@ -144,11 +214,36 @@ export function configurationNames(path: string, text: string): readonly Configu
       found.push({ name: token.text, kind: "environment", line: token.line });
     }
   }
-  function flag(index: number, prefix = "--"): void {
+  function endsArgument(index: number): boolean {
+    return matches(index, [","]) || matches(index, [")"]);
+  }
+  function flag(index: number, form: "commander" | "clap" | "argparse"): void {
     const token = tokens[index];
     if (token?.kind !== "literal") return;
-    const name = (prefix === "" ? "--" + token.text : token.text).match(/^--[a-zA-Z][a-zA-Z0-9-]*(?=\s|,|$)/)?.[0];
-    if (name !== undefined) found.push({ name, kind: "flag", line: token.line });
+    if (form === "commander") {
+      for (const match of token.text.matchAll(/(?:^|[\s,|])(--[a-zA-Z][a-zA-Z0-9-]*)(?=\s|,|\||$)/g)) {
+        const name = match[1];
+        if (name !== undefined) found.push({ name, kind: "flag", line: token.line });
+      }
+      return;
+    }
+    const name = form === "clap" ? "--" + token.text : token.text;
+    if (/^--[a-zA-Z][a-zA-Z0-9-]*$/.test(name)) found.push({ name, kind: "flag", line: token.line });
+  }
+  function pythonWrite(index: number): boolean {
+    if (matches(index + 6, ["="])) return true;
+    if (!matches(index + 6, [","]) && !matches(index + 6, [")"])) return false;
+    const line = tokens[index]?.line;
+    for (let cursor = index - 1; cursor >= 0 && tokens[cursor]?.line === line; cursor -= 1) {
+      if (matches(cursor, [";"])) break;
+      if (["=", "return", "if", "for", "in", "lambda"].some((word) => matches(cursor, [word]))) return false;
+      if (matches(cursor, ["("]) && tokens[cursor - 1]?.kind === "word") return false;
+    }
+    for (let cursor = index + 6; cursor < tokens.length && tokens[cursor]?.line === line; cursor += 1) {
+      if (matches(cursor, [";"])) break;
+      if (matches(cursor, ["="])) return true;
+    }
+    return false;
   }
   for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word") continue;
@@ -156,23 +251,26 @@ export function configurationNames(path: string, text: string): readonly Configu
     if (language === "javascript") {
       if (["process", "Bun"].includes(token.text) && before !== "." && before !== "?." && before !== "delete" &&
         matches(index + 1, [".", "env", "."]) && !matches(index + 5, ["="])) environment(index + 4, "word");
-      if (before === "." && ["option", "requiredOption"].includes(token.text) && matches(index + 1, ["("])) flag(index + 2);
-      if (before === "new" && matches(index, ["Option", "("])) flag(index + 2);
+      if (before === "." && ["option", "requiredOption"].includes(token.text) && matches(index + 1, ["("]) &&
+        endsArgument(index + 3)) flag(index + 2, "commander");
+      if (before === "new" && matches(index, ["Option", "("]) && endsArgument(index + 3)) flag(index + 2, "commander");
     } else if (language === "rust") {
-      if (matches(index, ["std", "::", "env", "::", "var", "("])) environment(index + 6, "literal");
-      if (before === "." && matches(index, ["long", "("])) flag(index + 2, "");
+      if (matches(index, ["std", "::", "env", "::", "var", "("]) && endsArgument(index + 7)) environment(index + 6, "literal");
+      if (before === "." && matches(index, ["long", "("]) && endsArgument(index + 3)) flag(index + 2, "clap");
       if (matches(index - 2, ["#", "[", "arg", "("])) {
         for (let attribute = index + 2; attribute < tokens.length && !matches(attribute, ["]"]); attribute += 1) {
-          if (matches(attribute, ["long", "="])) flag(attribute + 2, "");
+          if (matches(attribute, ["long", "="]) && endsArgument(attribute + 3)) flag(attribute + 2, "clap");
         }
       }
     } else {
-      if (before !== "." && matches(index, ["os", ".", "getenv", "("])) environment(index + 4, "literal");
+      if (before !== "." && matches(index, ["os", ".", "getenv", "("]) && endsArgument(index + 5)) {
+        environment(index + 4, "literal");
+      }
       if (before !== "." && before !== "del" && matches(index, ["os", ".", "environ", "["]) &&
-        matches(index + 5, ["]"]) && !matches(index + 6, ["="])) environment(index + 4, "literal");
+        matches(index + 5, ["]"]) && !pythonWrite(index)) environment(index + 4, "literal");
       if (before === "." && matches(index, ["add_argument", "("])) {
         for (let argument = index + 2; tokens[argument]?.kind === "literal"; argument += 2) {
-          flag(argument);
+          if (endsArgument(argument + 1)) flag(argument, "argparse");
           if (!matches(argument + 1, [","])) break;
         }
       }
