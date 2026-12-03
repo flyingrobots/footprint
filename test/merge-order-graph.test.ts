@@ -6,7 +6,7 @@ import { renderOverlap } from "../src/render.ts";
 setDefaultTimeout(0);
 
 const pulls = [
-  { number: 2, title: "Parent", isDraft: false, files: ["parent.ts"], headBranch: "feature/parent", baseBranch: "main", crossRepository: false },
+  { number: 2, title: "Parent", isDraft: false, files: ["parent.ts"], headBranch: "feature/parent", baseBranch: "release/4.x", crossRepository: false },
   { number: 3, title: "Evaluated", isDraft: false, files: ["subject.ts"], headBranch: "feature/subject", baseBranch: "feature/parent", crossRepository: false },
   { number: 4, title: "Child", isDraft: false, files: ["conflict.ts"], headBranch: "feature/child", baseBranch: "feature/subject", crossRepository: false },
   { number: 5, title: "Peer", isDraft: false, files: ["conflict.ts"], headBranch: "feature/peer", baseBranch: "main", crossRepository: false },
@@ -14,12 +14,13 @@ const pulls = [
 ];
 
 function diagrams(markdown: string): string[] {
-  return [...markdown.matchAll(/```mermaid\n(gitGraph\n[\s\S]*?)\n```/g)].map((match) => match[1] ?? "");
+  return [...markdown.matchAll(/```mermaid\n([\s\S]*?gitGraph\n[\s\S]*?)\n```/g)].map((match) => match[1] ?? "");
 }
 
 test("draws the stack order and highlights the evaluated PR", () => {
   const markdown = numberCaptions(renderOverlap(computeOverlap(["subject.ts"], pulls.slice(0, 3), { self: 3 })), true);
   expect(diagrams(markdown)).toEqual([[
+    "---", "config:", "  gitGraph:", "    mainBranchName: stack-base", "---",
     "gitGraph",
     '    commit id:"Stack base"',
     "    branch pr-2",
@@ -30,6 +31,7 @@ test("draws the stack order and highlights the evaluated PR", () => {
     '    commit id:"PR 4"',
   ].join("\n")]);
   expect(markdown).toContain("| Figure 1 | Verified pull request stack order.");
+  expect(markdown).toContain("The stack-base node is schematic");
 });
 
 test("shows proposed waves on independent branches and excludes unrelated peers", () => {
@@ -37,12 +39,13 @@ test("shows proposed waves on independent branches and excludes unrelated peers"
   const figures = diagrams(markdown);
   expect(figures).toHaveLength(2);
   expect(figures[1]).toBe([
+    "---", "config:", "  gitGraph:", "    mainBranchName: wave-proposal", "---",
     "gitGraph",
     '    commit id:"Wave proposal"',
-    "    checkout main",
+    "    checkout wave-proposal",
     "    branch pr-4",
     '    commit id:"PR 4" tag:"Wave 1"',
-    "    checkout main",
+    "    checkout wave-proposal",
     "    branch pr-5",
     '    commit id:"PR 5" tag:"Wave 2"',
   ].join("\n"));
