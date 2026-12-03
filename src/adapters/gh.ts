@@ -95,7 +95,8 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
 
   const allowance = opts.allowance ?? remoteAllowance(opts.remoteBudget);
   const remote = ghRemote(location, cwd, {
-    allowance,
+    ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
+    ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }),
     timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
   });
   const rateLimit = () => remote.rateLimit();
