@@ -310,6 +310,25 @@ fn normalize(ir: &WesleyIR) -> Result<Vec<Contract>, String> {
 }
 
 fn validate(rule: &Rule, definitions: &BTreeMap<String, Rule>) -> Result<(), String> {
+    // These are alternative structural declarations. Predicates can be combined
+    // explicitly with `all` so each target projects the same conjunction.
+    let declared_shapes = [
+        rule.kinds.is_some(),
+        rule.reference.is_some(),
+        rule.literal.is_some(),
+        rule.choices.is_some(),
+    ];
+    if declared_shapes
+        .into_iter()
+        .filter(|declared| *declared)
+        .count()
+        > 1
+    {
+        return Err(
+            "choose one of kinds, reference, literal or choices; use all for their conjunction"
+                .into(),
+        );
+    }
     if let Some(names) = &rule.required {
         ensure_distinct(names.iter().map(String::as_str), "required property")?;
     }
@@ -447,6 +466,20 @@ mod tests {
             1,
         );
         rejects(&source, "undeclared input field 'unsupported'")
+    }
+
+    #[test]
+    fn rejects_ambiguous_structural_siblings() -> Result<(), Box<dyn std::error::Error>> {
+        let source = SOURCE.replacen(
+            "{reference: \"lineRange\"}",
+            "{reference: \"lineRange\", literal: {text: \"ready\"}}",
+            1,
+        );
+        assert_ne!(source, SOURCE);
+        rejects(
+            &source,
+            "choose one of kinds, reference, literal or choices",
+        )
     }
 
     #[test]

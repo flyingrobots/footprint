@@ -116,32 +116,6 @@ impl<'a> Projection<'a> {
             (Shape::Unknown, self.partial(rule)?)
         };
 
-        if rule.kinds.is_some() {
-            if let Some(reference) = &rule.reference {
-                tests.push(self.test_schema(Shape::Reference(self.binding(reference))));
-            }
-            if let Some(value) = &rule.literal {
-                tests.push(self.test_schema(self.union(
-                    &self.literal(value)?,
-                    false,
-                    value.null_value == Some(true),
-                )));
-            }
-            if let Some(values) = &rule.choices {
-                let choices = values
-                    .iter()
-                    .map(|value| self.literal(value))
-                    .collect::<Result<Vec<_>>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                tests.push(self.test_schema(self.union(
-                    &choices,
-                    false,
-                    values.iter().any(|value| value.null_value == Some(true)),
-                )));
-            }
-        }
         if let Some(group) = &rule.all {
             tests.push(Test::All(self.group_test(group)?));
         }
