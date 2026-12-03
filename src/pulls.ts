@@ -75,7 +75,11 @@ export async function listOpenPullRequests(gh: GhPort, limit: number = LIST_LIMI
 }
 
 /** Match the overlap's file snapshot and confirm stack identity in the later branch listing. */
-export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: number | null; readonly stack: PullStack | null } {
+export function pullContext(pulls: Pulls, head: RangeHead): {
+  readonly self: number | null;
+  readonly stack: PullStack | null;
+  readonly draft?: boolean;
+} {
   const self = underReview(pulls.pullRequests, head);
   const latest = pulls.branchSnapshot;
   if (self === null || latest === null) return { self, stack: null };
@@ -91,7 +95,8 @@ export function pullContext(pulls: Pulls, head: RangeHead): { readonly self: num
   const stack = matches.length === 1 && matches[0] === self && branchAgrees && !uncertainPeer && (!alternate || exact)
     ? pullStack(latest, self, latest.length >= pulls.limit)
     : null;
-  return { self, stack };
+  const draft = exact && branchAgrees && matches.length === 1 && matches[0] === self ? match?.isDraft : undefined;
+  return { self, stack, ...(draft === undefined ? {} : { draft }) };
 }
 
 

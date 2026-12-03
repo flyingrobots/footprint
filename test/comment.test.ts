@@ -1,25 +1,31 @@
 // One Footprint comment per pull request (flyingrobots/footprint#59, CM-1 to CM-4 in
-// docs/topics/comment/test-plan.md). The CLI cases run `footprint comment` against the stand-in
-// `gh` in test/fixtures/fake-gh, which keeps the pull request's comments in a JSON file and logs
-// every call; the Changelog's shape and its escaping are pure and tested without it.
-import { describe, expect, test, setDefaultTimeout } from "bun:test";
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+// docs/topics/comment/test-plan.md). The comment runner uses the production CLI adapter and
+// validates its output with the real schemas. File reads and GitHub state are in memory.
+import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { SCHEMAS } from "@flyingrobots/parley-emit";
-import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parseChangelog, rowLine } from "../src/comment.ts";
+import { SCHEMAS, type MainOptions } from "@flyingrobots/parley-emit";
+import { runCli, type CliHooks } from "../src/adapters/output.ts";
+import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, commentCommand, parseChangelog, rowLine, type PullComment } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
 import { showObservedHead } from "../src/report-freshness.ts";
+import { compose } from "../src/footprint.ts";
+import { compositionSections } from "../src/render.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
+import type { GhPort } from "../src/ports/index.ts";
+import { memoryGh } from "./fakes/gh.ts";
+import { fixedClock, memoryFiles } from "./fakes/system.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
 
 const ROOT = resolve(import.meta.dir, "..");
-const FAKE_GH = join(import.meta.dir, "fixtures", "fake-gh");
+const SCRATCH = mkdtempSync(join(tmpdir(), "footprint-comment-"));
+afterAll(() => rmSync(SCRATCH, { recursive: true, force: true }));
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
 const NEXT_HEAD = "fedcba9876543210fedcba9876543210fedcba98";
 
@@ -42,36 +48,85 @@ function validateAll(text: string, stream: string): Line[] {
   });
 }
 
-interface Comment { id: number; login: string; body: string; created_at: string }
 type Readback = "match" | "crlf" | "truncated" | "altered" | "missing";
-interface State { login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; readback?: Readback }
+type CommentCall = { kind: "create" | "update" | "read"; number: number };
 
-function world(comments: Comment[] = [], login = "me", readback: Readback = "match") {
-  const dir = mkdtempSync(join(tmpdir(), "footprint-comment-"));
-  const statePath = join(dir, "gh-state.json");
-  writeFileSync(statePath, JSON.stringify({ login, head: HEAD, pr: 7, comments, calls: [], readback } satisfies State));
+function world(comments: PullComment[] = [], login = "me", readback: Readback = "match") {
+  const dir = mkdtempSync(join(SCRATCH, "world-"));
   const report = join(dir, "report.md");
-  writeFileSync(report, "## Footprint\n\n**1 file, +1/-0** · `origin/main...origin/x`\n");
-  const state = () => JSON.parse(readFileSync(statePath, "utf8")) as State;
-  const setHead = (h: string) => writeFileSync(statePath, JSON.stringify({ ...state(), head: h }));
-  return { dir, statePath, report, state, setHead };
-}
-
-/** A PATH holding the stand-in gh and bun, and nothing else; or bun alone when `gh` is false. */
-function pathFor(gh: boolean): string {
-  const bin = mkdtempSync(join(tmpdir(), "footprint-comment-bin-"));
-  symlinkSync(process.execPath, join(bin, "bun"));
-  return gh ? `${FAKE_GH}:${bin}` : bin;
+  let reportText = "## Footprint\n\n**1 file, +1/-0** · `origin/main...origin/x`\n";
+  let head = HEAD;
+  let stored: PullComment[] = comments;
+  const calls: CommentCall[] = [];
+  const backing = memoryGh({ comments, login, pr: 7 });
+  const gh: GhPort = {
+    ...backing,
+    async headCommit(n) { return n === 7 ? head : backing.headCommit(n); },
+    async createComment(number, body) {
+      calls.push({ kind: "create", number });
+      return backing.createComment(number, body);
+    },
+    async updateComment(number, body) {
+      calls.push({ kind: "update", number });
+      return backing.updateComment(number, body);
+    },
+    async commentBody(number) {
+      calls.push({ kind: "read", number });
+      const body = await backing.commentBody(number);
+      if (typeof body !== "string") return body;
+      switch (readback) {
+        case "match": return body;
+        case "crlf": return body.replace(/\n/g, "\r\n");
+        case "truncated": return body.slice(0, -5);
+        case "altered": return "X" + body.slice(1);
+        case "missing": return { code: "gh.remote_failed", reason: "gh: Not Found (HTTP 404)" };
+      }
+    },
+  };
+  return {
+    dir, report, gh,
+    get reportText() { return reportText; },
+    writeReport: (value: string) => { reportText = value; },
+    setHead: (value: string) => { head = value; },
+    state: () => ({ comments: stored, calls: [...calls] }),
+    async refresh() {
+      const latest = await backing.comments(7);
+      if ("code" in latest) throw new Error(latest.reason);
+      stored = [...latest];
+    },
+  };
 }
 
 async function comment(w: ReturnType<typeof world>, args: string[], opts: { gh?: boolean } = {}) {
-  const env = { ...process.env, PATH: pathFor(opts.gh ?? true), FAKE_GH_STATE: w.statePath, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")) };
-  const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), "comment", ...args], { cwd: w.dir, env, stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  let stdout = "";
+  let stderr = "";
+  const hooks: CliHooks & MainOptions = {
+    cwd: w.dir,
+    env: { XDG_STATE_HOME: join(w.dir, "receipts") },
+    stdout: { write: (line) => { stdout += line; } },
+    stderr: { write: (line) => { stderr += line; } },
+    history: null,
+    inputs: () => [],
+    resolved: async (resolvedArgs, command) => ({ command, args: resolvedArgs }),
+    async prepareCredentials() { throw new Error("The comment fixture entered credential preparation"); },
+  };
+  const status = await runCli(
+    ["comment", ...args],
+    {
+      async footprint() { throw new Error("The comment fixture entered the wrong command"); },
+      comment: (ctx, resolvedArgs) => commentCommand(ctx, resolvedArgs, {
+        files: memoryFiles({ [w.report]: w.reportText }),
+        clock: fixedClock(Date.now()),
+        gh: opts.gh === false ? null : w.gh,
+      }),
+    },
+    hooks,
+  );
+  await w.refresh();
   return { stdout, stderr, status };
 }
 
-const writes = (s: State) => s.calls.filter((c) => c.args.includes("--method"));
+const writes = (s: ReturnType<ReturnType<typeof world>["state"]>) => s.calls.filter((call) => call.kind !== "read");
 const changelogRows = (body: string) => {
   const at = body.lastIndexOf(CHANGELOG_OPEN);
   return body.slice(at).split("\n").filter((l) => l.startsWith("| ") && !CHANGELOG_HEADER.includes(l));
@@ -84,7 +139,7 @@ test("a fresh posting runner compares the saved comment and honors explicit Chan
     open: null, intersecting: null, exportsAdded: null, exportsRemoved: null, exportsChanged: null, receipt: null,
   };
   const write = (w: ReturnType<typeof world>, value: ReportSummary) =>
-    writeFileSync(w.report, "# Footprint\n\nSaved report.\n\n" + encodeSummary(value) + "\n");
+    w.writeReport("# Footprint\n\nSaved report.\n\n" + encodeSummary(value) + "\n");
   const args = (w: ReturnType<typeof world>) => ["7", "--report", w.report, "--reason", "Review"];
   const first = world();
   write(first, summary);
@@ -104,7 +159,7 @@ test("a fresh posting runner compares the saved comment and honors explicit Chan
   expect(changelogRows(updated.body).at(-1)).toContain("Comparison target changed. Added lines 12 → 13");
   expect(decodeSummary(updated.body)).toEqual(nextSummary);
 
-  writeFileSync(fresh.report, "# Footprint\n\nAn older renderer.\n");
+  fresh.writeReport("# Footprint\n\nAn older renderer.\n");
   expect((await comment(fresh, args(fresh))).status).toBe(0);
   expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Previous report baseline unavailable");
   expect((await comment(fresh, [...args(fresh), "--change", "Manual observation"])).status).toBe(0);
@@ -118,8 +173,7 @@ test("verifies saved comment contents by id and keeps a successful write result"
     expect(run.status).toBe(0);
     const stored = w.state().comments[0];
     if (stored === undefined) throw Error("Expected a successful comment write");
-    const reads = w.state().calls.filter(({ args }) =>
-      !args.includes("--method") && args.includes(`repos/{owner}/{repo}/issues/comments/${stored.id}`));
+    const reads = w.state().calls.filter(({ kind, number }) => kind === "read" && number === stored.id);
     expect(reads).toHaveLength(1);
     expect(writes(w.state())).toHaveLength(1);
     const warnings = validateAll(run.stderr, "stderr");
@@ -150,7 +204,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(body.split("\n")[0]).toBe(MARKER);
     expect(body).toContain("**1 file, +1/-0**");
     expect(changelogRows(body)).toHaveLength(1);
-    expect(writes(s).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST"]);
+    expect(writes(s).map((c) => c.kind)).toEqual(["create"]);
     const result = validateAll(r.stdout, "stdout").find((l) => l.event === "result")!;
     expect(result).toMatchObject({ pull_request: 7, action: "created", adopted: false, dry_run: false, head_sha: HEAD.slice(0, 7), comment: { id: s.comments[0]!.id } });
   });
@@ -179,7 +233,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     const before = w.state().comments.find((c) => c.body.startsWith(MARKER))!;
     const firstRows = changelogRows(before.body);
     w.setHead(NEXT_HEAD);
-    writeFileSync(w.report, "## Footprint\n\n**2 files, +3/-1** · `origin/main...origin/x`\n");
+    w.writeReport("## Footprint\n\n**2 files, +3/-1** · `origin/main...origin/x`\n");
     const second = await comment(w, ["7", "--report", w.report, "--change", "One more file", "--reason", "New commits pushed", "--remarks", "Review fix"]);
     expect(second.status).toBe(0);
     const s = w.state();
@@ -193,7 +247,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toBe(firstRows[0]!);
     expect(rows[1]).toContain(`| ${NEXT_HEAD.slice(0, 7)} | One more file | New commits pushed | Review fix |`);
-    expect(writes(s).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST", "PATCH"]);
+    expect(writes(s).map((c) => c.kind)).toEqual(["create", "update"]);
     for (const r of [first, second]) { validateAll(r.stdout, "stdout"); validateAll(r.stderr, "stderr"); }
     const result = validateAll(second.stdout, "stdout").find((l) => l.event === "result")!;
     expect(result).toMatchObject({ action: "updated", adopted: false, changelog: { rows: 2, carried: 1, dropped: 0 } });
@@ -223,7 +277,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatch(/\| none Adopted an earlier Footprint comment[^|]*\|$/);
     expect(writes(s)).toHaveLength(1);
-    expect(writes(s)[0]!.args).toContain("repos/{owner}/{repo}/issues/comments/11");
+    expect(writes(s)[0]).toEqual({ kind: "update", number: 11 });
     expect(validateAll(r.stdout, "stdout").find((l) => l.event === "result")).toMatchObject({ action: "updated", adopted: true });
   });
 
@@ -235,7 +289,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(state.comments).toHaveLength(1);
     expect(state.comments[0]).toMatchObject({ id: 21 });
     expect(state.comments[0]?.body).toStartWith(MARKER);
-    expect(writes(state)[0]?.args).toContain("PATCH");
+    expect(writes(state)[0]?.kind).toBe("update");
   });
 
   test("adopting a report whose marker is missing preserves its Changelog", async () => {
@@ -275,7 +329,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     expect(s.comments).toHaveLength(2);
     expect(s.comments[0]!.body).toBe("## Footprint\n\ntheirs");
     expect(s.comments[1]!.body.split("\n")[0]).toBe(MARKER);
-    expect(writes(s).map((c) => c.args[c.args.indexOf("--method") + 1])).toEqual(["POST"]);
+    expect(writes(s).map((c) => c.kind)).toEqual(["create"]);
   });
 
   // CM-3c
@@ -283,8 +337,8 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
     const rows = Array.from({ length: 300 }, (_, i) => rowLine({ timestamp: "2026-11-01T00:00:00Z", sha: "abcdef0", change: `change ${i} ${"c".repeat(80)}`, reason: "New commits pushed", remarks: "r".repeat(60) }));
     const old = buildComment("## Footprint\n\nold", { rows: [], dropped: 0 }, rows[0]!).body.replace(rowLine({ timestamp: "2026-11-01T00:00:00Z", sha: "abcdef0", change: `change 0 ${"c".repeat(80)}`, reason: "New commits pushed", remarks: "r".repeat(60) }), rows.join("\n"));
     const w = world([{ id: 40, login: "me", body: old, created_at: "2026-11-20T00:00:00Z" }]);
-    writeFileSync(w.report, `## Footprint\n\n${"x".repeat(COMMENT_REPORT_LIMIT - 20)}`);
-    expect(readFileSync(w.report, "utf8").length).toBeLessThanOrEqual(COMMENT_REPORT_LIMIT);
+    w.writeReport(`## Footprint\n\n${"x".repeat(COMMENT_REPORT_LIMIT - 20)}`);
+    expect(w.reportText.length).toBeLessThanOrEqual(COMMENT_REPORT_LIMIT);
     const r = await comment(w, [...run1, "--report", w.report]);
     expect(r.status).toBe(0);
     const body = w.state().comments[0]!.body;
@@ -296,7 +350,7 @@ describe("the Footprint comment (flyingrobots/footprint#59)", () => {
   // CM-3d
   test("a report too long to leave room for one row is an error and nothing is written", async () => {
     const w = world();
-    writeFileSync(w.report, "y".repeat(65500));
+    w.writeReport("y".repeat(65500));
     const r = await comment(w, [...run1, "--report", w.report]);
     expect(r.status).toBe(2);
     expect(validateAll(r.stderr, "stderr").find((l) => l.event === "error")!.code).toBe("comment.too_long");
@@ -395,7 +449,7 @@ describe("the Changelog", () => {
 test("a stale saved report shows the verified live head and keeps its evaluation time", async () => {
   const w = world();
   const time = "2026-12-02T08:07:06.123Z";
-  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Saved evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `" + time + "`\n");
+  w.writeReport("# Footprint\n\n## Status and facts\n\n**Saved evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `" + time + "`\n");
   const first = await comment(w, [...run1, "--report", w.report]);
   expect(first.status).toBe(0);
   const body = w.state().comments[0]?.body;
@@ -412,9 +466,9 @@ test("a stale saved report shows the verified live head and keeps its evaluation
 
 test("an older evaluation cannot replace the already published newer one", async () => {
   const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
-  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const existing: PullComment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
   const w = world([existing]);
-  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Older evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n");
+  w.writeReport("# Footprint\n\n## Status and facts\n\n**Older evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n");
   const run = await comment(w, [...run1, "--report", w.report]);
   expect(run.status).not.toBe(0);
   expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
@@ -424,7 +478,7 @@ test("an older evaluation cannot replace the already published newer one", async
 
 test("an unversioned report cannot erase a published evaluation identity", async () => {
   const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
-  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const existing: PullComment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
   const w = world([existing]);
   const run = await comment(w, [...run1, "--report", w.report]);
   expect(run.status).not.toBe(0);
@@ -435,10 +489,10 @@ test("an unversioned report cannot erase a published evaluation identity", async
 
 test("a stale evaluation cannot replace a report of the live head", async () => {
   const live = "# Footprint\n\n## Status and facts\n\n**Live evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n";
-  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + live, created_at: "2026-12-02T10:08:06Z" };
+  const existing: PullComment = { id: 1001, login: "me", body: MARKER + "\n" + live, created_at: "2026-12-02T10:08:06Z" };
   const w = world([existing]);
   const stale = "# Footprint\n\n## Status and facts\n\n**Stale evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
-  writeFileSync(w.report, stale);
+  w.writeReport(stale);
   const run = await comment(w, [...run1, "--report", w.report]);
   expect(run.status).not.toBe(0);
   expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
@@ -446,24 +500,46 @@ test("a stale evaluation cannot replace a report of the live head", async () => 
   expect(writes(w.state())).toHaveLength(0);
 });
 
+test("the managed publisher accepts a full status opening with evaluation identity", async () => {
+  const w = world([], "github-actions[bot]");
+  const time = "2026-12-02T08:07:06.123Z";
+  const changes = [{ path: "src/example.ts", added: 1, removed: 0, binary: false }];
+  const review = { files: [], breakingChanges: ["removed exported function"] };
+  const opening = compositionSections(
+    compose(changes), changes, "base..head", review,
+    undefined, undefined, undefined, undefined, undefined, undefined, { head: HEAD, evaluatedAt: time },
+  ).opening;
+  // Parley's deferred human rendering places one blank before the report for each previous result.
+  const envelope = "\n".repeat(7) + opening + `\n\n<!-- footprint:publication/1: ${"e".repeat(64)} 10 1 0 -->\n`;
+  w.writeReport(envelope);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.stderr).toBe("");
+  expect(run.status).toBe(0);
+  const published = w.state().comments[0]?.body;
+  expect(published).toContain("## 💥 Breaking changes");
+  expect(published).toContain("**Also found** · 😱 No test files changed");
+  expect(published).toContain("Test results and target mergeability were unavailable.");
+  expect(published).toContain(`Evaluated head \`${HEAD}\` · \`${time}\``);
+});
+
 test("a delayed managed run cannot replace a later publication generation", async () => {
   const issuer = "e".repeat(64);
   const saved = (time: string, generation: string) =>
     "# Footprint\n\n## Status and facts\n\n**Managed evidence.**\n\nEvaluated head `" + HEAD + "` · `" + time +
     "`\n\n<!-- footprint:publication/1: " + issuer + " " + generation + " -->\n";
-  const existing: Comment = {
+  const existing: PullComment = {
     id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
     body: MARKER + "\n" + saved("2026-12-02T08:08:06.123Z", "11 1 0"),
   };
   const w = world([existing]);
-  writeFileSync(w.report, saved("2026-12-02T08:09:06.123Z", "10 2 1"));
+  w.writeReport(saved("2026-12-02T08:09:06.123Z", "10 2 1"));
   const old = await comment(w, [...run1, "--report", w.report]);
   expect(old.status).not.toBe(0);
   expect(validateAll(old.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
 
-  writeFileSync(w.report, saved("2026-12-02T08:08:06.124Z", "11 1 1"));
+  w.writeReport(saved("2026-12-02T08:08:06.124Z", "11 1 1"));
   expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
   expect(w.state().comments[0]?.body).toContain("11 1 1 -->");
 });
@@ -484,19 +560,19 @@ test("rerunning the original base cannot replace a refresh of the same head", as
     "",
     `<!-- footprint:publication/1: ${issuer} 10 ${attempt} ${phase} -->`,
   ].join("\n");
-  const existing: Comment = {
+  const existing: PullComment = {
     id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
     body: MARKER + "\n" + saved(observedBase, "2026-12-02T08:08:06.123Z", 1, 1),
   };
   const w = world([existing]);
-  writeFileSync(w.report, saved(originalBase, "2026-12-02T08:09:06.123Z", 2, 0));
+  w.writeReport(saved(originalBase, "2026-12-02T08:09:06.123Z", 2, 0));
   const rerun = await comment(w, [...run1, "--report", w.report]);
   expect(rerun.status).not.toBe(0);
   expect(validateAll(rerun.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
 
-  writeFileSync(w.report, saved(observedBase, "2026-12-02T08:10:06.123Z", 2, 1));
+  w.writeReport(saved(observedBase, "2026-12-02T08:10:06.123Z", 2, 1));
   expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
   expect(w.state().comments[0]?.body).toContain("10 2 1 -->");
 });
@@ -511,19 +587,19 @@ test("the managed workflow adopts a retired preview issuer once", async () => {
     "",
     `<!-- footprint:publication/1: ${issuer} ${run} 1 0 -->`,
   ].join("\n");
-  const original: Comment = {
+  const original = {
     id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
     body: MARKER + "\n" + report(preview, 12),
-  };
+  } satisfies PullComment;
   const w = world([original], original.login);
-  writeFileSync(w.report, report(current, 1));
+  w.writeReport(report(current, 1));
   expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
   const adopted = w.state().comments;
   expect(adopted).toHaveLength(1);
   expect(adopted[0]?.id).toBe(original.id);
   expect(adopted[0]?.body).toContain(current);
 
-  writeFileSync(w.report, report(preview, 13));
+  w.writeReport(report(preview, 13));
   const replay = await comment(w, [...run1, "--report", w.report]);
   expect(replay.status).not.toBe(0);
   expect(validateAll(replay.stderr, "stderr")).toMatchObject([{ code: "comment.publication_unconfirmed" }]);

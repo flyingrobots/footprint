@@ -74,3 +74,27 @@ GIT_AUTHOR_NAME=you GIT_AUTHOR_EMAIL=you@example.com \
 GIT_COMMITTER_NAME=you GIT_COMMITTER_EMAIL=you@example.com \
 bun test
 ```
+
+## Mermaid compatibility
+
+GitHub Actions runs the diagram fixtures in the runner’s Chrome with Mermaid pinned to
+12.3.0. Footprint currently emits a Gantt timeline and Git graphs for stack order and
+proposed waves. Bare Bun can parse Mermaid’s `info` diagram. The report diagrams use
+browser APIs, so their parser test runs in Chrome instead.
+
+Run the browser check locally with an installed Chrome or Chromium binary:
+
+```bash
+FOOTPRINT_MERMAID_CHROME=/path/to/chrome bun test test/mermaid-browser.test.ts
+```
+
+Without that variable, the ordinary suite still checks how labels and identifiers are emitted
+and marks the browser test skipped. Hosted CI requires the browser.
+
+To check the deployed version, render a fenced `mermaid` block containing only `info` in a
+GitHub comment. Compare the displayed version with the exact package pin. When updating the
+pin or adding a diagram type, run the browser fixture and check the rendered GitHub examples
+at desktop and narrow widths. The original probe shows the version and all three report
+diagrams. The Gantt timeline fits at desktop width. At narrow widths, GitHub scales
+its labels down and provides zoom controls. [GitHub version instructions](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams#checking-your-version-of-mermaid)
+· [Footprint rendering probe](https://github.com/flyingrobots/footprint/pull/227#issuecomment-7391081760)

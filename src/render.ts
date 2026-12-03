@@ -42,6 +42,7 @@ export interface GutCheck {
   readonly flags: readonly string[];
 }
 
+const SOURCE_WITHOUT_TEST_FILES = "**Source changed, no tests changed.** Intentional, or missing?";
 const DOCS_ONLY_OBSERVATION = "Documentation only. No executable surface touched.";
 
 /**
@@ -61,7 +62,7 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
     flags.push(`**${c.files} files changed.** Worth checking this is the change you meant to make.`);
   }
   if (source !== undefined && test === undefined) {
-    flags.push("**Source changed, no tests changed.** Intentional, or missing?");
+    flags.push(SOURCE_WITHOUT_TEST_FILES);
   }
   if (generated !== undefined && generated.share >= 50) {
     flags.push(
@@ -147,20 +148,25 @@ const FILES_SHOWN = 200;
 const COMPOSITION_SEPARATORS = 4;
 
 function renderTargetContainment(result: TargetContainment | undefined): string {
-  if (result === undefined || (result.containedFiles.length === 0 && result.unavailableFiles.length === 0)) return "";
+  if (result === undefined || result.status === "no_changes") return "";
+  const { status, matchedPaths, unavailablePaths, introducingPullRequests } = result.addedLines;
   const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
-  if (result.containedFiles.length > 0) {
-    lines.push("Paths whose added lines occur in order on the target, or whose file deletion is present:");
-    lines.push(result.containedFiles.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
-    if (result.containedFiles.length > 12) lines.push(`${result.containedFiles.length - 12} more contained paths in the result.`);
+  if (status === "no_additions") lines.push("No added lines to compare.");
+  if (status === "missing") lines.push("Some added lines were missing or out of order on the target.");
+  if (matchedPaths.length > 0) {
+    lines.push("Paths whose added lines occur in order on the target:");
+    lines.push(matchedPaths.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (matchedPaths.length > 12) lines.push(`${matchedPaths.length - 12} more matching paths.`);
   }
-  if (result.unavailableFiles.length > 0) {
-    lines.push(`Containment could not be measured for ${result.unavailableFiles.length} changed ${result.unavailableFiles.length === 1 ? "path" : "paths"}.`);
+  if (unavailablePaths.length > 0) {
+    lines.push("Unavailable added-line comparison paths:");
+    lines.push(unavailablePaths.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (unavailablePaths.length > 12) lines.push(`${unavailablePaths.length - 12} more unavailable paths.`);
   }
-  if (result.mergedPullRequests.length > 0) {
-    lines.push(`Target history attributes some or all of this evidence to ${result.mergedPullRequests.map((number) => `#${number}`).join(", ")}.`);
+  if (introducingPullRequests.length > 0) {
+    lines.push(`Target history links the introduction of matching added lines to ${introducingPullRequests.map((number) => `#${number}`).join(", ")}.`);
   }
-  return details("See target containment", lines.join("\n\n"));
+  return details("See the added-line comparison", lines.join("\n\n"));
 }
 
 interface WherePlacements {
@@ -188,6 +194,105 @@ function layoutPathList(paths: readonly string[]): string {
   return omitted === 0 ? examples : `${examples} and ${omitted} more`;
 }
 
+export interface MergeStatusEvidence {
+  readonly targetMeasured: boolean;
+  readonly conflict?: {
+    readonly left: string;
+    readonly right: string;
+    readonly paths: readonly string[];
+  };
+}
+
+export interface ReportBadgeEvidence {
+  readonly landing?: Landing;
+  readonly exportAdditions?: readonly ExportedSymbol[];
+  readonly draft?: boolean;
+}
+
+export function renderReportBadges(composition: Composition, evidence: ReportBadgeEvidence): string {
+  const docsOnly = composition.files > 0 && composition.byCategory.every(({ category }) => category === "docs");
+  const generated = composition.byCategory.find(({ category }) => category === "generated");
+  const before = evidence.landing?.before_merge;
+  return [
+    docsOnly ? "📚 Docs only" : "",
+    generated !== undefined && generated.share >= 50 ? "🤖 Mostly generated" : "",
+    (evidence.exportAdditions?.length ?? 0) > 0 ? "✨ Export additions (visibility unverified)" : "",
+    before?.items.some(({ kind }) => kind === "migration") ? "🗄️ Migration" : "",
+    before?.guards.some(({ kind }) => kind === "version") ? "🚢 Version file matched" : "",
+    evidence.draft === true ? "🐣 Draft" : "",
+  ].filter(Boolean).join(" · ");
+}
+
+interface StatusObservation {
+  readonly heading: string;
+  readonly explanation: string;
+}
+
+function reportStatuses(
+  composition: Composition, review: StructuralReview | null | undefined,
+  target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
+  credentialFindings: number,
+): readonly StatusObservation[] {
+  const observations: StatusObservation[] = [];
+  if (hasTargetAdditions(target)) {
+    observations.push({
+      heading: "🔁 Added lines found on target",
+      explanation: `This checks added lines only. Every line added from ${codeSpan(target.comparedRange.base)} to ${codeSpan(target.comparedRange.head)} occurs in order per changed path on ${codeSpan(target.targetRef)} at ${codeSpan(target.targetCommit)}.`,
+    });
+  }
+  if (credentialFindings > 0) observations.push({
+    heading: "㊙️ Possible secret",
+    explanation: `Supported detectors found ${credentialFindings} ${credentialFindings === 1 ? "match" : "matches"} on measured added lines. The values are withheld.`,
+  });
+  if (merge?.conflict !== undefined) {
+    const { left, right, paths } = merge.conflict;
+    const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
+      (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
+    );
+    const remaining = paths.length - 1;
+    const pathScope = shortest === undefined ? "Git reported no individual path."
+      : `Git reported ${shortest}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
+    observations.push({
+      heading: "🥊 Conflicts",
+      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
+    });
+  }
+  const breaking = (review?.breakingDescriptions ?? review?.breakingChanges)?.find((change) => change.trim() !== "");
+  if (breaking !== undefined) observations.push({
+    heading: "💥 Breaking changes",
+    explanation: `Graft struct review reports ${codeSpan(breaking)}. See Evidence for the structural comparison.`,
+  });
+  if (composition.files >= 40) observations.push({
+    heading: "🐘 Extra large",
+    explanation: `Git numstat counted ${composition.files} changed files.`,
+  });
+  if (composition.byCategory.some(({ category }) => category === "source") &&
+    !composition.byCategory.some(({ category }) => category === "test")) {
+    observations.push({
+      heading: "😱 No test files changed",
+      explanation: "The diff includes source changes and zero changed test-classified files under Footprint’s path rules.",
+    });
+  }
+  return observations;
+}
+
+function boundedOpening(core: string, notes: readonly string[], identity: string, budget: number): string {
+  const optional = notes.filter(Boolean).map(noMentions);
+  const complete = [core, ...optional].join("\n\n");
+  if (complete.length <= budget) return complete;
+  const notice = "Some opening details were omitted to fit the report.";
+  if (core.length > budget) {
+    return clamp([identity, "The status and its scope were omitted to fit the report."].filter(Boolean).join("\n\n"),
+      budget, "the opening", true);
+  }
+  const kept = [core];
+  for (const note of optional) {
+    if ([...kept, note, notice].join("\n\n").length <= budget) kept.push(note);
+  }
+  if ([...kept, notice].join("\n\n").length <= budget) kept.push(notice);
+  return kept.join("\n\n");
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -200,11 +305,20 @@ export function compositionSections(
   whitespace?: WhitespaceEvidence,
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
+  merge?: MergeStatusEvidence,
+  badges?: ReportBadgeEvidence,
+  credentialFindings = 0,
 ): CompositionSections {
-  const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
+  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings);
+  const title = first?.heading ?? "🦶 Treads lightly";
+  const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
+  const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
+  const limitations = merge?.targetMeasured === true ? "Test results were unavailable."
+    : "Test results and target mergeability were unavailable.";
+  const badgeLine = badges === undefined ? "" : renderReportBadges(c, badges);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
-    : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
+    : `**${gut.headline}** · ${codeSpan(range)}`;
   const layoutPaths = [...new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))].sort();
   const sourcePaths = layoutPaths.filter(docsSource);
   const buildPaths = layoutPaths.filter((path) => /(?:^|\/)(?:build|out)\//.test(path));
@@ -217,17 +331,24 @@ export function compositionSections(
     ]),
   ];
   const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
-  const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
+  const flags = gut.flags.filter((fact) => fact !== SOURCE_WITHOUT_TEST_FILES && (sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION))
     .map((fact) => `- ${fact}`).join("\n");
   const evaluation = identity === undefined ? "" : renderEvaluation(identity);
+  const otherEvidence = also.length === 0 ? ""
+    : details("See what supports the other statuses", also.map(({ heading, explanation }) => `**${heading}**\n\n${explanation}`).join("\n\n"));
   const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
     renderTargetContainment(containment), "The sections below show the evidence for this range."];
-  const complete = `# Footprint\n\n${section("Status and facts", headline, evaluation, ...notes)}`;
+  const targetLimit = containment?.addedLines.status === "unavailable"
+    ? `Added-line comparison was unavailable for ${containment.addedLines.unavailablePaths.length} changed paths.`
+    : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
+      ? "No added lines to compare."
+      : "";
+  const fullCore = noMentions(`# Footprint\n\n${section(title, evaluation, scope, otherStatuses, badgeLine, limitations, targetLimit, headline, otherEvidence)}`);
+  const openingCore = also.length === 0 || fullCore.length <= budget
+    ? fullCore
+    : noMentions(`# Footprint\n\n${section(title, evaluation, scope, "Other statuses were omitted to fit the report.", badgeLine, limitations, targetLimit, headline)}`);
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
-  const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
-    ? [identityOpening, clamp([headline, ...notes].filter(Boolean).join("\n\n"),
-      budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
-    : clamp(complete, budget, "the report opening", true);
+  const opening = boundedOpening(openingCore, notes, identityOpening, budget);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
     shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,
@@ -454,12 +575,7 @@ const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
   regenerate: "May need regenerating.",
 };
 
-/**
- * The two landing sections of the comment. Separate from `render` and from the composition result:
- * one says what the change is, this says what it takes to land it. The unguarded warning is a
- * GitHub alert because it is the one line here a reader must not scroll past — it is still an
- * observation about paths, not a verdict, and the sentence says which rule found it.
- */
+/** Render Landing with visible path observations and before-merge hazards above the fold. */
 export function renderLanding(l: Landing, budget: number = LANDING_BUDGET): string {
   return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section", true);
 }
@@ -470,11 +586,28 @@ const LANDING_ROWS_SHOWN = 50;
 function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const before = l.before_merge;
   const after = l.after_merge;
-  const alert = before.unguarded
-    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${evidenceText(before.unguarded_because)}`
+  const note = before.unguarded
+    ? `> [!NOTE]\n> ${evidenceText(before.unguarded_because)}`
     : "";
-  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`);
-  const itemsLeft = before.items.length - rows.length;
+  const visible = before.items.slice(0, limit);
+  const warnings: string[] = [];
+  const rows: string[] = [];
+  const versionPaths = before.guards.filter(({ kind }) => kind === "version")
+    .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
+  const versionPath = versionPaths[0];
+  if (versionPath !== undefined) {
+    const rest = versionPaths.length - 1;
+    rows.push(`- Version file matched: ${versionPath}${rest === 0 ? "" : ` and ${rest} more`}.`);
+  }
+  for (const item of visible) {
+    const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
+    if (item.kind === "migration" || item.kind === "regenerate") {
+      warnings.push(`> [!WARNING]\n> ${text}`);
+    } else {
+      rows.push(`- ${text}`);
+    }
+  }
+  const itemsLeft = before.items.length - visible.length;
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
@@ -493,9 +626,9 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   ].filter((part) => part !== "").join("\n\n");
   return {
     text: section("Landing", "The landing plan combines changed-path observations and the repository's declared steps.",
-      alert, details("See before-merge observations and after-merge steps", body),
+      note, ...warnings, details("See before-merge observations and after-merge steps", body),
       "Footprint reads after-merge steps from \`RELEASE.md\` and \`AGENTS.md\` and checks guards using documented path patterns."),
-    sizes: { rows: body.length },
+    sizes: { rows: body.length + warnings.reduce((sum, warning) => sum + warning.length, 0) },
   };
 }
 

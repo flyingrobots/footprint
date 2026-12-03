@@ -4,11 +4,12 @@
 | --- | --- |
 | [Composition](topics/composition/README.md) | What the composition report measures and how to read it |
 | [Composition test plan](topics/composition/test-plan.md) | Requirements and evidence |
-| [Landing](topics/landing/README.md) | What footprint reads to say how a change lands, and the guard rule behind the unguarded-change warning |
+| [Landing](topics/landing/README.md) | What footprint reads to say how a change lands, and the guard rule behind the missing-guard note |
 | [Blast radius](topics/blast-radius/README.md) | What the export-surface diff lists, which graft contract the symbols come from, and how the call sites are found |
 | [Overlap](topics/overlap/README.md) | Cross-pull-request overlap: the conflict graph, the merge waves, and what `gh` is asked. Its requirements are OUT-8 in the output test plan |
 | [Output](topics/output/README.md) | What a caller receives: JSON Lines, the receipt, `--human`, errors, discovery, exit status |
 | [Output test plan](topics/output/test-plan.md) | Requirements and evidence for the output contract, including the overlap result and footprint's own landing steps (OUT-17) |
+| [Often changed together](topics/cochanges/README.md) | Target history, per-path denominators and bounded sampling |
 | [The pull-request comment](topics/comment/README.md) | `footprint comment`: one Footprint comment per pull request, updated in place, with its Changelog; `--max-chars`; the agent's Impact and Data flow columns (`--impact`) |
 | [Pull-request comment test plan](topics/comment/test-plan.md) | Requirements and evidence: find-or-update against a stand-in `gh`, the Changelog's shape and bound, the impact columns |
 | [The agent skill](topics/agent-skill/README.md) | What `skills/footprint/SKILL.md` does on a pull request, what it needs, and how to install it |

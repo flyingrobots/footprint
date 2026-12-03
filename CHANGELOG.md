@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Often changed together** (flyingrobots/footprint#161). The independent
+  `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
+  a bounded target-history sample.
+
+- **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
+  applicable composition, export, Landing and draft observations.
+
+- **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
+  the first supported observation, lists the remainder in priority order, and states the scope
+  of the added-line comparison and unavailable evidence.
+
+- **Added credential evidence** (flyingrobots/footprint#120). `footprint.credential_evidence` 1.0.0 reports named detector matches with redacted locations and scan coverage. The human report can surface **㊙️ Possible secret**.
+
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.
 
@@ -154,6 +167,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   compares the saved comment and reports a warning when the body differs or the read fails.
 
 ### Fixed
+
+- Require compatible branch evidence for the Draft report badge (flyingrobots/footprint#230).
+
+- **Managed evaluation identity** (flyingrobots/footprint#221). Status reports keep the evaluated
+  head and timestamp in the preamble read by the publisher.
 
 - **A stalled graft no longer holds the run** (flyingrobots/footprint#100). `graft struct review`
   and `graft struct exports` were awaited with no limit, and one review call was seen to take

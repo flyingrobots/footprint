@@ -12,7 +12,13 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
-`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
+`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and the first supported status. **Also found** lists other supported observations in order, and the opening identifies unavailable test and target-merge evidence. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
+
+The status opening lists independently supported badges on one line. 📚 Docs only comes from
+path classification, and 🤖 Mostly generated uses the computed generated or vendored share at
+50% or above. ✨ Export additions describes the export diff and marks visibility as unverified.
+🗄️ Migration and 🚢 Version file matched use Landing's measured paths. 🐣 Draft requires GitHub
+to identify the evaluated pull request head as a draft. Find any matched version path in Landing.
 
 Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
@@ -26,7 +32,7 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 The composition, landing plan, and blast radius come first. Dependency registry evidence,
 configuration names, revert scenarios, and persisted-format signals follow when applicable,
-in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+in that order. Credential evidence follows, and cross-pull-request overlap completes the run. Each result type has its own schema
 and version.
 
 ### `footprint.composition` 1.7.0
@@ -62,9 +68,12 @@ comparison reports additions. Otherwise it uses **Changed test declarations**.
 The target result reports `no_changes` for an empty range and `contained` when every path
 has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
 remain in `unavailable_files`. If evidence is missing and no measured path misses, the
-status is `unavailable`. The human report uses 🔁 Added lines found on target when
-the evidence is complete and the patch has an added line. The matching rule establishes
-ordered added-text presence and any separately measured whole-file deletions.
+status is `unavailable`. These wire fields also carry evidence about whole-file deletions.
+The human report's **🔁 Added lines found on target** heading uses the added-line comparison.
+It requires a complete nonempty measurement with every added line present in order per path.
+The heading names the compared commits and target. The report states when there are no
+added lines and lists unavailable paths. It names an introducing PR only when target history
+establishes the transition for the matched additions.
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
@@ -252,6 +261,16 @@ They indicate where to inspect the change. A claim about persistence or decoder 
 requires evidence from the producer or consumer. The result reports scan limitations alongside
 the measured evidence.
 
+### `footprint.credential_evidence` 1.0.0
+
+Footprint checks added head lines from pinned zero-context Git hunks against `@flyingrobots/secret-shapes` 0.1.0. A finding records the destination path, head line, and matched detector. Each detector appears once per line. Paths that themselves match a supported shape are withheld in this result.
+
+The schema is `schemas/footprint.credential_evidence.schema.json`. `base_commit` and `head_commit` identify the comparison. `scanned_lines` counts the added text lines actually checked, `binary_files` counts skipped binaries, and `unavailable` gives the reason for each unreadable or unverified path. The file read limit is 2 MiB. Footprint checks a single line at a time and does not scan removed lines, unchanged text, or earlier history. Zero matches apply to the measured scope and supported shapes.
+
+The human report can place **㊙️ Possible secret** immediately after the higher-priority **🔁 Added lines found on target** observation in the status order. The structured result and its receipt carry only locations and detector names. If an added-line match also occurs in another result, report section, or diagnostic, Footprint replaces the captured value there before writing it. The digest describes the evidence as emitted.
+
+Footprint measures the pinned range before Parley records the invocation, so Parley can withhold a measured value that also occurs in the raw arguments or receipt location. Git still reads the actual revision. In structured evidence, a commit identity withheld for this reason appears as null where the existing schema permits it. Footprint uses Ajv and `ajv-formats` to validate changed records and receipt copies against their shipped schemas. Parley’s built-in subset does not handle the local references, uniqueness rules, or URI and date formats those schemas use. When a record cannot represent the withheld value within its schema, Footprint leaves out the record and emits `credential_evidence.result_withheld` with its result type.
+
 ### `footprint.overlap` 2.10.0
 
 The overlap result follows the blast radius and any applicable additional results. Its schema is
@@ -299,6 +318,10 @@ right now, not on the two commits being compared. Two runs with the same `inv` c
 overlap, and the `digest` is what moves when they do.
 
 The JSON Lines result order follows evaluation. The Markdown report follows reading order and numbers its captions across the assembled report. Receipt fragments number captions within each result.
+
+### Draft badge attribution
+
+The Draft badge uses an exact head match from the latest GitHub listing. If the evaluated range identifies a branch in that repository, the matching PR must also agree with that branch or its configured upstream. A detached checkout can still use an unambiguous exact head match.
 
 ### Sources in the human report
 

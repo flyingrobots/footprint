@@ -2,7 +2,7 @@
 // repository already uses to declare how a change lands. No network, no git: the fixture
 // repositories under test/fixtures/landing/ carry the documents and a changed-file list.
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   declaredSteps,
@@ -13,7 +13,7 @@ import {
 } from "../src/landing.ts";
 import { renderLanding } from "../src/render.ts";
 import { parseNumstat } from "../src/footprint.ts";
-import { systemFiles } from "../src/adapters/system.ts";
+import { memoryFiles } from "./fakes/system.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -40,13 +40,20 @@ test("contract evidence lists matching changed paths including the destination o
   expect(landingPlan(controls, []).before_merge.items.some(({ kind }) => kind === "contract")).toBe(false);
 });
 
+function fixtureFiles(dir: string) {
+  return memoryFiles(Object.fromEntries(["AGENTS.md", "RELEASE.md"].flatMap((file) => {
+    const path = join(dir, file);
+    return existsSync(path) ? [[path, readFileSync(path, "utf8")]] : [];
+  })));
+}
+
 async function fixture(name: string): Promise<Landing> {
   const dir = join(FIXTURES, name);
   const paths = readFileSync(join(dir, "changed-files.txt"), "utf8")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l !== "");
-  return landingPlan(paths, await readLandingDocs(systemFiles(), dir));
+  return landingPlan(paths, await readLandingDocs(fixtureFiles(dir), dir));
 }
 
 describe("after merge: steps read from the repository's own documents", () => {
@@ -103,7 +110,8 @@ describe("after merge: steps read from the repository's own documents", () => {
   });
 
   test("a range that changes no file says nothing to do after merge", async () => {
-    const l = landingPlan([], await readLandingDocs(systemFiles(), join(FIXTURES, "with-release")));
+    const dir = join(FIXTURES, "with-release");
+    const l = landingPlan([], await readLandingDocs(fixtureFiles(dir), dir));
     expect(l.after_merge.nothing_to_do).toBe(true);
     expect(l.after_merge.statement.toLowerCase()).toContain("nothing to do after merge");
   });
@@ -118,7 +126,7 @@ describe("before merge: the guard rule is path patterns, computed", () => {
     expect(l.before_merge.unguarded_because).toMatch(/flag/);
   });
 
-  test("a changelog entry among the changed files is a guard, so the warning stays quiet", async () => {
+  test("a changelog entry among the changed files satisfies the guard rule", async () => {
     const l = await fixture("with-release");
     expect(l.before_merge.unguarded).toBe(false);
     expect(l.before_merge.guards).toEqual([{ path: "CHANGELOG.md", kind: "version" }]);
@@ -165,13 +173,35 @@ describe("before merge: the guard rule is path patterns, computed", () => {
 });
 
 describe("the two --human sections", () => {
-  test("a guard warning is visible before the folded after-merge steps", async () => {
+  test("a missing path-pattern guard is a NOTE before the folded steps", async () => {
     const md = renderLanding(await fixture("no-release"));
     expect(md).toContain("## Landing");
     expect(md).toContain("### After merge");
-    expect(md.indexOf("> [!WARNING]")).toBeLessThan(md.indexOf("<details>"));
-    expect(md).toContain("> [!WARNING]");
-    expect(md).toContain("**Nothing in this change guards it.**");
+    expect(md.split("<details>", 1)[0]).toContain("> [!NOTE]\n> 1 source file changed and no changed file is a migration");
+    expect(md).not.toContain("> [!WARNING]");
+  });
+
+  test("a migration ordering WARNING appears before the fold", async () => {
+    const md = renderLanding(await fixture("with-migration"));
+    expect(md.split("<details>", 1)[0]).toMatch(/^> \[!WARNING\]\n> .*`db\/migrations\/0003_add_index.sql`.*confirm the migration is applied before the code/m);
+    expect(md).not.toContain("> [!NOTE]");
+  });
+
+  test("a manifest without its lockfile is named in a WARNING", () => {
+    const md = renderLanding(landingPlan(["src/app.ts", "package.json"], []));
+    expect(md.split("<details>", 1)[0]).toMatch(/^> \[!WARNING\]\n> .*`package.json` changed and no lockfile is in this change/m);
+    expect(md).not.toContain("> [!NOTE]");
+  });
+
+  test("the Landing renderer can display its NOTE and WARNING together outside the fold", async () => {
+    const sourceOnly = await fixture("no-release");
+    const migration = await fixture("with-migration");
+    // A migration path satisfies the real guard rule. Supply both findings to test their layout.
+    const md = renderLanding({
+      ...sourceOnly,
+      before_merge: { ...sourceOnly.before_merge, items: migration.before_merge.items },
+    });
+    expect(md.split("<details>", 1)[0]?.match(/^> \[!(?:NOTE|WARNING)\]$/gm)).toEqual(["> [!NOTE]", "> [!WARNING]"]);
   });
 
   test("every after-merge step is rendered with the file and heading it was read from", async () => {
