@@ -55,6 +55,23 @@ test("a capped window does not count its extra commit and a subject with zero ma
   });
 });
 
+test("accounts for measured subjects with no row after the human table reaches its limit", async () => {
+  const touched = Array.from({ length: 32 }, (_, index) => `src/${"nested-".repeat(16)}/measured-${index}.ts`);
+  const commit = "a".repeat(40);
+  const git = { sample: async () => [{ commit, merge: false, paths: touched.slice(0, 1) }] };
+  const result = await readCoChanges(git, commit, touched);
+  const report = renderCoChanges(result);
+  const shown = report.split("\n").filter((line) => line.startsWith("| `src/")).length;
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(32);
+  expect(result.subjects).toHaveLength(32);
+  expect(report).toContain(`${32 - shown} measured path rows omitted here.`);
+  expect(report).toContain("0 beyond the subject limit.");
+  expect(report).toContain("0 qualifying pairs omitted here.");
+  expect(renderCoChanges(await readCoChanges(git, commit, touched.slice(0, 1))))
+    .toContain("0 measured path rows omitted here.");
+});
+
 test("an unresolved target leaves the observation unavailable without reading history", async () => {
   const result = await readCoChanges({
     async sample() { throw new Error("There is no pinned target to read"); },
