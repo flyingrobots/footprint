@@ -46,9 +46,13 @@ export type TestJobResult =
   | { readonly state: "results"; readonly cases: readonly TestCase[] }
   | { readonly state: TestUnavailable };
 
+export type TestSourceUnavailable =
+  | "no-provider" | "not-found" | "provider-error" | "unreadable"
+  | "untrusted-publisher" | "pending" | "budget-exhausted" | "rate-limited" | "unresolved-comparison";
+
 export type TestSide =
   | { readonly state: "observed"; readonly revision: TestRevision }
-  | { readonly state: "unavailable"; readonly reason: "no-provider" | "not-found" | "provider-error" | "unreadable" };
+  | { readonly state: "unavailable"; readonly reason: TestSourceUnavailable };
 
 export interface TestEvidence {
   readonly base: TestSide;

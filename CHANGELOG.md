@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **CI test result comparisons** (flyingrobots/footprint#134). Opt-in GitHub App check evidence
+  records each tested revision, comparable outcomes, retries and limitations in the independent
+  `footprint.test_results` result.
+
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.
 

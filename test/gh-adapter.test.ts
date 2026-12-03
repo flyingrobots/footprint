@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ghCli, resolveGh } from "../src/adapters/gh.ts";
 import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
+import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
@@ -437,7 +438,7 @@ describe("GitHub CI test evidence", () => {
       { job: "linux-1", attempt: 1, context, result: { state: "results", cases: [{ name: "parse", parameters: ["empty"], outcomes: ["failed", "passed"] }] } },
       { job: "arm-1", attempt: 1, context: { ...context, shard: "shard-2" }, result: { state: "absent-shard" } },
     ],
-  };
+  } as const;
   const check = {
     id: 93,
     app: { id: 20 },
@@ -464,31 +465,30 @@ describe("GitHub CI test evidence", () => {
     });
   });
 
-  test("refuses evidence from another app with the same apparent checkout", async () => {
-    const evidence = await read(supplied({ ...check, app: { id: 21 } }));
-    expect(evidence.head).toEqual({ state: "unavailable", reason: "untrusted-publisher" });
+  const decode = (data: object) => decodeTestCheck(JSON.stringify(data), request.repository, 93, 20);
+
+  test("refuses evidence from another app with the same apparent checkout", () => {
+    expect(decode({ ...check, app: { id: 21 } })).toEqual({ state: "unavailable", reason: "untrusted-publisher" });
   });
 
-  test("refuses a result claiming a different checkout from the authenticated source", async () => {
-    const evidence = await read(supplied({ ...check, head_sha: TIP }));
-    expect(evidence.head).toEqual({ state: "unavailable", reason: "unreadable" });
+  test("refuses a result claiming a different checkout from the authenticated source", () => {
+    expect(decode({ ...check, head_sha: TIP })).toEqual({ state: "unavailable", reason: "unreadable" });
   });
 
-  test("retains an authenticated synthetic merge revision accurately", async () => {
-    const evidence = await read(supplied({ ...check, head_sha: TIP,
+  test("retains an authenticated synthetic merge revision accurately", () => {
+    const evidence = decode({ ...check, head_sha: TIP,
       output: { summary: JSON.stringify({ ...payload, checkedOutCommit: TIP }) },
-    }));
-    expect(evidence.head).toMatchObject({ state: "observed", revision: { checkedOutCommit: TIP } });
+    });
+    expect(evidence).toMatchObject({ state: "observed", revision: { checkedOutCommit: TIP } });
   });
 
-  test("reports an unreadable versioned payload", async () => {
-    const evidence = await read(supplied({ ...check, output: { summary: "{\"version\":2}" } }));
-    expect(evidence.head).toEqual({ state: "unavailable", reason: "unreadable" });
+  test("reports an unreadable versioned payload", () => {
+    const evidence = decode({ ...check, output: { summary: '{"version":2}' } });
+    expect(evidence).toEqual({ state: "unavailable", reason: "unreadable" });
   });
 
-  test("reports an uncompleted publisher check as pending", async () => {
-    const evidence = await read(supplied({ ...check, status: "in_progress" }));
-    expect(evidence.head).toEqual({ state: "unavailable", reason: "pending" });
+  test("reports an uncompleted publisher check as pending", () => {
+    expect(decode({ ...check, status: "in_progress" })).toEqual({ state: "unavailable", reason: "pending" });
   });
 
   test("shares the remote allowance across both revisions", async () => {

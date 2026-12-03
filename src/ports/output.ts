@@ -27,6 +27,7 @@ import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
+import type { TestComparisonResult } from "../test-results.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import type { CompositionSections, GutCheck } from "../render.ts";
@@ -58,6 +59,7 @@ export type FootprintResult =
   | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
   | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
   | { readonly kind: "persisted_formats"; readonly range: string; readonly evidence: PersistedFormats; readonly markdown: string }
+  | { readonly kind: "test_results"; readonly range: string; readonly evidence: TestComparisonResult; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */

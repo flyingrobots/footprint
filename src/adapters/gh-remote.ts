@@ -16,10 +16,11 @@ import { z } from "zod";
 import type { ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
-import type { TestPort } from "../ports/tests.ts";
+import type { TestPort, TestSide } from "../ports/tests.ts";
 import { classifyFailure } from "./gh.ts";
 import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
 import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
+import { decodeTestCheck } from "./gh-test-evidence.ts";
 import { ISSUE_SEARCH_PAGE_SIZE } from "../open-issue-mentions.ts";
 
 // GitHub's compare. Read in the order footprint has always checked it: the merge base, then the
@@ -187,15 +188,35 @@ export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeo
   return boundedRemote(ghApi(gh, cwd, opts.timeoutMs ?? REMOTE_TIMEOUT_MS), { ...(opts.budget === undefined ? {} : { budget: opts.budget }), ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }) });
 }
 
+/** Read exact check IDs from an operator-approved GitHub App. The report cannot select its publisher. */
 export function githubTestEvidence(
-  _gh: string, _cwd: string, _selection: TestCheckSelection, _allowance: RemoteAllowance,
+  gh: string, cwd: string, selection: TestCheckSelection, allowance: RemoteAllowance,
+  shared?: Pick<Remote, "rateLimit" | "recordRateLimit">,
 ): TestPort {
+  let rateLimited = false;
+  const read = async (repository: string, id: number | undefined): Promise<TestSide> => {
+    if (id === undefined) return { state: "unavailable", reason: "not-found" };
+    if (rateLimited || shared?.rateLimit()) return { state: "unavailable", reason: "rate-limited" };
+    if (!allowance.tryRead()) return { state: "unavailable", reason: "budget-exhausted" };
+    const args = ["api", `repos/${repository}/check-runs/${id}`, "--hostname", "github.com"];
+    const result = await runGh(gh, cwd, args, REMOTE_TIMEOUT_MS, MAX_CONTENT_BYTES);
+    if (result === "timeout") return { state: "unavailable", reason: "provider-error" };
+    if (result === "too_large") return { state: "unavailable", reason: "unreadable" };
+    if (result.code === 0) return decodeTestCheck(result.out, repository, id, selection.app);
+    const failure = classifyFailure(result.err, result.code);
+    if (failure.code === "gh.rate_limited") {
+      rateLimited = true;
+      shared?.recordRateLimit(failure);
+      return { state: "unavailable", reason: "rate-limited" };
+    }
+    return { state: "unavailable", reason: /HTTP 404/.test(result.err) ? "not-found" : "provider-error" };
+  };
   return {
-    async read() {
-      return {
-        base: { state: "unavailable", reason: "no-provider" },
-        head: { state: "unavailable", reason: "no-provider" },
-      };
+    async read({ repository }) {
+      // A refused or rate-limited base read can stop the head read.
+      const base = await read(repository, selection.base);
+      const head = await read(repository, selection.head);
+      return { base, head };
     },
   };
 }

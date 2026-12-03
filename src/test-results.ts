@@ -1,6 +1,6 @@
 import type {
   TestCase, TestContext, TestEvidence, TestJobAttempt, TestOutcome, TestPort, TestRequest,
-  TestRevision, TestSide, TestUnavailable,
+  TestRevision, TestSide, TestSourceUnavailable, TestUnavailable,
 } from "./ports/tests.ts";
 
 type Side = keyof TestEvidence;
@@ -44,7 +44,7 @@ export type TestLimitation =
   | { readonly side: Side; readonly reason: "ambiguous-job-attempt"; readonly context: TestContext; readonly attempt: number };
 
 export interface TestComparisonResult {
-  readonly request: TestRequest;
+  readonly request: { readonly repository: string | null; readonly base: string | null; readonly head: string | null };
   readonly evidence: TestEvidence;
   readonly comparisons: readonly TestComparison[];
   readonly limitations: readonly TestLimitation[];
@@ -159,4 +159,15 @@ export async function compareTestResults(provider: TestPort, request: TestReques
     });
   }
   return { request, evidence, comparisons, limitations };
+}
+
+/** A run that could not establish either side still carries its visible scope and limits. */
+export function unavailableTestResults(
+  request: TestComparisonResult["request"], reason: TestSourceUnavailable,
+): TestComparisonResult {
+  const unavailable = { state: "unavailable", reason } as const;
+  return {
+    request, evidence: { base: unavailable, head: unavailable }, comparisons: [],
+    limitations: [{ side: "base", reason }, { side: "head", reason }],
+  };
 }

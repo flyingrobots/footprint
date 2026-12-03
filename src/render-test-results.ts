@@ -1,0 +1,96 @@
+import { cellText, codeSpan } from "./cell.ts";
+import type { TestSide } from "./ports/tests.ts";
+import type { ComparisonOutcome, TestComparison, TestComparisonResult, TestLimitation } from "./test-results.ts";
+
+const comparisonLabel: Record<ComparisonOutcome, string> = {
+  "passed-to-failed": "Passed at base, failed at head",
+  "failed-to-passed": "Failed at base, passed at head",
+  "shared-failure": "Failed at base and head",
+  unchanged: "Passed at base and head",
+  unpaired: "No comparable result",
+};
+
+const issueLabel: Record<TestLimitation["reason"], string> = {
+  "no-provider": "CI evidence provider unavailable",
+  "not-found": "check absent or inaccessible",
+  "provider-error": "GitHub could not provide the check",
+  unreadable: "result evidence unreadable",
+  "untrusted-publisher": "check publisher differs from the selected GitHub App",
+  pending: "check still pending",
+  "budget-exhausted": "remote read allowance exhausted",
+  "rate-limited": "GitHub rate-limited the read",
+  "unresolved-comparison": "comparison revisions could not be pinned",
+  "revision-mismatch": "checked-out commit differs from the evaluated commit",
+  "repository-mismatch": "repository differs from the evaluated repository",
+  "missing-artifact": "result artifact missing",
+  cancelled: "CI job cancelled",
+  "setup-failed": "CI job setup failed",
+  "absent-shard": "test shard absent",
+  "ambiguous-job-attempt": "more than one job reported the same attempt and test context",
+};
+
+function sourceLine(side: string, evidence: TestSide): string {
+  if (evidence.state === "unavailable") return `- **${side}** · ${issueLabel[evidence.reason]}`;
+  const { checkedOutCommit, run, source } = evidence.revision;
+  return `- **${side}** · ${codeSpan(checkedOutCommit.slice(0, 12))} · [CI result](${source}) · run ${codeSpan(run)}`;
+}
+
+function limitationLine(limitation: TestLimitation): string {
+  const { side, reason } = limitation;
+  const scope = "context" in limitation
+    ? ` · ${codeSpan(limitation.context.target)} / ${codeSpan(limitation.context.suite)} / ${codeSpan(limitation.context.shard)} · attempt ${limitation.attempt}`
+    : "";
+  const revision = "expectedCommit" in limitation
+    ? ` · evaluated ${codeSpan(limitation.expectedCommit.slice(0, 12))}`
+    : "";
+  return `- **${side}** · ${issueLabel[reason]}${scope}${revision}`;
+}
+
+function runsText(runs: TestComparison["base"]): string {
+  return runs.map(({ attempt, invocation, outcome }) => `attempt ${attempt}.${invocation} ${outcome}`).join(" → ") || "—";
+}
+
+function testRow(row: TestComparison): string {
+  const context = [
+    row.context.target, row.context.suite, row.context.shard, ...row.context.options,
+    ...row.context.matrix.map(({ name, value }) => `${name}=${value}`),
+  ].join(" / ");
+  const test = [row.name, ...row.parameters].join(" / ");
+  return `| ${cellText(codeSpan(test))} | ${cellText(codeSpan(context))} | ${runsText(row.base)} | ${runsText(row.head)} | ${comparisonLabel[row.outcome]} |`;
+}
+
+export function renderTestResults(result: TestComparisonResult, budget: number): string {
+  const header = [
+    "### CI test results",
+    [sourceLine("Base", result.evidence.base), sourceLine("Head", result.evidence.head)].join("\n"),
+  ].join("\n\n");
+  const omitted = "\n\nAdditional CI test evidence is available in the Footprint result.";
+  if (header.length + omitted.length > budget) return "### CI test results\n\nSee the Footprint result for the scoped CI evidence.";
+
+  let markdown = header;
+  let truncated = false;
+  for (const limitation of result.limitations) {
+    const evidence = result.evidence[limitation.side];
+    if (evidence.state === "unavailable" && evidence.reason === limitation.reason) continue;
+    const line = "\n" + limitationLine(limitation);
+    if (markdown.length + line.length + omitted.length > budget) {
+      truncated = true;
+      break;
+    }
+    markdown += line;
+  }
+
+  const rows = [...result.comparisons].sort((a, b) => Number(b.outcome === "passed-to-failed") - Number(a.outcome === "passed-to-failed"));
+  const table = "\n\n| Test | Context | Base observations | Head observations | Comparison |\n| --- | --- | --- | --- | --- |";
+  let added = false;
+  for (const row of rows) {
+    const line = (added ? "" : table) + "\n" + testRow(row);
+    if (markdown.length + line.length + omitted.length > budget) {
+      truncated = true;
+      break;
+    }
+    markdown += line;
+    added = true;
+  }
+  return markdown + (truncated ? omitted : "");
+}
