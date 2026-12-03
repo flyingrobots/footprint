@@ -14,6 +14,12 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 
 `--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and the first supported status. **Also found** lists other supported observations in order, and the opening identifies unavailable test and target-merge evidence. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
 
+The status opening lists independently supported badges on one line. 📚 Docs only comes from
+path classification, and 🤖 Mostly generated uses the computed generated or vendored share at
+50% or above. ✨ Export additions describes the export diff and marks visibility as unverified.
+🗄️ Migration and 🚢 Version file matched use Landing's measured paths. 🐣 Draft requires GitHub
+to identify the evaluated pull request head as a draft. Find any matched version path in Landing.
+
 Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
 `--max-chars <n>` (40960 to 65536, default 65536) bounds the `--human` report to `n` characters
