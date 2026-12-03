@@ -1801,7 +1801,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.after_merge.statement.length).toBeGreaterThan(0);
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(4);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(5);
   });
 
   test("--human puts the landing plan after the changed files", async () => {
