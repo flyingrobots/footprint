@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Often changed together** (flyingrobots/footprint#161). The independent
+  `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
+  a bounded target-history sample.
+
 - **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
   applicable composition, export, Landing and draft observations.
 
@@ -163,6 +167,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   compares the saved comment and reports a warning when the body differs or the read fails.
 
 ### Fixed
+
+- Require compatible branch evidence for the Draft report badge (flyingrobots/footprint#230).
 
 - **Managed evaluation identity** (flyingrobots/footprint#221). Status reports keep the evaluated
   head and timestamp in the preamble read by the publisher.
