@@ -261,6 +261,8 @@ describe("historical configuration credentials (#224)", () => {
     const yamlParent = "ghp_" + "F".repeat(36);
     const aliasValue = "xoxb-" + "G".repeat(12);
     const aliasKey = "ghp_" + "H".repeat(36);
+    const flowValue = "xoxb-" + "I".repeat(12);
+    const flowKey = "ghp_" + "J".repeat(36);
     function git(...args: string[]) {
       const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
       expect(run.exitCode).toBe(0);
@@ -277,19 +279,22 @@ describe("historical configuration credentials (#224)", () => {
     writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n${parentKey}\n  existing: ordinary\n`);
     const anchor = `existing: &prior\n  ${aliasKey}: ${aliasValue}\n  ordinary: retain\n`;
     writeFileSync(join(dir, "aliases.yaml"), anchor);
+    const flow = `existing: &flow {"\\x67${flowKey.slice(1)}": "\\x78${flowValue.slice(1)}", ordinary: `;
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}before}\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic before settings");
     git("checkout", "-qb", "candidate");
     writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
     writeFileSync(join(dir, "settings.yaml"), `items:\n  - ordinary\n${parentKey}\n  existing: ordinary\n  new: visible\n`);
     writeFileSync(join(dir, "aliases.yaml"), `label: changed\n${anchor}new: *prior\n`);
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}after}\nnew: *flow\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic after settings");
 
     const args = [`${repeated}..candidate`, "--target", "candidate", "--no-fetch"];
     const wire = await cli(args, dir);
     const human = await cli([...args, "--human"], dir);
-    const badImpact = await cli([...args, "--impact", repeated], dir);
+    const badImpact = await cli([...args, "--impact", flowValue], dir);
     expect(wire.status).toBe(0);
     expect(human.status).toBe(0);
     expect(badImpact.status).not.toBe(0);
@@ -301,7 +306,7 @@ describe("historical configuration credentials (#224)", () => {
     const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
       badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
     for (const [index, view] of views.entries()) {
-      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent, aliasValue, aliasKey]
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent, aliasValue, aliasKey, flowValue, flowKey]
         .filter((sample) => view.includes(sample)).length;
       expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
     }
@@ -344,6 +349,12 @@ describe("historical configuration credentials (#224)", () => {
     expect(aliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
       path: ["new"], before: { kind: "absent" },
       after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "retain" } },
+      dependency_bump: false,
+    });
+    const editedAliases = config.files.find(({ path }) => path === "edited-alias.yaml");
+    expect(editedAliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "after" } },
       dependency_bump: false,
     });
     expect(human.stdout).toContain("settings.json");
