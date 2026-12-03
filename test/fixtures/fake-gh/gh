@@ -31,6 +31,7 @@ interface Answer { out?: string; err?: string; code?: number; sleep?: number }
 interface State {
   login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number;
   limitOpenListingAt?: number; checkoutOnFirstList?: string;
+  readback?: "match" | "crlf" | "truncated" | "altered" | "missing";
   pulls?: unknown; files?: Record<string, string[]>; repository?: unknown; api?: Record<string, Answer>; fail?: Record<string, { err: string; code?: number }>;
 }
 
@@ -82,6 +83,15 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
   out(state.login);
 } else if (args[0] === "api" && endpoint === `repos/{owner}/{repo}/issues/${state.pr}/comments` && method === "GET") {
   for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+} else if (args[0] === "api" && endpoint?.startsWith("repos/{owner}/{repo}/issues/comments/") && method === "GET") {
+  const id = Number(endpoint.split("/").at(-1));
+  const comment = state.comments.find((c) => c.id === id);
+  if (comment === undefined || state.readback === "missing") fail("gh: Not Found (HTTP 404)");
+  let body = comment!.body;
+  if (state.readback === "crlf") body = body.replace(/\n/g, "\r\n");
+  if (state.readback === "truncated") body = body.slice(0, -5);
+  if (state.readback === "altered") body = "X" + body.slice(1);
+  out({ id, body });
 } else if (args[0] === "api" && endpoint === `repos/{owner}/{repo}/issues/${state.pr}/comments` && method === "POST") {
   const id = state.nextId ?? 1000 + state.comments.length;
   state.nextId = id + 1;
