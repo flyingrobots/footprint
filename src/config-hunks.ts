@@ -60,7 +60,7 @@ interface PositionedEdit {
   readonly path: ConfigPath;
   readonly before: ConfigNode | undefined;
   readonly after: ConfigNode | undefined;
-  readonly retargetedAlias: boolean;
+  readonly aliasSelectionMayHaveChanged: boolean;
 }
 
 const DEPENDENCY_SECTIONS = new Map<string, ReadonlySet<string>>([
@@ -106,21 +106,23 @@ function snapshot(node: ConfigNode | undefined): ValueSnapshot {
 function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined): readonly PositionedEdit[] {
   const edits: PositionedEdit[] = [];
 
-  function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath, retargeted = false): void {
-    const retargetedAlias = retargeted || (old?.aliasTarget !== undefined && next?.aliasTarget !== undefined &&
-      old.aliasTarget !== next.aliasTarget);
+  function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath, ancestorChanged = false): void {
+    const originMayHaveChanged = old?.aliasOrigin === null || next?.aliasOrigin === null ||
+      (old?.aliasOrigin !== undefined && next?.aliasOrigin !== undefined && old.aliasOrigin !== next.aliasOrigin);
+    const aliasSelectionMayHaveChanged = ancestorChanged || (old?.aliasTarget !== undefined && next?.aliasTarget !== undefined &&
+      (old.aliasTarget !== next.aliasTarget || originMayHaveChanged));
     if (old?.kind === "object" && next?.kind === "object") {
       const keys = new Set([...old.entries.keys(), ...next.entries.keys()]);
       for (const identity of keys) {
         const before = old.entries.get(identity);
         const after = next.entries.get(identity);
         const entry = before ?? after;
-        if (entry !== undefined) compare(before?.node, after?.node, [...path, pathKey(entry.key)], retargetedAlias);
+        if (entry !== undefined) compare(before?.node, after?.node, [...path, pathKey(entry.key)], aliasSelectionMayHaveChanged);
       }
       return;
     }
     if (old?.kind === "array" && next?.kind === "array" && old.items.length === next.items.length) {
-      for (let index = 0; index < old.items.length; index += 1) compare(old.items[index], next.items[index], [...path, index], retargetedAlias);
+      for (let index = 0; index < old.items.length; index += 1) compare(old.items[index], next.items[index], [...path, index], aliasSelectionMayHaveChanged);
       return;
     }
     if (path.length === 0 && (old === undefined || next === undefined)) {
@@ -139,7 +141,7 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
     if (old === undefined && next === undefined) return;
     if (old?.kind === "scalar" && next?.kind === "scalar" && old.value === next.value) return;
     if (old?.kind === "number" && next?.kind === "number" && old.decimal === next.decimal) return;
-    edits.push({ path, before: old, after: next, retargetedAlias });
+    edits.push({ path, before: old, after: next, aliasSelectionMayHaveChanged });
   }
 
   compare(before, after, []);
@@ -272,12 +274,12 @@ function captureHistoricalEdit(
   function capture(value: string) {
     if (detector.onHistoricalConfig(value)) matched = true;
   }
-  // A newly added leaf can still name an existing parent. A retargeted alias
-  // can also select a base key as the final segment of the added path.
+  // A newly added leaf can still name an existing parent. A changed or
+  // uncertain alias binding can also select a historical final key.
   const historicalPath = edit.before === undefined ? edit.path.slice(0, -1) : edit.path;
   for (const part of historicalPath) if (typeof part === "string") capture(part);
   const finalKey = edit.path.at(-1);
-  if (edit.before === undefined && edit.retargetedAlias && typeof finalKey === "string" && inBase(finalKey, "key")) {
+  if (edit.before === undefined && edit.aliasSelectionMayHaveChanged && typeof finalKey === "string" && inBase(finalKey, "key")) {
     capture(finalKey);
   }
   if (edit.before !== undefined) visitConfigStrings(edit.before, capture);

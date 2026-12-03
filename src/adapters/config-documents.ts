@@ -151,7 +151,10 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
     throw new Error(`Nonrepresentable mapping key at line ${value.start}.`);
   }
 
-  function convert(node: YamlNode | null, key?: YamlNode, aliasSpans?: readonly ConfigSpan[]): ConfigNode {
+  const anchorOrigins = new Map<YamlNode, string | null>();
+  function convert(
+    node: YamlNode | null, key?: YamlNode, aliasSpans?: readonly ConfigSpan[], sourcePath?: readonly string[] | null,
+  ): ConfigNode {
     const keySpan = key === undefined ? undefined : nodeSpan(key);
     const span = {
       ...nodeSpan(node, key?.range?.[0]),
@@ -162,6 +165,9 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
       throw new Error(`Alias expansion could not be resolved at line ${span.start}.`);
     }
     if (node === null) return scalar(null, span);
+    if (sourcePath !== undefined && !isAlias(node) && node.anchor !== undefined) {
+      anchorOrigins.set(node, sourcePath === null ? null : JSON.stringify(sourcePath));
+    }
     active.add(node);
     try {
       if (isAlias(node)) {
@@ -171,11 +177,15 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
         if (keySpan !== undefined) references.push(keySpan);
         const anchor = target.srcToken === undefined ? undefined : anchorLines.get(target.srcToken.offset);
         if (anchor !== undefined) references.push({ start: anchor, end: anchor });
-        return { ...convert(target, undefined, references), aliasTarget: node.source };
+        const aliasOrigin = anchorOrigins.get(target);
+        return { ...convert(target, undefined, references), aliasTarget: node.source,
+          ...(aliasOrigin === undefined ? {} : { aliasOrigin }) };
       }
       if (isScalar(node)) return scalar(node.value, span, node.source?.replaceAll("_", ""));
       if (isSeq(node)) {
-        const items = node.items.map((item) => convert(isNode(item) ? item : null, undefined, aliasSpans));
+        // A sequence slot can be reused between commits, so its origin is positional.
+        const items = node.items.map((item) => convert(isNode(item) ? item : null, undefined, aliasSpans,
+          sourcePath === undefined ? undefined : null));
         return { kind: "array", items, ...span };
       }
       if (isMap(node)) {
@@ -184,7 +194,9 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
         const ambiguousKeys = alternate ? new Set<string>() : undefined;
         for (const { key, value } of node.items) {
           const keyNode = isNode(key) ? key : null;
-          property(entries, mappingKey(keyNode), convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans), ambiguousKeys);
+          const decodedKey = mappingKey(keyNode);
+          const childPath = sourcePath == null ? sourcePath : [...sourcePath, configKeyIdentity(decodedKey)];
+          property(entries, decodedKey, convert(isNode(value) ? value : null, keyNode ?? undefined, aliasSpans, childPath), ambiguousKeys);
         }
         return { kind: "object", entries, ...span };
       }
@@ -194,7 +206,7 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
     }
   }
 
-  return convert(document.contents);
+  return convert(document.contents, undefined, undefined, []);
 }
 
 export function configDocuments(files: Pick<FilesPort, "readText">): ConfigDocumentsPort {

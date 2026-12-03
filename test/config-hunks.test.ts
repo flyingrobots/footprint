@@ -254,6 +254,22 @@ test("historical final keys require a changed alias target and base key evidence
   expect(new Set(marked)).toEqual(new Set(["choice.historical"]));
 });
 
+test("an unchanged anchor path stays the same when its line shifts", async () => {
+  const before = "prior: {historical: retained}\nbound: &pick {old: stable}\nchoice: *pick\n";
+  const after = "prefix: inserted\nprior: {historical: retained}\nbound: &pick {old: stable, historical: new}\nchoice: *pick\n";
+  const hunks = [
+    { base: { start: 0, count: 0 }, head: { start: 1, count: 1 } },
+    { base: { start: 2, count: 1 }, head: { start: 3, count: 1 } },
+  ];
+  const report = await compare("settings.yaml", before, after, hunks, (text) => text === "historical");
+  const file = report.files[0];
+  expect(file?.status).toBe("parsed");
+  if (file?.status !== "parsed") return;
+  const edit = file.hunks[1]?.edits.find(({ path }) => path[0] === "choice" && path[1] === "historical");
+  expect(edit).toMatchObject({ before: absent, after: value("new") });
+  expect(edit?.historicalCredential).toBeUndefined();
+});
+
 test("an array insertion stays out of a formatting-only hunk elsewhere in the array", async () => {
   const before = '{"workers":[\n  "a",\n  "b",\n  "c",\n  "d"\n]}';
   const after = '{"workers":[\n  "a" ,\n  "b",\n  "c",\n  "new",\n  "d"\n]}';

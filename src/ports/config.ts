@@ -28,6 +28,8 @@ export type ConfigNode = ConfigSpan & {
   readonly aliasSpans?: readonly ConfigSpan[];
   /** The alias written at this node, when its value resolves through one. */
   readonly aliasTarget?: string;
+  /** The resolved anchor's mapping path, or null for a positional anchor. */
+  readonly aliasOrigin?: string | null;
 } & (
   | { readonly kind: "scalar"; readonly value: string | number | boolean | null }
   | ExactConfigNumber
