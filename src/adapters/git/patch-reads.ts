@@ -44,7 +44,7 @@ export function gitPatchReads(cwd: string, maxPatchBytes: number, borrowObjects?
       const chunks: Uint8Array<ArrayBuffer>[] = [];
       let bytes = 0;
       const diff = await runBounded([
-        "git", `--attr-source=${base ?? head}`, "-c", "core.attributesFile=/dev/null", ...args,
+        "git", `--attr-source=${base ?? head}`, "-c", "core.attributesFile=/dev/null", "-c", "diff.suppressBlankEmpty=false", ...args,
       ], cwd, TIMEOUT_MS, "read exact Git patch", env, {
         decode(chunk?: Uint8Array) {
           if (chunk === undefined || bytes > maxPatchBytes) return "";

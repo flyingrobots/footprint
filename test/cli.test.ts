@@ -1976,12 +1976,16 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt?.markdown).toContain("Decoder or recovery name match");
   });
 
-  test("overlap is the fourth result, after the blast radius, and states its limitation when gh is unavailable", async () => {
+  test("overlap follows patch comparisons and states its limitation when gh is unavailable", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.patch_comparisons", "footprint.overlap"]);
-    const overlap = out.filter((o) => o.event === "result")[3] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
+    const overlap = out.find((o) => o.event === "result" && o._schema.id === "footprint.overlap") as (Line & {
+      overlap: { available: boolean; code: string; reason: string; summary: string };
+      digest: string;
+    }) | undefined;
+    if (overlap === undefined) throw new Error("Expected the overlap result");
     expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.10.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
