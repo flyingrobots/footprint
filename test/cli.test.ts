@@ -1799,7 +1799,11 @@ describe("the CLI speaks the Parley output protocol", () => {
       pulls: [{ number: 80, title: "peer", isDraft: false, headRefOid: peer, headRefName: "peer", baseRefName: "main", baseRefOid: base, isCrossRepository: false }],
       files: { 80: [path] }, repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
     }));
-    const run = await cli([RANGE, "--no-fetch"], repo, { PATH: tools, FAKE_GH_STATE: state });
+    // Symbol analysis needs a resolved outliner. The injected Git failure occurs before it calls Graft.
+    const graft = join(tools, "graft");
+    writeFileSync(graft, "#!/bin/sh\nexit 1\n");
+    chmodSync(graft, 0o755);
+    const run = await cli([RANGE, "--no-fetch"], repo, { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: graft });
     expect(run.status).toBe(0);
     const lines = validateAll(run.stdout, "stdout");
     expect(lines.find((line) => line._schema.id === "footprint.overlap")).toMatchObject({

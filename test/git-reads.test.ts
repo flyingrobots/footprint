@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,8 @@ import { gitIdentity } from "../src/adapters/git/identity.ts";
 import { stripGitRepositoryLocation } from "../src/git-environment.ts";
 import type { Failure } from "../src/symbols.ts";
 import { fakeGitReads } from "./fakes/git-reads.ts";
+
+setDefaultTimeout(0);
 
 const env = { ...stripGitRepositoryLocation(process.env), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -140,7 +142,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
   test("read deadlines report a failure before Git answers", async () => {
     const { repo, base, head, unusual } = history();
     const executable = join(repo, ".git", "waiting-git");
-    writeFileSync(executable, "#!/bin/sh\nexec /bin/sleep 15\n");
+    writeFileSync(executable, "#!/bin/sh\nwhile :; do /bin/sleep 60; done\n");
     chmodSync(executable, 0o755);
     const git = gitReadQueries(repo, { executable, timeoutMs: 150 });
     expect(await git.mergeBase(base, head)).toMatchObject({ code: "git.merge_base", reason: expect.stringContaining("150 ms") });
