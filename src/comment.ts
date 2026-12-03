@@ -8,7 +8,7 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
-import { comparePublications, readEvaluation, readPublication, showObservedHead } from "./report-freshness.ts";
+import { adoptsRetiredPublication, comparePublications, readEvaluation, readPublication, showObservedHead } from "./report-freshness.ts";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
@@ -243,8 +243,11 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   const previous = readEvaluation(saved);
   const publication = readPublication(report);
   const previousPublication = readPublication(saved);
+  const adopts = login === "github-actions[bot]" && publication !== undefined && publication !== "unreadable" &&
+    previousPublication !== undefined && previousPublication !== "unreadable" &&
+    adoptsRetiredPublication(publication, previousPublication);
   if (publication === "unreadable" || previousPublication === "unreadable" ||
-      (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer)) {
+      (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer && !adopts)) {
     throw new Refused("comment.publication_unconfirmed",
       "The managed Footprint publisher could not verify a shared workflow identity.",
       "Render and publish from the workflow that owns the comment.");
@@ -255,7 +258,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       "Render a report from the current pull request head with this version of Footprint.");
   }
   const older = publication !== undefined && previousPublication !== undefined
-    ? comparePublications(publication, previousPublication) < 0
+    ? !adopts && comparePublications(publication, previousPublication) < 0
     : evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt;
   if (older) {
     throw new Refused("comment.evaluation_superseded",

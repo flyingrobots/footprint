@@ -138,12 +138,13 @@ jobs:
             printf '%s\n' 'github-actions[bot]'
             exit 0
           fi
-          if [[ -n ${FOOTPRINT_EXPECTED_HEAD:-} && $# == 7 && $1 == pr && $2 == view &&
+          if [[ -n ${FOOTPRINT_EXPECTED_BASE:-} && $# == 7 && $1 == pr && $2 == view &&
                 $4 == --json && $5 == headRefOid && $6 == --jq && $7 == .headRefOid ]]; then
             snapshot=$("$FOOTPRINT_REAL_GH" pr view "$3" --json headRefOid,baseRefOid \
               --jq '[.headRefOid, .baseRefOid] | @tsv') || exit $?
             IFS=$'\t' read -r observed observed_base <<< "$snapshot"
-            if [[ $observed != "$FOOTPRINT_EXPECTED_HEAD" || $observed_base != "$FOOTPRINT_EXPECTED_BASE" ]]; then
+            if [[ $observed_base != "$FOOTPRINT_EXPECTED_BASE" ||
+                  ( -n $FOOTPRINT_EXPECTED_HEAD && $observed != "$FOOTPRINT_EXPECTED_HEAD" ) ]]; then
               printf '%s\n' "$snapshot" > "$FOOTPRINT_OBSERVED_SNAPSHOT_PATH"
               echo 'The pull request head or base changed before comment publication.' >&2
               exit 1
@@ -185,9 +186,17 @@ jobs:
           }
 
           diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
+          live_observation="$RUNNER_TEMP/footprint-comment-observed-snapshot"
           write_report() {
             bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
               --report "$REPORT_PATH" --reason "$1" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics"
+          }
+
+          guarded_report() {
+            local expected_head="$1" report_reason="$2"
+            : > "$live_observation" || return
+            FOOTPRINT_EXPECTED_HEAD="$expected_head" FOOTPRINT_EXPECTED_BASE="$BASE_SHA" \
+              FOOTPRINT_OBSERVED_SNAPSHOT_PATH="$live_observation" write_report "$report_reason"
           }
 
           accepted_skip() {
@@ -225,6 +234,10 @@ jobs:
               echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
               return 0
             fi
+            if [ "$row_status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.evaluation_unidentified")' "$diagnostics" > /dev/null; then
+              echo 'The saved comment has no evaluation identity to preserve in a Changelog update. The superseded evaluation is available as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
             return "$row_status"
           }
 
@@ -240,10 +253,8 @@ jobs:
 
           read_snapshot
           if [ "$observed" = "$HEAD_SHA" ] && [ "$observed_base" = "$BASE_SHA" ]; then
-            live_observation="$RUNNER_TEMP/footprint-comment-observed-snapshot"
             status=0
-            FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_EXPECTED_BASE="$BASE_SHA" \
-              FOOTPRINT_OBSERVED_SNAPSHOT_PATH="$live_observation" write_report "$reason" || status=$?
+            guarded_report "$HEAD_SHA" "$reason" || status=$?
             cat "$diagnostics" >&2
             if [ -s "$live_observation" ]; then
               IFS=$'\t' read -r observed observed_base < "$live_observation"
@@ -265,9 +276,12 @@ jobs:
             record_superseded "$observed"
           elif grep -q '^Evaluated head ' "$REPORT_PATH"; then
             status=0
-            write_report 'PR head movement observed' || status=$?
+            guarded_report '' 'PR head movement observed' || status=$?
             cat "$diagnostics" >&2
-            if [ "$status" -ne 0 ]; then
+            if [ -s "$live_observation" ]; then
+              IFS=$'\t' read -r observed observed_base < "$live_observation"
+              record_superseded "$observed"
+            elif [ "$status" -ne 0 ]; then
               if jq -es 'any(.[]; .event == "error" and
                 (.code == "comment.evaluation_superseded" or .code == "comment.evaluation_unidentified"))' "$diagnostics" > /dev/null; then
                 record_superseded "$observed"

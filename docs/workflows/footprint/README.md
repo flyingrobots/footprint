@@ -69,7 +69,8 @@ workflows before starting managed publication. For an installation that
 uses a reusable workflow, apply this procedure to the consumer’s top-level workflow.
 
 Keep the same per-pull-request concurrency group and Actions bot identity so the
-managed publisher can adopt the existing comment. GitHub keeps disabled runs in
+managed publisher can adopt the existing comment. The Footprint repository publisher
+recognizes the two retired workflow identities when it first takes over a bot-owned comment. GitHub keeps disabled runs in
 history and prevents their reruns. Leave the legacy workflow disabled while its
 runs are eligible for rerun. See
 [Disabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)

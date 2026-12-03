@@ -58,6 +58,17 @@ export function readPublication(body: string): Publication | "unreadable" | unde
   return { issuer: match[1], run, attempt, phase };
 }
 
+// SHA-256 of the workflow references without @ref in flyingrobots/footprint.
+const RETIRED_ACTIONS_ISSUERS = new Set([
+  "993aef933753756d60dc03b6a17c82e2516aa766b6e25458e5555035c07effce", // footprint.yml
+  "8112b6ccbba657ad5e559f55d913e5451de55401078dcbd5877f64d0a3e0bfb8", // footprint-managed.yml
+]);
+const ACTIONS_ISSUER = "208c59d6865d92547a3f17420f2015077f36c1ce89d9bbbd6c463e61be03e5f6"; // footprint-publish.yml
+
+export function adoptsRetiredPublication(candidate: Publication, current: Publication): boolean {
+  return candidate.issuer === ACTIONS_ISSUER && RETIRED_ACTIONS_ISSUERS.has(current.issuer);
+}
+
 export function comparePublications(candidate: Publication, current: Publication): number {
   if (candidate.run !== current.run) return candidate.run - current.run;
   // A rerun of the initial phase still uses the pull request event's original commits.

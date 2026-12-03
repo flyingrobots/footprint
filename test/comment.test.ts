@@ -501,6 +501,35 @@ test("rerunning the original base cannot replace a refresh of the same head", as
   expect(w.state().comments[0]?.body).toContain("10 2 1 -->");
 });
 
+test("the managed workflow adopts a retired preview issuer once", async () => {
+  const preview = "8112b6ccbba657ad5e559f55d913e5451de55401078dcbd5877f64d0a3e0bfb8";
+  const current = "208c59d6865d92547a3f17420f2015077f36c1ce89d9bbbd6c463e61be03e5f6";
+  const report = (issuer: string, run: number) => [
+    "# Footprint",
+    "",
+    `Evaluated head \`${HEAD}\` · \`2026-12-02T08:08:06.123Z\``,
+    "",
+    `<!-- footprint:publication/1: ${issuer} ${run} 1 0 -->`,
+  ].join("\n");
+  const original: Comment = {
+    id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + report(preview, 12),
+  };
+  const w = world([original], original.login);
+  writeFileSync(w.report, report(current, 1));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  const adopted = w.state().comments;
+  expect(adopted).toHaveLength(1);
+  expect(adopted[0]?.id).toBe(original.id);
+  expect(adopted[0]?.body).toContain(current);
+
+  writeFileSync(w.report, report(preview, 13));
+  const replay = await comment(w, [...run1, "--report", w.report]);
+  expect(replay.status).not.toBe(0);
+  expect(validateAll(replay.stderr, "stderr")).toMatchObject([{ code: "comment.publication_unconfirmed" }]);
+  expect(w.state().comments).toEqual(adopted);
+});
+
 test("reusing a saved report replaces a prior movement notice", () => {
   const evaluation = { head: HEAD, evaluatedAt: "2026-12-02T08:07:06.123Z" };
   const third = "c".repeat(40);

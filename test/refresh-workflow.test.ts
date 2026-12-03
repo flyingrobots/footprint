@@ -50,10 +50,12 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   const writeReport = (revision: string, phase: number, runNumber = 10) => writeFileSync(report,
     "# Footprint\n\n## Status and facts\n\nEvaluation evidence.\n\nEvaluated head `" + revision +
     "` · `2026-12-02T08:08:06.12" + phase + "Z`\n\n<!-- footprint:publication/1: " + issuer + " " + runNumber + " 1 " + phase + " -->\n");
-  const run = (revision: string, phase: string, pinnedBase = base) => Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
+  const run = (revision: string, phase: string, pinnedBase = base, shimPath?: string) => Bun.spawnSync(["/bin/bash", "-e", "-c", publish.run], {
     cwd: workspace,
     env: {
-      ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
+      ...process.env,
+      PATH: [shimPath, join(root, "test/fixtures/fake-gh"), process.env.PATH].filter(Boolean).join(":"),
+      FOOTPRINT_REAL_GH: join(root, "test/fixtures/fake-gh/gh"),
       XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: workspace,
       GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2",
@@ -97,5 +99,39 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(queued.exitCode, queued.stderr.toString()).toBe(0);
   expect(comments()[0]?.body).toContain("10 1 1 -->");
   expect(comments()[0]?.body).not.toContain("11 1 0 -->");
+  expect(readFileSync(output, "utf8")).toBe("observed-head=" + head + "\nobserved-base=" + base + "\n");
+
+  const identity = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "identity");
+  const shim = Bun.spawnSync(["/bin/bash", "-e", "-c", identity.run], {
+    env: {
+      ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
+      RUNNER_TEMP: workspace, GITHUB_PATH: join(workspace, "path"), GITHUB_ENV: join(workspace, "env"),
+    },
+  });
+  expect(shim.exitCode, shim.stderr.toString()).toBe(0);
+  const shimPath = readFileSync(join(workspace, "path"), "utf8").trim();
+  writeFileSync(state, JSON.stringify({
+    login: "github-actions[bot]", pr: 7, head, base, baseReads: [originalBase], comments: [], calls: [],
+  }));
+  writeFileSync(output, "");
+  writeReport(prior, 1, 12);
+  const changedDuringNotice = run(prior, "1", originalBase, shimPath);
+  expect(changedDuringNotice.exitCode, changedDuringNotice.stderr.toString()).toBe(0);
+  expect(comments()[0]?.body).toContain("Superseded evaluation");
+  expect(comments()[0]?.body).not.toContain("12 1 1 -->");
+
+  const preview = {
+    id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
+    body: "<!-- footprint:report -->\n# Footprint\n\nPreview without evaluation identity.\n\n" +
+      "<!-- footprint:publication/1: 8112b6ccbba657ad5e559f55d913e5451de55401078dcbd5877f64d0a3e0bfb8 3 1 0 -->",
+  };
+  writeFileSync(state, JSON.stringify({
+    login: preview.login, pr: 7, head, base, comments: [preview], calls: [],
+  }));
+  writeFileSync(output, "");
+  writeReport(prior, 0, 13);
+  const stalePreview = run(prior, "0", originalBase);
+  expect(stalePreview.exitCode, stalePreview.stderr.toString()).toBe(0);
+  expect(comments()[0]?.body).toBe(preview.body);
   expect(readFileSync(output, "utf8")).toBe("observed-head=" + head + "\nobserved-base=" + base + "\n");
 });
