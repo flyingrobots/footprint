@@ -11,6 +11,8 @@ import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parseChangelog, rowLine } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
+import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
+import type { ReportSummary } from "../src/report-summary.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -74,6 +76,39 @@ const changelogRows = (body: string) => {
   return body.slice(at).split("\n").filter((l) => l.startsWith("| ") && !CHANGELOG_HEADER.includes(l));
 };
 const run1 = ["7", "--change", "First report", "--reason", "Pull request opened", "--remarks", "none"];
+
+test("a fresh posting runner compares the saved comment and honors explicit Change text", async () => {
+  const summary: ReportSummary = {
+    subject: HEAD, base: NEXT_HEAD, target: NEXT_HEAD, files: 3, added: 12, removed: 4,
+    open: null, intersecting: null, exportsAdded: null, exportsRemoved: null, exportsChanged: null, receipt: null,
+  };
+  const write = (w: ReturnType<typeof world>, value: ReportSummary) =>
+    writeFileSync(w.report, "# Footprint\n\nSaved report.\n\n" + encodeSummary(value) + "\n");
+  const args = (w: ReturnType<typeof world>) => ["7", "--report", w.report, "--reason", "Review"];
+  const first = world();
+  write(first, summary);
+  expect((await comment(first, args(first))).status).toBe(0);
+  const initial = first.state().comments[0];
+  if (initial === undefined) throw Error("expected the initial comment");
+  expect(changelogRows(initial.body)[0]).toContain("First report");
+  expect(decodeSummary(initial.body)).toEqual(summary);
+
+  const fresh = world([initial]);
+  const nextSummary = { ...summary, target: "2".repeat(40), added: 13 };
+  write(fresh, nextSummary);
+  expect((await comment(fresh, args(fresh))).status).toBe(0);
+  const updated = fresh.state().comments[0];
+  if (updated === undefined) throw Error("expected the updated comment");
+  expect(updated.id).toBe(initial.id);
+  expect(changelogRows(updated.body).at(-1)).toContain("Comparison target changed. Added lines 12 → 13");
+  expect(decodeSummary(updated.body)).toEqual(nextSummary);
+
+  writeFileSync(fresh.report, "# Footprint\n\nAn older renderer.\n");
+  expect((await comment(fresh, args(fresh))).status).toBe(0);
+  expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Previous report baseline unavailable");
+  expect((await comment(fresh, [...args(fresh), "--change", "Manual observation"])).status).toBe(0);
+  expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Manual observation");
+});
 
 test("verifies saved comment contents by id and keeps a successful write result", async () => {
   for (const mode of ["match", "crlf", "truncated", "altered", "missing"] as const) {

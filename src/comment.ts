@@ -1,6 +1,6 @@
 // One Footprint comment per pull request (flyingrobots/footprint#59).
 //
-// `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`
+// `footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]`
 // finds the pull request's Footprint comment and updates it in place, or creates it, and appends
 // one row to the Changelog at its foot. The comment is identified by a hidden marker on its first
 // line. A comment someone else wrote is never edited. GitHub is read and written through the
@@ -14,6 +14,8 @@ import type { CommandContext } from "./adapters/output.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
 import { cellText, noMentions } from "./cell.ts";
+import { decodeSummary } from "./adapters/report-summary.ts";
+import { compareReports } from "./report-summary.ts";
 import type { ClockPort, FilesPort, GhFailure, GhPort, WrittenComment } from "./ports/index.ts";
 
 /** The first line of the Footprint comment, and the only thing that identifies it. */
@@ -184,7 +186,7 @@ export async function commentCommand(ctx: CommandContext, args: readonly string[
   }
 }
 
-const USAGE = "footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]";
+const USAGE = "footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]";
 
 async function post(ctx: CommandContext, argv: readonly string[], system: CommentSystem): Promise<void> {
   const out = ctx.out;
@@ -195,7 +197,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   if (positionals.length !== 1 || pr === undefined || !/^[1-9][0-9]*$/.test(pr)) {
     throw new Refused("args.invalid", `expected one pull request number, got ${JSON.stringify(positionals)}`, `usage: ${USAGE}`);
   }
-  for (const f of ["--report", "--change", "--reason"]) {
+  for (const f of ["--report", "--reason"]) {
     if (flags[f] === undefined) throw new Refused("args.invalid", `${f} is required`, `usage: ${USAGE}`);
   }
   const reportPath = resolve(ctx.cwd, flags["--report"]!);
@@ -238,7 +240,12 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
 
   const carried = target.kind === "none" ? { rows: [], dropped: 0 } : parseChangelog(target.comment.body);
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
-  const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change: flags["--change"]!, reason: flags["--reason"]!, remarks };
+  const change = flags["--change"] ?? compareReports(
+    target.kind !== "none",
+    target.kind === "none" ? undefined : decodeSummary(target.comment.body),
+    decodeSummary(report),
+  );
+  const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change, reason: flags["--reason"]!, remarks };
   let built: Built;
   try {
     built = buildComment(report, carried, rowLine(row));
