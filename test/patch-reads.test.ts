@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitPatchReads } from "../src/adapters/git/patch-reads.ts";
@@ -103,6 +103,22 @@ test("a shallow boundary preserves readable commit ranges and marks only the bou
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
+});
+
+test("local grafts do not rewrite commit patch ancestry", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "footprint-patch-graft-"));
+  const { main, heads } = await importHistory(scratch, { "text": "old\n" }, {
+    changed: { files: { "text": "new\n" } },
+  });
+  const changed = heads.changed;
+  if (changed === undefined) throw new Error("Fixture commit was not created");
+  writeFileSync(join(scratch, ".git", "info", "grafts"), changed + "\n");
+  const revision = Bun.spawnSync(["git", "rev-list", "--parents", `${main}..${changed}`], { cwd: scratch });
+  expect(revision.exitCode, revision.stderr.toString()).toBe(0);
+  expect(revision.stdout.toString().trim()).toBe(changed);
+  expect(await gitPatchReads(scratch, 1024 * 1024).commitRanges({ base: main, head: changed }, 3)).toEqual({
+    entries: [{ commit: changed, parent: main }], limited: false,
+  });
 });
 
 test("blank context lines hash the same with either repository diff setting", async () => {
