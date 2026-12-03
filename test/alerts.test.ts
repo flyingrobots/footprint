@@ -3,6 +3,7 @@
 // These cases render whole --human reports and hold every alert line outside every collapsed block.
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { compose, type FileChange } from "../src/footprint.ts";
+import { COMPOSITION_BUDGET } from "../src/bound.ts";
 import { landingPlan } from "../src/landing.ts";
 import { computeOverlap, unavailableOverlap } from "../src/overlap.ts";
 import { blastRadius, compositionSections, render, renderLanding, renderOverlap } from "../src/render.ts";
@@ -71,4 +72,15 @@ test("the opening shows the captured evaluation time and pinned head", () => {
   const unknown = compositionSections(c, UNGUARDED, "main..tree", null, undefined, undefined,
     undefined, undefined, undefined, undefined, { head: null, evaluatedAt });
   expect(unknown.opening).toContain("Evaluated head unavailable · `" + evaluatedAt + "`");
+});
+
+test("an oversized range leaves the evaluation identity visible", () => {
+  const head = "d".repeat(40);
+  const evaluatedAt = "2026-12-02T18:00:12.345Z";
+  const range = "main...refs/heads/" + "x".repeat(COMPOSITION_BUDGET);
+  const sections = compositionSections(compose(UNGUARDED), UNGUARDED, range, null, COMPOSITION_BUDGET,
+    undefined, undefined, undefined, undefined, undefined, { head, evaluatedAt });
+  expect(sections.opening).toContain("Evaluated head `" + head + "` · `" + evaluatedAt + "`");
+  expect(sections.opening).toContain("were omitted to fit the report");
+  expect(sections.opening.length).toBeLessThanOrEqual(COMPOSITION_BUDGET);
 });

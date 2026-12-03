@@ -676,7 +676,7 @@ describe("workspace package call-site grouping (#138)", () => {
 
 describe("the CLI speaks the Parley output protocol", () => {
   test("report provenance uses the pinned head for two-dot and three-dot ranges", async () => {
-    const head = Bun.spawnSync(["git", "rev-parse", "signature"], { cwd: REPO }).stdout.toString().trim();
+    const head = Bun.spawnSync(["git", "rev-parse", "signature"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
     const digestBefore = await shared([RANGE]);
     const reports = await Promise.all([shared([RANGE, "--human"]), shared([RANGE.replace("..", "..."), "--human"])]);
     for (const result of reports) {

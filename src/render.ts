@@ -220,12 +220,14 @@ export function compositionSections(
   const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
     .map((fact) => `- ${fact}`).join("\n");
   const evaluation = identity === undefined ? "" : renderEvaluation(identity);
-  const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, evaluation, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
-    budget,
-    "the report opening",
-    true,
-  );
+  const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
+    renderTargetContainment(containment), "The sections below show the evidence for this range."];
+  const complete = `# Footprint\n\n${section("Status and facts", headline, evaluation, ...notes)}`;
+  const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
+  const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
+    ? [identityOpening, clamp([headline, ...notes].filter(Boolean).join("\n\n"),
+      budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
+    : clamp(complete, budget, "the report opening", true);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
     shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,

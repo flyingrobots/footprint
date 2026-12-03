@@ -68,10 +68,14 @@ itself, retire `.github/workflows/footprint.yml` and the preview workflow
 workflows before starting managed publication. For an installation that
 uses a reusable workflow, apply this procedure to the consumer’s top-level workflow.
 
-Keep the same per-pull-request concurrency group and Actions bot identity so the
-managed publisher can adopt the existing comment. The Footprint repository publisher
-recognizes the two retired workflow identities when it first takes over a bot-owned comment. GitHub keeps disabled runs in
-history and prevents their reruns. Leave the legacy workflow disabled while its
+Keep the same per-pull-request concurrency group and Actions bot identity. A comment
+from the previously published workflow carries no managed issuer, so the replacement
+can update it in place. Footprint also recognizes its two retired repository-specific
+preview issuers. A consumer that already publishes a managed report should keep the
+same top-level workflow path to retain its issuer. Moving an existing managed comment
+between consumer workflow paths is tracked in [issue #210](https://github.com/flyingrobots/footprint/issues/210).
+
+GitHub keeps disabled runs in history and prevents their reruns. Leave the legacy workflow disabled while its
 runs are eligible for rerun. See
 [Disabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
 and [Re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
