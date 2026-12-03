@@ -14,9 +14,8 @@ No build step; `bun run typecheck` runs `tsc` over `src/`, `test/` and `scripts/
 
 ## The rule that matters
 
-**Never report a figure that was not computed.** Every number in the output derives from
-`git diff --numstat`. A footprint that estimates is worse than no footprint, because it is
-believed. There is a test asserting the category rows sum to the reported total; do not delete it.
+**Never report a figure that was not computed.** Composition counts derive from
+`git diff --numstat`. Identify the computation or source for each other measured figure. There is a test asserting the category rows sum to the reported total; do not delete it.
 
 **Evidence, not authority.** footprint is informational. It is not a gate, and it never says
 whether a change may merge: it lays out what the change touches and what else is moving, and the
@@ -32,6 +31,8 @@ Sherlock Holmes stories, as the maintainer decided in flyingrobots/footprint#75:
 out the facts and the inference, and leaves the arrest to Lestrade.
 
 ## Output
+
+**Human report.** Follow [RFC 0001](docs/rfc/0001-unified-footprint/README.md) when changing the `--human` renderer or pull-request report format. The [Wesley #900 example](docs/rfc/0001-unified-footprint/wesley-900-example.md) shows the accepted layout.
 
 footprint emits through `@flyingrobots/parley-emit`. The results' contracts are
 `schemas/footprint.composition.schema.json`, `schemas/footprint.overlap.schema.json` and the
@@ -68,6 +69,44 @@ and its own version, declared in the command's `emits`, not a field bolted onto 
 The package is versioned on its own and the schemas shipped inside it are the parley drafts at a
 pinned commit; `bun install` needs the package on npm, or a `bun link` to a local checkout of
 `flyingrobots/parley` while it is not.
+
+### Human report vocabulary
+
+Render these statuses and badges in `--human` only. The first observed condition opens the report. **Also found** lists the remaining observed conditions in the same order. Evaluate badges independently. A missing measurement leaves its observation absent. Use the fallback with visible limitations. Keep presentation fields out of Parley result records and use the report as evidence for the reader's decision.
+
+| Order | Status | Evidence required |
+| --- | --- | --- |
+| 1 | 🔁 Merged into `<target>` or Added lines found on target | Use **Merged into** when GitHub confirms this PR’s merge and its commit is an ancestor of the pinned target. Otherwise use **Added lines found on target** when the nonempty added-line comparison is fully measured and every added line occurs in order per path. State the scope beside the heading. Name an introducing PR only with evidence linking that introduction to the PR. |
+| 2 | ㊙️ Possible secret | A redacted detector finding for material added in the diff, with path and detector only |
+| 3 | 🥊 Conflicts | A recorded `git merge-tree` conflict involving this change, with tested heads and paths |
+| 4 | 💔 Breaks tests | Comparable base and head runs record a test passing at base and failing at head |
+| 5 | 💥 Breaking changes | The structural analysis reports a specific breaking change, with the affected symbol and reason |
+| 6 | 🛑 Unguarded | The adopted source-hunk analysis finds an unguarded change in its supported scope |
+| 7 | 🐘 Extra large | The diff changes at least 40 files, the existing composition display rule. |
+| 8 | ⏳ Waits on #N | A verified open prerequisite PR sits below this one in its stack |
+| 9 | 😱 No test files changed | The composition has source changes and no changed test-classified files. State the classification scope. |
+| 10 | 🕳️ Has gaps | A validated evidence source identifies a specific unexercised branch or refusal; research first |
+| 11 | 🦶 Treads lightly | Fallback when no earlier observed condition matches. State material limits beside the heading, including unavailable test results or target mergeability when relevant. |
+
+_Table 1. Tier 1 statuses in display order. Each occurrence needs its own evidence._
+
+| Badge | Evidence required |
+| --- | --- |
+| 🚢 Version file matched | Landing's version-file rule matches a changed path. Name the path in Landing. |
+| 📚 Docs only | The diff has changed paths, and all of them classify as docs |
+| 🗄️ Migration | Landing identifies a migration path |
+| ⚖️ Licence | A measured change to a recognised licence path |
+| 🧳 Large file | A supported per-file measurement matches an approved size rule. The badge is held until that measurement and rule exist. |
+| 🤖 Mostly generated | The computed generated or vendored share is at least 50%. |
+| ✨ Export additions | The export diff reports an addition. State verified visibility, as in **Export additions (crate-private)**. If visibility is unverified, say so. |
+| ⬆️ Dependency bump | Structured diff identifies an applicable dependency key in a package manifest |
+| 🧱 Stacked | Verified PR base/head links establish a stack |
+| 🐣 Draft | GitHub identifies the PR as a draft |
+| ⏱️ Checks pending | A named evaluation is pending according to its actual provider |
+
+_Table 2. Tier 2 badges. Evaluate each independently and omit the row when none applies._
+
+Keep the path-pattern guard observation in Landing as a note. Use **Unguarded** in the heading only when the separate source-hunk analysis provides that evidence. Presentation cutoffs apply only to their named observations.
 
 ## Architecture
 
