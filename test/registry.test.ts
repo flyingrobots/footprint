@@ -251,3 +251,36 @@ test("resolves direct dependency changes declared by a virtual Cargo workspace",
     unavailableManifests: [],
   });
 });
+
+test("quoted npmrc routing suppresses a public lookup", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "^1.2.0" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+    ["head:.npmrc", '"@example:registry" = "https://packages.example.invalid/npm/"\n"omit-lockfile-registry-resolved" = true\n'],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "non_registry_source" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
+
+test("does not attach an unused workspace declaration to an unrelated Cargo member pin", async () => {
+  const base = '[workspace]\nmembers = ["crates/demo"]\n';
+  const lock = [
+    "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["syn"]', "",
+    "[[package]]", 'name = "syn"', 'version = "2.0.111"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+  const member = '[package]\nname = "demo"\n[dependencies]\nsyn = "2"\n';
+  const map = new Map([
+    ["base:Cargo.toml", base], ["head:Cargo.toml", base + '[workspace.dependencies]\nsyn = "1.0.109"\n'],
+    ["base:Cargo.lock", lock], ["head:Cargo.lock", lock],
+    ["base:crates/demo/Cargo.toml", member], ["head:crates/demo/Cargo.toml", member],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "Cargo.toml", added: 2, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "syn", reason: "exact_version_unavailable" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
