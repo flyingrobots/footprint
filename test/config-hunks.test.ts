@@ -13,7 +13,9 @@ function replacement(line: number, count = 1): DiffHunk {
   return { base: { start: line, count }, head: { start: line, count } };
 }
 
-async function compare(path: string, before: string, after: string, hunks: readonly DiffHunk[]) {
+async function compare(
+  path: string, before: string, after: string, hunks: readonly DiffHunk[], onHistoricalConfig?: (text: string) => boolean,
+) {
   const changes = [{
     path,
     added: hunks.reduce((sum, hunk) => sum + hunk.head.count, 0),
@@ -25,7 +27,8 @@ async function compare(path: string, before: string, after: string, hunks: reado
     base: configDocuments(memoryFiles({ [path]: before })),
     head: configDocuments(memoryFiles({ [path]: after })),
   };
-  return configHunkPlacements(changes, range, git, documents);
+  return configHunkPlacements(changes, range, git, documents,
+    onHistoricalConfig === undefined ? undefined : { onHistoricalConfig });
 }
 
 const value = (data: string | number | boolean | null) => ({ kind: "value", value: data } as const);
@@ -225,6 +228,30 @@ test("rebinding mapping anchors attributes a nested alias change to both declara
   const file = (await compare("settings.yaml", before, after, [replacement(1), replacement(3)])).files[0];
   const edits = [{ path: ["choice", "answer"], before: value(42), after: value(43) }];
   expect(file).toMatchObject({ status: "parsed", hunks: [{ edits }, { edits }] });
+});
+
+test("historical final keys require a changed alias target and base key evidence", async () => {
+  const before = [
+    "alternate: &alternate {historical: prior}",
+    "first: &first {old: before}",
+    "fixed: &fixed {old: stable}",
+    "provenance: valueOnly",
+    "choice: *first",
+    "steady: *fixed",
+  ].join("\n");
+  const after = before.replace("historical: prior}", "historical: prior, valueOnly: new}")
+    .replace("old: stable}", "old: stable, historical: new}").replace("choice: *first", "choice: *alternate");
+  const report = await compare("settings.yaml", before, after, [replacement(1), replacement(3), replacement(5)],
+    (text) => text === "historical" || text === "valueOnly");
+  const file = report.files[0];
+  expect(file?.status).toBe("parsed");
+  if (file?.status !== "parsed") return;
+  const edits = file.hunks.flatMap(({ edits }) => edits);
+  expect(edits.map(({ path }) => path)).toEqual(expect.arrayContaining([
+    ["choice", "historical"], ["choice", "valueOnly"], ["steady", "historical"], ["fixed", "historical"],
+  ]));
+  const marked = edits.filter(({ historicalCredential }) => historicalCredential).map(({ path }) => path.join("."));
+  expect(new Set(marked)).toEqual(new Set(["choice.historical"]));
 });
 
 test("an array insertion stays out of a formatting-only hunk elsewhere in the array", async () => {
