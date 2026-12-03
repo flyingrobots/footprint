@@ -192,6 +192,8 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     ["context-only hunk", "@@ -1 +1 @@\n unchanged\n"],
     ["cross-hunk EOF marker", "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -3 +3 @@\n-old later\n+new later\n"],
     ["out-of-order coordinates", "@@ -3 +3 @@\n-old later\n+new later\n@@ -1 +1 @@\n-old\n+new\n"],
+    ["anchor beyond old-side EOF", "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -3,0 +4 @@\n+later addition\n"],
+    ["anchor beyond new-side EOF", "@@ -1 +1 @@\n-old\n+new\n\\ No newline at end of file\n@@ -4 +3,0 @@\n-later removal\n"],
   ])("rejects %s while reading changed lines", async (_name, patch) => {
     const { repo, base, head, unusual } = history();
     const executable = join(repo, ".git", "invalid-hunk-body");
@@ -199,6 +201,17 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     chmodSync(executable, 0o755);
     expect(await gitReadQueries(repo, { executable }).changedLines(base, head, unusual))
       .toMatchObject({ code: "git.diff_failed" });
+  });
+
+  test("adjacent hunks accept an empty range anchored exactly at EOF", async () => {
+    const { repo, base, head, unusual } = history();
+    const executable = join(repo, ".git", "adjacent-hunks");
+    const patch = "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -1,0 +2 @@\n+adjacent addition\n";
+    writeFileSync(executable, `#!/bin/sh\n/bin/cat <<'PATCH'\n${patch}PATCH\n`);
+    chmodSync(executable, 0o755);
+    expect(await gitReadQueries(repo, { executable }).changedLines(base, head, unusual)).toEqual({
+      binary: false, hunks: 2, old: [1], new: [1, 2], blank: { old: [], new: [] },
+    });
   });
 
   test("legitimate blank context and no-newline markers retain their line coordinates", async () => {
