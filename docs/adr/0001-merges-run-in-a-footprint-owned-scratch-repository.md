@@ -32,11 +32,12 @@ Measured with git 2.56.1 on a fixture (flyingrobots/footprint#80):
   user's configuration and the clone's `http.*`, `credential.*` and `url.*` settings, because a
   credential may be needed and a fetch cannot change a merge result. It drops the variables that
   point git at a repository, such as `GIT_DIR`, which git sets in hooks, aliases and worktrees.
-- **Merge.** Every `merge-tree` runs in the scratch repository with `GIT_CONFIG_GLOBAL=/dev/null`
-  and `GIT_CONFIG_NOSYSTEM=1`, the scratch repository's own configuration, and no working tree.
-  It passes `--attr-source=<merge base of the two commits>`: the repository's committed
-  `.gitattributes` describe how it merges, and are honored. The user's personal attributes and
-  configuration are not.
+- **Merge.** The pinned `@git-stunts/plumbing` 4.0.0-rc.1 batches ordinary pairs with
+  `merge-tree --stdin`, one process per merge base. Each session creates a private Git
+  directory against the scratch object store, without a working tree or caller configuration.
+  It reads committed `.gitattributes` from that merge base. Revert checkpoint calculations
+  still run individual scratch merges with their explicit base and isolated configuration.
+  The batch API cannot specify the explicit base of an inverse merge.
 - **Pruning.** On every run, the scratch repository deletes each `refs/footprint/pull/<n>` whose
   pull request is not in `gh`'s open list. The open list is the test, not the remote: GitHub keeps
   `refs/pull/<n>/head` after a pull request closes, so a prune against the remote deletes nothing.
@@ -54,11 +55,13 @@ Measured with git 2.56.1 on a fixture (flyingrobots/footprint#80):
 
 ## Consequences
 
-- footprint writes only under its own cache directory. The effects declaration names that, not
-  `.git`. Inside it, footprint writes to or deletes only a scratch repository it can show it made:
-  a real directory, not a symlink, holding a marker that names the clone.
+- footprint stores refs and objects under its own cache directory. Inside it, footprint writes
+  to or deletes only a scratch repository it can show it made: a real directory, not a symlink,
+  holding a marker that names the clone. Plumbing removes its private temporary Git directory
+  when the session closes. The effects declaration identifies the cache and temporary state.
 - The scratch repository depends on objects in the clone. If the clone prunes an object the
   scratch repository needs, the merge fails with git's message (`git.merge_tree_failed`), and
   footprint removes the scratch repository so the next run rebuilds it.
-- `--attr-source` raises the oldest git footprint can merge with. A git without it is a stated
-  limitation (`git.merge_tree_unsupported`), not a silent fall back to unscoped attributes.
+- Isolated merge sessions require Git 2.43 or later. Older Git reports
+  `git.merge_tree_unsupported`. The checkpoint route still requires `--attr-source` and,
+  for its inverse, `--merge-base`.

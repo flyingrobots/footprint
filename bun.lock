@@ -6,6 +6,7 @@
       "name": "@flyingrobots/footprint",
       "dependencies": {
         "@flyingrobots/parley-emit": "^0.4.0",
+        "@git-stunts/plumbing": "4.0.0-rc.1",
         "jsonc-parser": "^3.3.1",
         "picomatch": "^4.0.7",
         "typescript": "5.9.3",
@@ -59,7 +60,7 @@
 
     "@git-stunts/git-warp": ["@git-stunts/git-warp@16.0.1", "", { "dependencies": { "@git-stunts/alfred": "^0.4.0", "@git-stunts/git-cas": "^5.3.2", "@git-stunts/plumbing": "^2.8.0", "@git-stunts/trailer-codec": "^2.1.1", "boxen": "^7.1.1", "cbor-x": "^1.6.0", "chalk": "^5.3.0", "cli-table3": "^0.6.3", "elkjs": "^0.11.0", "figures": "^6.0.1", "roaring": "^2.7.0", "roaring-wasm": "^1.1.0", "string-width": "^7.1.0", "wrap-ansi": "^9.0.0", "zod": "3.24.1" }, "bin": { "git-warp": "bin/git-warp", "warp-graph": "bin/warp-graph.js" } }, "sha512-gCFufLY4+vk/snwzQdc7hrkcQhz0KUgyWSGLk13mLHr4wyVN25J89kXusdSHMfwUVgVnkZkIWNrDC7bjhSMJ0w=="],
 
-    "@git-stunts/plumbing": ["@git-stunts/plumbing@2.8.0", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-wHZQAgPCG8MlcjrgwQx8OoFSxcKGqxCULxxE3XOZk5xiWW3AgSeZgiQ2Z6XCMz1fbaGVOWQOhIvCsyyzlRFbfw=="],
+    "@git-stunts/plumbing": ["@git-stunts/plumbing@4.0.0-rc.1", "", { "dependencies": { "zod": "^4.6.7" } }, "sha512-z6IcpMJdx9zybNEZDU5yVFdc0fySP0oXZVV2RYmi9WDgGAr6uwyoCbXOXOqRakmXr3UeA8jR/R3smLqd9vnphQ=="],
 
     "@git-stunts/trailer-codec": ["@git-stunts/trailer-codec@2.1.1", "", { "dependencies": { "zod": "^4.3.5" } }, "sha512-lktQm8fAv59cUi+SQN4XD0InmwG8/mePzcMhS1s5lFmwUCMxCyqXHxAUqH+QhzeLdKHeguYl4XiNcXgHwkuDyQ=="],
 
@@ -377,6 +378,8 @@
 
     "zod-to-json-schema": ["zod-to-json-schema@3.25.2", "", { "peerDependencies": { "zod": "^3.25.28 || ^4" } }, "sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA=="],
 
+    "@flyingrobots/graft/@git-stunts/plumbing": ["@git-stunts/plumbing@2.8.0", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-wHZQAgPCG8MlcjrgwQx8OoFSxcKGqxCULxxE3XOZk5xiWW3AgSeZgiQ2Z6XCMz1fbaGVOWQOhIvCsyyzlRFbfw=="],
+
     "@git-stunts/git-cas/@flyingrobots/bijou": ["@flyingrobots/bijou@0.2.0", "", {}, "sha512-Oix2Kqq4w87KCkyK2W+8u4E4aGVQiraUy8BF3Bk/NRtT+UlUI0ETs+E7GwpwOyOvHvt0cIOjcMmVPxzKa52P4A=="],
 
     "@git-stunts/git-cas/@flyingrobots/bijou-node": ["@flyingrobots/bijou-node@0.2.0", "", { "dependencies": { "@flyingrobots/bijou": "0.2.0", "chalk": "^5.6.2" } }, "sha512-QaIaoBF0OMRHGtLsga1knplfFEmAeC6Lt4SxWkCKIJahMdNqXatCWM3RdzXcbjfcXqRIXyeEpm1agmmwi4gneQ=="],
@@ -384,6 +387,10 @@
     "@git-stunts/git-cas/@flyingrobots/bijou-tui": ["@flyingrobots/bijou-tui@0.2.0", "", { "dependencies": { "@flyingrobots/bijou": "0.2.0" } }, "sha512-pXEo/Am6svRIKvez7926avdGUbfVndlSOpidBPc42YjCQHU5ZQrEuJpjI7niJb63N0ruxu0VXHci8N0wzBYSow=="],
 
     "@git-stunts/git-cas/@git-stunts/alfred": ["@git-stunts/alfred@0.10.4", "", {}, "sha512-trA8/7AjePIbfUu1tXF2pzaT6Cb93Zy2DuwaxIqvi15qqMNA6Rhb0/7dpu0kOIW3s2DqPSjV/CA6tfecbRAigw=="],
+
+    "@git-stunts/git-cas/@git-stunts/plumbing": ["@git-stunts/plumbing@2.8.0", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-wHZQAgPCG8MlcjrgwQx8OoFSxcKGqxCULxxE3XOZk5xiWW3AgSeZgiQ2Z6XCMz1fbaGVOWQOhIvCsyyzlRFbfw=="],
+
+    "@git-stunts/git-warp/@git-stunts/plumbing": ["@git-stunts/plumbing@2.8.0", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-wHZQAgPCG8MlcjrgwQx8OoFSxcKGqxCULxxE3XOZk5xiWW3AgSeZgiQ2Z6XCMz1fbaGVOWQOhIvCsyyzlRFbfw=="],
 
     "@mapbox/node-pre-gyp/nopt": ["nopt@8.1.0", "", { "dependencies": { "abbrev": "^3.0.0" }, "bin": { "nopt": "bin/nopt.js" } }, "sha512-ieGu42u/Qsa4TFktmaKEwM6MQH0pOWnaB3htzh0JRtx84+Mebc0cbZYN5bC+6WTZ4+77xrL9Pn5m7CV6VIkV7A=="],
 

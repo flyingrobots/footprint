@@ -16,7 +16,7 @@
 import { LIST_LIMIT, rangeMatches, underReview, type PullRequest, type RangeHead } from "./overlap.ts";
 import { pullStack, type PullStack } from "./stack.ts";
 import type { CommitId, GhPort, GhRepository, GitIdentityPort, GitRef } from "./ports/index.ts";
-import { fetchSourceFor } from "./mergetree.ts";
+import { fetchSourceFor } from "./merge.ts";
 
 export interface PullsFailure {
   readonly code: string;
