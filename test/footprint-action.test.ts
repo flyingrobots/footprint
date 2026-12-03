@@ -15,6 +15,7 @@ test("PR updates use a read-only report job and a serialized publisher", () => {
   expect(workflow.on.workflow_call.inputs["tool-ref"].required).toBe(true);
   expect(workflow.concurrency.group).toContain("github.event.pull_request.number");
   expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  expect(workflow.concurrency.queue).toBe("max");
   expect(workflow.jobs.evaluate.permissions).toEqual({ contents: "read", "pull-requests": "read" });
   expect(workflow.jobs.publish.permissions).toEqual({ contents: "read", "pull-requests": "write" });
   expect(workflow.jobs.publish.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
@@ -39,6 +40,8 @@ test("the publisher loads the trusted tool and submits the generated report", ()
   expect(identity.run).toContain("github-actions[bot]");
   expect(identity.run).toContain('exec "$FOOTPRINT_REAL_GH" "$@"');
   expect(publish.at(-1).run).toContain("comment.other_author");
+  expect(publish.at(-1).run).toContain("Superseded evaluation");
+  expect(publish.at(-1).run).toContain("github-actions[bot]");
 });
 
 test("the publisher blocks a head observed to move between checks", () => {
