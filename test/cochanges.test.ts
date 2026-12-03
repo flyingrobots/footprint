@@ -57,7 +57,9 @@ test("a capped window does not count its extra commit and a subject with zero ma
 test("an unresolved target leaves the observation unavailable without reading history", async () => {
   const result = await readCoChanges({
     async sample() { throw new Error("There is no pinned target to read"); },
-  }, null, ["input.ts"]);
+  },
+    null, ["input.ts"],
+  );
   expect(result).toMatchObject({ status: "unavailable", targetCommit: null, window: null, subjects: [], reason: { code: "git.cochange_target_unavailable" } });
 });
 
@@ -69,10 +71,24 @@ test("distinguishes undecodable historical paths from commits with no eligible p
         { commit: "d".repeat(40), merge: false, paths: ["vendor/output.js"] },
       ];
     },
-  }, "c".repeat(40), ["input.ts"]);
+  },
+    "c".repeat(40), ["input.ts"],
+  );
   expect(result).toMatchObject({
-    status: "available",
+    status: "partial",
     window: { examinedCommits: 2, eligibleCommits: 0, skipped: { noEligiblePaths: 1, unreadablePaths: 1 } },
     subjects: [{ path: "input.ts", commits: 0, partners: [] }],
   });
+});
+
+test("the bounded reader preserves unusual path bytes and refuses incomplete history", async () => {
+  const repo = await importHistory(mkdtempSync(join(scratch, "wire-")), {}, {
+    first: { files: { "src/line\nbreak.ts": "one" } },
+  });
+  const git = coChangeGit(repo.dir);
+  expect(await git.sample(repo.heads.first!, 2, 10_000, 5_000)).toEqual([
+    { commit: repo.heads.first!, merge: false, paths: ["src/line\nbreak.ts"] },
+    { commit: repo.main, merge: false, paths: [] },
+  ]);
+  expect(await git.sample(repo.heads.first!, 2, 1, 5_000)).toMatchObject({ code: "git.cochange_byte_limit" });
 });

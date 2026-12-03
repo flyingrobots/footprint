@@ -39,6 +39,7 @@ byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFil
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
+byPair.set("footprint.cochanges@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.cochanges.schema.json"), "utf8"))));
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -1606,7 +1607,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap", "footprint.cochanges"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
     expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.7.0" });
     expect(blast.range).toBe(RANGE);
@@ -1623,7 +1624,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     // The fixture's changed files over this range are TypeScript: a supported language.
     expect(blast.unanalysed_languages).toEqual([]);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap", "footprint.cochanges"]);
     const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
@@ -1822,7 +1823,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -1926,7 +1927,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
-    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap", "footprint.cochanges"]);
     const overlap = out.filter((o) => o.event === "result")[3] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
     expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.10.0" });
     expect(overlap.overlap.available).toBe(false);
@@ -1937,6 +1938,24 @@ describe("the CLI speaks the Parley output protocol", () => {
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "result" && o._schema.id === "footprint.overlap")).toBe(true);
     expect(receipt.some((o) => o.event === "receipt.step" && /overlap/.test(String(o.decision)))).toBe(true);
+  });
+
+  test("co-change evidence uses the explicit target and reaches the receipt and report", async () => {
+    const target = Bun.spawnSync(["git", "rev-parse", "docs"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
+    const args = [RANGE, "--target", target];
+    const run = await shared(args);
+    expect(run.status).toBe(0);
+    const lines = validateAll(run.stdout, "stdout");
+    const record = lines.find((line) => line.event === "result" && line._schema.id === "footprint.cochanges");
+    expect(record).toMatchObject({
+      status: "available", target_commit: target,
+      window: { first_commit: target, older_commits_omitted: false },
+    });
+    const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.cochanges");
+    expect(receipt?.markdown).toContain("## Often changed together");
+    const human = await shared([...args, "--human"]);
+    expect(human.stdout).toContain("## Often changed together");
+    expect(human.stdout).toContain("See the sampled co-changes.");
   });
 
   test("--human carries the overlap section, including the stated limitation", async () => {
@@ -1984,7 +2003,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
-    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats"]);
+    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats", "footprint.cochanges"]);
     expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
   });
 });

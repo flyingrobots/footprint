@@ -174,7 +174,7 @@ test("the offline CLI emits a distinct result and resolves the locked version", 
   ], { cwd: dir, env: { ...ISOLATED_GIT_ENV, PATH: bin, FOOTPRINT_GRAFT: "/missing-graft" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const results = invoke().trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.event === "result");
   expect(results.map((line) => line._schema.id)).toEqual([
-    "footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.dependency_registry", "footprint.overlap",
+    "footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.dependency_registry", "footprint.overlap", "footprint.cochanges",
   ]);
   const record = results.find((line) => line._schema.id === REGISTRY_TYPE.id);
   const ajv = new Ajv2020({ strict: false });

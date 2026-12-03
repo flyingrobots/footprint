@@ -3,6 +3,7 @@
 // into its footprint.* wire shape, computes its digest over the semantic content (spec §7.1), and
 // serves --human from the Markdown each result carries. It also defines the tool (its commands,
 // effects and the schemas it emits) and runs it, so the command handlers never see parley's Run.
+import { COCHANGE_LIMITS, type CoChanges } from "../cochanges.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/parley-emit";
@@ -60,6 +61,8 @@ export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version
 export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
 export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
+export const COCHANGE_SCHEMA = schema("footprint.cochanges");
+export const COCHANGE_TYPE = { id: "footprint.cochanges", version: "1.0.0" } as const;
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -427,6 +430,33 @@ export function configurationRecord(range: string, evidence: ConfigurationEviden
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+export function coChangeRecord(range: string, evidence: CoChanges) {
+  const { status, targetCommit, window, subjects, subjectsOmitted, reason } = evidence;
+  const semantic = {
+    range, status, target_commit: targetCommit, reason,
+    method: {
+      order: "reachable_topological", merge_commits_excluded: true, rename_following: false,
+      generated_paths_excluded: true, broad_commit_rule: "distinct_paths_before_filtering",
+      max_commits: COCHANGE_LIMITS.history, max_git_call_ms: COCHANGE_LIMITS.timeoutMs, max_output_bytes: COCHANGE_LIMITS.bytes, max_paths_per_commit: COCHANGE_LIMITS.pathsPerCommit,
+      max_subjects: COCHANGE_LIMITS.subjects, max_partners_per_subject: COCHANGE_LIMITS.partnersPerSubject,
+      minimum_shared: COCHANGE_LIMITS.minimumShared, minimum_share_numerator: COCHANGE_LIMITS.minimumShareNumerator,
+      minimum_share_denominator: COCHANGE_LIMITS.minimumShareDenominator,
+    },
+    window: window === null ? null : {
+      first_commit: window.firstCommit, last_commit: window.lastCommit,
+      examined_commits: window.examinedCommits, eligible_commits: window.eligibleCommits,
+      older_commits_omitted: window.olderCommitsOmitted,
+      skipped: { merges: window.skipped.merges, broad: window.skipped.broad, no_eligible_paths: window.skipped.noEligiblePaths,
+        unreadable_paths: window.skipped.unreadablePaths },
+    },
+    subjects: subjects.map(({ path, commits, partners, partnersOmitted }) => ({
+      path, commits, partners, partners_omitted: partnersOmitted,
+    })),
+    subjects_omitted: subjectsOmitted,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
   const semantic = {
     range, base_commit: evidence.base, head_commit: evidence.head,
@@ -490,6 +520,8 @@ interface Human {
   configuration: string;
   reverts: string;
   persistedFormats: string;
+  cochanges: string;
+  cochangesFollow: boolean;
   comment: CommentOutcome | null;
   summary?: ReportSummary;
 }
@@ -538,6 +570,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
+          human.cochangesFollow = r.cochangesFollow === true;
           if (r.finalComposition !== undefined) human.composition = r.finalComposition;
           human.overlap = r.markdown;
           if (human.summary !== undefined) {
@@ -566,6 +599,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
         case "persisted_formats":
           human.persistedFormats = r.markdown;
           run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
+          return;
+        case "cochanges":
+          human.cochanges = r.markdown;
+          run.result(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: r.markdown });
           return;
         case "comment":
           human.comment = r.outcome;
@@ -599,7 +636,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", cochangesFollow: false, comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -618,7 +655,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...COCHANGE_TYPE, schema: COCHANGE_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -631,16 +668,16 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
     },
     retention: { count: 50 },
-    // The final overlap result supplies the subject merge evidence for the opening.
+    // Overlap supplies subject merge evidence. Co-changes, when present, is the final result.
     // Empty renderings leave separators. Null would use Parley's default prose.
     human: (line) => {
       if (line.event !== "result") return null;
       const id = (line._schema as { id?: string } | undefined)?.id;
       if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
-      if (id !== OVERLAP_TYPE.id) return "";
+      if (id !== (human.cochangesFollow ? COCHANGE_TYPE.id : OVERLAP_TYPE.id)) return "";
       const { opening, evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
-      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });

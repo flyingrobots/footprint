@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Often changed together** (flyingrobots/footprint#161). The independent
+  `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
+  a bounded target-history sample.
+
 - **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
   the first supported observation, lists the remainder in priority order, and states the scope
   of the added-line comparison and unavailable evidence.

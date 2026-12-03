@@ -1,6 +1,8 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { coChangeGit } from "./adapters/git/cochanges.ts";
+import { readCoChanges, renderCoChanges } from "./cochanges.ts";
 import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
 import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
@@ -227,6 +229,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
   });
   const persistedMarkdown = renderPersistedFormats(persistedFormats);
+  const cochanges = changes.length === 0 ? undefined : await readCoChanges(
+    coChangeGit(ctx.cwd), targetCommit,
+    changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]),
+    ambiguous.size > 0,
+  );
+  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
@@ -289,7 +297,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
   // The final heading may add tested commits, paths and an Also found line.
   const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
-  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
+  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - cochangeMarkdown.length - (cochangeMarkdown === "" ? 0 : 2) - REPORT_SUMMARY_BUDGET - 2);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -390,6 +398,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
       placements, whitespace, moves, identity, mergeStatus);
   out.result({ kind: "overlap", range, overlap, merged,
+    ...(cochanges === undefined ? {} : { cochangesFollow: true as const }),
     ...(finalComposition === undefined ? {} : { finalComposition }),
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
@@ -398,6 +407,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(newUses === undefined ? {} : { newUses }),
     markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2),
       merged, linked, issueMentions, contacts, timeline, newUses) });
+  if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 
 /**
