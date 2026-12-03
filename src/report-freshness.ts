@@ -22,7 +22,7 @@ export function readEvaluation(body: string): EvaluationIdentity | undefined {
   return undefined;
 }
 
-const MOVEMENT_NOTICE = /\r?\n\r?\n> \[!WARNING\]\r?\n> \*\*PR head moved since evaluation\.\*\* GitHub reported `[0-9a-f]{40,64}`\. This report describes `[0-9a-f]{40,64}`\./g;
+const MOVEMENT_NOTICE = /\r?\n\r?\n> \[!WARNING\]\r?\n> \*\*PR head moved since evaluation\.\*\* GitHub reported `(?:[0-9a-f]{40}|[0-9a-f]{64})`\. This report describes `(?:[0-9a-f]{40}|[0-9a-f]{64})`\./g;
 
 export function showObservedHead(body: string, evaluation: EvaluationIdentity, observed: string): string {
   const report = body.replace(MOVEMENT_NOTICE, "");

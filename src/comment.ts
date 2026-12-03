@@ -269,10 +269,10 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       "Render a new report from the current pull request head.");
   }
   const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
-  if (reportForPosting !== report) {
+  if (evaluation?.head != null && evaluation.head !== head) {
     out.warning({
       code: "comment.head_moved",
-      problem: "GitHub reported head " + head + " after Footprint evaluated " + evaluation?.head + ".",
+      problem: "GitHub reported head " + head + " after Footprint evaluated " + evaluation.head + ".",
       remedy: "Evaluate the observed pull request head and publish the refreshed report.",
       remedyTarget: head,
     });
