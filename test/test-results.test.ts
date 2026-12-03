@@ -11,7 +11,7 @@ const linux: TestContext = {
   matrix: [{ name: "os", value: "linux" }, { name: "version", value: "1" }],
 };
 
-function result(outcomes: readonly TestOutcome[], context = linux, attempt = 1, parameters = ["empty"]): TestJobAttempt {
+function result(outcomes: readonly TestOutcome[], context = linux, attempt = 1, parameters: readonly string[] = ["empty"]): TestJobAttempt {
   return { attempt, job: `job-${attempt}`, context, result: { state: "results", cases: [{ name: "accepts schema", parameters, outcomes }] } };
 }
 
@@ -41,7 +41,8 @@ describe("CI test result comparison", () => {
     const synthetic = "c".repeat(40);
     const comparison = await compare(observed(request.base, [result(["passed"])]), observed(synthetic, [result(["failed"])]));
     expect(comparison).toMatchObject({
-      comparisons: [],
+      comparisons: [{ outcome: "unpaired", base: [{ outcome: "passed" }], head: [] }],
+      evidence: { head: { state: "observed", revision: { checkedOutCommit: synthetic } } },
       limitations: [{ side: "head", reason: "revision-mismatch", checkedOutCommit: synthetic, expectedCommit: request.head }],
     });
   });
