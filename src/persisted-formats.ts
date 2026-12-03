@@ -5,6 +5,7 @@ import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
 import type { CommitId, GraftPort, HunkGitPort, TargetIdentifierGitPort } from "./ports/index.ts";
 import { OUTLINE_BUDGET, type Failure, type Span } from "./symbols.ts";
+import { rustTestItemLines } from "./test-declarations.ts";
 
 type Side = "base" | "head";
 type Git = HunkGitPort & TargetIdentifierGitPort;
@@ -89,9 +90,11 @@ async function decoderMentions(
       continue;
     }
     const lines = text.split("\n");
+    const testItems = /\.rs$/i.test(path) ? rustTestItemLines(text) : [];
     const decoderPath = DECODER_PATH.test(path);
     for (const [name, numbers] of matchLines(text, names)) {
       for (const line of numbers) {
+        if (testItems.some(({ start, end }) => start <= line && line <= end)) continue;
         if (!decoderPath && !DECODER_WORD.test(lines[line - 1] ?? "")) continue;
         if (remaining === 0) {
           limits.set("formats.match_budget", "The decoder scan reached its matching line limit.");
@@ -163,9 +166,11 @@ export async function measurePersistedFormats(
         limits.set(spans.code, "Some changed source sides were not outlined.");
         continue;
       }
+      const testItems = /\.rs$/i.test(selected) ? rustTestItemLines(blob) : [];
       for (const [index, hunk] of retained.entries()) {
         for (const span of spans) {
-          if (span.kind === undefined || !TYPE.test(span.kind) || !intersects(hunk[side], span)) continue;
+          if (span.kind === undefined || !TYPE.test(span.kind) || !intersects(hunk[side], span) ||
+            testItems.some(({ start, end }) => start <= span.start && span.end <= end)) continue;
           candidates[side].push({ ...span, kind: span.kind, path: selected, row: first + index });
         }
       }
@@ -202,8 +207,11 @@ export function renderPersistedFormats(report: PersistedFormats | undefined): st
     lines.push("| Changed file and line ranges | Signal | Changed type and matching locations |", "| --- | --- | --- |");
     for (const { path, base, head, pathEvidence, types } of report.hunks.slice(0, 6)) {
       const coverage = `−${base.start},${base.count} +${head.start},${head.count}`;
+      const matchedOtherPath = pathEvidence.find((candidate) => candidate !== path);
+      const pathSignal = matchedOtherPath === undefined ? "Schema or migration path"
+        : `Schema or migration path (${matchedOtherPath.length > 160 ? "see result for prior path" : codeSpan(matchedOtherPath)})`;
       const signals = [
-        ...(pathEvidence.length > 0 ? ["Schema or migration path"] : []),
+        ...(pathEvidence.length > 0 ? [pathSignal] : []),
         ...(types.length > 0 ? ["Decoder or recovery name match"] : []),
       ];
       const evidence = types.slice(0, 2).map(({ name, side, decoderMentions }) => {
@@ -211,7 +219,7 @@ export function renderPersistedFormats(report: PersistedFormats | undefined): st
         return first === undefined ? "" : `${codeSpan(name)} (${side}) at ${codeSpan(first.file + ":" + first.line)}`;
       }).join("; ");
       const location = codeSpan(path) + " · " + codeSpan(coverage);
-      lines.push(`| ${cellText(location.length > 180 ? "See result for path · " + coverage : location)} | ${signals.join("; ")} | ${cellText(evidence.length > 240 ? "See result for names and locations." : evidence || "—")} |`);
+      lines.push(`| ${cellText(location.length > 180 ? "See result for path · " + coverage : location)} | ${cellText(signals.join("; "))} | ${cellText(evidence.length > 240 ? "See result for names and locations." : evidence || "—")} |`);
     }
     lines.push("", "The result record carries every measured row and matching location.");
   }

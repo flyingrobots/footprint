@@ -115,6 +115,43 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
   });
 }
 
+/** Line ranges of Rust items explicitly guarded by a test attribute. */
+export function rustTestItemLines(text: string): readonly { readonly start: number; readonly end: number }[] {
+  const marker = /#\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]/g;
+  if (!marker.test(text)) return [];
+  const code = codeLines(text, "rust").join("\n");
+  marker.lastIndex = 0;
+  const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
+  function lineAt(position: number): number {
+    let left = 0;
+    let right = starts.length;
+    while (left + 1 < right) {
+      const middle = Math.floor((left + right) / 2);
+      if ((starts[middle] ?? code.length) <= position) left = middle;
+      else right = middle;
+    }
+    return left + 1;
+  }
+  const excluded: { start: number; end: number }[] = [];
+  for (let match = marker.exec(code); match !== null; match = marker.exec(code)) {
+    let index = marker.lastIndex;
+    let groups = 0;
+    let braces = 0;
+    for (; index < code.length; index += 1) {
+      const token = code[index];
+      if (token === "[" || token === "(") { groups += 1; continue; }
+      if (token === "]" || token === ")") { groups -= 1; continue; }
+      if (groups > 0) continue;
+      if (token === "{") braces += 1;
+      else if (token === "}" && --braces <= 0) break;
+      else if (token === ";" && braces === 0) break;
+    }
+    excluded.push({ start: lineAt(match.index), end: lineAt(index) });
+    marker.lastIndex = index + 1;
+  }
+  return excluded;
+}
+
 const RUST_TEST_MARKERS = /^(?:#\[test\]\s*)+/;
 const RUST_PROPERTY_MACRO = /^proptest\s*!\s*$/;
 const RUST_FUNCTION = /^(?:(?:pub(?:\([^)]*\))?|async|unsafe)\s+)*fn\s+((?:r#)?[\p{XID_Start}_][\p{XID_Continue}]*)(?![\p{XID_Continue}])/u;
