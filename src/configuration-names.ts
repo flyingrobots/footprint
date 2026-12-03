@@ -89,27 +89,71 @@ function templateEnd(text: string, start: number): number {
   return text.length;
 }
 
-function jsxEnd(text: string, start: number): number {
-  const tag = /<(\/?)([A-Za-z][\w.:-]*|(?=>))(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
-  tag.lastIndex = start;
-  const first = tag.exec(text);
-  if (first?.index !== start || first[1] === "/") return start;
-  if (first[0].endsWith("/>")) return tag.lastIndex;
-  const open = [first[2]];
-  for (let match = tag.exec(text); match !== null; match = tag.exec(text)) {
-    if (match[1] === "/") {
-      if (open.pop() !== match[2]) return start;
-      if (open.length === 0) return tag.lastIndex;
-    } else if (!match[0].endsWith("/>")) {
-      open.push(match[2]);
+function jsxExpressionEnd(text: string, start: number): number {
+  let depth = 1;
+  let index = start + 1;
+  while (index < text.length) {
+    const character = text[index];
+    if (character === '"' || character === "'") index = literalEnd(text, index + 1, character) + 1;
+    else if (character === "`") index = templateEnd(text, index);
+    else if (text.startsWith("/*", index)) index = blockEnd(text, index, false);
+    else {
+      if (character === "{") depth += 1;
+      if (character === "}" && --depth === 0) return index + 1;
+      index += 1;
     }
+  }
+  return text.length;
+}
+
+function jsxTag(text: string, start: number) {
+  const opener = /<(\/?)([A-Za-z][\w.:-]*|(?=>))(?=[\s/>])/y;
+  opener.lastIndex = start;
+  const match = opener.exec(text);
+  if (match === null) return null;
+  let index = opener.lastIndex;
+  while (index < text.length) {
+    const character = text[index];
+    if (character === '"' || character === "'") index = literalEnd(text, index + 1, character) + 1;
+    else if (character === "{") index = jsxExpressionEnd(text, index);
+    else if (character === ">") {
+      return { name: match[2] ?? "", closing: match[1] === "/", empty: text[index - 1] === "/", end: index + 1 };
+    } else if (character === "<") return null;
+    else index += 1;
+  }
+  return null;
+}
+
+function jsxEnd(text: string, start: number): number {
+  const first = jsxTag(text, start);
+  if (first === null || first.closing) return start;
+  if (first.empty) return first.end;
+  const open = [first.name];
+  let index = first.end;
+  while (index < text.length) {
+    if (text[index] === "{") {
+      index = jsxExpressionEnd(text, index);
+      continue;
+    }
+    const tag = text[index] === "<" ? jsxTag(text, index) : null;
+    if (tag === null) {
+      index += 1;
+      continue;
+    }
+    if (tag.closing) {
+      if (open.pop() !== tag.name) return start;
+      if (open.length === 0) return tag.end;
+    } else if (!tag.empty) {
+      open.push(tag.name);
+    }
+    index = tag.end;
   }
   return start;
 }
 
 function regexCanStart(tokens: readonly Token[]): boolean {
   const previous = tokens.at(-1);
-  if (previous === undefined || ["=", "(", "[", ",", ":", ";", "return", "=>"].includes(previous.text)) return true;
+  if (previous === undefined || ["=", "(", "[", ",", ":", ";", "?", "&", "|", "!", "return", "=>"].includes(previous.text)) return true;
   if (previous.kind !== "punctuation" || previous.text !== ")") return false;
   let depth = 0;
   for (let index = tokens.length - 1; index >= 0; index -= 1) {
@@ -296,7 +340,13 @@ export function configurationNames(path: string, text: string): readonly Configu
     const parent = parents[index];
     if (parent === undefined || (!matches(parent, ["{"]) && !matches(parent, ["["]))) return false;
     const close = groups.get(parent);
-    return close !== undefined && matches(close + 1, ["="]);
+    if (close === undefined || !matches(close + 1, ["="])) return false;
+    for (let cursor = index - 1; cursor > parent; cursor -= 1) {
+      if (parents[cursor] !== parent) continue;
+      if (matches(cursor, [","])) break;
+      if (matches(cursor, ["="])) return false;
+    }
+    return true;
   }
   for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word") continue;
