@@ -192,6 +192,18 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
+### `footprint.configuration_names` 1.0.0
+
+Emitted when a supported literal configuration read or flag definition appears on an added source
+line, or when the scan has a stated limitation. Each name carries its added file and line, its
+novelty relative to the pinned base, and other tracked text paths with whole-word mentions at the
+pinned head. A missing base or mention observation remains explicit.
+
+The source patterns cover `process.env.NAME`, `Bun.env.NAME`, `std::env::var("NAME")`,
+`os.getenv("NAME")`, `os.environ["NAME"]`, and long flags in recognized Commander, Clap and argparse
+definitions. The scanner follows literal source patterns. Runtime-computed names and indirect reads
+are outside the scan. The result contains names and locations only.
+
 ### `footprint.overlap` 2.9.0
 
 The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.9.0

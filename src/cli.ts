@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
 import { compose, parseNumstat } from "./footprint.ts";
-import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
@@ -201,6 +202,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const ambiguous = ambiguousNumstatPaths(diff.stdout);
+  const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
+  const configurationBudget = configuration === undefined ? 0 : 2048;
   const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
@@ -254,7 +257,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - configurationBudget);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -331,6 +334,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       };
     }
   }
+  if (configuration !== undefined) out.result({
+    kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
+  });
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),

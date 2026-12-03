@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
+  reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
+
 - **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.

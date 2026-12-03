@@ -1,4 +1,12 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import { CONFIGURATION_SCHEMA, CONFIGURATION_TYPE } from "../src/adapters/output.ts";
+import { ISOLATED_GIT_ENV } from "./history.ts";
+import { readConfigurationEvidence } from "../src/configuration-evidence.ts";
 import { configurationNames } from "../src/configuration-names.ts";
 
 setDefaultTimeout(0);
@@ -53,4 +61,76 @@ test("names Python environment reads, default values, and argparse definitions",
     { name: "PORT", kind: "environment", line: 2 },
     { name: "--sample", kind: "flag", line: 5 },
   ]);
+});
+
+test("excludes existing base reads and measures exact mentions outside each changed source file", async () => {
+  const tree = new Map([
+    ["base:src/old.ts", "const old = process.env.EXISTING;\n"],
+    ["head:src/use.ts", "const again = process.env.EXISTING;\nconst fresh = process.env.FRESH;\nconst alone = process.env.ALONE;\n"],
+    ["head:README.md", "Set FRESH to begin. ALONE_SUFFIX is unrelated.\n"],
+    ["head:.env.example", "FRESH=example\n"],
+  ]);
+  const git = {
+    async targetCandidatePaths(commit: string) {
+      return commit === "base" ? ["src/old.ts"] : ["src/use.ts", "README.md", ".env.example"];
+    },
+    async readTargetText(commit: string, path: string) { return tree.get(commit + ":" + path) ?? ""; },
+    async readFile() { return null; },
+    async diffHunks() { return [{ base: { start: 0, count: 0 }, head: { start: 1, count: 3 } }]; },
+  };
+  const changes = [{ path: "src/use.ts", added: 3, removed: 0, binary: false }];
+  const report = await readConfigurationEvidence(git, { base: "base", head: "head" }, changes, new Set());
+  expect(report).toEqual({
+    base: "base", head: "head", limitations: [],
+    names: [
+      { name: "FRESH", kind: "environment", novelty: "new", reads: [{ path: "src/use.ts", line: 2 }],
+        mentions: { status: "available", files: ["README.md", ".env.example"] } },
+      { name: "ALONE", kind: "environment", novelty: "new", reads: [{ path: "src/use.ts", line: 3 }],
+        mentions: { status: "available", files: [] } },
+    ],
+  });
+});
+
+test("the CLI reports pinned configuration names, locations and mentions without emitting values", () => {
+  const dir = mkdtempSync(join(tmpdir(), "footprint-config-names-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: ISOLATED_GIT_ENV, encoding: "utf8" });
+  const commit = (message: string) => {
+    git("add", ".");
+    git("-c", "user.name=Footprint Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  git("init", "-q");
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "src", "old.ts"), "const old = process.env.EXISTING;\n");
+  commit("base");
+  writeFileSync(join(dir, "src", "new.ts"), [
+    "const existing = process.env.EXISTING;",
+    "const a = process.env.FRESH;",
+    "const b = Bun.env.ALONE;",
+    "program.option('--output <file>', 'write a file');",
+  ].join("\n") + "\n");
+  writeFileSync(join(dir, ".env.example"), "FRESH=REDACTED_FIXTURE_FIELD_VALUE\n");
+  writeFileSync(join(dir, "README.md"), "Use --output <file>. ALONE_SUFFIX is a separate name.\n");
+  commit("new reads");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const gitPath = Bun.which("git");
+  if (gitPath === null) throw Error("Git fixture needs git");
+  symlinkSync(gitPath, join(bin, "git"));
+  const invoke = (...flags: string[]) => execFileSync(process.execPath, [
+    join(import.meta.dir, "../src/cli.ts"), "HEAD^..HEAD", "--no-fetch", ...flags,
+  ], { cwd: dir, env: { ...ISOLATED_GIT_ENV, PATH: bin, FOOTPRINT_GRAFT: "/missing-graft" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const wire = invoke();
+  const record = wire.trim().split("\n").map((line) => JSON.parse(line))
+    .find((line) => line.event === "result" && line._schema.id === CONFIGURATION_TYPE.id);
+  expect(new Ajv2020({ strict: false }).validate(CONFIGURATION_SCHEMA, record)).toBe(true);
+  expect(record.names).toMatchObject([
+    { name: "FRESH", novelty: "new", reads: [{ path: "src/new.ts", line: 2 }], mentions: { files: [".env.example"] } },
+    { name: "ALONE", novelty: "new", reads: [{ path: "src/new.ts", line: 3 }], mentions: { files: [] } },
+    { name: "--output", novelty: "new", reads: [{ path: "src/new.ts", line: 4 }], mentions: { files: ["README.md"] } },
+  ]);
+  expect(wire).not.toContain("REDACTED_FIXTURE_FIELD_VALUE");
+  const report = invoke("--human");
+  expect(report).toContain("Mentioned nowhere else");
+  expect(report).toContain("Configuration names on added source lines.");
+  expect(report).not.toContain("REDACTED_FIXTURE_FIELD_VALUE");
 });

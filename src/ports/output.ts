@@ -2,6 +2,7 @@
 // is the only code that imports @flyingrobots/parley-emit, and it encodes each value into its
 // footprint.* wire shape and renders --human. The output must stay byte-identical across that move.
 import type { SkippedFiles } from "../callsites.ts";
+import type { ConfigurationEvidence } from "../configuration-evidence.ts";
 import type { ChangelogRow } from "../comment.ts";
 import type { Exports } from "../exports.ts";
 import type { Codeowners } from "../codeowners.ts";
@@ -47,6 +48,7 @@ export type FootprintResult =
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
   | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly codeowners?: Codeowners; readonly contributions?: Contributions; readonly targetIdentifiers?: TargetIdentifierMatches; readonly markdown: string }
   | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly linked?: LinkedIssues; readonly issueMentions?: IssueMentionSearch; readonly contacts?: PullContacts; readonly timeline?: PullTimeline; readonly markdown: string }
+  | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */
