@@ -38,6 +38,9 @@ byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFil
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
+byPair.set("footprint.credential_evidence@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.credential_evidence.schema.json"), "utf8"))));
+
+const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.overlap"];
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -192,20 +195,22 @@ describe("added credential evidence (#120)", () => {
       { path: "settings.json", line: 1, detector: "github.token" },
     ]);
     expect(result?.binary_files).toBe(1);
-    const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
+    expect(result?.scanned_lines).toBe(14);
+    const receiptLines = receiptOf(output);
+    const receipt = resultsInBundle(receiptLines, receiptPathOf(output));
     const recorded = receipt.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
     expect(recorded?.findings).toEqual(result?.findings);
     for (const sample of [...samples.map(([, sample]) => sample), repeated]) {
-      expect(JSON.stringify(receipt).includes(sample)).toBe(false);
+      expect(JSON.stringify([receiptLines, receipt]).includes(sample)).toBe(false);
     }
-    expect(human.stdout).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
+    expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
     expect(human.stdout).toContain("Skipped 1 binary file.");
   });
 
   test("an already present added-line match takes priority over possible secret", async () => {
     const result = await cli(["main..candidate", "--target", "candidate", "--no-fetch", "--human"], fixture(false));
     expect(result.status).toBe(0);
-    expect(result.stdout).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
+    expect(result.stdout.trimStart()).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
     expect(result.stdout).toMatch(/^\*\*Also found\*\*.*㊙️ Possible secret/m);
   });
 });
@@ -1711,7 +1716,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(results.map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
     expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.7.0" });
     expect(blast.range).toBe(RANGE);
@@ -1728,7 +1733,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     // The fixture's changed files over this range are TypeScript: a supported language.
     expect(blast.unanalysed_languages).toEqual([]);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
     const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
@@ -1892,7 +1897,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.overlap@2.10.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1904,7 +1909,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.after_merge.statement.length).toBeGreaterThan(0);
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(4);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(5);
   });
 
   test("--human puts the landing plan after the changed files", async () => {
@@ -1927,7 +1932,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -2027,12 +2032,12 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt?.markdown).toContain("Decoder or recovery name match");
   });
 
-  test("overlap is the fourth result, after the blast radius, and states its limitation when gh is unavailable", async () => {
+  test("overlap is the final result and states its limitation when gh is unavailable", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
-    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
-    const overlap = out.filter((o) => o.event === "result")[3] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
+    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
+    const overlap = out.filter((o) => o.event === "result")[4] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
     expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.10.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
@@ -2090,6 +2095,6 @@ describe("the CLI speaks the Parley output protocol", () => {
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
     const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats"]);
-    expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
   });
 });

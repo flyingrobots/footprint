@@ -1,21 +1,27 @@
 import { codeSpan } from "./cell.ts";
+import { clamp, shrinkToFit } from "./bound.ts";
 import type { DiffHunk } from "./hunks.ts";
 import type { FileChange } from "./footprint.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
+import type { CredentialDetector } from "./ports/credentials.ts";
+import type { Failure } from "./symbols.ts";
 
-export type DetectCredential = (text: string) => string | null;
+const READ_LIMIT = 2 * 1024 * 1024;
+export const CREDENTIAL_BUDGET = 4096;
 export interface CredentialFinding {
   readonly path: string | null;
   readonly line: number;
   readonly detector: string;
 }
 export interface CredentialEvidence {
+  readonly base: CommitId | null;
+  readonly head: CommitId | null;
   readonly findings: readonly CredentialFinding[];
   readonly scannedLines: number;
   readonly binaryFiles: number;
   readonly unavailable: readonly {
     readonly path: string | null;
-    readonly reason: "ambiguous_path" | "unavailable_hunks" | "unavailable_text" | "incomplete_hunks";
+    readonly reason: "ambiguous_path" | "unpinned_range" | "unavailable_hunks" | "unavailable_text" | "incomplete_hunks" | "oversized_text";
   }[];
 }
 
@@ -46,8 +52,8 @@ function addedHeadLines(
 }
 
 export async function measureCredentialEvidence(
-  git: HunkGitPort, base: CommitId, head: CommitId, changes: readonly FileChange[],
-  ambiguousPaths: ReadonlySet<string>, detect: DetectCredential,
+  git: HunkGitPort, range: { readonly base: CommitId; readonly head: CommitId } | Failure, changes: readonly FileChange[],
+  ambiguousPaths: ReadonlySet<string>, detector: CredentialDetector,
 ): Promise<CredentialEvidence> {
   const findings: CredentialFinding[] = [];
   const unavailable: { path: string | null; reason: UnavailableReason }[] = [];
@@ -60,19 +66,23 @@ export async function measureCredentialEvidence(
     }
     if (change.added === 0) continue;
 
-    const path = detect(change.path) === null ? change.path : null;
+    const path = detector.inPath(change.path) ? null : change.path;
     if (ambiguousPaths.has(change.path) || (change.previousPath !== undefined && ambiguousPaths.has(change.previousPath))) {
       unavailable.push({ path, reason: "ambiguous_path" });
       continue;
     }
-    const hunks = await git.diffHunks(base, head, change);
-    if ("code" in hunks) {
-      unavailable.push({ path, reason: "unavailable_hunks" });
+    if ("code" in range) {
+      unavailable.push({ path, reason: "unpinned_range" });
       continue;
     }
-    const text = await git.readFile(head, change.path);
+    const text = await git.readFile(range.head, change.path, READ_LIMIT);
     if (typeof text !== "string") {
-      unavailable.push({ path, reason: "unavailable_text" });
+      unavailable.push({ path, reason: text?.code === "git.hunk_content_too_large" ? "oversized_text" : "unavailable_text" });
+      continue;
+    }
+    const hunks = await git.diffHunks(range.base, range.head, change);
+    if ("code" in hunks) {
+      unavailable.push({ path, reason: "unavailable_hunks" });
       continue;
     }
     const added = addedHeadLines(text, hunks, change.added);
@@ -82,26 +92,30 @@ export async function measureCredentialEvidence(
     }
     scannedLines += added.length;
     for (const { line, text } of added) {
-      const detector = detect(text);
-      if (detector !== null) findings.push({ path, line, detector });
+      for (const name of detector.onAddedLine(text)) findings.push({ path, line, detector: name });
     }
   }
-  return { findings, scannedLines, binaryFiles, unavailable };
+  return { base: "code" in range ? null : range.base, head: "code" in range ? null : range.head, findings, scannedLines, binaryFiles, unavailable };
 }
 
-export function renderCredentialEvidence(evidence: CredentialEvidence): string {
+export function renderCredentialEvidence(evidence: CredentialEvidence, budget = CREDENTIAL_BUDGET): string {
   const { findings, scannedLines, binaryFiles, unavailable } = evidence;
   const scope = scannedLines === 0
     ? "No added text lines were measured."
     : findings.length === 0
       ? `No supported detector matched in ${scannedLines} scanned added text ${scannedLines === 1 ? "line" : "lines"}.`
       : `Measured ${scannedLines} added text ${scannedLines === 1 ? "line" : "lines"}.`;
-  return [
-    "### Possible credential evidence",
-    scope,
-    ...(findings.length === 0 ? [] : [findings.map(({ path, line, detector }) =>
-      `- ${path === null ? `Path withheld, line ${line}` : codeSpan(`${path}:${line}`)} · ${codeSpan(detector)}. The value is withheld.`).join("\n")]),
-    ...(binaryFiles === 0 ? [] : [`Skipped ${binaryFiles} binary ${binaryFiles === 1 ? "file" : "files"}.`]),
-    ...(unavailable.length === 0 ? [] : [`Added-line evidence was unavailable for ${unavailable.length} ${unavailable.length === 1 ? "path" : "paths"}.`]),
-  ].join("\n\n");
+  const build = ({ rows }: { rows: number }) => {
+    const shown = findings.slice(0, rows).map(({ path, line, detector }) =>
+      `- ${path === null ? `Path withheld, line ${line}` : codeSpan(`${path}:${line}`)} · ${codeSpan(detector)}. The value is not shown here.`).join("\n");
+    const omitted = findings.length - Math.min(rows, findings.length);
+    const text = [
+      "## Credential evidence", scope, shown,
+      omitted === 0 ? "" : `${omitted} more ${omitted === 1 ? "finding" : "findings"} in the credential evidence result line.`,
+      binaryFiles === 0 ? "" : `Skipped ${binaryFiles} binary ${binaryFiles === 1 ? "file" : "files"}.`,
+      unavailable.length === 0 ? "" : `Added-line evidence was unavailable for ${unavailable.length} ${unavailable.length === 1 ? "path" : "paths"}.`,
+    ].filter(Boolean).join("\n\n");
+    return { text, sizes: { rows: shown.length } };
+  };
+  return clamp(shrinkToFit({ rows: 40 }, build, budget).text, budget, "the credential evidence section", true);
 }

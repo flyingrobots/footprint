@@ -27,6 +27,9 @@ import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
+import type { CredentialEvidence } from "../credential-evidence.ts";
+import type { CredentialDetector } from "../ports/credentials.ts";
+import { credentialBoundary } from "./credentials.ts";
 import type { PersistedFormats } from "../persisted-formats.ts";
 import type { PullContacts } from "../pull-contacts.ts";
 import type { NewUses } from "../new-uses.ts";
@@ -59,6 +62,8 @@ export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
 export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
 export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
 export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
+export const CREDENTIAL_EVIDENCE_SCHEMA = schema("footprint.credential_evidence");
+export const CREDENTIAL_EVIDENCE_TYPE = { id: "footprint.credential_evidence", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -442,6 +447,15 @@ function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+function credentialEvidenceRecord(range: string, evidence: CredentialEvidence) {
+  const semantic = {
+    range, base_commit: evidence.base, head_commit: evidence.head,
+    findings: evidence.findings, scanned_lines: evidence.scannedLines,
+    binary_files: evidence.binaryFiles, unavailable: evidence.unavailable,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 /** What `footprint comment --human` prints for its result. */
 export function commentProse(o: CommentOutcome): string {
   const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
@@ -476,6 +490,7 @@ export interface CommandContext {
   readonly cwd: string;
   /** `--dry-run`: report what would be written, write nothing. */
   readonly dryRun: boolean;
+  readonly credentials: CredentialDetector;
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
@@ -490,12 +505,20 @@ interface Human {
   configuration: string;
   reverts: string;
   persistedFormats: string;
+  credentials?: string;
   comment: CommentOutcome | null;
   summary?: ReportSummary;
 }
 
 /** An OutputPort over a parley Run. */
-export function parleyOutput(run: Run, human: Human): OutputPort {
+export function parleyOutput(run: Run, human: Human, boundary = credentialBoundary()): OutputPort {
+  const emit: Run["result"] = (record, schemaRef, extra) => {
+    if (!boundary.hasMatches()) return run.result(record, schemaRef, extra);
+    const redacted = boundary.redact(record) as typeof record;
+    const { event, digest, ...semantic } = redacted;
+    const payload = digest === undefined ? redacted : { event, ...semantic, digest: sha256(canonical(semantic)) };
+    return run.result(payload, schemaRef, boundary.redact(extra) as typeof extra);
+  };
   return {
     result(r: FootprintResult) {
       switch (r.kind) {
@@ -515,14 +538,14 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
             exportsChanged: null,
             receipt: /^[0-9A-HJKMNP-TV-Z]{26}$/.test(run.id) ? run.id : null,
           };
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves, r.whitespace), COMPOSITION_TYPE, {
+          emit(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves, r.whitespace), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });
           return;
         case "landing":
           human.landing = r.markdown;
-          run.result(landingRecord(r.range, r.landing), LANDING_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(landingRecord(r.range, r.landing), LANDING_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "blast_radius":
           human.blast = r.markdown;
@@ -535,7 +558,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
               exportsChanged: surface.signatureChanged.length,
             };
           }
-          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           if (r.finalComposition !== undefined) human.composition = r.finalComposition;
@@ -549,39 +572,44 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
               intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
             };
           }
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "dependency_registry":
           human.registry = r.markdown;
-          run.result(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "configuration_names":
           human.configuration = r.markdown;
-          run.result(configurationRecord(r.range, r.evidence), CONFIGURATION_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(configurationRecord(r.range, r.evidence), CONFIGURATION_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "revert_scenarios":
           human.reverts = r.markdown;
-          run.result(revertScenariosRecord(r.range, r.scenarios), REVERT_SCENARIOS_TYPE, { markdown: r.markdown });
+          emit(revertScenariosRecord(r.range, r.scenarios), REVERT_SCENARIOS_TYPE, { markdown: r.markdown });
           return;
         case "persisted_formats":
           human.persistedFormats = r.markdown;
-          run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
+          emit(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
+          return;
+        case "credential_evidence":
+          human.credentials = r.markdown;
+          emit(credentialEvidenceRecord(r.range, r.evidence), CREDENTIAL_EVIDENCE_TYPE, { markdown: r.markdown });
           return;
         case "comment":
           human.comment = r.outcome;
-          run.result(commentRecord(r.outcome), COMMENT_TYPE);
+          emit(commentRecord(r.outcome), COMMENT_TYPE);
           return;
       }
     },
     step(decision, why, detail) {
-      if (detail === undefined) run.step(decision, why);
-      else run.step(decision, why, stepDetail(detail));
+      run.step(boundary.redactText(decision), boundary.redactText(why), detail === undefined ? undefined : boundary.redact(stepDetail(detail)));
     },
     warning(p) {
-      run.warning(problem(p));
+      const diagnostic = problem(p);
+      run.warning(boundary.redact(diagnostic) as typeof diagnostic);
     },
     error(p) {
-      run.error(problem(p));
+      const diagnostic = problem(p);
+      run.error(boundary.redact(diagnostic) as typeof diagnostic);
     },
   };
 }
@@ -600,6 +628,7 @@ export interface CliHooks {
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
   const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
+  const boundary = credentialBoundary();
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -616,9 +645,9 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
         // partial clone is a stated limitation for merges and the symbol level).
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
-        // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
+        // `gh` holds its own credentials. The added-line detector redacts independently.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -640,14 +669,14 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id !== OVERLAP_TYPE.id) return "";
       const { opening, evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
-      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
-      return noMentions(summary === "" ? report : report + "\n\n" + summary);
+      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.credentials, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.
   // Stop at a Footprint option, even if its value is a branch named "comment".
   const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
   const named = argv.find((arg) => !writerFlags.has(arg)) === "comment" ? "comment" : "footprint";
-  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human), cwd: run.cwd, dryRun: run.dryRun });
+  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human, boundary), cwd: run.cwd, dryRun: run.dryRun, credentials: boundary.detector });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
 }
