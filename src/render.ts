@@ -868,9 +868,16 @@ function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"
   const notes: string[] = [];
   if (chart !== "") notes.push(
     "```mermaid\n" + chart + "\n```",
-    "Open bars end at the saved evaluation time. Very short merged spans may appear as a merge marker. Stack order markers record branch dependencies.",
+    "The axis uses your browser time. Open bars end at the saved evaluation time. Stack order markers indicate branch dependencies. Very short merged spans may appear as a merge marker.",
     caption("Figure", "When intersecting pull requests were open.", "GitHub pull request opening and merge times, verified stack branches, and the saved evaluation time."),
   );
+  const merged = timeline.pulls.slice(0, limit).flatMap(({ number, openedAt, mergedAt }) =>
+    mergedAt === null ? [] : ["| #" + number + " | " + openedAt + " | " + mergedAt + " |"]);
+  if (merged.length > 0) notes.push([
+    "| Pull request | Opened (UTC) | Merged (UTC) |",
+    "| --- | --- | --- |", ...merged, "",
+    caption("Table", "Exact timestamps for displayed merges.", "GitHub pull request opening and merge times."),
+  ].join("\n"));
   if (timeline.unavailable.length > 0) notes.push(
     "Usable dates were unavailable for " + timeline.unavailable.slice(0, 5).map(({ number }) => "#" + number).join(", ") +
     (timeline.unavailable.length > 5 ? " and " + (timeline.unavailable.length - 5) + " more" : "") + ". See the overlap result for the reasons.",

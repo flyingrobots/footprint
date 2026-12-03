@@ -534,6 +534,15 @@
       "required": ["evaluated_at", "pull_requests", "unavailable"],
       "properties": {
         "evaluated_at": { "type": "string", "format": "date-time" },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["number"],
+          "properties": {
+            "number": { "type": "integer", "minimum": 1 },
+            "parent": { "type": "integer", "minimum": 1 }
+          }
+        },
         "pull_requests": {
           "type": "array",
           "items": {

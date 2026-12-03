@@ -187,6 +187,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
     ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
     ...(timeline === undefined ? {} : { pull_timeline: {
       evaluated_at: timeline.evaluatedAt,
+      ...(timeline.subject === undefined ? {} : { subject: timeline.subject }),
       pull_requests: timeline.pulls.map(({ number, title, group, openedAt, mergedAt, parent }) => ({
         number, title, group, opened_at: openedAt, merged_at: mergedAt,
         ...(parent === undefined ? {} : { parent }),

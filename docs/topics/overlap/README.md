@@ -482,9 +482,8 @@ failures and budget limits appear as unavailable evidence.
 
 The intersecting work timeline charts each measured pull request from its GitHub opening
 time to its merge time or the saved evaluation time. Lifetimes retain seconds so a
-same-minute merge stays visible. The axis displays minutes and merge milestones show the
-actual merge endpoints. The Stack order section uses Mermaid's `after` for branch dependencies.
-The ordering markers leave the measured lifetime bars in place. The report accounts for
+same-minute merge stays visible. The axis displays minutes in the viewer’s time zone. The chart passes epoch milliseconds to Mermaid. A table gives the displayed merges’ exact UTC endpoints. The Stack order section uses Mermaid's `after` for branch dependencies.
+The ordering markers leave the measured lifetime bars in place and use a separate marker for the evaluated pull request. The report accounts for
 unavailable dates and measured pull requests omitted for space.
 
 The JSON Lines result is `footprint.overlap` 2.9.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-290).
