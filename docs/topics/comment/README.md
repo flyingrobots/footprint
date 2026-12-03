@@ -72,6 +72,13 @@ place. An incoming report for a different head also leaves an existing evaluatio
 the observed head in place. Once the current comment carries provenance, replacements
 must carry it too.
 
+The managed Actions publisher holds one queue for each pull request through both
+publication and its bounded refresh. It uses the current workflow run and attempt
+to order evaluations. The refreshed report keeps the same comment, and a
+superseded evaluation can leave a Changelog row without replacing newer evidence.
+Separate manual clients using the same GitHub account need a shared queue for
+publication ordering across hosts.
+
 ### Readback
 
 After a successful write, Footprint fetches the saved comment by ID. It compares the length and
