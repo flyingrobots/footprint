@@ -2206,10 +2206,11 @@ describe("the CLI speaks the Parley output protocol", () => {
 
   test("the documented qualified board ref selects a per-range comparison", async () => {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "board-base-ref-"));
-    await importHistory(dir, { "note.txt": "main\n" }, {
+    const branches = {
       board: { files: { "note.txt": "base\n" } },
       work: { from: "board", files: { "note.txt": "changed\n" } },
-    }, { checkout: "work" });
+    };
+    await importHistory(dir, { "note.txt": "main\n" }, branches, { checkout: "work" });
     const base = "refs/heads/board";
     const env = { FOOTPRINT_GRAFT: "/missing-graft" };
     const boardArgs = ["board", "--no-fetch"];
