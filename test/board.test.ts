@@ -1,4 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { REPORT_LIMIT } from "../src/bound.ts";
+import { renderIntegrationBoard } from "../src/render-board.ts";
+import { numberCaptions } from "../src/report-sources.ts";
 import { readIntegrationBoard } from "../src/board.ts";
 import type { PullRequest } from "../src/overlap.ts";
 import type { MergePair } from "../src/ports/merge-batch.ts";
@@ -68,4 +71,44 @@ test("skipped comparisons do not make disjoint files an independence observation
     compared: 0, groups: [[1], [2]],
     pairs: [{ left: 1, right: 2, paths: { code: "board.pair_budget" }, merge: { result: "unavailable" } }],
   });
+});
+
+
+test("a retarget to another branch at the same commit invalidates the intervening path list", async () => {
+  const first = pull(1, ["candidate"]);
+  const other = pull(2, ["candidate"]);
+  const result = await readIntegrationBoard(
+    { async mergeMany() { return [{ result: "clean" }]; } },
+    { pullRequests: [first, other], branchSnapshot: [{ ...first, baseBranch: "release" }, other], limit: 8 },
+    repository, evaluatedAt, 3,
+  );
+  expect(result).toMatchObject({
+    compared: 0, ungrouped: [1], pulls: [{ revisions: "unconfirmed" }, { revisions: "confirmed" }],
+    pairs: [{ paths: { code: "board.revisions_unconfirmed" }, merge: { result: "unavailable" } }],
+  });
+});
+
+test("an empty initial listing is incomplete when the confirmation request fails", async () => {
+  const result = await readIntegrationBoard(
+    { async mergeMany() { throw new Error("No pairs were listed"); } },
+    { pullRequests: [], branchSnapshot: null, limit: 8 }, repository, evaluatedAt,
+  );
+  expect(result.listing).toMatchObject({ incomplete: true, unavailable: { code: "board.confirmation_unavailable" } });
+  const markdown = renderIntegrationBoard(result);
+  expect(markdown).toContain("The confirmation listing was unavailable");
+  expect(markdown).not.toContain("No open PRs were observed");
+});
+
+test("long Git paths stay available in the result without crowding the human board", async () => {
+  const paths = Array.from({ length: 5 }, (_, index) => `dir/${"long".repeat(300)}/${index}`);
+  const pulls = Array.from({ length: 8 }, (_, index) => pull(index + 1, paths));
+  const result = await readIntegrationBoard(
+    { async mergeMany(pairs) { return pairs.map(() => ({ result: "clean" })); } },
+    { pullRequests: pulls, branchSnapshot: pulls, limit: 10 }, repository, evaluatedAt, 30,
+  );
+  const markdown = numberCaptions(renderIntegrationBoard(result), true);
+  expect(markdown.length).toBeLessThanOrEqual(REPORT_LIMIT);
+  expect(markdown).toContain("5 shared paths in the machine result");
+  expect(markdown).toContain("[#8](<https://github.com/example/project/pull/8>)");
+  expect(result.pairs[0]?.paths).toEqual({ shared: paths });
 });
