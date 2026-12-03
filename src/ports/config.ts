@@ -25,8 +25,6 @@ export interface ConfigSpan {
 
 export type ConfigNode = ConfigSpan & {
   readonly keySpan?: ConfigSpan;
-  /** The key of a property whose value resolves through a YAML alias. */
-  readonly aliasKeySpan?: ConfigSpan;
   readonly aliasSpans?: readonly ConfigSpan[];
 } & (
   | { readonly kind: "scalar"; readonly value: string | number | boolean | null }

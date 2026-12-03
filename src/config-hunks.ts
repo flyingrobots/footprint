@@ -251,32 +251,35 @@ function directiveTouches(directive: DirectiveEdits | undefined, range: HunkRang
   return directive.paths.some((candidate) => candidate.startsWith(identity) || identity.startsWith(candidate));
 }
 
+function visitConfigStrings(node: ConfigNode, visit: (value: string, viaAlias: boolean) => void): void {
+  if (node.kind === "scalar" && typeof node.value === "string") visit(node.value, node.aliasSpans !== undefined);
+  if (node.kind === "array") node.items.forEach((child) => visitConfigStrings(child, visit));
+  if (node.kind === "object") {
+    for (const { key, node: child } of node.entries.values()) {
+      if (typeof key === "string") visit(key, child.aliasSpans !== undefined);
+      visitConfigStrings(child, visit);
+    }
+  }
+}
+
 function captureHistoricalEdit(
-  edit: PositionedEdit, hunks: readonly DiffHunk[], detector: Pick<CredentialDetector, "onHistoricalConfig">,
+  edit: PositionedEdit, detector: Pick<CredentialDetector, "onHistoricalConfig">, inBase: (value: string) => boolean,
 ): boolean {
   let matched = false;
   function capture(value: string) {
     if (detector.onHistoricalConfig(value)) matched = true;
   }
-  function visit(node: ConfigNode, selected: (node: ConfigNode, source: ConfigSpan) => boolean) {
-    if (node.kind === "scalar" && typeof node.value === "string" && selected(node, node)) capture(node.value);
-    if (node.kind === "array") node.items.forEach((child) => visit(child, selected));
-    if (node.kind === "object") {
-      for (const { key, node: child } of node.entries.values()) {
-        if (typeof key === "string" && selected(child, child.aliasKeySpan ?? child.keySpan ?? child)) capture(key);
-        visit(child, selected);
-      }
-    }
-  }
   // A newly added leaf can still name an existing parent. The path to an added
   // subtree stops at the first absent key, so its final segment is the new one.
   const historicalPath = edit.before === undefined ? edit.path.slice(0, -1) : edit.path;
   for (const part of historicalPath) if (typeof part === "string") capture(part);
-  if (edit.before !== undefined) visit(edit.before, () => true);
-  // A new alias can put an existing anchor's text in the selected after-side
-  // snapshot. The resolved source span identifies the anchor's lines.
+  if (edit.before !== undefined) visitConfigStrings(edit.before, capture);
+  // An alias can select historical text on a line whose other content changed.
+  // Confirm the decoded string against the pinned base document.
   if (edit.after !== undefined) {
-    visit(edit.after, (node, source) => node.aliasSpans !== undefined && !hunks.some(({ head }) => intersects(source, head)));
+    visitConfigStrings(edit.after, (value, viaAlias) => {
+      if (viaAlias && inBase(value)) capture(value);
+    });
   }
   return matched;
 }
@@ -285,14 +288,25 @@ function parsedHunks(
   hunks: readonly DiffHunk[], edits: readonly PositionedEdit[], file: string,
   directives: { readonly base?: DirectiveEdits; readonly head?: DirectiveEdits },
   credentials?: Pick<CredentialDetector, "onHistoricalConfig">,
+  baseDocument?: ConfigNode,
 ): readonly ConfigHunk[] {
+  let baseStrings: Set<string> | undefined;
+  function inBase(value: string): boolean {
+    if (baseDocument === undefined) return false;
+    if (baseStrings === undefined) {
+      const strings = new Set<string>();
+      visitConfigStrings(baseDocument, (text) => strings.add(text));
+      baseStrings = strings;
+    }
+    return baseStrings.has(value);
+  }
   return hunks.map((hunk) => ({
     ...hunk,
     edits: edits.filter((edit) => editTouches(edit, hunk) || directiveTouches(directives.base, hunk.base, edit.path) ||
       directiveTouches(directives.head, hunk.head, edit.path)).map((edit) => ({
       path: edit.path, before: snapshot(edit.before), after: snapshot(edit.after),
       dependencyBump: dependencyBump(file, edit),
-      ...(credentials !== undefined && captureHistoricalEdit(edit, hunks, credentials) ? { historicalCredential: true } : {}),
+      ...(credentials !== undefined && captureHistoricalEdit(edit, credentials, inBase) ? { historicalCredential: true } : {}),
     })),
   }));
 }
@@ -358,7 +372,8 @@ export async function configHunkPlacements(
     const after = head.kind === "parsed" ? configTree(change.path, head.root) : undefined;
     const edits = keyEdits(before, after);
     const directives = { base: directiveEdits(base, head, previousPath), head: directiveEdits(head, base, change.path) };
-    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path, directives, credentials) });
+    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path, directives, credentials,
+      base.kind === "parsed" ? base.root : undefined) });
   }
   const commits = "code" in range
     ? { baseCommit: null, headCommit: null }
