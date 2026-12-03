@@ -1759,6 +1759,8 @@ describe("the CLI speaks the Parley output protocol", () => {
       excluded_pull_requests: [],
       waves_limitation: "gh is not installed or not on PATH",
     });
+    const receipt = receiptOf(lines).find((record) => record._schema.id === "footprint.revert_scenarios");
+    expect(receipt?.markdown).toContain("| Target alone | — | Clean text merge |");
     const report = await cli([RANGE, "--target", "signature~1", "--no-fetch", "--human"]);
     expect(report.stdout).toContain("| Target alone | — | Clean text merge |");
     expect(report.stdout).toContain("gh is not installed or not on PATH");

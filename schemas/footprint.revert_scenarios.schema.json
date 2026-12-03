@@ -181,6 +181,7 @@
       ],
       "minLength": 1
     },
+    "markdown": { "type": "string", "description": "Rendered evidence in the receipt." },
     "digest": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
