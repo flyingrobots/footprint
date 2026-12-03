@@ -24,7 +24,7 @@ test("reports exact path hunks and same-side decoder candidates for changed type
       return [...blobs].filter(([key, text]) => key.startsWith(commit + ":") && names.some((name) => text.includes(name)))
         .map(([key]) => key.slice(commit.length + 1));
     },
-    async readTargetText(commit: string, path: string) { return blobs.get(commit + ":" + path) ?? { binary: true }; },
+    async readTargetText(commit: string, path: string) { return blobs.get(commit + ":" + path) ?? { binary: true } as const; },
   };
   const graft = {
     async outline(text: string) {
