@@ -337,10 +337,10 @@ export function compositionSections(
     : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
       ? "No added lines to compare."
       : "";
-  const fullCore = noMentions(`# Footprint\n\n${section(title, scope, otherStatuses, badgeLine, limitations, targetLimit, headline, evaluation, otherEvidence)}`);
+  const fullCore = noMentions(`# Footprint\n\n${section(title, evaluation, scope, otherStatuses, badgeLine, limitations, targetLimit, headline, otherEvidence)}`);
   const openingCore = also.length === 0 || fullCore.length <= budget
     ? fullCore
-    : noMentions(`# Footprint\n\n${section(title, scope, "Other statuses were omitted to fit the report.", badgeLine, limitations, targetLimit, headline, evaluation)}`);
+    : noMentions(`# Footprint\n\n${section(title, evaluation, scope, "Other statuses were omitted to fit the report.", badgeLine, limitations, targetLimit, headline)}`);
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
   const opening = boundedOpening(openingCore, notes, identityOpening, budget);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
