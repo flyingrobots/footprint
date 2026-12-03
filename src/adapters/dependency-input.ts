@@ -192,7 +192,7 @@ export function gitDependencyInputs(
         }
         return null;
       }
-      async function npmSettings(commit: CommitId, manifest: string): Promise<ReadonlyMap<string, string> | null> {
+      async function npmSettings(commit: CommitId, manifest: string): Promise<ReadonlyMap<string, ReadonlySet<string>> | null> {
         const paths: string[] = [];
         let dir = posix.dirname(manifest);
         for (let level = 0; level < 8; level += 1) {
@@ -200,8 +200,8 @@ export function gitDependencyInputs(
           if (dir === ".") break;
           dir = posix.dirname(dir);
         }
-        const settings = new Map<string, string>();
-        for (const path of paths.reverse()) {
+        const settings = new Map<string, Set<string>>();
+        for (const path of paths) {
           const text = await read(commit, path);
           if (text === null) continue;
           if (typeof text !== "string") return null;
@@ -216,7 +216,9 @@ export function gitDependencyInputs(
             }
             const value = setting?.[2]?.trim().match(/^(?:"[^"]*"|'[^']*'|[^\s;#]+)(?=\s*(?:[;#]|$))/)?.[0];
             if (value === undefined) return null;
-            settings.set(key, unquote(value));
+            const values = settings.get(key) ?? new Set<string>();
+            values.add(unquote(value));
+            settings.set(key, values);
           }
         }
         return settings;
@@ -278,7 +280,7 @@ export function gitDependencyInputs(
           unavailableManifests.push(manifest);
           continue;
         }
-        const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, string>();
+        const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         const nextLock = await lockAt(head, manifest, registry);
         const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
@@ -290,10 +292,16 @@ export function gitDependencyInputs(
         for (const declaration of next.declarations) {
           const { name, requested } = declaration;
           const scope = name.startsWith("@") ? name.split("/", 1)[0] : undefined;
-          const configured = (scope === undefined ? undefined : settings?.get(scope.toLowerCase() + ":registry")) ?? settings?.get("registry");
-          const omitted = settings?.get("omit-lockfile-registry-resolved") === "true";
-          const external = declaration.external || (configured !== undefined && !/^https:\/\/registry\.npmjs\.org\/?$/.test(configured));
-          const routingUnknown = registry === "npm" && (settings === null || (omitted && configured === undefined));
+          // npm can ignore workspace-local configuration. A public route is safe to use only
+          // when the observed defaults and applicable scope entries agree on the public registry.
+          const scoped = scope === undefined ? undefined : settings?.get(scope.toLowerCase() + ":registry");
+          const routes = [...(settings?.get("registry") ?? []), ...(scoped ?? [])];
+          const publicRoute = routes.some((route) => /^https:\/\/registry\.npmjs\.org\/?$/.test(route));
+          const privateRoute = routes.some((route) => !/^https:\/\/registry\.npmjs\.org\/?$/.test(route));
+          const omitted = [...(settings?.get("omit-lockfile-registry-resolved") ?? [])]
+            .some((setting) => setting.toLowerCase() !== "false");
+          const external = declaration.external || (privateRoute && !publicRoute);
+          const routingUnknown = registry === "npm" && (settings === null || (privateRoute && publicRoute) || (omitted && !publicRoute));
           if (seen.has(name + "\0" + requested)) continue;
           seen.add(name + "\0" + requested);
           const before = old.get(name);
