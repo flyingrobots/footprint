@@ -284,8 +284,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.4.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.4.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.5.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.5.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));
