@@ -4,6 +4,7 @@ import type { ConfigHunkPlacements, ConfigKeyEdit } from "./config-hunks.ts";
 import type { DiffHunk, HunkPlacements } from "./hunks.ts";
 import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
+import type { DependencyRegistryResult } from "./ports/dependencies.ts";
 import { classify } from "./classify.ts";
 import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
@@ -968,6 +969,39 @@ function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"
   );
   if (omitted > 0) notes.push("Measured dates for " + omitted + (omitted === 1 ? " more pull request are" : " more pull requests are") + " in the overlap result.");
   return { text: details("See when intersecting work was open", notes.join("\n\n")), sizes: { pulls: chart.length } };
+}
+
+export function renderDependencyRegistry(result: DependencyRegistryResult, budget: number): string {
+  const byRelease = new Map<string, DependencyRegistryResult["packages"][number][]>();
+  for (const row of result.packages) {
+    const key = [row.registry, row.name, row.locked?.version ?? row.requested].join("\0");
+    const group = byRelease.get(key) ?? [];
+    if (group.length === 0) byRelease.set(key, group);
+    group.push(row);
+  }
+  function render({ packages }: { packages: number }): Rendered<"packages"> {
+    const rows = [...byRelease.values()].slice(0, packages).flatMap((group) => {
+      const row = group[0];
+      if (row === undefined) return [];
+      const version = row.locked === undefined ? "Unavailable" : codeSpan(row.locked.version);
+      const details = group.flatMap(({ facts }) => facts.map(({ label, value, url, field }) =>
+        pipes(evidenceText(label) + " " + evidenceText(String(value)) + " ([registry](" + url + ") " + codeSpan(field) + ")")));
+      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url }) =>
+        pipes(evidenceText(field) + " unavailable: " + evidenceText(reason) + (url === undefined ? "" : " ([registry](" + url + "))"))));
+      return ["| " + pipes(codeSpan(row.name)) + " (" + row.registry + ") | " + version + " | " +
+        [...new Set([...details, ...limitations])].join("<br>") + " |"];
+    });
+    const body: string[] = ["Dependency versions come from pinned manifest and lockfile comparisons."];
+    if (rows.length !== 0) body.push([
+      "| Package | Locked version | Registry observations |",
+      "| --- | --- | --- |", ...rows, "",
+      caption("Table", "Registry evidence for changed dependencies.", "Pinned manifests and lockfiles, with the public endpoint and field named beside each fact."),
+    ].join("\n"));
+    if (rows.length < byRelease.size) body.push("Additional packages and their lookup status are in the dependency registry result.");
+    if (result.unavailableManifests.length > 0) body.push("Some manifests could not be compared. See the dependency registry result for their paths.");
+    return { text: details("See registry evidence for changed dependencies", body.join("\n\n")), sizes: { packages: rows.join("\n").length } };
+  }
+  return clamp(shrinkToFit({ packages: 10 }, render, budget).text, budget, "dependency registry evidence", true);
 }
 
 function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit: number): Rendered<"pulls" | "paths"> {

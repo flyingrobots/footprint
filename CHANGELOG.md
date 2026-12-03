@@ -10,6 +10,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
 
+- **Registry evidence for changed dependencies** (flyingrobots/footprint#168). The independent
+  `footprint.dependency_registry` result cites the registry's release fields and reports
+  unavailable facts within the shared remote-read budget.
+
 - **Simulated revert checkpoints** (flyingrobots/footprint#170). The independent
   `footprint.revert_scenarios` result reports a textual revert on the pinned target and after
   proposed waves, including conflicted paths and unmeasured scenarios.

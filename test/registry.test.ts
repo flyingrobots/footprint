@@ -1,0 +1,303 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { ISOLATED_GIT_ENV } from "./history.ts";
+import type { DependencyInputs } from "../src/ports/dependencies.ts";
+import { gitDependencyInputs } from "../src/adapters/dependency-input.ts";
+import { registryRecord, REGISTRY_SCHEMA, REGISTRY_TYPE } from "../src/adapters/output.ts";
+import { readDependencyRegistry } from "../src/dependency-registry.ts";
+import { remoteAllowance } from "../src/remote.ts";
+import { renderDependencyRegistry } from "../src/render.ts";
+import { numberCaptions } from "../src/report-sources.ts";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import { cargoLock, npmLock, pnpmLock, pypiLock } from "../src/adapters/dependency-locks.ts";
+import { cargoOwners, cargoRelease, dependencyRegistry, npmRelease, pypiRelease } from "../src/adapters/registry.ts";
+
+setDefaultTimeout(0);
+
+function fixture(name: string): string {
+  return readFileSync(join(import.meta.dir, "fixtures/registry", name + ".json"), "utf8");
+}
+
+test("decodes exact npm evidence and rejects a registry response for another version", () => {
+  const text = fixture("npm-esbuild");
+  expect(npmRelease(text, "esbuild", "0.28.1")).toMatchObject({
+    licence: "MIT", installHooks: ["postinstall"], maintainers: 1,
+    artifacts: [{ url: "https://registry.npmjs.org/esbuild/-/esbuild-0.28.1.tgz", digest: expect.stringMatching(/^sha512-/) }],
+  });
+  expect(npmRelease(text, "esbuild", "0.28.0")).toBeNull();
+});
+
+test("keeps crates.io release facts and current owners independent", () => {
+  expect(cargoRelease(fixture("cargo-jsonschema"), "0.63.2")).toMatchObject({
+    licence: "MIT", published: "2026-11-26T09:17:49.872533Z", checksum: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(cargoOwners(fixture("cargo-jsonschema-owners"))).toEqual({ users: 1, teams: 0 });
+});
+
+test("decodes the earliest returned PyPI file, named roles and exact artifact hashes", () => {
+  expect(pypiRelease(fixture("pypi-pypdf"), "pypdf", "6.21.4")).toMatchObject({
+    licence: "BSD-3-Clause", published: "2026-10-28T17:00:53.146109Z", owners: 3, maintainers: 0,
+    artifacts: [{ sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }, { sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }],
+  });
+});
+
+test("the npm and pnpm lock readers use the resolved importer version", () => {
+  const npm = JSON.stringify({ packages: {
+    "node_modules/@example/tool": { version: "1.2.0", integrity: "sha512-root" },
+    "tools/demo/node_modules/@example/tool": { version: "2.3.4", integrity: "sha512-demo" },
+  } });
+  const pnpm = [
+    "importers:",
+    "  tools/demo:",
+    "    dependencies:",
+    "      '@example/tool': { specifier: '^2.0.0', version: '2.3.4(peer@3.0.0)' }",
+    "packages:",
+    "  '@example/tool@2.3.4':",
+    "    resolution: { integrity: sha512-demo }",
+  ].join("\n");
+  expect(npmLock(npm, "tools/demo", "@example/tool")).toMatchObject({ version: "2.3.4", integrity: "sha512-demo" });
+  expect(pnpmLock(pnpm, "tools/demo", "@example/tool")).toMatchObject({ version: "2.3.4", integrity: "sha512-demo" });
+  expect(pnpmLock(pnpm, ".", "@example/tool")).toBeNull();
+});
+
+test("the Cargo lock reader uses the owner's exact direct dependency", () => {
+  const lock = [
+    "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["example 1.2.3"]', "",
+    "[[package]]", 'name = "example"', 'version = "1.2.3"', 'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    'checksum = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"', "",
+    "[[package]]", 'name = "example"', 'version = "2.0.0"', 'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+  expect(cargoLock(lock, ["demo"], "example")).toMatchObject({
+    version: "1.2.3", integrity: "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+  });
+});
+
+test("the uv lock reader holds artifact paths and an exact registry version", () => {
+  const lock = [
+    "[[package]]", 'name = "example-name"', 'version = "2.3.4"', 'source = { registry = "https://pypi.org/simple" }',
+    'wheels = [{ url = "https://files.pythonhosted.org/example_name-2.3.4.whl", hash = "sha256:abcdef" }]',
+  ].join("\n");
+  expect(pypiLock(lock, "Example_Name")).toMatchObject({
+    version: "2.3.4", artifacts: [{ url: "https://files.pythonhosted.org/example_name-2.3.4.whl", digest: "sha256:abcdef" }],
+  });
+});
+
+test("prefers a changed lockfile, resolves direct version changes and excludes transitive updates", async () => {
+  const packageJson = JSON.stringify({ dependencies: { esbuild: "^0.28.0" } });
+  const map = new Map([
+    ["base:package.json", packageJson],
+    ["head:package.json", JSON.stringify({ dependencies: { esbuild: "^0.28.0", external: "github:example/project" } })],
+    ["base:package-lock.json", JSON.stringify({ packages: {
+      "node_modules/esbuild": { version: "0.28.0" },
+      "node_modules/hidden": { version: "0.1.0" },
+    } })],
+    ["head:package-lock.json", JSON.stringify({ packages: {
+      "node_modules/esbuild": { version: "0.28.1" },
+      "node_modules/hidden": { version: "0.2.0" },
+    } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changed = ["package.json", "package-lock.json"].map((path) => ({ path, added: 2, removed: 1, binary: false }));
+  const result = await gitDependencyInputs(reader).changedDependencies(changed, "base", "head", new Set());
+  expect(result.dependencies).toEqual([
+    { name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", lockfile: "package-lock.json",
+      previousVersion: "0.28.0", locked: { version: "0.28.1" } },
+    { name: "external", registry: "npm", manifest: "package.json", requested: "github:example/project",
+      lockfile: "package-lock.json", reason: "non_registry_source" },
+  ]);
+});
+
+test("uses the shared read allowance and records source URLs and unavailable packages", async () => {
+  const allowance = remoteAllowance(3);
+  expect(allowance.tryRead()).toBe(true);
+  const calls: string[] = [];
+  const registry = dependencyRegistry(allowance, async (url) => {
+    calls.push(url);
+    if (url.endsWith("/esbuild/0.28.1")) return fixture("npm-esbuild");
+    return { code: "registry.http", reason: "Registry returned HTTP 404." };
+  });
+  const inputs: DependencyInputs = {
+    dependencies: [
+      { name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", locked: { version: "0.28.1" } },
+      { name: "esbuild", registry: "npm", manifest: "nested/package.json", requested: "^0.28.0", locked: { version: "0.28.1" } },
+      { name: "gone", registry: "npm", manifest: "package.json", requested: "1.0.0", locked: { version: "1.0.0" } },
+      { name: "external", registry: "npm", manifest: "package.json", requested: "git+https://git.example/private", reason: "non_registry_source" },
+    ],
+    unavailableManifests: ["unreadable/package.json"],
+  };
+  const evidence = await readDependencyRegistry(inputs, registry);
+  expect(calls).toEqual(["https://registry.npmjs.org/esbuild/0.28.1", "https://registry.npmjs.org/esbuild"]);
+  const [esbuild, , gone, external] = evidence.packages;
+  expect(esbuild?.facts).toContainEqual({
+    label: "Declared install hooks", value: "postinstall", url: "https://registry.npmjs.org/esbuild/0.28.1", field: "scripts.preinstall, scripts.install, scripts.postinstall",
+  });
+  expect(esbuild?.limitations).toContainEqual({ field: "Published", reason: "Registry returned HTTP 404.", url: "https://registry.npmjs.org/esbuild" });
+  expect(gone?.limitations[0]?.reason).toContain("shared budget of 3 remote reads");
+  expect(external?.limitations[0]?.reason).toContain("outside the public registry");
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const record = registryRecord("base..head", evidence);
+  expect(ajv.validate(REGISTRY_SCHEMA, { ...record, t: 1, seq: 1, run: "fixture", _schema: REGISTRY_TYPE })).toBe(true);
+  const markdown = numberCaptions(renderDependencyRegistry(evidence, 4096), true);
+  expect(markdown.match(/\| `esbuild` \(npm\)/g)).toHaveLength(1);
+  expect(markdown).toContain("[registry](https://registry.npmjs.org/esbuild/0.28.1)");
+  expect(markdown).toContain("`gone` (npm)");
+});
+
+test("the offline CLI emits a distinct result and resolves the locked version", () => {
+  const dir = mkdtempSync(join(tmpdir(), "footprint-registry-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, env: ISOLATED_GIT_ENV, encoding: "utf8" });
+  const commit = (message: string) => {
+    git("add", ".");
+    git("-c", "user.name=Footprint Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", message);
+  };
+  git("init", "-q");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", dependencies: {} }));
+  commit("base");
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "fixture", dependencies: { esbuild: "^0.28.0" } }));
+  writeFileSync(join(dir, "package-lock.json"), JSON.stringify({ packages: {
+    "node_modules/esbuild": { version: "0.28.1" },
+    "node_modules/hidden": { version: "0.2.0" },
+  } }));
+  commit("dependency");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  const gitPath = Bun.which("git");
+  if (gitPath === null) throw Error("Git fixture needs git");
+  symlinkSync(gitPath, join(bin, "git"));
+  const invoke = (...flags: string[]) => execFileSync(process.execPath, [
+    join(import.meta.dir, "../src/cli.ts"), "HEAD^..HEAD", "--no-fetch", "--no-registry", ...flags,
+  ], { cwd: dir, env: { ...ISOLATED_GIT_ENV, PATH: bin, FOOTPRINT_GRAFT: "/missing-graft" }, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const results = invoke().trim().split("\n").map((line) => JSON.parse(line)).filter((line) => line.event === "result");
+  expect(results.map((line) => line._schema.id)).toEqual([
+    "footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.dependency_registry", "footprint.overlap",
+  ]);
+  const record = results.find((line) => line._schema.id === REGISTRY_TYPE.id);
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  expect(ajv.validate(REGISTRY_SCHEMA, record)).toBe(true);
+  expect(record.packages).toEqual([{
+    name: "esbuild", registry: "npm", manifest: "package.json", requested: "^0.28.0", lockfile: "package-lock.json",
+    locked_version: "0.28.1", facts: [], limitations: [{ field: "Registry lookup", reason: "Registry lookups were disabled for this run." }],
+  }]);
+  const report = invoke("--human");
+  expect(report).toContain("`esbuild` (npm) | `0.28.1`");
+  expect(report).toContain("Registry evidence for changed dependencies.");
+});
+
+test("recognizes private scoped registry routing before looking up an omitted resolved URL", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "^1.2.0" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+    ["head:.npmrc", "@example:registry=https://packages.example.invalid/\nomit-lockfile-registry-resolved=true\n"],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "non_registry_source" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
+
+test("npm shrinkwrap remains authoritative when an ignored package lock changes", async () => {
+  const manifest = JSON.stringify({ dependencies: { example: "^1.0.0" } });
+  const lock = (version: string) => JSON.stringify({ packages: { "node_modules/example": { version } } });
+  const map = new Map([
+    ["base:package.json", manifest], ["head:package.json", manifest],
+    ["base:npm-shrinkwrap.json", lock("1.2.0")], ["head:npm-shrinkwrap.json", lock("1.2.0")],
+    ["base:package-lock.json", lock("1.0.0")], ["head:package-lock.json", lock("1.3.0")],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toEqual([]);
+});
+
+test("an added lockfile alone does not prove an existing direct dependency changed", async () => {
+  const manifest = JSON.stringify({ dependencies: { example: "^1.0.0" } });
+  const map = new Map([
+    ["base:package.json", manifest], ["head:package.json", manifest],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/example": { version: "1.3.0" } } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toEqual([]);
+  expect(result.unavailableManifests).toEqual(["package.json"]);
+});
+
+test("resolves direct dependency changes declared by a virtual Cargo workspace", async () => {
+  const manifest = '[workspace]\nmembers = ["crates/demo"]\n[workspace.dependencies]\nserde = "1"\n';
+  const lock = (version: string) => [
+    "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["serde"]', "",
+    "[[package]]", 'name = "serde"', 'version = "' + version + '"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+  const member = '[package]\nname = "demo"\n[dependencies]\nserde = { workspace = true }\n';
+  const map = new Map([
+    ["base:Cargo.toml", manifest], ["head:Cargo.toml", manifest],
+    ["base:crates/demo/Cargo.toml", member], ["head:crates/demo/Cargo.toml", member],
+    ["base:Cargo.lock", lock("1.0.0")], ["head:Cargo.lock", lock("1.0.1")],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "Cargo.lock", added: 1, removed: 1, binary: false }];
+  const evidence = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(evidence).toEqual({
+    dependencies: [{
+      name: "serde", requested: "1", manifest: "Cargo.toml", registry: "crates.io",
+      lockfile: "Cargo.lock", previousVersion: "1.0.0", locked: { version: "1.0.1" },
+    }],
+    unavailableManifests: [],
+  });
+});
+
+test("quoted npmrc routing suppresses a public lookup", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "^1.2.0" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+    ["head:.npmrc", '"@example:registry" = "https://packages.example.invalid/npm/"\n"omit-lockfile-registry-resolved" = true\n'],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "non_registry_source" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
+
+test("does not attach an unused workspace declaration to an unrelated Cargo member pin", async () => {
+  const base = '[workspace]\nmembers = ["crates/demo"]\n';
+  const lock = [
+    "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["syn"]', "",
+    "[[package]]", 'name = "syn"', 'version = "2.0.111"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+  const member = '[package]\nname = "demo"\n[dependencies]\nsyn = "2"\n';
+  const map = new Map([
+    ["base:Cargo.toml", base], ["head:Cargo.toml", base + '[workspace.dependencies]\nsyn = "1.0.109"\n'],
+    ["base:Cargo.lock", lock], ["head:Cargo.lock", lock],
+    ["base:crates/demo/Cargo.toml", member], ["head:crates/demo/Cargo.toml", member],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "Cargo.toml", added: 2, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "syn", reason: "exact_version_unavailable" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
+
+test("npm workspace configuration cannot override an observed private route", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ workspaces: ["apps/*"] })],
+    ["head:.npmrc", "@example:registry=https://packages.example.invalid/\nomit-lockfile-registry-resolved=true\n"],
+    ["head:apps/demo/.npmrc", "@example:registry=https://registry.npmjs.org/\n"],
+    ["head:apps/demo/package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "1.2.3" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "apps/demo/package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "exact_version_unavailable" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
