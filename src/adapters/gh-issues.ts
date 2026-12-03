@@ -1,6 +1,7 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { IssueReference, LinkedIssueDetails, PullIssueLinks } from "../remote.ts";
+import type { PullReviewer } from "../pull-contacts.ts";
 import type { Failure } from "../symbols.ts";
 
 const Repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[\w.-]+$/).refine((name) => !name.endsWith("/.") && !name.endsWith("/.."));
@@ -14,10 +15,20 @@ const Issue = z.object({
   body: z.string().nullable(),
   pull_request: z.object({}).optional(),
 });
+const RequestedReviewer = z.discriminatedUnion("__typename", [
+  z.object({ __typename: z.enum(["User", "Bot", "Mannequin"]), login: z.string().min(1) }),
+  z.object({ __typename: z.literal("Team"), slug: z.string().min(1), organization: z.object({ login: z.string().min(1) }) }),
+  z.object({ __typename: z.literal("EnterpriseTeam") }),
+]);
 const LinkedPull = z.object({
   errors: z.array(z.unknown()).max(0).optional(),
   data: z.object({ repository: z.object({ pullRequest: z.object({
     bodyHTML: z.string(),
+    author: z.object({ login: z.string().min(1) }).nullable().optional(),
+    reviewRequests: z.object({
+      pageInfo: z.object({ hasNextPage: z.boolean() }),
+      nodes: z.array(z.object({ requestedReviewer: RequestedReviewer.nullable() })),
+    }).nullable().optional(),
     closingIssuesReferences: z.object({
       pageInfo: z.object({ hasNextPage: z.boolean() }),
       nodes: z.array(z.object({ number: IssueNumber, repository: z.object({ nameWithOwner: Repository }) })),
@@ -29,6 +40,17 @@ export const LINKED_PULL_QUERY = `query($owner: String!, $name: String!, $number
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       bodyHTML
+      author { login }
+      reviewRequests(first: 50) {
+        pageInfo { hasNextPage }
+        nodes { requestedReviewer {
+          __typename
+          ... on User { login }
+          ... on Bot { login }
+          ... on Mannequin { login }
+          ... on Team { slug organization { login } }
+        } }
+      }
       closingIssuesReferences(first: 100) {
         pageInfo { hasNextPage }
         nodes { number repository { nameWithOwner } }
@@ -50,7 +72,7 @@ function decode<T>(text: string, schema: z.ZodType<T>): T | Failure {
 export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
   const decoded = decode(text, LinkedPull);
   if ("code" in decoded) return decoded;
-  const { bodyHTML, closingIssuesReferences } = decoded.data.repository.pullRequest;
+  const { bodyHTML, closingIssuesReferences, author, reviewRequests } = decoded.data.repository.pullRequest;
   const references: IssueReference[] = [];
   new HTMLRewriter().on("a[href]", {
     element(anchor) {
@@ -61,10 +83,23 @@ export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
       if (repository.success && number.success) references.push({ repository: repository.data, number: number.data });
     },
   }).transform(bodyHTML);
+  const reviewers: PullReviewer[] = [];
+  for (const { requestedReviewer: reviewer } of reviewRequests?.nodes ?? []) {
+    if (reviewer === null || reviewer.__typename === "EnterpriseTeam") continue;
+    if (reviewer.__typename === "Team") reviewers.push({ kind: "team", name: reviewer.organization.login + "/" + reviewer.slug });
+    else reviewers.push({ kind: "account", name: reviewer.login });
+  }
+  const roles = author === undefined || reviewRequests == null ? undefined : {
+    author: author?.login ?? null,
+    requestedReviewers: reviewers,
+    reviewersTruncated: reviewRequests.pageInfo.hasNextPage ||
+      reviewRequests.nodes.some(({ requestedReviewer }) => requestedReviewer === null || requestedReviewer.__typename === "EnterpriseTeam"),
+  };
   return {
     references,
     closing: closingIssuesReferences.nodes.map(({ number, repository }) => ({ number, repository: repository.nameWithOwner })),
     truncated: closingIssuesReferences.pageInfo.hasNextPage,
+    ...(roles === undefined ? {} : { roles }),
   };
 }
 

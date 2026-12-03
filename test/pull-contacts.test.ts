@@ -1,5 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readPullContacts, type PullRolePort } from "../src/pull-contacts.ts";
+import { decodePullIssueLinks } from "../src/adapters/gh-issues.ts";
+import { unavailableOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
 import { memoryGh } from "./fakes/gh.ts";
 
 setDefaultTimeout(0);
@@ -34,6 +37,30 @@ test("keeps authors, requested reviewers and declared owners separate for each i
     ],
   });
   expect(calls).toEqual([8, 11]);
+  const markdown = renderOverlap(unavailableOverlap("fixture", "No listing."), 8_192, undefined, undefined, result);
+  expect(markdown).toContain("| PR author | Requested reviewers | Declared owners of shared files |");
+  expect(markdown).toContain("example/reviewers` (team)");
+  expect(markdown).toContain("@\u200bexample/owners");
+  expect(markdown).not.toContain("@example/owners");
+});
+
+test("decodes requested team reviewers and preserves incomplete evidence", () => {
+  const reviewRequests = { pageInfo: { hasNextPage: false }, nodes: [
+    { requestedReviewer: { __typename: "Team", slug: "reviewers", organization: { login: "example" } } },
+    { requestedReviewer: { __typename: "User", login: "reviewer" } },
+    { requestedReviewer: null },
+    { requestedReviewer: { __typename: "EnterpriseTeam" } },
+  ] };
+  expect(decodePullIssueLinks(JSON.stringify({
+    data: { repository: { pullRequest: {
+      bodyHTML: "", author: { login: "author" }, reviewRequests,
+      closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+    } } },
+  }))).toMatchObject({ roles: {
+    author: "author",
+    requestedReviewers: [{ kind: "team", name: "example/reviewers" }, { kind: "account", name: "reviewer" }],
+    reviewersTruncated: true,
+  } });
 });
 
 test("an absent CODEOWNERS file does not hide PR roles", async () => {

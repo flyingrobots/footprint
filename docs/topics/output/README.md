@@ -189,9 +189,9 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.6.0
+### `footprint.overlap` 2.8.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.6.0
+The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.8.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
@@ -199,6 +199,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | --- | --- |
 | `range` | The Git range whose files were compared with open and merged pull requests |
 | `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the resolved repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
+| `pull_contacts` | GitHub authors and requested reviewers for intersecting PRs, alongside the declared CODEOWNERS of shared files at the pinned base. Missing evidence is shown explicitly. |
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
@@ -339,7 +340,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.5.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.4.0, `footprint.overlap` 2.6.0, `parley.error` 2.0.0 and
+1.0.0, `footprint.blast_radius` 1.4.0, `footprint.overlap` 2.8.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
