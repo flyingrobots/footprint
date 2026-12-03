@@ -161,12 +161,15 @@ jobs:
             local run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             gh api "repos/{owner}/{repo}/issues/$PR_NUMBER/comments" --paginate --slurp |
               jq -j '
-                [.[][] | select(.user.login == "github-actions[bot]" and
-                  (.body | startswith("<!-- footprint:report -->")))]
-                | sort_by(.created_at, .id) | last | .body // ""
+                def marked:
+                  (.body | split("\n") | (.[0] // "") | gsub("^\\s+|\\s+$"; "")) == "<!-- footprint:report -->";
+                def legacy:
+                  .body | sub("^\\s+"; "") | test("^#{1,2} Footprint[ \t]*(\r?\n|$)");
+                [.[][] | select(.user.login == "github-actions[bot]" and (marked or legacy))]
+                | sort_by(marked, .created_at, .id) | last
+                | if . == null then "" elif marked then .body | split("\n") | .[1:] | join("\n") else .body end
                 | split("\n<details><summary>Changelog</summary>")
-                | if length > 1 then .[:-1] | join("\n<details><summary>Changelog</summary>") else .[0] end
-                | sub("^<!-- footprint:report -->\r?\n"; "")
+                | if length > 1 then .[:-1] | join("\n<details><summary>Changelog</summary>") else (.[0] // "") end
               ' > "$current_report"
             if [ ! -s "$current_report" ]; then
               printf '# Footprint\n\nThe evaluation of %s finished after the PR advanced to %s.\n\n[Saved evaluation artifact](%s)\n' \
