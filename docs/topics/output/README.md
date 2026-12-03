@@ -55,7 +55,8 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `digest` | SHA-256 over the canonical JSON of the evidence fields above, so two runs compare with one string |
 
 Footprint checks decoded strings in selected before-side JSON and YAML snapshots and their
-existing key paths against the shared credential shapes. Matched text is withheld in emitted
+existing key paths against the shared credential shapes. It also checks unchanged YAML anchor
+text that appears in a selected after-side snapshot through an alias. Matched text is withheld in emitted
 evidence and receipts. If different keys would get the same placeholder in a mapping, numbered
 placeholders preserve each associated value and any original key using that spelling. The human
 report marks the affected configuration location. The independent credential result and its

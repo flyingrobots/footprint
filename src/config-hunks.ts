@@ -251,18 +251,20 @@ function directiveTouches(directive: DirectiveEdits | undefined, range: HunkRang
   return directive.paths.some((candidate) => candidate.startsWith(identity) || identity.startsWith(candidate));
 }
 
-function captureHistoricalEdit(edit: PositionedEdit, detector: Pick<CredentialDetector, "onHistoricalConfig">): boolean {
+function captureHistoricalEdit(
+  edit: PositionedEdit, hunks: readonly DiffHunk[], detector: Pick<CredentialDetector, "onHistoricalConfig">,
+): boolean {
   let matched = false;
   function capture(value: string) {
     if (detector.onHistoricalConfig(value)) matched = true;
   }
-  function visit(node: ConfigNode) {
-    if (node.kind === "scalar" && typeof node.value === "string") capture(node.value);
-    if (node.kind === "array") node.items.forEach(visit);
+  function visit(node: ConfigNode, selected: (node: ConfigNode, source: ConfigSpan) => boolean) {
+    if (node.kind === "scalar" && typeof node.value === "string" && selected(node, node)) capture(node.value);
+    if (node.kind === "array") node.items.forEach((child) => visit(child, selected));
     if (node.kind === "object") {
       for (const { key, node: child } of node.entries.values()) {
-        if (typeof key === "string") capture(key);
-        visit(child);
+        if (typeof key === "string" && selected(child, child.aliasKeySpan ?? child.keySpan ?? child)) capture(key);
+        visit(child, selected);
       }
     }
   }
@@ -270,7 +272,12 @@ function captureHistoricalEdit(edit: PositionedEdit, detector: Pick<CredentialDe
   // subtree stops at the first absent key, so its final segment is the new one.
   const historicalPath = edit.before === undefined ? edit.path.slice(0, -1) : edit.path;
   for (const part of historicalPath) if (typeof part === "string") capture(part);
-  if (edit.before !== undefined) visit(edit.before);
+  if (edit.before !== undefined) visit(edit.before, () => true);
+  // A new alias can put an existing anchor's text in the selected after-side
+  // snapshot. The resolved source span identifies the anchor's lines.
+  if (edit.after !== undefined) {
+    visit(edit.after, (node, source) => node.aliasSpans !== undefined && !hunks.some(({ head }) => intersects(source, head)));
+  }
   return matched;
 }
 
@@ -285,7 +292,7 @@ function parsedHunks(
       directiveTouches(directives.head, hunk.head, edit.path)).map((edit) => ({
       path: edit.path, before: snapshot(edit.before), after: snapshot(edit.after),
       dependencyBump: dependencyBump(file, edit),
-      ...(credentials !== undefined && captureHistoricalEdit(edit, credentials) ? { historicalCredential: true } : {}),
+      ...(credentials !== undefined && captureHistoricalEdit(edit, hunks, credentials) ? { historicalCredential: true } : {}),
     })),
   }));
 }

@@ -312,6 +312,8 @@ describe("historical configuration credentials (#224)", () => {
     expect(credentials?.findings).toEqual([]);
     expect(receiptComposition?.config_placements).toEqual(composition?.config_placements);
     expect(receiptComposition?.digest).toBe(composition?.digest);
+    const { event, t, seq, run, _schema, digest, ...semantic } = composition!;
+    expect(digest).toBe(createHash("sha256").update(canonical(semantic)).digest("hex"));
     const config = composition?.config_placements as { files: { path: string; hunks: { edits: unknown[] }[] }[] };
     const json = config.files.find(({ path }) => path === "settings.json");
     const edits = json?.hunks.flatMap(({ edits }) => edits);
