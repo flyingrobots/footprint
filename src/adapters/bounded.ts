@@ -15,7 +15,7 @@ export type Bounded =
   | { readonly ok: true; readonly code: number; readonly out: string; readonly err: string }
   | { readonly ok: false; readonly kind: "start" | "timeout" | "signal"; readonly reason: string };
 
-export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>, stdoutDecoder?: PipeDecoder, stdin?: string): Promise<Bounded> {
+export async function runBounded(cmd: readonly string[], cwd: string, timeoutMs: number, label: string, env?: Record<string, string | undefined>, stdoutDecoder?: PipeDecoder, stdin?: string | Blob): Promise<Bounded> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // Its own process group, so the deadline can stop the grandchildren too.

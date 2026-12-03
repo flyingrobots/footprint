@@ -56,3 +56,31 @@ test("a missing object or byte cap yields unavailable patch evidence", async () 
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test("a shallow boundary is unavailable commit history even when its endpoint objects are present", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "footprint-shallow-patch-"));
+  const clone = join(scratch, "clone");
+  try {
+    const { main, heads } = await importHistory(scratch, { "text": "old\n" }, {
+      boundary: { files: { "text": "new\n" } },
+      newer: { from: "boundary", files: { "text": "newer\n" } },
+    });
+    const { boundary, newer } = heads;
+    if (boundary === undefined || newer === undefined) throw new Error("Fixture commits were not created");
+    const copied = Bun.spawnSync(["git", "clone", "--quiet", "--depth=2", "--branch=newer", "file://" + scratch, clone]);
+    expect(copied.exitCode, copied.stderr.toString()).toBe(0);
+    const reads = gitPatchReads(clone, 1024 * 1024);
+    expect(await reads.patchId(boundary, newer)).toMatch(/^[0-9a-f]{40}$/);
+    expect(await reads.commitRanges({ base: boundary, head: newer }, 3)).toEqual({
+      entries: [{ parent: boundary, commit: newer }], limited: false,
+    });
+    const fetched = Bun.spawnSync(["git", "fetch", "--quiet", "--depth=1", "origin", "main"], {
+      cwd: clone,
+    });
+    expect(fetched.exitCode, fetched.stderr.toString()).toBe(0);
+    expect(await reads.patchId(main, newer)).toMatch(/^[0-9a-f]{40}$/);
+    expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({ code: "git.patch_history_shallow" });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
