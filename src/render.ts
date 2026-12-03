@@ -1074,10 +1074,11 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
     current = number;
   }
   if (shown.size < 2) return "";
-  const graph = (lines: readonly string[]) => "```mermaid\n" + lines.join("\n") + "\n```";
+  const graph = (root: string, lines: readonly string[]) =>
+    "```mermaid\n---\nconfig:\n  gitGraph:\n    mainBranchName: " + root + "\n---\n" + lines.join("\n") + "\n```";
   const notes = [
-    graph(stackGraph),
-    "The highlighted node is the evaluated pull request. The branches show current PR targets.",
+    graph("stack-base", stackGraph),
+    "The highlighted node is the evaluated pull request. The stack-base node is schematic. Each PR branch follows its verified stack parent.",
     caption("Figure", "Verified pull request stack order.", "Confirmed head and base branch matches from the second GitHub pull request listing."),
   ];
   const omitted = stack.below.length + stack.above.length + 1 - shown.size;
@@ -1089,9 +1090,9 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   if (new Set(waveRows.map(({ wave }) => wave)).size > 1) {
     const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
     for (const { number, wave } of waveRows) {
-      wavesGraph.push("    checkout main", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
+      wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
     }
-    notes.push(graph(wavesGraph), "Wave labels are a proposal. They carry no required order.",
+    notes.push(graph("wave-proposal", wavesGraph), "Wave labels are a proposal. The shared root is schematic.",
       caption("Figure", "Proposed conflict waves.", "The greedy first-fit wave calculation and the recorded file, symbol and text-merge comparisons."));
     if (waveRows.length < proposed.length) notes.push("Additional proposed wave entries are in the overlap result.");
   }
