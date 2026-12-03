@@ -21,7 +21,7 @@ test("reports lexical added-line hits and names unconfirmed or over-budget peers
   };
   const gh = memoryGh({ listings: [last], addedLines: lines });
   const pulls = listed.map((peer) => ({ ...peer, files: ["unshared.ts"] }));
-  const result = await readNewUses(gh, pulls, 70, null, ["oldName"], 2);
+  const result = await readNewUses(gh, { pullRequests: pulls, branchSnapshot: listed, limit: 70 }, { commit: null, branch: null }, ["oldName"], 2);
   expect(result?.hits).toEqual([{ number: 7, file: "unshared.ts", line: 18, symbol: "oldName" }]);
   expect(result?.scanned).toEqual([7]);
   expect(result?.unavailable.map(({ number, code }) => [number, code])).toEqual([
@@ -35,7 +35,7 @@ test("an added-line name match separates otherwise disjoint pull requests", () =
     { number: 9, title: "Mention export", isDraft: false, files: ["consumer.ts"] },
   ];
   const newUses = {
-    requestLimit: 8, requestsAttempted: 1, listingTruncated: false, waveSubject: 7, maxPatchBytes: 262144, scanned: [9],
+    requestLimit: 8, requestsAttempted: 1, listingTruncated: false, waveSubject: 7, possibleSubjects: [7], maxPatchBytes: 262144, scanned: [9],
     hits: [{ number: 9, file: "consumer.ts", line: 12, symbol: "oldName" }],
     unavailable: [{ number: 10, code: "gh.pull_patch_request_budget", reason: "Request limit reached." }],
   };
@@ -50,10 +50,10 @@ test("an added-line name match separates otherwise disjoint pull requests", () =
 
 test("many listed peers stay within the request budget with named omissions", async () => {
   const listed = Array.from({ length: 70 }, (_, index) => ({
-    number: index + 1, title: "peer", isDraft: false, headCommit: HEAD, baseCommit: BASE,
+    number: index + 1, title: "peer", isDraft: false, headCommit: HEAD, baseCommit: BASE, headBranch: "peer-" + (index + 1), crossRepository: false,
   }));
   const gh = memoryGh({ listings: [listed], addedLines: Object.fromEntries(listed.map(({ number }) => [number, []])) });
-  const result = await readNewUses(gh, listed.map((peer) => ({ ...peer, files: [] })), 70, { number: 1, head: HEAD }, ["oldName"]);
+  const result = await readNewUses(gh, { pullRequests: listed.map((peer) => ({ ...peer, files: [] })), branchSnapshot: listed, limit: 70 }, { commit: HEAD, branch: "peer-1" }, ["oldName"]);
   expect(result?.requestsAttempted).toBe(8);
   expect(result?.scanned).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   expect(result?.listingTruncated).toBe(true);
@@ -70,7 +70,7 @@ test("a moved subject keeps the pinned name hits and leaves live waves unchanged
     listings: [[moved, listed[1]!]],
     addedLines: { 9: [{ file: "consumer.ts", line: 12, text: "oldName()" }] },
   });
-  const result = await readNewUses(gh, listed, 100, { number: 7, head: HEAD }, ["oldName"]);
+  const result = await readNewUses(gh, { pullRequests: listed, branchSnapshot: listed, limit: 100 }, { commit: HEAD, branch: null }, ["oldName"]);
   expect(result?.hits).toHaveLength(1);
   expect(result?.waveSubject).toBeNull();
   expect(computeOverlap(["export.ts"], listed, { self: 7, newUses: result }).waves)

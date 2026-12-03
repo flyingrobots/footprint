@@ -1,5 +1,6 @@
 import { matchLines } from "./callsites.ts";
-import type { PullRequest } from "./overlap.ts";
+import { rangeMatches, type PullRequest, type RangeHead } from "./overlap.ts";
+import type { Pulls } from "./pulls.ts";
 import type { AddedPullLine, GhPort } from "./ports/gh.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -15,6 +16,7 @@ export interface NewUses {
   readonly requestsAttempted: number;
   readonly listingTruncated: boolean;
   readonly waveSubject: number | null;
+  readonly possibleSubjects: readonly number[];
   readonly maxPatchBytes: number;
   readonly scanned: readonly number[];
   readonly hits: readonly NameHit[];
@@ -28,10 +30,14 @@ const MAX_HITS = 1024;
 
 export async function readNewUses(
   gh: Pick<GhPort, "addedLines" | "openPullRequests">,
-  pulls: readonly PullRequest[], listingLimit: number, subject: { readonly number: number; readonly head: string | null } | null,
+  pulls: Pulls, subject: RangeHead,
   names: readonly string[], requestLimit: number = MAX_PATCH_REQUESTS,
 ): Promise<NewUses | undefined> {
   if (names.length === 0) return undefined;
+  const { pullRequests, branchSnapshot, limit } = pulls;
+  const firstMatches = rangeMatches(pullRequests, subject);
+  const secondMatches = rangeMatches(branchSnapshot ?? [], subject);
+  const possible = new Set([...firstMatches, ...secondMatches]);
   const needles = [...new Set(names)];
   const supported = needles.length <= MAX_NAMES && needles.every((name) => name.length > 0 && name.length <= 256 && !/[\0\n]/.test(name));
   const pending: { peer: PullRequest; lines: readonly AddedPullLine[] }[] = [];
@@ -40,7 +46,7 @@ export async function readNewUses(
   function skip(number: number, code: string, reason: string): void {
     unavailable.push({ number, code, reason });
   }
-  for (const peer of pulls.filter(({ number }) => number !== subject?.number).sort((a, b) => a.number - b.number)) {
+  for (const peer of pullRequests.filter(({ number }) => !possible.has(number)).sort((a, b) => a.number - b.number)) {
     if (!supported) {
       skip(peer.number, "gh.pull_patch_symbol_budget", "The evaluated export names exceed the scan's pattern limits.");
       continue;
@@ -58,7 +64,7 @@ export async function readNewUses(
     if ("code" in patch) unavailable.push({ number: peer.number, ...patch });
     else pending.push({ peer, lines: patch });
   }
-  const latest = pending.length === 0 ? [] : await gh.openPullRequests(listingLimit);
+  const latest = pending.length === 0 ? [] : await gh.openPullRequests(limit);
   const current = new Map("code" in latest ? [] : latest.map((row) => [row.number, row] as const));
   const hits: NameHit[] = [];
   const scanned: number[] = [];
@@ -83,10 +89,16 @@ export async function readNewUses(
     if (limited) skip(peer.number, "gh.pull_patch_hit_budget", "The lexical hit limit was reached during this pull request scan.");
     else scanned.push(peer.number);
   }
+  const latestMatches = rangeMatches("code" in latest ? [] : latest, subject);
+  const listingTruncated = pullRequests.length >= limit || (branchSnapshot?.length ?? 0) >= limit ||
+    (!("code" in latest) && latest.length >= limit);
+  const first = firstMatches[0];
+  const waveSubject = first !== undefined && subject.commit !== null && current.get(first)?.headCommit === subject.commit &&
+    !listingTruncated && firstMatches.length === 1 && secondMatches.length === 1 && first === secondMatches[0] &&
+    latestMatches.length === 1 && first === latestMatches[0] ? first : null;
   return {
-    requestLimit, requestsAttempted, listingTruncated: pulls.length >= listingLimit,
-    waveSubject: subject !== null && subject.head !== null && current.get(subject.number)?.headCommit === subject.head
-      ? subject.number : null,
+    requestLimit, requestsAttempted, listingTruncated, waveSubject,
+    possibleSubjects: [...possible].sort((a, b) => a - b),
     maxPatchBytes: MAX_PATCH_BYTES, scanned, hits,
     unavailable: unavailable.sort((a, b) => a.number - b.number),
   };

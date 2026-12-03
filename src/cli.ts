@@ -485,7 +485,7 @@ async function crossPullRequest(
   }
   const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const newUses = await readNewUses(gh, pulls.pullRequests, pulls.limit, self === null ? null : { number: self, head: headRef.commit }, departingNames);
+  const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
   const result = { overlap, ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;

@@ -536,6 +536,7 @@
         "max_patch_bytes",
         "listing_truncated",
         "wave_subject",
+        "possible_subjects",
         "scanned",
         "hits",
         "unavailable"
@@ -560,6 +561,11 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "description": "The evaluated open PR whose live head matched the report head when the patch reads finished."
+        },
+        "possible_subjects": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "description": "PRs excluded from the peer scan because a listing matched them to the evaluated change."
         },
         "scanned": {
           "type": "array",

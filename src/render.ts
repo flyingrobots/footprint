@@ -1029,6 +1029,7 @@ function renderNewUses(result: NewUses, limits: { readonly hits: number; readonl
     scope,
     "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",
     ...(result.listingTruncated ? ["GitHub’s open PR list reached its limit. Other PRs may be outside the scan."] : []),
+    ...(result.possibleSubjects.length > 1 ? ["Multiple PRs matched the evaluated head. The scan excluded those candidates and their numbers are in the overlap result."] : []),
     ...(hits.length > 0 ? [hits.join("\n")] : []),
     ...(omittedHits > 0 ? [`${omittedHits} more matches in the overlap result.`] : []),
     ...(unavailable.length > 0 ? ["**PR diffs with incomplete or unavailable evidence**", unavailable.join("\n")] : []),

@@ -227,6 +227,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       max_patch_bytes: newUses.maxPatchBytes,
       listing_truncated: newUses.listingTruncated,
       wave_subject: newUses.waveSubject,
+      possible_subjects: newUses.possibleSubjects,
       scanned: newUses.scanned,
       hits: newUses.hits,
       unavailable: newUses.unavailable,
