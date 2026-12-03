@@ -9,6 +9,8 @@ import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/par
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
+import { encodeSummary } from "./report-summary.ts";
+import type { ReportSummary } from "../report-summary.ts";
 import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
@@ -43,7 +45,7 @@ const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSyn
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
 export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
-export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.6.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
@@ -468,6 +470,7 @@ interface Human {
   configuration: string;
   reverts: string;
   comment: CommentOutcome | null;
+  summary?: ReportSummary;
 }
 
 /** An OutputPort over a parley Run. */
@@ -477,6 +480,20 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
+          human.summary = {
+            subject: r.hunkPlacements.headCommit,
+            base: r.hunkPlacements.baseCommit,
+            target: null,
+            files: r.composition.files,
+            added: r.composition.added,
+            removed: r.composition.removed,
+            open: null,
+            intersecting: null,
+            exportsAdded: null,
+            exportsRemoved: null,
+            exportsChanged: null,
+            receipt: /^[0-9A-HJKMNP-TV-Z]{26}$/.test(run.id) ? run.id : null,
+          };
           run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves, r.whitespace), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
@@ -488,10 +505,28 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "blast_radius":
           human.blast = r.markdown;
+          if (human.summary !== undefined && r.exports.available) {
+            const surface = r.exports.surface;
+            human.summary = {
+              ...human.summary,
+              exportsAdded: surface.added.length,
+              exportsRemoved: surface.removed.length,
+              exportsChanged: surface.signatureChanged.length,
+            };
+          }
           run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           human.overlap = r.markdown;
+          if (human.summary !== undefined) {
+            const complete = r.overlap.available && !r.overlap.truncated;
+            human.summary = {
+              ...human.summary,
+              target: r.merged.targetCommit,
+              open: complete ? r.overlap.openPullRequests : null,
+              intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
+            };
+          }
           run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "dependency_registry":
@@ -561,9 +596,9 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
-      // `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`.
+      // `footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]`.
       comment: {
-        intent: "Post a footprint --human report as the pull request's one Footprint comment: find the comment whose first line is <!-- footprint:report --> (or adopt the most recent unmarked '# Footprint' or '## Footprint' comment by the current gh user), carry its Changelog rows over verbatim, append one row (UTC timestamp, the head's short SHA, --change, --reason, --remarks), and update it in place or create it; never edits another user's comment; at most 65536 characters",
+        intent: "Post a footprint --human report as the pull request's one Footprint comment. Find the marked comment by the current gh user or adopt their most recent unmarked Footprint report. Preserve Changelog rows and append the posting timestamp, head's short SHA, computed or supplied change, reason, and remarks. Create or update that comment within the 65536-character limit.",
         effects: { reads: ["<--report>"], writes: ["github:<pr> issue comment (one, created or edited in place)"], network: true, idempotent: false },
         secrets: [],
         emits: [{ ...COMMENT_TYPE, schema: COMMENT_SCHEMA }],
@@ -579,7 +614,9 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, changedFiles, human.landing].filter(Boolean).join("\n\n"), true));
+      const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
+      const report = numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.

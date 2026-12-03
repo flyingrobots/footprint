@@ -12,12 +12,33 @@ import {
   type Landing,
 } from "../src/landing.ts";
 import { renderLanding } from "../src/render.ts";
+import { parseNumstat } from "../src/footprint.ts";
 import { systemFiles } from "../src/adapters/system.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
 
 const FIXTURES = resolve(import.meta.dir, "fixtures/landing");
+
+test("contract evidence lists matching changed paths including the destination of a rename", () => {
+  const names = [
+    "schemas/contracts/topic.json", "packages/ui/schemas/topic.json",
+    "config/event.schema.json", "openapi.json", "docs/openapi.yaml", "api/openapi.yml",
+    "proto/topic.proto", "src/api.graphql", "packages/example/.env.example",
+  ];
+  const controls = ["config/settings.json", "schemas/package-lock.json", "tests/fixtures/sample.proto",
+    "testdata/schemas/record.json", "docs/guide.md", "src/not-openapi.yaml", "examples/.env.local"];
+  const rename = parseNumstat("1\t0\t\0schemas/old.json\0schemas/new.json\0");
+  const landing = landingPlan([...names, ...controls, ...rename.map(({ path }) => path)], []);
+  expect(landing.before_merge.items).toContainEqual({
+    kind: "contract", paths: [...names, "schemas/new.json"],
+    says: expect.stringContaining("check compatibility"),
+  });
+  expect(landing.before_merge.guards).toEqual([]);
+  expect(renderLanding(landing)).toContain("**Contract paths**");
+  expect(renderLanding(landing)).not.toContain("schemas/old.json");
+  expect(landingPlan(controls, []).before_merge.items.some(({ kind }) => kind === "contract")).toBe(false);
+});
 
 async function fixture(name: string): Promise<Landing> {
   const dir = join(FIXTURES, name);

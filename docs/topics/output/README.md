@@ -129,7 +129,7 @@ tracked separately. [Where it changed issue](https://github.com/flyingrobots/foo
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
 `markdown` (the composition's Markdown evidence, with its own caption numbering).
 
-### `footprint.landing` 1.0.0
+### `footprint.landing` 1.1.0
 
 How the change lands, schema `schemas/footprint.landing.schema.json`. The reference for what is
 read and how the guard rule is computed is [landing](../landing/README.md).
@@ -137,7 +137,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 | Field | Meaning |
 | --- | --- |
 | `range` | The git range compared, as given to `git diff` |
-| `before_merge.items` | One entry per before-merge rule that matched the changed-file list: `migration` (with its ordering constraint), `generated`, `regenerate`. Each carries the `paths` that matched and what it `says`. |
+| `before_merge.items` | An entry per matching before-merge rule: `migration`, `generated`, `regenerate`, or `contract`. Each carries the matching `paths` and what the rule `says`. |
 | `before_merge.guards` | The changed files matching the guard rule, each with its `kind`: `migration`, `flag` or `version` |
 | `before_merge.unguarded` | True when a changed file classifies as `source` and no changed file matches the guard rule. Path patterns only; an observation, never a verdict. |
 | `before_merge.unguarded_because` | Always stated: the guards found, that no source file changed, or the rule that found none |
@@ -392,7 +392,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
+1.1.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
