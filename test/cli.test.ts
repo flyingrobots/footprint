@@ -281,6 +281,20 @@ describe("added credential evidence (#120)", () => {
     expect(JSON.stringify(head).includes(repeated)).toBe(false);
   });
 
+  test("withholds a captured revision before shortening the history endpoints", async () => {
+    const dir = fixture(false, "candidate", true);
+    const rev = Bun.spawnSync([join(BIN, "git"), "rev-parse", "main"], { cwd: dir, env: ISOLATED_GIT_ENV });
+    expect(rev.exitCode).toBe(0);
+    const shortened = rev.stdout.toString().trim().slice(0, 12);
+    const run = await cli(["main..candidate", "--no-fetch", "--human"], dir);
+    expect(run.status).toBe(0);
+    const window = run.stdout.split("\n").find((line) => line.startsWith("Topological window from "));
+    expect(typeof window).toBe("string");
+    expect(window?.includes(shortened)).toBe(false);
+    expect(window).toBe("Topological window from withheld through withheld.");
+    expect(run.stdout).toContain("Examined 1 commits");
+  });
+
   test("withholding a measured value cannot corrupt a typed commit field", async () => {
     const dir = fixture(false, "candidate", true);
     const result = await cli(["main..candidate", "--no-fetch"], dir);
