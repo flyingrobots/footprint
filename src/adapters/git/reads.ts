@@ -67,11 +67,13 @@ function framedPatch(patch: string): string | null {
       if (!complete()) return null;
       const header = parseHunkHeader(line);
       if (header === null) return null;
-      if ((file.baseEnded && header.base.count > 0) || (file.headEnded && header.head.count > 0)) return null;
       // Convert one-based ranges and empty-range anchors to zero-based half-open intervals.
       const baseStart = header.base.count === 0 ? header.base.start : header.base.start - 1;
       const headStart = header.head.count === 0 ? header.head.start : header.head.start - 1;
       if (baseStart < file.baseAfter || headStart < file.headAfter) return null;
+      // After EOF, this side can only anchor edits on the other side at its final line.
+      if ((file.baseEnded && (header.base.count !== 0 || baseStart !== file.baseAfter)) ||
+          (file.headEnded && (header.head.count !== 0 || headStart !== file.headAfter))) return null;
       file.baseAfter = baseStart + header.base.count;
       file.headAfter = headStart + header.head.count;
       hunk = { base: header.base.count, head: header.head.count, edited: false, previousPrefix: null };
