@@ -4,7 +4,7 @@ status: accepted
 
 # Where Footprint gets test results
 
-Repository CI owns test execution. Footprint consumes attributable, comparable CI results through a port. The decision is recorded here, and implementation belongs to [#134](https://github.com/flyingrobots/footprint/issues/134). The maintainer selected this option under [#133](https://github.com/flyingrobots/footprint/issues/133).
+Repository CI defines the test command and runs it for each evaluated revision. Footprint consumes attributable, comparable CI results through a port. The decision is recorded here, and implementation belongs to [#134](https://github.com/flyingrobots/footprint/issues/134). The maintainer selected this option under [#133](https://github.com/flyingrobots/footprint/issues/133).
 
 ## Test evidence
 
@@ -12,7 +12,7 @@ Repository CI owns test execution. Footprint consumes attributable, comparable C
 
 **Compare compatible identities and contexts.** Pair the test target, suite or project, parameterized case, relevant options, and matrix dimensions. A display name alone cannot identify a test.
 
-**Represent partial evidence.** Distinguish completed test failures from skipped tests, missing or unreadable artifacts, cancellations, setup failures, and absent shards. Preserve valid completed results and state the scope of any missing portion.
+**Represent partial evidence.** Distinguish completed test failures from skipped tests, missing or unreadable artifacts, cancellations, setup failures, and absent shards. Preserve valid completed results and state the scope of any missing portion. If either revision lacks compatible completed evidence, report the affected comparison as unavailable.
 
 **Retain attempts and retries.** Document which attempt is compared and retain retry outcomes. A failure followed by a pass must remain distinguishable from a consistent failure.
 
