@@ -1,0 +1,118 @@
+import { describe, expect, test } from "bun:test";
+import type { TestContext, TestJobAttempt, TestOutcome, TestPort, TestRequest, TestSide } from "../src/ports/tests.ts";
+import { compareTestResults } from "../src/test-results.ts";
+
+const request: TestRequest = { repository: "owner/repo", base: "a".repeat(40), head: "b".repeat(40) };
+const linux: TestContext = {
+  target: "cli",
+  suite: "scenario",
+  shard: "1",
+  options: ["--features", "runtime"],
+  matrix: [{ name: "os", value: "linux" }, { name: "version", value: "1" }],
+};
+
+function result(outcomes: readonly TestOutcome[], context = linux, attempt = 1, parameters = ["empty"]): TestJobAttempt {
+  return { attempt, job: `job-${attempt}`, context, result: { state: "results", cases: [{ name: "accepts schema", parameters, outcomes }] } };
+}
+
+function observed(checkedOutCommit: string, jobs: readonly TestJobAttempt[], run = "42"): TestSide {
+  return { state: "observed", revision: { repository: request.repository, checkedOutCommit, run, source: "https://example.test/42", jobs } };
+}
+
+function compare(base: TestSide, head: TestSide) {
+  const provider: TestPort = {
+    read: async (input) => {
+      expect(input).toEqual(request);
+      return { base, head };
+    },
+  };
+  return compareTestResults(provider, request);
+}
+
+describe("CI test result comparison", () => {
+  test("reports observed results for matching reviewed commits", async () => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"])]));
+    expect(comparison).toMatchObject({
+      comparisons: [{ outcome: "passed-to-failed", name: "accepts schema", parameters: ["empty"], base: [{ outcome: "passed" }], head: [{ outcome: "failed" }] }],
+    });
+  });
+
+  test("retains a synthetic revision under its actual checked-out commit", async () => {
+    const synthetic = "c".repeat(40);
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(synthetic, [result(["failed"])]));
+    expect(comparison).toMatchObject({
+      comparisons: [],
+      limitations: [{ side: "head", reason: "revision-mismatch", checkedOutCommit: synthetic, expectedCommit: request.head }],
+    });
+  });
+
+  test.each([
+    ["target", { ...linux, target: "server" }, ["empty"]],
+    ["suite", { ...linux, suite: "integration" }, ["empty"]],
+    ["options", { ...linux, options: ["--features", "storage"] }, ["empty"]],
+    ["matrix", { ...linux, matrix: [{ name: "os", value: "macos" }, { name: "version", value: "1" }] }, ["empty"]],
+    ["parameterized case", linux, ["unicode"]],
+  ] as const)("does not pair identical test names with different %s", async (_field, context, parameters) => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"], context, 1, parameters)]));
+    expect(comparison).toMatchObject({
+      comparisons: [expect.objectContaining({ outcome: "unpaired" }), expect.objectContaining({ outcome: "unpaired" })],
+    });
+  });
+
+  test("matches matrix dimensions by name regardless of order", async () => {
+    const reordered = { ...linux, matrix: [...linux.matrix].reverse() };
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"], reordered)]));
+    expect(comparison).toMatchObject({ comparisons: [{ outcome: "passed-to-failed" }] });
+  });
+
+  test.each(["missing-artifact", "cancelled", "setup-failed", "absent-shard", "unreadable"] as const)(
+    "preserves completed evidence beside a %s job",
+    async (state) => {
+      const absent: TestJobAttempt = { attempt: 1, job: "other-job", context: { ...linux, shard: "2" }, result: { state } };
+      const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"]), absent]));
+      expect(comparison).toMatchObject({
+        comparisons: [{ outcome: "passed-to-failed" }],
+        limitations: [{ side: "head", reason: state, context: { shard: "2" } }],
+      });
+    },
+  );
+
+  test("uses the latest CI attempt and retains a prior failing outcome", async () => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["passed"], linux, 2), result(["failed"])]));
+    expect(comparison).toMatchObject({
+      comparisons: [{ outcome: "unchanged", head: [{ attempt: 1, outcome: "failed" }, { attempt: 2, outcome: "passed" }] }],
+    });
+  });
+
+  test("does not fall back when the latest attempt for the same shard is unreadable", async () => {
+    const unreadable: TestJobAttempt = { attempt: 2, job: "job-2", context: linux, result: { state: "unreadable" } };
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"]), unreadable]));
+    expect(comparison).toMatchObject({
+      comparisons: [{ outcome: "unpaired", head: [{ attempt: 1, outcome: "failed" }] }],
+      limitations: [{ side: "head", reason: "unreadable", attempt: 2 }],
+    });
+  });
+
+  test("uses the final test invocation of the selected attempt", async () => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed", "passed"])]));
+    expect(comparison).toMatchObject({ comparisons: [{ outcome: "unchanged", head: [{ invocation: 1, outcome: "failed" }, { invocation: 2, outcome: "passed" }] }] });
+  });
+
+  test("keeps skipped tests separate from completed failure", async () => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["skipped"])]));
+    expect(comparison).toMatchObject({ comparisons: [{ outcome: "unpaired", head: [{ outcome: "skipped" }] }] });
+  });
+
+  test("names a failure shared by the base and head", async () => {
+    const comparison = await compare(observed(request.base, [result(["failed"])]), observed(request.head, [result(["failed"])]));
+    expect(comparison).toMatchObject({ comparisons: [{ outcome: "shared-failure" }] });
+  });
+
+  test("shows missing evidence without turning a recorded failure into a regression", async () => {
+    const comparison = await compare({ state: "unavailable", reason: "not-found" }, observed(request.head, [result(["failed"])]));
+    expect(comparison).toMatchObject({
+      comparisons: [{ outcome: "unpaired" }],
+      limitations: [{ side: "base", reason: "not-found" }],
+    });
+  });
+});
