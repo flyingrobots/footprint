@@ -175,6 +175,7 @@ export interface CommentSystem {
   readonly clock: ClockPort;
   /** Null when gh is not installed. */
   readonly gh: GhPort | null;
+  readonly retiredPublicationIssuer?: string;
 }
 
 /** The `comment` command. */
@@ -245,7 +246,9 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   const previousPublication = readPublication(saved);
   const adopts = login === "github-actions[bot]" && publication !== undefined && publication !== "unreadable" &&
     previousPublication !== undefined && previousPublication !== "unreadable" &&
-    adoptsRetiredPublication(publication, previousPublication);
+    publication.issuer !== previousPublication.issuer &&
+    (adoptsRetiredPublication(publication, previousPublication) ||
+      previousPublication.issuer === system.retiredPublicationIssuer);
   if (publication === "unreadable" || previousPublication === "unreadable" ||
       (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer && !adopts)) {
     throw new Refused("comment.publication_unconfirmed",

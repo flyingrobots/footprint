@@ -81,6 +81,12 @@ evaluation can leave a Changelog row while preserving newer evidence.
 Separate manual clients using the same GitHub account need a shared queue for
 publication ordering across hosts.
 
+A replacement reusable workflow can supply the retired workflow’s issuer through
+the managed publisher’s environment. That issuer authorizes a handoff only when
+it matches the existing managed comment and the GitHub Actions bot owns the comment.
+The [workflow runbook](../../workflows/footprint/README.md#upgrade-a-workflow-installed-before-managed-freshness)
+describes the retirement and the consumer input.
+
 ### Readback
 
 After a successful write, Footprint fetches the saved comment by ID. It compares the length and

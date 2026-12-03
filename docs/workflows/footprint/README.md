@@ -71,9 +71,18 @@ uses a reusable workflow, apply this procedure to the consumer’s top-level wor
 Keep the same per-pull-request concurrency group and Actions bot identity. A comment
 from the previously published workflow carries no managed issuer, so the replacement
 can update it in place. Footprint also recognizes its two retired repository-specific
-preview issuers. A consumer that already publishes a managed report should keep the
-same top-level workflow path to retain its issuer. Moving an existing managed comment
-between consumer workflow paths is tracked in [issue #210](https://github.com/flyingrobots/footprint/issues/210).
+preview issuers.
+
+If your existing comment already carries a managed issuer, first disable the old
+top-level workflow and verify that its queued and running jobs have drained. In the
+replacement caller, pass the retired workflow path as `retired-workflow` beside
+`tool-ref`. For example, set `retired-workflow: .github/workflows/footprint-old.yml`.
+Pin the reusable workflow and tool to a commit that supports this input.
+
+The new publisher derives the former issuer from that path in the same repository.
+It can update the existing bot-owned comment when the supplied path matches its
+issuer. Subsequent reports carry the replacement’s issuer. Keep the input while
+other open pull requests still carry the old issuer, then remove it.
 
 GitHub keeps disabled runs in history and prevents their reruns. Leave the legacy workflow disabled while its
 runs are eligible for rerun. See
