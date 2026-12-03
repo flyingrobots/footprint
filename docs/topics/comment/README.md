@@ -44,6 +44,14 @@ When the current user has more than one marked (or, in case 3, more than one unm
 comment, the most recent is written and the others are named in a `comment.duplicates` warning.
 They are never deleted.
 
+### Readback
+
+After a successful write, Footprint fetches the saved comment by ID. It compares the length and
+SHA-256 of the sent and saved bodies after normalizing line endings. A mismatch emits
+`comment.readback_mismatch` with the original character counts. A failed read emits
+`comment.readback_unavailable`. Either warning leaves the successful write result available
+for inspection at the returned URL.
+
 ### The comment's shape
 
 ```text

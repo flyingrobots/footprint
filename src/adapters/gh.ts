@@ -68,6 +68,8 @@ export function classifyFailure(stderr: string, exitCode: number): PullsFailure 
 const FIELDS = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid";
 const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
 const WRITTEN_JQ = "{id, html_url} | @json";
+const COMMENT_BODY_JQ = "{id, body} | @json";
+const CommentBody = z.object({ id: z.number(), body: z.string() });
 /** `gh repo view` is stopped after this long. */
 const REPO_VIEW_TIMEOUT_MS = 20_000;
 
@@ -154,6 +156,20 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
       const endpoint = `repos/{owner}/{repo}/issues/${pullRequest}/comments`;
       const out = call(["api", endpoint, "--paginate", "--jq", COMMENTS_JQ]);
       return typeof out === "string" ? decodeComments(out, `gh api ${endpoint}`) : out;
+    },
+    async commentBody(id) {
+      const endpoint = `repos/{owner}/{repo}/issues/comments/${id}`;
+      const label = `gh api ${endpoint}`;
+      const result = await runBounded([location, "api", endpoint, "--jq", COMMENT_BODY_JQ], cwd, REMOTE_TIMEOUT_MS, label);
+      if (!result.ok) return { code: result.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: result.reason };
+      if (result.code !== 0) {
+        const failure = classifyFailure(result.err, result.code);
+        return { code: failure.code === "gh.list_failed" ? "gh.call_failed" : failure.code, reason: failure.reason };
+      }
+      const json = parseJson(result.out);
+      const parsed = json.ok ? CommentBody.safeParse(json.value) : null;
+      if (parsed?.success === true && parsed.data.id === id) return parsed.data.body;
+      return { code: "gh.response_invalid", reason: `${label} did not return the requested comment body.` };
     },
     async createComment(pullRequest, body) {
       const out = call(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${pullRequest}/comments`, "--input", "-", "--jq", WRITTEN_JQ], encodeBody(body));
