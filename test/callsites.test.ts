@@ -318,8 +318,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.6.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.6.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.7.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.7.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));
@@ -355,11 +355,11 @@ describe("the record carries the call sites", () => {
       available: true, filesScanned: 1, skipped: { binary: 0, unreadable: 0 },
       sites: new Map([["forTest", [{ file: path, line: 1 }]]]),
     };
-    const line = record(withCallSites(surface, scan)) as { exports: { added: unknown[] } };
-    expect(line.exports.added[0]).toMatchObject({
+    const line: Record<string, unknown> = record(withCallSites(surface, scan));
+    expect(line.exports).toMatchObject({ added: [{
       call_site_counts: { test: 1, non_test: 0 },
       call_sites: [{ file: path, line: 1, mitigation_basis: "declaring_file" }],
-    });
+    }] });
   });
 
   test("call sites and unanalysed languages appear in the same blast-radius result", () => {

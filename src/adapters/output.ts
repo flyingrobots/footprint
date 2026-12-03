@@ -9,7 +9,7 @@ import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/par
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
-import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
+import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, callSiteCounts, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
@@ -44,7 +44,7 @@ export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" 
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.6.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.9.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
@@ -354,15 +354,17 @@ function scanPayload(scan: CallSiteScan) {
 }
 
 function wire(s: ExportedSymbol) {
+  const counts = s.callSites === undefined ? undefined : callSiteCounts(s.callSites);
   return {
     symbol: s.symbol,
     file: s.file,
     ...(s.kind === undefined ? {} : { kind: s.kind }),
     ...(s.signature === undefined ? {} : { signature: s.signature }),
     ...(s.previousSignature === undefined ? {} : { previous_signature: s.previousSignature }),
-    ...(s.callSites === undefined
+    ...(s.callSites === undefined || counts === undefined
       ? {}
       : {
+          call_site_counts: { test: counts.test, non_test: counts.nonTest },
           call_sites: s.callSites.map((c) => ({
             file: c.file,
             line: c.line,
