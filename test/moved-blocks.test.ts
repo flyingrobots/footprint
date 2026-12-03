@@ -6,7 +6,7 @@ import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { COMPOSITION_SCHEMA } from "../src/adapters/output.ts";
-import { matchMovedBlocks, type ChangedBlock } from "../src/moved-blocks.ts";
+import { collectMovedBlocks, matchMovedBlocks, type ChangedBlock } from "../src/moved-blocks.ts";
 import { ISOLATED_GIT_ENV } from "./history.ts";
 
 setDefaultTimeout(0);
@@ -168,4 +168,21 @@ test("agrees with Git when short lines can join two competing blocks", () => {
   const actual = measured(removed, added);
   expect(reference).toEqual({ added: 5, removed: 5 });
   expect({ added: actual.added, removed: actual.removed }).toEqual(reference);
+});
+
+test("refuses an oversized blob before Git emits its patch", async () => {
+  const change = { path: "big.txt", added: 1, removed: 1, binary: false };
+  const calls: string[] = [];
+  const evidence = await collectMovedBlocks([change], { base: "base", head: "head" }, {
+    async diffHunks() {
+      calls.push("patch");
+      return { code: "unexpected.patch", reason: "The large patch should stay unread." };
+    },
+    async readComparableFile(commit, _path, limit) {
+      calls.push(commit + ":" + limit);
+      return { code: "git.hunk_content_too_large", reason: "The limit rejected the blob." };
+    },
+  }, new Set());
+  expect(calls).toEqual(["base:524288"]);
+  expect(evidence).toMatchObject({ status: "unavailable", unmeasured: ["big.txt"] });
 });
