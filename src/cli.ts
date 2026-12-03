@@ -23,6 +23,7 @@ import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type S
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
+import { measurePersistedFormats, renderPersistedFormats } from "./persisted-formats.ts";
 import { collectMovedBlocks } from "./moved-blocks.ts";
 import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
@@ -216,6 +217,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
+  const persistedFormats = await measurePersistedFormats(changes, hunkRange, hunkGit, graft, ambiguous).finally(() => {
+    const cleanup = graft?.dispose() ?? null;
+    if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
+  });
+  const persistedMarkdown = renderPersistedFormats(persistedFormats);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
@@ -277,7 +283,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - REPORT_SUMMARY_BUDGET - 2);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -370,6 +376,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   });
   if (revertScenarios !== undefined) {
     out.result({ kind: "revert_scenarios", range, scenarios: revertScenarios, markdown: renderRevertScenarios(revertScenarios) });
+  }
+  if (persistedFormats !== undefined) {
+    out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
