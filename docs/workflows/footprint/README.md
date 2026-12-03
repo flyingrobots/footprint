@@ -44,4 +44,7 @@ jobs:
 
 The evaluation job uses only read permissions. The publishing job receives
 pull-request write permission and loads the trusted tool plus the saved report.
-Credentials for either checkout are removed before running the tool.
+Credentials for either checkout are removed before running the tool. The publishing
+job uses GitHub’s Actions installation token. The job supplies the bot login for
+Footprint’s current-user discovery call and sends all repository reads and writes
+through GitHub CLI with the original job token.
