@@ -33,3 +33,30 @@ export function showObservedHead(body: string, evaluation: EvaluationIdentity, o
       ". This report describes " + codeSpan(evaluation.head) + ".",
   ].join("\n"));
 }
+
+const PUBLICATION_MARKER = "<!-- footprint:publication/";
+const MANAGED_PUBLICATION = /^<!-- footprint:publication\/1: ([0-9a-f]{64}) ([1-9]\d*) ([1-9]\d*) ([01]) -->$/gm;
+
+interface Publication {
+  readonly issuer: string;
+  readonly run: number;
+  readonly attempt: number;
+  readonly phase: number;
+}
+
+export function readPublication(body: string): Publication | "unreadable" | undefined {
+  if (!body.includes(PUBLICATION_MARKER)) return undefined;
+  const matches = [...body.matchAll(MANAGED_PUBLICATION)];
+  const match = matches[0];
+  if (matches.length !== 1 || match?.[1] === undefined) return "unreadable";
+  const [run, attempt, phase] = match.slice(2).map(Number);
+  if (run === undefined || attempt === undefined || phase === undefined ||
+      ![run, attempt, phase].every(Number.isSafeInteger)) return "unreadable";
+  return { issuer: match[1], run, attempt, phase };
+}
+
+export function comparePublications(candidate: Publication, current: Publication): number {
+  if (candidate.run !== current.run) return candidate.run - current.run;
+  if (candidate.attempt !== current.attempt) return candidate.attempt - current.attempt;
+  return candidate.phase - current.phase;
+}

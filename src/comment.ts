@@ -8,7 +8,7 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
-import { readEvaluation, showObservedHead } from "./report-freshness.ts";
+import { comparePublications, readEvaluation, readPublication, showObservedHead } from "./report-freshness.ts";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
@@ -239,13 +239,25 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   }
 
   const evaluation = readEvaluation(report);
-  const previous = target.kind === "none" ? undefined : readEvaluation(target.comment.body);
-  if (previous !== undefined && evaluation === undefined) {
+  const saved = target.kind === "none" ? "" : target.comment.body;
+  const previous = readEvaluation(saved);
+  const publication = readPublication(report);
+  const previousPublication = readPublication(saved);
+  if (publication === "unreadable" || previousPublication === "unreadable" ||
+      (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer)) {
+    throw new Refused("comment.publication_unconfirmed",
+      "The managed Footprint publisher could not verify a shared workflow identity.",
+      "Render and publish from the workflow that owns the comment.");
+  }
+  if ((previous !== undefined || publication !== undefined) && evaluation === undefined) {
     throw new Refused("comment.evaluation_unidentified",
-      "The existing Footprint records its evaluation time, but the incoming report has no readable evaluation identity.",
+      "The incoming report has no readable evaluation identity.",
       "Render a report from the current pull request head with this version of Footprint.");
   }
-  if (evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt) {
+  const older = publication !== undefined && previousPublication !== undefined
+    ? comparePublications(publication, previousPublication) < 0
+    : evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt;
+  if (older) {
     throw new Refused("comment.evaluation_superseded",
       "A newer Footprint evaluation is already on this pull request.",
       "Render a new report from the current pull request head.");
