@@ -32,9 +32,10 @@ import { runBounded } from "../bounded.ts";
 import type { PullComment } from "../comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../pulls.ts";
 import type { GhFailure, GhPort, GhRepository, WrittenComment } from "../ports/index.ts";
-import { REMOTE_TIMEOUT_MS } from "../remote.ts";
+import { remoteAllowance, REMOTE_TIMEOUT_MS } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 import { ghRemote } from "./gh-remote.ts";
+import { addedPatchLines } from "./pull-patch.ts";
 
 export interface GhCliOptions {
   /** At most this many `gh api` reads of contents and compares per run. */
@@ -92,6 +93,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     return r.out;
   };
 
+  const allowance = opts.allowance ?? remoteAllowance(opts.remoteBudget);
   const remote = ghRemote(location, cwd, {
     ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
     ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }),
@@ -123,6 +125,28 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
         return null;
       }
       return diff.text().split("\n").map((l) => l.trim()).filter((l) => l !== "");
+    },
+    async addedLines(pullRequest, maxBytes) {
+      const paused = rateLimit();
+      if (paused !== null) return paused;
+      if (!allowance.tryRead()) return { code: "gh.remote_budget_spent", reason: "The shared remote-read allowance was spent." };
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      const limited = {
+        decode(chunk?: Uint8Array, options?: { stream?: boolean }) {
+          bytes += chunk?.byteLength ?? 0;
+          return bytes > maxBytes ? "" : decoder.decode(chunk, options);
+        },
+      };
+      const diff = await runBounded([location, "pr", "diff", String(pullRequest), "--color", "never"],
+        cwd, opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS, `gh pr diff #${pullRequest}`, undefined, limited);
+      if (!diff.ok) return { code: "gh.pull_patch_failed", reason: "GitHub did not return the pull request diff within the run limits." };
+      if (diff.code !== 0) {
+        const failure = noteFailure(classifyFailure(diff.err, diff.code));
+        return { code: failure.code, reason: "GitHub could not read the pull request diff." };
+      }
+      if (bytes > maxBytes) return { code: "gh.pull_patch_budget", reason: "The pull request diff exceeded the byte limit." };
+      return addedPatchLines(diff.out);
     },
     repository() {
       const refusal = rateLimit();

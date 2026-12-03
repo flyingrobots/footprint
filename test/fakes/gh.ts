@@ -10,6 +10,7 @@
 import type { PullComment } from "../../src/comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
 import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
+import type { AddedPullLine } from "../../src/ports/gh.ts";
 import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type LinkedIssueDetails, type PullIssueLinks, type RemoteCompare } from "../../src/remote.ts";
 import type { Failure } from "../../src/symbols.ts";
 
@@ -24,6 +25,7 @@ export interface GhWorld {
   readonly listings?: ReadonlyArray<readonly ListedPullRequest[] | PullsFailure>;
   /** Keyed by pull request number. */
   readonly files?: Readonly<Record<number, readonly string[]>>;
+  readonly addedLines?: Readonly<Record<number, readonly AddedPullLine[] | Failure>>;
   readonly repository?: GhRepository | Failure;
   /** Keyed `"<base>...<head>"`. */
   readonly compares?: Readonly<Record<string, RemoteCompare | Failure>>;
@@ -85,6 +87,9 @@ export function memoryGh(world: GhWorld = {}): GhPort {
     },
     async changedFiles(n) {
       return rateLimit() === null ? world.files?.[n] ?? null : null;
+    },
+    async addedLines(number) {
+      return world.addedLines?.[number] ?? notFound("pull request patch #" + number);
     },
     async repository() {
       const refusal = rateLimit();
