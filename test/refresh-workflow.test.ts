@@ -142,6 +142,7 @@ test("the publish step shows movement, then the refresh replaces its notice in p
 test("a consumer can hand off a managed comment to a replacement workflow", () => {
   const workflow = read("footprint-attempt.yml");
   const publish = workflow.jobs.publish.steps.find(({ id }: { id?: string }) => id === "publish");
+  expect(publish.env.RETIRED_WORKFLOW).toBe("${{ inputs.retired-workflow }}");
   const root = resolve(import.meta.dir, "..");
   const workspace = mkdtempSync(join(tmpdir(), "footprint-consumer-handoff-"));
   symlinkSync(root, join(workspace, "footprint-tool"));
