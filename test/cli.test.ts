@@ -1377,6 +1377,18 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toContain("`b.txt`");
     });
 
+    test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
+      const { dir, comparisonBase, partial, head } = fixture ??= targetHistory();
+      const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(partial);
+      expect(opening).toContain(head);
+      expect(opening).toContain("`b.txt`");
+      expect(opening).not.toContain("target mergeability were unavailable");
+    });
+
     test("names an unavailable path without promoting the partial match to a status", async () => {
       const { dir } = fixture ??= targetHistory();
       const { status, stdout } = await cli(["raw-distinct-target...raw-distinct-head", "--human", "--no-fetch"], dir);

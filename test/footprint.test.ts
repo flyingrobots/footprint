@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/classify.ts";
 import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
-import { blastRadius, gutCheck, render, renderLanding } from "../src/render.ts";
+import { blastRadius, compositionSections, gutCheck, render, renderLanding } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
 import { structuralSummary } from "../src/graft.ts";
 import { parseStructuralReview } from "../src/adapters/graft.ts";
@@ -326,6 +326,26 @@ describe("human status headings (#126)", () => {
     const report = render(compose(changedInlineTests), changedInlineTests, "base...head");
     expect(report).toStartWith("# Footprint\n\n## 😱 No test files changed\n");
     expect(report.split("## Evidence")[0]).toContain("test-classified files");
+  });
+
+  test("keeps the status and its exact scope when the path detail exceeds the opening budget", () => {
+    const base = "a".repeat(40);
+    const head = "b".repeat(40);
+    const target = "c".repeat(40);
+    const changes = Array.from({ length: 10 }, (_, index) => ({
+      path: `src/${"nested/".repeat(27)}file-${index}.ts`, added: 1, removed: 0, binary: false,
+    }));
+    const composition = compose(changes);
+    const paths = changes.map(({ path }) => path);
+    const view = compositionSections(composition, changes, "base...head", null, 920, gutCheck(composition), {
+      targetRef: "main", targetCommit: target, comparedRange: { base, head },
+      status: "contained", containedFiles: paths, unavailableFiles: [], mergedPullRequests: [],
+      addedLines: { status: "matched", matchedPaths: paths, unavailablePaths: [], introducingPullRequests: [] },
+    }, undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" });
+    expect(view.opening).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
+    expect(view.opening).toContain("This checks added lines only.");
+    expect(view.opening).toContain(target);
+    expect(view.opening).toContain("**Also found** · 😱 No test files changed");
   });
 
   test("the fallback puts unavailable evidence beside the heading", () => {
