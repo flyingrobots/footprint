@@ -40,6 +40,7 @@ export interface GhPort {
   login(): Promise<string | GhFailure>;
   headCommit(pullRequest: number): Promise<CommitId | GhFailure>;
   comments(pullRequest: number): Promise<readonly PullComment[] | GhFailure>;
+  commentBody(id: number): Promise<string | GhFailure>;
   createComment(pullRequest: number, body: string): Promise<WrittenComment | GhFailure>;
   updateComment(id: number, body: string): Promise<WrittenComment | GhFailure>;
 }
