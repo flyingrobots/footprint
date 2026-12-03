@@ -51,6 +51,9 @@ jobs:
           GIT_AUTHOR_EMAIL: "footprint-ci@example.invalid"
           GIT_COMMITTER_NAME: "footprint-ci"
           GIT_COMMITTER_EMAIL: "footprint-ci@example.invalid"
-        run: bun test
+        run: |
+          FOOTPRINT_MERMAID_CHROME="$(command -v google-chrome)"
+          export FOOTPRINT_MERMAID_CHROME
+          bun test
       - name: Typecheck
         run: bun run typecheck
