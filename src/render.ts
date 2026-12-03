@@ -7,6 +7,7 @@ import type { Composition, FileChange } from "./footprint.ts";
 import type { DependencyRegistryResult } from "./ports/dependencies.ts";
 import type { ConfigurationEvidence } from "./configuration-evidence.ts";
 import { classify } from "./classify.ts";
+import { renderEvaluation, type EvaluationIdentity } from "./report-freshness.ts";
 import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
@@ -186,11 +187,6 @@ function layoutPathList(paths: readonly string[]): string {
   return omitted === 0 ? examples : `${examples} and ${omitted} more`;
 }
 
-interface EvaluationIdentity {
-  readonly head: string | null;
-  readonly evaluatedAt: string;
-}
-
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -222,8 +218,7 @@ export function compositionSections(
   const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
   const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
     .map((fact) => `- ${fact}`).join("\n");
-  const evaluation = identity === undefined ? "" :
-    `Evaluated head ${identity.head === null ? "unavailable" : codeSpan(identity.head)} · ${codeSpan(identity.evaluatedAt)}`;
+  const evaluation = identity === undefined ? "" : renderEvaluation(identity);
   const opening = clamp(
     `# Footprint\n\n${section("Status and facts", headline, evaluation, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,

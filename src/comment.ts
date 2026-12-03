@@ -8,6 +8,7 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
+import { readEvaluation, showObservedHead } from "./report-freshness.ts";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
@@ -238,6 +239,22 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
     });
   }
 
+  const evaluation = readEvaluation(report);
+  const previous = target.kind === "none" ? undefined : readEvaluation(target.comment.body);
+  if (evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt) {
+    throw new Refused("comment.evaluation_superseded",
+      "A newer Footprint evaluation is already on this pull request.",
+      "Render a new report from the current pull request head.");
+  }
+  const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
+  if (reportForPosting !== report) {
+    out.warning({
+      code: "comment.head_moved",
+      problem: "GitHub reported head " + head + " after Footprint evaluated " + evaluation?.head + ".",
+      remedy: "Evaluate the observed pull request head and publish the refreshed report.",
+      remedyTarget: head,
+    });
+  }
   const carried = target.kind === "none" ? { rows: [], dropped: 0 } : parseChangelog(target.comment.body);
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
   const change = flags["--change"] ?? compareReports(
@@ -248,7 +265,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change, reason: flags["--reason"]!, remarks };
   let built: Built;
   try {
-    built = buildComment(report, carried, rowLine(row));
+    built = buildComment(reportForPosting, carried, rowLine(row));
   } catch (e) {
     throw new Refused("comment.too_long", e instanceof Error ? e.message : String(e), `write the report with --max-chars ${COMMENT_REPORT_LIMIT}`, reportPath);
   }
