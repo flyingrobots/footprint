@@ -8,6 +8,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ghCli, resolveGh } from "../src/adapters/gh.ts";
+import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
+import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
+import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
@@ -430,5 +433,116 @@ describe("the open pull requests over the fake (src/pulls.ts)", () => {
 
   test("a first listing that fails is the result", async () => {
     expect(await listOpenPullRequests(memoryGh({ listings: [{ code: "gh.unauthenticated", reason: NOT_LOGGED_IN }] }), 100)).toEqual({ code: "gh.unauthenticated", reason: NOT_LOGGED_IN });
+  });
+});
+
+describe("GitHub CI test evidence", () => {
+  const request = { repository: "o/r", base: BASE, head: HEAD };
+  const runPath = (check: number) => `repos/o/r/check-runs/${check}`;
+  const context = {
+    target: "cli", suite: "test", shard: "shard-1", options: ["--verbose"],
+    matrix: [{ name: "runner", value: "linux" }],
+  };
+  const payload = {
+    version: 1,
+    checkedOutCommit: HEAD,
+    run: "ci-43",
+    jobs: [
+      { job: "linux-1", attempt: 1, context, result: { state: "results", cases: [{ name: "parse", parameters: ["empty"], outcomes: ["failed", "passed"] }] } },
+      { job: "arm-1", attempt: 1, context: { ...context, shard: "shard-2" }, result: { state: "absent-shard" } },
+    ],
+  } as const;
+  const check = {
+    id: 93,
+    app: { id: 20 },
+    head_sha: HEAD,
+    status: "completed",
+    output: { summary: JSON.stringify(payload) },
+  };
+  const read = (raw: NonNullable<Scenario["api"]>["raw"], base?: number, budget?: number) => {
+    const { gh, dir } = standIn({ api: { raw } });
+    return githubTestEvidence(gh, dir, { app: 20, head: 93, ...(base === undefined ? {} : { base }) }, remoteAllowance(budget)).read(request);
+  };
+  const supplied = (data: object) => ({ [runPath(93)]: { out: JSON.stringify(data) } });
+
+  test("attributes results to the trusted check ID, app and actual checkout", async () => {
+    const evidence = await read(supplied(check));
+    expect(evidence).toEqual({
+      base: { state: "unavailable", reason: "not-found" },
+      head: {
+        state: "observed", revision: {
+          repository: "o/r", checkedOutCommit: HEAD, run: "ci-43",
+          source: "https://github.com/o/r/runs/93", jobs: payload.jobs,
+        },
+      },
+    });
+  });
+
+  const decode = (data: object) => decodeTestCheck(JSON.stringify(data), request.repository, 93, 20);
+
+  test("refuses evidence from another app with the same apparent checkout", () => {
+    expect(decode({ ...check, app: { id: 21 } })).toEqual({ state: "unavailable", reason: "untrusted-publisher" });
+  });
+
+  test("refuses a result claiming a different checkout from the authenticated source", () => {
+    expect(decode({ ...check, head_sha: TIP })).toEqual({ state: "unavailable", reason: "unreadable" });
+  });
+
+  test("retains an authenticated synthetic merge revision accurately", () => {
+    const evidence = decode({ ...check, head_sha: TIP,
+      output: { summary: JSON.stringify({ ...payload, checkedOutCommit: TIP }) },
+    });
+    expect(evidence).toMatchObject({ state: "observed", revision: { checkedOutCommit: TIP } });
+  });
+
+  test("reports an unreadable versioned payload", () => {
+    const evidence = decode({ ...check, output: { summary: '{"version":2}' } });
+    expect(evidence).toEqual({ state: "unavailable", reason: "unreadable" });
+  });
+
+  test("retains valid jobs when another job's results are unreadable", () => {
+    const invalid = { ...payload.jobs[1], result: { state: "results", cases: [{ name: "bad", parameters: [], outcomes: ["bogus"] }] } };
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], invalid] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [
+        payload.jobs[0],
+        { context: { shard: "shard-2" }, result: { state: "unreadable" } },
+      ] },
+    });
+  });
+
+  test("keeps an identifiable retry whose result is missing", () => {
+    const later = { job: "linux-2", attempt: 2, context };
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], later] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [
+        payload.jobs[0], { ...later, result: { state: "unreadable" } },
+      ] },
+    });
+  });
+
+  test("reports unidentifiable jobs without losing an attributable sibling", () => {
+    const evidence = decode({ ...check,
+      output: { summary: JSON.stringify({ ...payload, jobs: [payload.jobs[0], { job: "no-context" }] }) },
+    });
+    expect(evidence).toMatchObject({
+      state: "observed", revision: { jobs: [payload.jobs[0]], unattributedJobs: 1 },
+    });
+  });
+
+  test("reports an uncompleted publisher check as pending", () => {
+    expect(decode({ ...check, status: "in_progress" })).toEqual({ state: "unavailable", reason: "pending" });
+  });
+
+  test("shares the remote allowance across both revisions", async () => {
+    const evidence = await read({ ...supplied(check), [runPath(91)]: { err: "gh: Not Found (HTTP 404)", code: 1 } }, 91, 1);
+    expect(evidence).toEqual({
+      base: { state: "unavailable", reason: "not-found" },
+      head: { state: "unavailable", reason: "budget-exhausted" },
+    });
   });
 });

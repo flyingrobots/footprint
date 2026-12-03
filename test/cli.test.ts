@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { canonical, SCHEMAS } from "@flyingrobots/parley-emit";
-import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
+import { cloneHistoryTo, historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
 import { decodeSummary } from "../src/adapters/report-summary.ts";
 
@@ -42,6 +42,7 @@ byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFil
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
+byPair.set("footprint.test_results@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.test_results.schema.json"), "utf8"))));
 byPair.set("footprint.cochanges@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.cochanges.schema.json"), "utf8"))));
 byPair.set("footprint.credential_evidence@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.credential_evidence.schema.json"), "utf8"))));
 
@@ -2392,7 +2393,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.test_results@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -2581,5 +2582,169 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
     const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats", "footprint.cochanges"]);
     expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
+  });
+});
+
+describe("attributable CI test results", () => {
+  test("emits an independent validated result for the selected revisions and reads the same finding in the report", async () => {
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "ci-check-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const clone = historyClone();
+    const pin = (ref: string) => {
+      const git = Bun.spawnSync([join(BIN, "git"), "rev-parse", ref], { cwd: clone, env: ISOLATED_GIT_ENV });
+      expect(git.exitCode).toBe(0);
+      return git.stdout.toString().trim();
+    };
+    const base = pin("signature~1");
+    const head = pin("signature");
+    const check = (id: number, sha: string, outcome: string) => ({
+      id, app: { id: 42 }, head_sha: sha, status: "completed",
+      output: { summary: JSON.stringify({
+        version: 1, checkedOutCommit: sha, run: `pipeline-${id}`,
+        jobs: [{
+          attempt: 1, job: `unit-${id}`, context: { target: "web", suite: "unit", shard: "only", options: [], matrix: [] },
+          result: { state: "results", cases: [{ name: "renders", parameters: ["safe"], outcomes: [outcome] }] },
+        }],
+      }) },
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      api: {
+        "repos/example/project/check-runs/92": { out: JSON.stringify(check(92, base, "passed")) },
+        "repos/example/project/check-runs/93": { out: JSON.stringify(check(93, head, "failed")) },
+      },
+    }));
+    const env = { PATH: tools, FAKE_GH_STATE: state };
+    const args = [RANGE, "--no-fetch", "--ci-checks", "42:92:93"];
+    const run = await cli(args, clone, env);
+    expect(run.status).toBe(0);
+    const lines = validateAll(run.stdout, "stdout");
+    expect(lines.find((line) => line._schema.id === "footprint.test_results")).toMatchObject({
+      repository: "example/project", base_commit: base, head_commit: head,
+      sources: {
+        base: { state: "observed", run: "pipeline-92", source: "https://github.com/example/project/runs/92" },
+        head: { state: "observed", run: "pipeline-93", source: "https://github.com/example/project/runs/93" },
+      },
+      comparisons: [{ name: "renders", outcome: "passed-to-failed", base: [{ job: "unit-92" }], head: [{ job: "unit-93" }] }],
+      limitations: [],
+    });
+    const sidecar = receiptOf(lines).find((line) => line._schema.id === "footprint.test_results")?.markdown;
+    expect(sidecar).toContain("_Table 1. Observed CI test comparisons._");
+    expect(sidecar).not.toContain("Table 0000");
+    expect(sidecar).not.toContain("\u001f");
+    const human = await cli([...args, "--human"], clone, env);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("CI test results");
+    expect(human.stdout).toContain("Passed at base, failed at head");
+    expect(human.stdout).toContain("💔 Breaks tests");
+    expect(human.stdout).toContain(`CI reports that \`renders\` passed at the evaluated base \`${base}\` and failed at the evaluated head \`${head}\`.`);
+    expect(human.stdout).toContain("https://github.com/example/project/runs/93");
+  });
+
+  test("preserves distinct CI identities and the unaffected source when a checkout is withheld", async () => {
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "ci-check-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const clone = cloneHistoryTo(join(tools, "repo"));
+    const pin = (ref: string) => {
+      const git = Bun.spawnSync([join(BIN, "git"), "rev-parse", ref], { cwd: clone, env: ISOLATED_GIT_ENV });
+      expect(git.exitCode).toBe(0);
+      return git.stdout.toString().trim();
+    };
+    const base = pin("signature~1");
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync([join(BIN, "git"), ...args], { cwd: clone, env: ISOLATED_GIT_ENV });
+      expect(result.exitCode).toBe(0);
+    };
+    git("switch", "--detach", "signature");
+    const names = ["a", "b"].map((letter) => ["gh", "p", "_", letter.repeat(36)].join(""));
+    const alias = ["gh", "p", "_", "c".repeat(36)].join("");
+    writeFileSync(join(clone, "synthetic.txt"), [`Bearer ${base}`, ...names, alias, ""].join("\n"));
+    git("add", "synthetic.txt");
+    git("-c", "user.name=Test Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "CI redaction fixture");
+    const head = pin("HEAD");
+    git("branch", alias, head);
+    const caseNames = [...names.map((name) => "case " + name), "case !withheld-1!"];
+    const check = (id: number, sha: string, outcome: string) => ({
+      id, app: { id: 42 }, head_sha: sha, status: "completed",
+      output: { summary: JSON.stringify({
+        version: 1, checkedOutCommit: sha, run: `pipeline-${id}`,
+        jobs: [{
+          attempt: 1, job: `unit-${id}`, context: { target: "web", suite: "unit", shard: "only", options: [], matrix: [] },
+          result: { state: "results", cases: caseNames.map((name, index) => ({
+            name, parameters: [], outcomes: [index === 0 ? outcome : index === 1 ? (outcome === "passed" ? "failed" : "passed") : "passed"],
+          })) },
+        }],
+      }) },
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      api: {
+        "repos/example/project/check-runs/92": { out: JSON.stringify(check(92, base, "passed")) },
+        "repos/example/project/check-runs/93": { out: JSON.stringify(check(93, head, "failed")) },
+      },
+    }));
+    const env = { PATH: tools, FAKE_GH_STATE: state };
+    const args = [`signature~1..${alias}`, "--no-fetch", "--ci-checks", "42:92:93"];
+    const result = await cli(args, clone, env);
+    if (result.status !== 0) {
+      const codes = validateAll(result.stderr, "stderr").map(({ event, code }) => ({ event, code }));
+      throw new Error(JSON.stringify(codes));
+    }
+    expect(result.status).toBe(0);
+    const lines = validateAll(result.stdout, "stdout");
+    const evidence = lines.find((line) => line._schema.id === "footprint.test_results");
+    expect(evidence).toMatchObject({
+      base_commit: null, head_commit: head,
+      sources: { base: { state: "observed", checked_out_commit: null }, head: { state: "observed", checked_out_commit: head } },
+    });
+    const { event, t, seq, run, _schema, digest, ...semantic } = evidence!;
+    expect(digest === createHash("sha256").update(canonical(semantic)).digest("hex")).toBe(true);
+    const comparisons = evidence?.comparisons as readonly { name: string; outcome: string }[];
+    const labels = comparisons.map(({ name }) => name);
+    expect(comparisons.map(({ outcome }) => outcome)).toEqual(["passed-to-failed", "failed-to-passed", "unchanged"]);
+    expect(new Set(labels).size).toBe(3);
+    expect(labels[0]).not.toBe(caseNames[0]!);
+    expect(labels[1]).not.toBe(caseNames[1]!);
+    expect(labels[2]).toBe(caseNames[2]!);
+    const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.test_results");
+    expect(receipt?.comparisons).toEqual(comparisons);
+    const human = await cli([...args, "--human"], clone, env);
+    expect(human.status).toBe(0);
+    expect(human.stdout).toContain("Checkout ID withheld");
+    expect(receipt?.markdown).toContain("Checkout ID withheld");
+    expect(human.stdout).toContain(`| \`${labels[0]}\` |`);
+    expect(human.stdout).toContain(`| \`${labels[1]}\` |`);
+    const output = result.stdout + result.stderr + JSON.stringify(receipt) + human.stdout;
+    for (const secret of [...names, base, alias]) expect(output.includes(secret)).toBe(false);
+    const ciSection = human.stdout.split("### CI test results\n")[1]?.split("\n## ", 1)[0];
+    expect(ciSection).toBeDefined();
+    expect(human.stdout.includes(base.slice(0, 12))).toBe(false);
+    expect(String(receipt?.markdown).includes(base.slice(0, 12))).toBe(false);
+    const sharedHead = Bun.spawnSync([join(BIN, "git"), "rev-parse", "HEAD", "docs^{commit}"], {
+      cwd: REPO, env: ISOLATED_GIT_ENV,
+    });
+    expect(sharedHead.exitCode).toBe(0);
+    const docs = pin("docs^{commit}");
+    expect(sharedHead.stdout.toString().trim().split("\n")).toEqual([docs, docs]);
+  });
+
+  test("keeps an explicitly requested comparison visible when GitHub is unavailable", async () => {
+    const run = await cli([RANGE, "--no-fetch", "--ci-checks", "42:-:93"]);
+    expect(run.status).toBe(0);
+    expect(validateAll(run.stdout, "stdout").find((line) => line._schema.id === "footprint.test_results")).toMatchObject({
+      comparisons: [],
+      limitations: [
+        { side: "base", reason: "provider-error" },
+        { side: "head", reason: "provider-error" },
+      ],
+    });
   });
 });

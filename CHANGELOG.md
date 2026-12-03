@@ -22,6 +22,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   `footprint.patch_comparisons` result reports whitespace-insensitive stable patch matches
   for historical commit pairs and complete PR patches, with pinned inputs and comparison limits.
 
+- **CI test result comparisons** (flyingrobots/footprint#134). Opt-in GitHub App check evidence
+  records each tested revision, comparable outcomes, retries and limitations in the independent
+  `footprint.test_results` result.
+
 - **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
   the first supported observation, lists the remainder in priority order, and states the scope
   of the added-line comparison and unavailable evidence.

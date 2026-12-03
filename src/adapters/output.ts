@@ -38,6 +38,8 @@ import type { PullContacts } from "../pull-contacts.ts";
 import type { NewUses } from "../new-uses.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
+import type { TestSide } from "../ports/tests.ts";
+import type { TestComparisonResult } from "../test-results.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
@@ -72,6 +74,8 @@ export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
 export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const CREDENTIAL_EVIDENCE_SCHEMA = schema("footprint.credential_evidence");
 export const CREDENTIAL_EVIDENCE_TYPE = { id: "footprint.credential_evidence", version: "1.0.0" } as const;
+export const TEST_RESULTS_SCHEMA = schema("footprint.test_results");
+export const TEST_RESULTS_TYPE = { id: "footprint.test_results", version: "1.0.0" } as const;
 export const BOARD_SCHEMA = schema("footprint.integration_board");
 export const BOARD_TYPE = { id: "footprint.integration_board", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -550,6 +554,31 @@ function credentialEvidenceRecord(range: string, evidence: CredentialEvidence) {
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+export function testResultsRecord(range: string, result: TestComparisonResult) {
+  const source = (side: TestSide) => {
+    if (side.state === "unavailable") return side;
+    const { repository, checkedOutCommit, run, source, jobs, unattributedJobs } = side.revision;
+    return {
+      state: "observed", repository, checked_out_commit: checkedOutCommit, run, source, jobs,
+      ...(unattributedJobs === undefined ? {} : { unattributed_jobs: unattributedJobs }),
+    };
+  };
+  const semantic = {
+    range,
+    repository: result.request.repository,
+    base_commit: result.request.base,
+    head_commit: result.request.head,
+    sources: { base: source(result.evidence.base), head: source(result.evidence.head) },
+    comparisons: result.comparisons,
+    limitations: result.limitations.map((item) => {
+      if (!("expectedCommit" in item)) return item;
+      const { expectedCommit, checkedOutCommit, ...rest } = item;
+      return { ...rest, expected_commit: expectedCommit, checked_out_commit: checkedOutCommit };
+    }),
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 /** What `footprint comment --human` prints for its result. */
 export function commentProse(o: CommentOutcome): string {
   const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
@@ -586,6 +615,7 @@ export interface CommandContext {
   readonly dryRun: boolean;
   readonly credentials: CredentialDetector;
   readonly containsCapturedCredential: (text: string) => boolean;
+  readonly redactTestEvidence: (range: string, evidence: TestComparisonResult) => (text: string) => string;
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
@@ -619,6 +649,7 @@ interface Human {
   persistedFormats: string;
   cochanges: string;
   credentials?: string;
+  testResults: string;
   comment: CommentOutcome | null;
   board: string;
   summary?: ReportSummary;
@@ -633,11 +664,14 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
       remedy: "Use the credential evidence result for the measured findings.",
     });
   }
-  const emit: Run["result"] = (record, schemaRef, extra) => {
+  const emit = (
+    record: Parameters<Run["result"]>[0], schemaRef: Parameters<Run["result"]>[1], extra?: Parameters<Run["result"]>[2],
+    redact = boundary.redactText,
+  ) => {
     if (!boundary.hasMatches()) return run.result(record, schemaRef, extra);
     if (boundary.project(schemaRef).changed) return withheld(schemaRef.id);
-    const projected = boundary.project(record, true);
-    const projectedExtra = boundary.project(extra);
+    const projected = boundary.project(record, true, redact);
+    const projectedExtra = boundary.project(extra, false, redact);
     if (!projected.changed && !projectedExtra.changed) return run.result(record, schemaRef, extra);
     const redacted = projected.value as typeof record;
     const { event, digest, ...semantic } = redacted;
@@ -730,6 +764,11 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
           human.credentials = r.markdown;
           emit(credentialEvidenceRecord(r.range, r.evidence), CREDENTIAL_EVIDENCE_TYPE, { markdown: r.markdown });
           return;
+        case "test_results":
+          human.testResults = r.markdown;
+          emit(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: numberCaptions(r.markdown) },
+            boundary.distinctRedactor(JSON.stringify([r.range, r.evidence])));
+          return;
         case "cochanges":
           human.cochanges = r.markdown;
           emit(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: numberCaptions(r.markdown) });
@@ -773,7 +812,7 @@ export interface CliHooks {
  * positional argument names `comment` or `board`.
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler; board: Handler }, hooks: CliHooks & MainOptions): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", patchComparisons: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", comment: null, board: "" };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", patchComparisons: "", registry: "", configuration: "", reverts: "", persistedFormats: "", testResults: "", cochanges: "", comment: null, board: "" };
   const boundary = credentialBoundary();
   const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
   const dash = argv.indexOf("--");
@@ -813,7 +852,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // partial clone is a stated limitation for merges and the symbol level).
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         secrets: secretNames,
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...PATCH_COMPARISONS_TYPE, schema: PATCH_COMPARISONS_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }, { ...COCHANGE_TYPE, schema: COCHANGE_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...PATCH_COMPARISONS_TYPE, schema: PATCH_COMPARISONS_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }, { ...TEST_RESULTS_TYPE, schema: TEST_RESULTS_SCHEMA }, { ...COCHANGE_TYPE, schema: COCHANGE_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -851,13 +890,17 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       const visibleOpening = evaluation?.head != null && visibleId(evaluation.head) === null
         ? opening.replace(renderEvaluation(evaluation), renderEvaluation({ ...evaluation, head: null }))
         : opening;
-      const report = numberCaptions([visibleOpening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([visibleOpening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.testResults, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
   const context = (run: Run): CommandContext => ({
-    out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun,
-    credentials: boundary.detector, containsCapturedCredential: boundary.containsCapturedCredential,
+    out: parleyOutput(run, human, boundary, validate),
+    cwd: run.cwd,
+    dryRun: run.dryRun,
+    credentials: boundary.detector,
+    containsCapturedCredential: boundary.containsCapturedCredential,
+    redactTestEvidence: (range, evidence) => boundary.distinctRedactor(JSON.stringify([range, evidence])),
   });
   return main(tool, ["footprint", ...(named === "footprint" ? ["footprint", ...argv] : argv)], async (run, args) => {
     const ctx = context(run);

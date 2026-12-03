@@ -24,8 +24,12 @@ let clone: string | undefined;
  */
 export function historyClone(): string {
   if (clone !== undefined) return clone;
-  const dir = join(mkdtempSync(join(tmpdir(), "footprint-history-")), "repo");
+  clone = cloneHistoryTo(join(mkdtempSync(join(tmpdir(), "footprint-history-")), "repo"));
+  return clone;
+}
+
+/** A private fixture checkout for tests that change repository state. */
+export function cloneHistoryTo(dir: string): string {
   execFileSync("git", ["clone", "-q", HISTORY_BUNDLE, dir], { env: ISOLATED_GIT_ENV, stdio: ["ignore", "ignore", "pipe"] });
-  clone = dir;
   return dir;
 }
