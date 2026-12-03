@@ -76,6 +76,9 @@ jobs:
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" "$BASE_SHA...$HEAD_SHA" \
             --no-registry --max-chars 57152 --human > "$RUNNER_TEMP/footprint-report.md"
+          # Parley prints a separator for each result before the final human report.
+          # Keep those blank lines outside the managed artifact's bounded preamble.
+          sed -i '/./,$!d' "$RUNNER_TEMP/footprint-report.md"
           test -s "$RUNNER_TEMP/footprint-report.md"
           workflow=${GITHUB_WORKFLOW_REF%%@*}
           issuer=$(printf '%s' "$workflow" | sha256sum)
