@@ -1,6 +1,6 @@
 import GitPlumbing, { ShellRunnerFactory } from "@git-stunts/plumbing";
 import { z } from "zod";
-import { runBounded } from "../../bounded.ts";
+import { runBounded } from "../bounded.ts";
 import type { MergeBatchPort, MergeBatchFailure } from "../../ports/merge-batch.ts";
 
 const Answer = z.array(z.discriminatedUnion("kind", [

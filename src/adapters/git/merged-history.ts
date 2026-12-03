@@ -1,5 +1,5 @@
 import { Buffer, isUtf8 } from "node:buffer";
-import { runBounded } from "../../bounded.ts";
+import { runBounded } from "../bounded.ts";
 import type { MergedHistoryGit, TargetHistory } from "../../ports/index.ts";
 import { FULL_COMMIT } from "../../remote.ts";
 import type { Failure } from "../../symbols.ts";

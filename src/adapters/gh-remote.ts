@@ -13,7 +13,7 @@
 // limit are footprint's own rules, in src/remote.ts.
 
 import { z } from "zod";
-import type { ByteReader } from "../bounded.ts";
+import type { ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 import { classifyFailure } from "./gh.ts";

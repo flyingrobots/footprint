@@ -298,6 +298,44 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     expect(git(r.scratchDir, "rev-parse", "refs/footprint/pull/2")).toBe(head[2]!);
   });
 
+  test("scratch pruning uses one deletion transaction as the ref count grows", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-prune-batch-"));
+    const executable = join(bin, "git");
+    const calls = join(bin, "update-ref-calls");
+    const real = Bun.which("git")!;
+    writeFileSync(executable, `#!/bin/sh\nif [ "$1" = update-ref ]; then printf '%s\\n' "$*" >> "${calls}"; fi\nexec "${real}" "$@"\n`);
+    chmodSync(executable, 0o755);
+    const base = git(clone, "rev-parse", "main");
+    for (const count of [1, 40]) {
+      const r = mergeRunner({ repo: clone, fetch: false, cacheDir: cache(), git: executable });
+      expect(await r.ensure({ commit: base })).toBeNull();
+      git(r.scratchDir, "update-ref", "refs/footprint/pull/1", base);
+      const stale = Array.from({ length: count }, (_, i) => i + 2);
+      for (const n of stale) git(r.scratchDir, "update-ref", `refs/footprint/pull/${n}`, base);
+      writeFileSync(calls, "");
+      expect(await r.prune([1])).toEqual({ pruned: stale });
+      expect(git(r.scratchDir, "for-each-ref", "--format=%(refname)", "refs/footprint/pull/")).toBe("refs/footprint/pull/1");
+      expect(readFileSync(calls, "utf8").trim().split("\n")).toHaveLength(1);
+    }
+  });
+
+  test("a ref moved between listing and pruning aborts the transaction", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-prune-race-"));
+    const executable = join(bin, "git");
+    const real = Bun.which("git")!;
+    const base = git(clone, "rev-parse", "main");
+    writeFileSync(executable, `#!/bin/sh\nif [ "$1 $2" = 'update-ref --stdin' ]; then "${real}" update-ref refs/footprint/pull/2 ${head[1]}; fi\nexec "${real}" "$@"\n`);
+    chmodSync(executable, 0o755);
+    const r = mergeRunner({ repo: clone, fetch: true, cacheDir: cache(), git: executable });
+    expect(await r.ensure(pr(1))).toBeNull();
+    git(r.scratchDir, "update-ref", "refs/footprint/pull/2", base);
+    git(r.scratchDir, "update-ref", "refs/footprint/pull/3", base);
+
+    expect(await r.prune([1])).toEqual({ pruned: [], reason: expect.stringContaining("refs/footprint/pull/2") });
+    expect(git(r.scratchDir, "rev-parse", "refs/footprint/pull/2")).toBe(head[1]!);
+    expect(git(r.scratchDir, "rev-parse", "refs/footprint/pull/3")).toBe(base);
+  });
+
   test("with --no-fetch a missing head is unavailable, with the command to run", async () => {
     const bare = mkdtempSync(join(tmpdir(), "footprint-mt-nofetch-"));
     git(bare, "clone", "-q", `file://${origin}`, ".");
