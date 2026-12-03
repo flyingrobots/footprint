@@ -494,6 +494,22 @@ export interface CommandContext {
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
+type ResultValidator = (record: Record<string, unknown>, schemaRef: Parameters<Run["result"]>[1]) => boolean;
+
+async function redactedResultValidator(): Promise<ResultValidator> {
+  const [{ default: Ajv2020 }, { default: addFormats }] = await Promise.all([
+    import("ajv/dist/2020.js"), import("ajv-formats"),
+  ]);
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const validators = new Map<string, ReturnType<typeof ajv.compile>>();
+  return (record, schemaRef) => {
+    const key = `${schemaRef.id}@${schemaRef.version}`;
+    const validator = validators.get(key) ?? ajv.compile(schema(schemaRef.id));
+    validators.set(key, validator);
+    return validator(record) === true;
+  };
+}
 
 /** The --human text of each result type this run has emitted, and the comment's outcome. */
 interface Human {
@@ -511,13 +527,31 @@ interface Human {
 }
 
 /** An OutputPort over a parley Run. */
-export function parleyOutput(run: Run, human: Human, boundary = credentialBoundary()): OutputPort {
+export function parleyOutput(run: Run, human: Human, boundary = credentialBoundary(), validate?: ResultValidator): OutputPort {
+  function withheld(schemaId: string): number {
+    return run.warning({
+      code: "credential_evidence.result_withheld",
+      problem: boundary.redactText(`Footprint withheld the structured ${schemaId} result because credential redaction could not preserve its schema.`),
+      remedy: "Use the credential evidence result for the measured findings.",
+    });
+  }
   const emit: Run["result"] = (record, schemaRef, extra) => {
     if (!boundary.hasMatches()) return run.result(record, schemaRef, extra);
-    const redacted = boundary.redact(record) as typeof record;
+    if (boundary.project(schemaRef).changed) return withheld(schemaRef.id);
+    const projected = boundary.project(record, true);
+    const projectedExtra = boundary.project(extra);
+    if (!projected.changed && !projectedExtra.changed) return run.result(record, schemaRef, extra);
+    const redacted = projected.value as typeof record;
     const { event, digest, ...semantic } = redacted;
     const payload = digest === undefined ? redacted : { event, ...semantic, digest: sha256(canonical(semantic)) };
-    return run.result(payload, schemaRef, boundary.redact(extra) as typeof extra);
+    const receiptExtra = projectedExtra.value as typeof extra;
+    const stream = { t: 0, seq: 1, run: run.id, ...payload, _schema: schemaRef };
+    if ((typeof payload.digest === "string" && boundary.redactText(payload.digest) !== payload.digest) ||
+      validate === undefined || !validate(stream, schemaRef) ||
+      (receiptExtra !== undefined && !validate({ ...receiptExtra, ...stream }, schemaRef))) {
+      return withheld(schemaRef.id);
+    }
+    return run.result(payload, schemaRef, receiptExtra);
   };
   return {
     result(r: FootprintResult) {
@@ -601,15 +635,15 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
       }
     },
     step(decision, why, detail) {
-      run.step(boundary.redactText(decision), boundary.redactText(why), detail === undefined ? undefined : boundary.redact(stepDetail(detail)));
+      run.step(boundary.redactText(decision), boundary.redactText(why), detail === undefined ? undefined : boundary.project(stepDetail(detail)).value);
     },
     warning(p) {
       const diagnostic = problem(p);
-      run.warning(boundary.redact(diagnostic) as typeof diagnostic);
+      run.warning(boundary.project(diagnostic).value as typeof diagnostic);
     },
     error(p) {
       const diagnostic = problem(p);
-      run.error(boundary.redact(diagnostic) as typeof diagnostic);
+      run.error(boundary.project(diagnostic).value as typeof diagnostic);
     },
   };
 }
@@ -619,6 +653,8 @@ export interface CliHooks {
   readonly resolved: (args: string[], command: string) => Promise<Record<string, unknown>>;
   /** The files a run reads besides the repository. */
   readonly inputs: (args: string[], command: string) => { path: string }[];
+  /** Measure the pinned comparison before the writer records its invocation. */
+  readonly prepareCredentials: (args: readonly string[], cwd: string, detector: CredentialDetector) => Promise<void>;
 }
 
 /**
@@ -629,6 +665,25 @@ export interface CliHooks {
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
   const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const boundary = credentialBoundary();
+  const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
+  const dash = argv.indexOf("--");
+  const own = dash === -1 ? argv : argv.slice(0, dash);
+  const after = dash === -1 ? [] : argv.slice(dash + 1);
+  const args = own.filter((arg) => !writerFlags.has(arg));
+  const named = args[0] === "comment" ? "comment" : "footprint";
+  const cwd = process.cwd();
+  let preparationFailed = false;
+  if (named === "footprint" && !own.some((arg) => arg === "--schema" || arg === "--help" || arg === "-h")) {
+    try { await hooks.prepareCredentials([...args, ...after], cwd, boundary.detector); }
+    catch { preparationFailed = true; }
+  }
+  // Parley collects declared values before writing the receipt head. Only measured matching
+  // values present in the invocation or receipt location enter this private environment copy.
+  const invocationSecrets = boundary.invocationSecrets([
+    ...argv, cwd, process.env.XDG_STATE_HOME ?? "", process.env.HOME ?? "", process.env.PARLEY_SESSION ?? "",
+  ]);
+  const secretNames = Object.keys(invocationSecrets);
+  const validate = boundary.hasMatches() ? await redactedResultValidator() : undefined;
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -645,8 +700,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
         // partial clone is a stated limitation for merges and the symbol level).
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
-        // `gh` holds its own credentials. The added-line detector redacts independently.
-        secrets: [],
+        secrets: secretNames,
         emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
@@ -661,22 +715,36 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     },
     retention: { count: 50 },
     // The final overlap result supplies the subject merge evidence for the opening.
-    // Empty renderings leave separators. Null would use Parley's default prose.
+    // Render at end so a withheld structured result cannot also suppress usable human evidence.
     human: (line) => {
-      if (line.event !== "result") return null;
-      const id = (line._schema as { id?: string } | undefined)?.id;
-      if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
-      if (id !== OVERLAP_TYPE.id) return "";
+      if (line.event === "result") return human.comment === null ? "" : noMentions(commentProse(human.comment));
+      if (line.event !== "end" || line.status !== 0 || named !== "footprint" || human.composition.opening === "") return null;
       const { opening, evidence, changedFiles } = human.composition;
-      const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
+      const visibleId = (value: string | null) => value !== null && boundary.redactText(value) !== value ? null : value;
+      const summary = human.summary === undefined ? "" : encodeSummary({
+        ...human.summary,
+        subject: visibleId(human.summary.subject), base: visibleId(human.summary.base),
+        target: visibleId(human.summary.target), receipt: visibleId(human.summary.receipt),
+      });
       const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.credentials, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
-  // Parley dispatches on the first argument left after stripping these writer flags.
-  // Stop at a Footprint option, even if its value is a branch named "comment".
-  const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
-  const named = argv.find((arg) => !writerFlags.has(arg)) === "comment" ? "comment" : "footprint";
-  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human, boundary), cwd: run.cwd, dryRun: run.dryRun, credentials: boundary.detector });
-  return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
+  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun, credentials: boundary.detector });
+  return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {
+    const ctx = context(run);
+    if (preparationFailed) {
+      ctx.out.error({ code: "credential_evidence.preparation_failed", problem: "Footprint could not prepare the pinned comparison.", remedy: "Check the repository and rerun the comparison." });
+      return;
+    }
+    try { await handlers[named](ctx, args); }
+    catch (error) {
+      if (!boundary.hasMatches()) throw error;
+      throw new Error(boundary.redactText(error instanceof Error ? error.message : String(error)));
+    }
+  }, {
+    inputs: hooks.inputs,
+    resolved: async (args, command) => boundary.project(await hooks.resolved(args, command)).value as Record<string, unknown>,
+    ...(secretNames.length === 0 ? {} : { env: { ...process.env, ...invocationSecrets } }),
+  });
 }

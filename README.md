@@ -60,6 +60,8 @@ The report opens with the first status supported by the evidence. For example, *
 
 **㊙️ Possible secret** means a supported detector in `@flyingrobots/secret-shapes` matched an added line. The [credential evidence](docs/topics/output/README.md#footprintcredential_evidence-100) explains what was scanned and where to inspect.
 
+Footprint loads Ajv and its format checks for runs with a credential match. It validates only affected structured output against the same schemas used by the CLI tests.
+
 The details live in the topic docs: [composition](docs/topics/composition/README.md), [landing](docs/topics/landing/README.md), [blast radius](docs/topics/blast-radius/README.md), [overlap](docs/topics/overlap/README.md), [output](docs/topics/output/README.md) and [the comment](docs/topics/comment/README.md).
 
 ### What else is moving

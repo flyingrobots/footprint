@@ -2,6 +2,8 @@ import { findSecretShape, SECRET_PATTERNS } from "@flyingrobots/secret-shapes";
 import type { CredentialDetector } from "../ports/credentials.ts";
 
 const patterns = SECRET_PATTERNS.map(({ name, regex }) => ({ name, matches: new RegExp(regex, "g") }));
+const COMMIT_FIELDS = new Set(["base_commit", "head_commit", "target_commit", "merge_base", "integration_commit", "base", "head"]);
+const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Capture values for one invocation. Only detector names cross into domain evidence. */
 export function credentialBoundary() {
@@ -35,15 +37,32 @@ export function credentialBoundary() {
     return text;
   }
 
-  function redact(value: unknown): unknown {
-    if (captured.size === 0) return value;
-    if (typeof value === "string") return redactText(value);
-    if (Array.isArray(value)) return value.map(redact);
-    if (value !== null && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, field]) => [redactText(key), redact(field)]));
+  function project(value: unknown, nullCommitIds = false): { value: unknown; changed: boolean } {
+    let changed = false;
+    const replace = (text: string) => {
+      const cleaned = redactText(text);
+      changed ||= cleaned !== text;
+      return cleaned;
+    };
+    function visit(value: unknown, key?: string): unknown {
+      if (typeof value === "string") {
+        const cleaned = replace(value);
+        return nullCommitIds && key !== undefined && COMMIT_FIELDS.has(key) && cleaned !== value && COMMIT_ID.test(value)
+          ? null : cleaned;
+      }
+      if (Array.isArray(value)) return value.map((item) => visit(item));
+      if (value !== null && typeof value === "object") {
+        return Object.fromEntries(Object.entries(value).map(([name, item]) => [replace(name), visit(item, name)]));
+      }
+      return value;
     }
-    return value;
+    return { value: captured.size === 0 ? value : visit(value), changed };
   }
 
-  return { detector, redact, redactText, hasMatches: () => captured.size > 0 };
+  function invocationSecrets(inputs: readonly string[]): Record<string, string> {
+    const values = [...captured].filter((value) => inputs.some((input) => input.includes(value)));
+    return Object.fromEntries(values.map((value, index) => [`FOOTPRINT_MATCHED_CREDENTIAL_${index}`, value]));
+  }
+
+  return { detector, project, redactText, invocationSecrets, hasMatches: () => captured.size > 0 };
 }

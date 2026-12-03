@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { SCHEMAS } from "@flyingrobots/parley-emit";
+import { canonical, SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
 import { decodeSummary } from "../src/adapters/report-summary.ts";
@@ -237,7 +237,13 @@ describe("added credential evidence (#120)", () => {
     const evidence = wire.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
     expect(evidence?.base_commit).toBeNull();
     expect(evidence?.findings).toContainEqual({ path: "bearer.txt", line: 1, detector: "http.bearer_token" });
+    const { event, t, seq, run, _schema, digest, ...semantic } = evidence!;
+    expect(digest).toBe(createHash("sha256").update(canonical(semantic)).digest("hex"));
     expect(receiptOf(wire).find(({ event }) => event === "receipt.head")?.resolved).toMatchObject({ base_commit: "credential-withheld" });
+    const human = await cli(["main..candidate", "--no-fetch", "--human"], dir);
+    expect(human.status).toBe(0);
+    expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
+    expect(decodeSummary(human.stdout)?.base).toBeNull();
   });
 });
 

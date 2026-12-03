@@ -263,6 +263,8 @@ The schema is `schemas/footprint.credential_evidence.schema.json`. `base_commit`
 
 The human report can place **㊙️ Possible secret** immediately after the higher-priority **🔁 Added lines found on target** observation in the status order. The structured result and its receipt carry only locations and detector names. If an added-line match also occurs in another result, report section, or diagnostic, Footprint replaces the captured value there before writing it. The digest describes the evidence as emitted.
 
+Footprint measures the pinned range before Parley records the invocation, so Parley can withhold a measured value that also occurs in the raw arguments or receipt location. Git still reads the actual revision. In structured evidence, a commit identity withheld for this reason appears as null where the existing schema permits it. Footprint uses Ajv and `ajv-formats` to validate changed records and receipt copies against their shipped schemas. Parley’s built-in subset does not handle the local references, uniqueness rules, or URI and date formats those schemas use. When a record cannot represent the withheld value within its schema, Footprint leaves out the record and emits `credential_evidence.result_withheld` with its result type.
+
 ### `footprint.overlap` 2.10.0
 
 The overlap result follows the blast radius and any applicable additional results. Its schema is
