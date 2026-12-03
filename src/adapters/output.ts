@@ -599,7 +599,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "test_results":
           human.testResults = r.markdown;
-          run.result(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: r.markdown });
+          run.result(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;
