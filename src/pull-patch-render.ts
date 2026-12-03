@@ -6,9 +6,8 @@ const COMPLETE_SHOWN = 4;
 const SKIPPED_SHOWN = 8;
 
 export function renderPullPatchComparisons(result: PullPatchComparisons): string {
-  const lines = [
-    "Git stable patch IDs give whitespace-insensitive patch matches. Commit patches use each commit’s first parent. Complete patches use the recorded comparison revisions.",
-  ];
+  const method = "Git stable patch IDs give whitespace-insensitive patch matches. Commit patches use each commit’s first parent. Complete patches use the recorded comparison revisions.";
+  const lines: string[] = [];
   if (result.listing !== null) lines.push("The open PR listing was unavailable (" + result.listing.code + ").");
   if (result.listingTruncated) lines.push("The open PR listing reached its limit. Additional PRs may be outside this comparison.");
   if ("code" in result.subject) lines.push("This change’s comparison range was unavailable (" + result.subject.code + ").");
@@ -57,5 +56,5 @@ export function renderPullPatchComparisons(result: PullPatchComparisons): string
   else if (hasMeasuredComparison) lines.push("No patch matches were found in the evidence measured.");
   else if (result.listing === null && result.skipped.length === 0 && result.comparisons.length === 0) lines.push("There were no confirmed peer PR ranges to compare in the observed listing.");
 
-  return ["<details>", "<summary>See open PR patch comparisons.</summary>", "", lines.join("\n\n"), "", "</details>"].join("\n");
+  return ["<details>", "<summary>See open PR patch comparisons.</summary>", "", lines.join("\n\n"), "", "</details>", "", method].join("\n");
 }

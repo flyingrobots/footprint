@@ -4,6 +4,8 @@
 import { gitPatchReads } from "./adapters/git/patch-reads.ts";
 import { PATCH_LIMITS, readPullPatchComparisons, unavailablePullPatchComparisons, type PullPatchComparisons } from "./pull-patches.ts";
 import { renderPullPatchComparisons } from "./pull-patch-render.ts";
+import { coChangeGit } from "./adapters/git/cochanges.ts";
+import { readCoChanges, renderCoChanges } from "./cochanges.ts";
 import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
 import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
@@ -266,6 +268,12 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
   });
   const persistedMarkdown = renderPersistedFormats(persistedFormats);
+  const cochanges = changes.length === 0 ? undefined : await readCoChanges(
+    coChangeGit(ctx.cwd), targetCommit,
+    changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]),
+    ambiguous.size > 0,
+  );
+  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
@@ -328,7 +336,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
   // The final heading may add tested commits, paths and an Also found line.
   const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
-  const otherEvidenceSize = registryBudget + configurationBudget + persistedMarkdown.length + credentialMarkdown.length;
+  const cochangeSize = cochangeMarkdown === "" ? 0 : cochangeMarkdown.length + 2;
+  const otherEvidenceSize = registryBudget + configurationBudget + persistedMarkdown.length + credentialMarkdown.length + cochangeSize;
   const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - otherEvidenceSize - REPORT_SUMMARY_BUDGET - 4);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
@@ -449,6 +458,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
       (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
       merged, linked, issueMentions, contacts, timeline, newUses) });
+  if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 
 /**

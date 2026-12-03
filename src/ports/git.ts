@@ -130,3 +130,15 @@ export interface MergedHistoryGit {
   history(base: CommitId, target: CommitId, paths: readonly string[]): Promise<TargetHistory | Failure>;
   hasIntegrationCommit(base: CommitId, target: CommitId, source: CommitId, integration: CommitId): Promise<boolean | Failure>;
 }
+
+/** One commit in the bounded target sample. Invalid path text makes its whole path set unknown. */
+export interface CoChangeCommit {
+  readonly commit: CommitId;
+  readonly merge: boolean;
+  readonly paths: readonly string[] | null;
+}
+
+export interface CoChangeGit {
+  /** At most one extra commit is returned to establish whether the window was capped. */
+  sample(target: CommitId, limit: number, maxBytes: number, timeoutMs: number): Promise<readonly CoChangeCommit[] | Failure>;
+}

@@ -1,6 +1,7 @@
 // The CLI against a real git history: every stream of a real run validates line by line. The
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
+import { readEvaluation } from "../src/report-freshness.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -40,9 +41,11 @@ byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFil
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
+byPair.set("footprint.cochanges@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.cochanges.schema.json"), "utf8"))));
 byPair.set("footprint.credential_evidence@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.credential_evidence.schema.json"), "utf8"))));
 
 const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.patch_comparisons", "footprint.overlap"];
+const CHANGED_RANGE_RESULTS = [...STANDARD_RESULTS, "footprint.cochanges"];
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -152,8 +155,9 @@ describe("added credential evidence (#120)", () => {
     ["stripe.live_key", "sk_live_" + "m".repeat(16)],
   ] as const;
   const repeated = "ghs_" + "n".repeat(36);
+  const historicalPartner = `partner-${repeated}.txt`;
 
-  function fixture(includeBinary = true, branch = "candidate", collideWithBase = false): string {
+  function fixture(includeBinary = true, branch = "candidate", collideWithBase = false, includeHistoricalPartner = false): string {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "credential-evidence-"));
     const git = (...args: string[]) => {
       const result = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
@@ -167,8 +171,15 @@ describe("added credential evidence (#120)", () => {
     const filler = Array.from({ length: 80 }, (_, i) => `unchanged rename fixture line ${i}`);
     writeFileSync(text, [kept, removed, ...filler, ""].join("\n"));
     writeFileSync(join(dir, "settings.json"), '{"ordinary":"before"}\n');
+    if (includeHistoricalPartner) writeFileSync(join(dir, historicalPartner), "initial partner\n");
     git("add", ".");
     git("commit", "-qm", "fixture base");
+    if (includeHistoricalPartner) {
+      writeFileSync(join(dir, historicalPartner), "updated partner\n");
+      writeFileSync(join(dir, "settings.json"), '{"ordinary":"intermediate"}\n');
+      git("add", ".");
+      git("commit", "-qm", "second co-change sample");
+    }
     const base = git("rev-parse", "HEAD");
     git("checkout", "-qb", branch);
     git("mv", "old.txt", "renamed.txt");
@@ -184,7 +195,7 @@ describe("added credential evidence (#120)", () => {
   }
 
   test("reports each published credential shape at the added head line without any value in CLI output", async () => {
-    const dir = fixture();
+    const dir = fixture(true, "candidate", false, true);
     const args = ["main..candidate", "--target", "main", "--no-fetch"];
     const wire = await cli(args, dir);
     const human = await cli([...args, "--human"], dir);
@@ -206,12 +217,20 @@ describe("added credential evidence (#120)", () => {
     const receipt = resultsInBundle(receiptLines, receiptPathOf(output));
     const recorded = receipt.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
     expect(recorded?.findings).toEqual(result?.findings);
+    const expectedPartner = { path: "partner-credential-withheld.txt", commits: 2 };
+    for (const report of [output, receipt]) {
+      const cochanges = report.find(({ _schema }) => _schema.id === "footprint.cochanges");
+      expect(cochanges?.subjects).toEqual(expect.arrayContaining([
+        expect.objectContaining({ path: "settings.json", commits: 2, partners: [expectedPartner] }),
+      ]));
+    }
     for (const sample of [...samples.map(([, sample]) => sample), repeated]) {
       expect(JSON.stringify([receiptLines, receipt]).includes(sample)).toBe(false);
     }
     expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
     expect(human.stdout).toContain("🚢 Version file matched");
     expect(human.stdout).toContain("Skipped 1 binary file.");
+    expect(human.stdout).toContain(expectedPartner.path);
   });
 
   test("an already present added-line match takes priority over possible secret", async () => {
@@ -281,7 +300,7 @@ describe("the human report section shape (#124)", () => {
     const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
     expect(sections[0]?.[1]).toMatch(/^(🔁|🥊|💥|🐘|😱|🦶) /u);
     expect(sections.slice(1).map((section) => section[1])).toEqual([
-      "Intersecting work", "Blast radius", "Evidence", "Credential evidence", "Where it changed", "Landing", "Appendix. Sources",
+      "Intersecting work", "Blast radius", "Evidence", "Credential evidence", "Often changed together", "Where it changed", "Landing", "Appendix. Sources",
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
@@ -1727,7 +1746,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
+    expect(results.map((o) => o._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
     expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.7.0" });
     expect(blast.range).toBe(RANGE);
@@ -1744,7 +1763,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     // The fixture's changed files over this range are TypeScript: a supported language.
     expect(blast.unanalysed_languages).toEqual([]);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).map((o) => o._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
     const human = await shared([RANGE, "--human"]);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("## Blast radius");
@@ -1938,7 +1957,8 @@ describe("the CLI speaks the Parley output protocol", () => {
     const env = { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: "/missing-graft" };
     const wire = await cli(args, dir, env);
     expect(wire.status, wire.stderr).toBe(0);
-    const result = validateAll(wire.stdout, "stdout").find((line) => line._schema.id === "footprint.patch_comparisons");
+    const output = validateAll(wire.stdout, "stdout");
+    const result = output.find((line) => line._schema.id === "footprint.patch_comparisons");
     expect(result).toMatchObject({
       mode: "stable", subject: { base_commit: main, head_commit: subject },
       comparisons: [
@@ -1946,11 +1966,17 @@ describe("the CLI speaks the Parley output protocol", () => {
         { pull_request: 3, commits: { status: "complete", pairs: [] }, complete: { status: "matched" } },
       ],
     });
+    const history = output.find((line) => line._schema.id === "footprint.cochanges");
+    expect(history).toMatchObject({ status: "available", target_commit: main });
+    const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
+    expect(receipt.find((line) => line._schema.id === "footprint.patch_comparisons")?.markdown).toContain("#3 matching complete PR patches");
+    expect(receipt.find((line) => line._schema.id === "footprint.cochanges")?.markdown).toContain("## Often changed together");
     const human = await cli([...args, "--human"], dir, env);
     expect(human.status, human.stderr).toBe(0);
-    expect(human.stdout).toContain("whitespace-insensitive patch matches");
+    expect(human.stdout).toContain("</details>\n\nGit stable patch IDs give whitespace-insensitive patch matches.");
     expect(human.stdout).toContain("#2 matching commit patches");
     expect(human.stdout).toContain("#3 matching complete PR patches");
+    expect(human.stdout).toContain("## Often changed together");
   });
 
   test("the landing result follows the composition result in the same run", async () => {
@@ -1958,7 +1984,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.patch_comparisons@1.0.0", "footprint.overlap@2.10.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.patch_comparisons@1.0.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1970,7 +1996,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.after_merge.statement.length).toBeGreaterThan(0);
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(5);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(7);
   });
 
   test("--human puts the landing plan after the changed files", async () => {
@@ -1993,7 +2019,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -2097,7 +2123,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
-    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
+    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
     const overlap = out.find((o) => o.event === "result" && o._schema.id === "footprint.overlap") as (Line & {
       overlap: { available: boolean; code: string; reason: string; summary: string };
       digest: string;
@@ -2112,6 +2138,27 @@ describe("the CLI speaks the Parley output protocol", () => {
     const receipt = receiptOf(out);
     expect(receipt.some((o) => o.event === "result" && o._schema.id === "footprint.overlap")).toBe(true);
     expect(receipt.some((o) => o.event === "receipt.step" && /overlap/.test(String(o.decision)))).toBe(true);
+  });
+
+  test("co-change evidence uses the explicit target and reaches the receipt and report", async () => {
+    const target = Bun.spawnSync(["git", "rev-parse", "docs"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
+    const args = [RANGE, "--target", target];
+    const run = await shared(args);
+    expect(run.status).toBe(0);
+    const lines = validateAll(run.stdout, "stdout");
+    const record = lines.find((line) => line.event === "result" && line._schema.id === "footprint.cochanges");
+    expect(record).toMatchObject({
+      status: "available", target_commit: target,
+      window: { first_commit: target, history_capped: false },
+    });
+    const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.cochanges");
+    expect(receipt?.markdown).toContain("## Often changed together");
+    expect(receipt?.markdown).toMatch(/_Table \d+\. Co-change evidence by touched path\._/);
+    const human = await shared([...args, "--human"]);
+    expect(human.stdout).toContain("## Often changed together");
+    expect(human.stdout).toContain("See the sampled co-changes.");
+    expect(human.stdout.match(/^\| Table \d+ \| Co-change evidence by touched path\. \|/gm)).toHaveLength(1);
+    expect(readEvaluation(human.stdout)?.head).toMatch(/^[0-9a-f]{40}$/);
   });
 
   test("--human carries the overlap section, including the stated limitation", async () => {
@@ -2159,7 +2206,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
-    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats"]);
+    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats", "footprint.cochanges"]);
     expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(STANDARD_RESULTS);
   });
 });
