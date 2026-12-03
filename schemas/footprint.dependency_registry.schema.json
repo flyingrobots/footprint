@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.dependency_registry/1.0.0",
+  "title": "footprint.dependency_registry 1.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event", "t", "seq", "run", "range", "packages", "unavailable_manifests", "digest", "_schema"],
+  "properties": {
+    "event": { "const": "result" },
+    "t": { "type": "integer", "minimum": 0 },
+    "seq": { "type": "integer", "minimum": 1 },
+    "run": { "type": "string", "minLength": 1 },
+    "range": { "type": "string", "minLength": 1 },
+    "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } },
+    "unavailable_manifests": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "markdown": { "type": "string" },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version"],
+      "properties": {
+        "id": { "const": "footprint.dependency_registry" },
+        "version": { "const": "1.0.0" }
+      }
+    }
+  },
+  "$defs": {
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "registry", "manifest", "requested", "facts", "limitations"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "registry": { "enum": ["npm", "crates.io", "PyPI"] },
+        "manifest": { "type": "string", "minLength": 1 },
+        "requested": { "type": "string" },
+        "lockfile": { "type": "string", "minLength": 1 },
+        "locked_version": { "type": "string", "minLength": 1 },
+        "previous_version": { "type": "string", "minLength": 1 },
+        "facts": { "type": "array", "items": { "$ref": "#/$defs/fact" } },
+        "limitations": { "type": "array", "items": { "$ref": "#/$defs/limitation" } }
+      }
+    },
+    "fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value", "url", "field"],
+      "properties": {
+        "label": { "type": "string", "minLength": 1 },
+        "value": { "type": ["string", "integer"] },
+        "url": { "type": "string", "format": "uri" },
+        "field": { "type": "string", "minLength": 1 }
+      }
+    },
+    "limitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field", "reason"],
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
+        "url": { "type": "string", "format": "uri" }
+      }
+    }
+  }
+}

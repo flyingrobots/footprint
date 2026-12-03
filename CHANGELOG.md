@@ -14,6 +14,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
 
+- **Registry evidence for changed dependencies** (flyingrobots/footprint#168). The independent
+  `footprint.dependency_registry` result cites the registry's release fields and reports
+  unavailable facts within the shared remote-read budget.
+
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
 
