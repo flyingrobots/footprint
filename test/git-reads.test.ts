@@ -158,6 +158,23 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     expect(await gitReadQueries(repo).trackedFiles()).toEqual([filename]);
   });
 
+  test("an unframed ls-files response cannot supply tracked paths", async () => {
+    const { repo } = history();
+    const executable = join(repo, ".git", "malformed-index");
+    writeFileSync(executable, "#!/bin/sh\nprintf '%s' 'unterminated.ts'\n");
+    chmodSync(executable, 0o755);
+    expect(await gitReadQueries(repo, { executable }).trackedFiles()).toBeNull();
+  });
+
+  test("a diff with unsafe coordinates cannot supply changed lines", async () => {
+    const { repo, base, head, unusual } = history();
+    const executable = join(repo, ".git", "malformed-diff");
+    writeFileSync(executable, "#!/bin/sh\nprintf '%s\\n' '@@ -9007199254740992 +1 @@' '-old' '+new'\n");
+    chmodSync(executable, 0o755);
+    expect(await gitReadQueries(repo, { executable }).changedLines(base, head, unusual))
+      .toMatchObject({ code: "git.diff_failed", reason: expect.stringContaining("invalid changed-line coordinates") });
+  });
+
   test("effective remote URLs retain Git's insteadOf rewrites", async () => {
     const { repo } = history();
     git(repo, ["config", "remote.origin.url", "fixture:team/project.git"]);
