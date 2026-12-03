@@ -1,4 +1,5 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { noMentions } from "../src/cell.ts";
 import { REPORT_LIMIT } from "../src/bound.ts";
 import { renderIntegrationBoard } from "../src/render-board.ts";
 import { numberCaptions } from "../src/report-sources.ts";
@@ -124,5 +125,33 @@ test("a valid longer repository URL still links each displayed pull request", as
   const markdown = numberCaptions(renderIntegrationBoard(result), true);
   expect(markdown).toContain(`[#1](<${url}/pull/1>)`);
   expect(markdown).toContain(`[#2](<${url}/pull/2>)`);
+  expect(markdown.length).toBeLessThanOrEqual(REPORT_LIMIT);
+});
+
+test("PR links escape GFM cells and entity processing in repository paths", async () => {
+  const url = "https://github.com/example/project|pipe&commat;@tail";
+  const pulls = [pull(1, ["left"]), pull(2, ["right"])];
+  const result = await readIntegrationBoard(
+    { async mergeMany() { return [{ result: "clean" }]; } },
+    { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, { ...repository, url }, evaluatedAt,
+  );
+  const markdown = noMentions(numberCaptions(renderIntegrationBoard(result), true));
+  const target = "https://github.com/example/project%7Cpipe%26commat;%40tail/pull/";
+  expect(markdown.match(/\[#1\]\(</g)).toHaveLength(3);
+  expect(markdown.split(`[#1](<${target}1>)`)).toHaveLength(4);
+  expect(markdown.split(`[#2](<${target}2>)`)).toHaveLength(4);
+});
+
+test("the final table and group fit without charging for unused omission notices", async () => {
+  const url = "https://github.com/example/" + "a".repeat(32_117);
+  const pulls = [pull(1, ["left"])];
+  const result = await readIntegrationBoard(
+    { async mergeMany() { return []; } },
+    { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, { ...repository, url }, evaluatedAt,
+  );
+  const markdown = noMentions(numberCaptions(renderIntegrationBoard(result), true));
+  expect(markdown).toContain(`- Group 1 · [#1](<${url}/pull/1>)`);
+  expect(markdown).toContain("## Appendix. Sources");
+  expect(markdown).not.toContain("omitted here");
   expect(markdown.length).toBeLessThanOrEqual(REPORT_LIMIT);
 });
