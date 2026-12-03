@@ -1,29 +1,58 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
+import { dependencyRegistry } from "./adapters/registry.ts";
+import { readDependencyRegistry } from "./dependency-registry.ts";
+import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
+import { readConfigurationEvidence } from "./configuration-evidence.ts";
+import { readWorkspaces } from "./adapters/workspaces.ts";
+import { readNewUses, type NewUses } from "./new-uses.ts";
+import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
-import { compose, parseNumstat } from "./footprint.ts";
-import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
+import { compose } from "./footprint.ts";
+import { compareWhitespace } from "./whitespace.ts";
+import { gitNumstat } from "./adapters/git/numstat.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
-import type { GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
+import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
-import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
+import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
+import type { MergePair } from "./ports/merge-batch.ts";
+import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
+import { measurePersistedFormats, renderPersistedFormats } from "./persisted-formats.ts";
+import { collectMovedBlocks } from "./moved-blocks.ts";
 import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
+import { mergedTarget } from "./merged-target.ts";
+import { mergedHistoryGit } from "./adapters/git/merged-history.ts";
+import { hasTargetAdditions, targetContainment } from "./target-containment.ts";
+import { readTargetIdentifiers } from "./target-identifiers.ts";
 import { gitIdentity } from "./adapters/git/identity.ts";
-import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, rangeBranch, type PinnedHead } from "./pulls.ts";
+import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
+import { readLinkedIssues } from "./linked-issues.ts";
+import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
+import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
+import { REPORT_SUMMARY_BUDGET } from "./report-summary.ts";
+import { readCodeowners } from "./codeowners.ts";
+import { intersectingPulls, readPullContacts } from "./pull-contacts.ts";
+import { readContributions } from "./contributions.ts";
+import type { Contributions } from "./contributions.ts";
 import { parseArgs } from "./args.ts";
-import { impactIndex, parseImpact, unmatchedEntries, type ImpactIndex } from "./impact.ts";
+import { impactIndex, unmatchedEntries, type ImpactIndex } from "./impact.ts";
+import { parseImpact } from "./adapters/impact.ts";
 import { commentCommand } from "./comment.ts";
 import { runCli, type CommandContext } from "./adapters/output.ts";
 import { noMentions } from "./cell.ts";
@@ -33,21 +62,58 @@ import { systemClock, systemEnvironment, systemFiles } from "./adapters/system.t
 
 /** The host's files, clock and environment: the one place footprint builds these adapters. */
 const SYSTEM = { files: systemFiles(), clock: systemClock(), environment: systemEnvironment() };
+const retiredPublicationIssuer = SYSTEM.environment.get("FOOTPRINT_RETIRED_ISSUER") || undefined;
 
-async function defaultBase(): Promise<string | null> {
+// Parley resolves the invocation before running its handler. Share the pinned base and
+// target so a ref moving between those phases cannot make the receipt describe another tree.
+const comparisonPins = new Map<string, Promise<CommitId | null>>();
+
+function pinComparisonRef(git: GitIdentityPort, ref: string): Promise<CommitId | null> {
+  const pinned = comparisonPins.get(ref);
+  if (pinned !== undefined) return pinned;
+  const next = git.resolve(ref);
+  comparisonPins.set(ref, next);
+  return next;
+}
+
+const targetPins = new Map<string, Promise<PinnedHead>>();
+
+function pinTarget(git: GitIdentityPort, ref: string): Promise<PinnedHead> {
+  const previous = targetPins.get(ref);
+  if (previous !== undefined) return previous;
+  const target = (async () => {
+    const symbolic = await git.symbolicRef(ref);
+    return { ref, symbolic, commit: await pinComparisonRef(git, symbolic?.ref ?? ref) };
+  })();
+  targetPins.set(ref, target);
+  return target;
+}
+
+let defaultBaseChoice: Promise<string | null> | undefined;
+
+function defaultBase(): Promise<string | null> {
+  return defaultBaseChoice ??= detectDefaultBase();
+}
+
+async function detectDefaultBase(): Promise<string | null> {
   for (const ref of ["origin/main", "origin/master", "main", "master"]) {
     if (await $`git rev-parse --verify --quiet --end-of-options ${ref + "^{commit}"}`.quiet().nothrow().then((r) => r.exitCode === 0)) return ref;
   }
   return null;
 }
 
-const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--no-fetch]";
+const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch] [--no-registry]";
 
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
-  const parsed = parseArgs(args, ["--max-chars", "--impact"], ["--no-fetch"]);
+  const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
+  const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
+    return;
+  }
+  if (parsed.flags["--target"] === "") {
+    out.error({ code: "args.invalid", problem: "--target needs a nonempty revision", remedy: `usage: ${USAGE}` });
     return;
   }
   // The bound on the --human report (flyingrobots/footprint#59): GitHub's 65536 unless a caller
@@ -93,7 +159,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // below fails with git's own message.
   const ends = rangeEnds(range);
   const git = gitIdentity(ctx.cwd);
-  const baseId = await git.resolve(ends.base);
+  const targetRef = parsed.flags["--target"] ?? ends.base;
+  const targetPin = await pinTarget(git, targetRef);
+  const targetCommit = targetPin.commit;
+  const baseId = targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   const pinnedHead = await pinHead(git, ends.head);
   const headId = pinnedHead.commit;
   const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
@@ -110,12 +179,17 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // and the clone's .git/info/attributes, still apply, and with them diff.<driver>.binary for a
   // driver they name; so does core.useReplaceRefs. -z gives each path verbatim, a rename under its
   // new path.
-  const diff = await $`git -c core.attributesFile=/dev/null -c core.bigFileThreshold=512m diff --numstat -z -M -l1000 --diff-algorithm=myers --no-relative --no-ext-diff --no-textconv --ignore-submodules=none ${pinned}`.quiet().nothrow();
-  if (diff.exitCode !== 0) {
-    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${diff.exitCode}: ${diff.stderr.toString().trim() || "(no message)"}`, remedy: "pass a range git can resolve", remedyTarget: range });
+  const numstat = gitNumstat(ctx.cwd);
+  const diff = await numstat.numstat(pinned, false);
+  if ("exitCode" in diff) {
+    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${diff.exitCode}: ${diff.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
     return;
   }
-  const changes = parseNumstat(diff.text());
+  const { changes, ambiguous } = diff;
+  const whitespaceDiff = await numstat.numstat(pinned, true);
+  const whitespace = "exitCode" in whitespaceDiff
+    ? compareWhitespace(changes, null, ambiguous, "Git could not read numstat with whitespace and blank lines ignored.")
+    : compareWhitespace(changes, whitespaceDiff.changes, new Set([...ambiguous, ...whitespaceDiff.ambiguous]));
   const head = headId ?? ends.head;
   const baseRef = await rangeBase(ctx.cwd, pinned);
 
@@ -146,9 +220,30 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
-  const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements));
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut);
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, files: changes, sections });
+  const persistedFormats = await measurePersistedFormats(changes, hunkRange, hunkGit, graft, ambiguous).finally(() => {
+    const cleanup = graft?.dispose() ?? null;
+    if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
+  });
+  const persistedMarkdown = renderPersistedFormats(persistedFormats);
+  const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
+  const dependencyInputs = "code" in hunkRange
+    ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
+    : await gitDependencyInputs(hunkGit).changedDependencies(changes, hunkRange.base, hunkRange.head, ambiguous);
+  const hasRegistryEvidence = dependencyInputs.dependencies.length + dependencyInputs.unavailableManifests.length > 0;
+  const registryBudget = hasRegistryEvidence ? Math.min(4096, Math.floor(maxChars / 5)) : 0;
+  const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
+  const configurationBudget = configuration === undefined ? 0 : 2048;
+  const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
+  const containment = await targetContainment(
+    hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
+  );
+  const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements), changes);
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, {
+    source: hunkPlacements,
+    markdown: markdownPlacements,
+    config: configPlacements,
+  }, whitespace, moves, { head: headId, evaluatedAt });
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
@@ -165,7 +260,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
   const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
-  const surface = await attachCallSites(graftSurface, ctx.cwd);
+  const surface = await attachCallSites(graftSurface, ctx.cwd, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
     const symbols = surfaceSymbols(surface.surface).length;
@@ -191,10 +286,27 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastMarkdown = blastRadius(surface, unanalysed, blastBudget(compositionLength, landingMarkdown.length, maxChars), BLAST_LIMITS, impact);
+  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
+  const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
+  const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
+  const contributionBase = sites.length === 0 || baseId === null || headId === null
+    ? null
+    : ends.threeDot ? baseRef : await rangeBase(ctx.cwd, baseId + "..." + headId);
+  let contributions: Contributions | undefined;
+  if (sites.length > 0) {
+    contributions = contributionBase?.ok === true
+      ? await readContributions(hunkGit, { readText: (path) => SYSTEM.files.readText(join(ctx.cwd, path)) },
+        contributionBase.ref, sites.map((row) => row.site))
+      : { baseCommit: null, files: new Map(), unavailable: {
+        code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
+      } };
+  }
+  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment, composition.added)
+    ? await readTargetIdentifiers(hunkGit, git, { ...targetPin, commit: targetCommit }, graftSurface)
+    : undefined;
+  const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions, targetIdentifiers);
   if (impact !== undefined) {
-    const rows = surface.available && surface.surface.callSiteScan.available ? surfaceCallSiteRows(surface.surface) : [];
-    const unmatched = unmatchedEntries(impact, rows);
+    const unmatched = unmatchedEntries(impact, sites);
     if (unmatched.length > 0) {
       out.warning({
         code: "impact.unmatched",
@@ -203,12 +315,82 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       });
     }
   }
-  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, markdown: blastMarkdown });
+  out.result({ kind: "blast_radius", range, exports: surface, unanalysed, codeowners,
+    ...(contributions === undefined ? {} : { contributions }),
+    ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
-  // Cross-pull-request overlap: the fourth result in the same run, after the blast radius.
+  // Cross-pull-request overlap follows the blast radius and applicable additional results.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const overlap = await crossPullRequest(ctx, git, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
-  out.result({ kind: "overlap", range, overlap, markdown: renderOverlap(overlap, OVERLAP_BUDGET) });
+  const allowance = remoteAllowance();
+  const gh = ghFor(ctx.cwd, allowance);
+  const departingNames = graftSurface.available
+    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
+  const { overlap, revertScenarios, newUses } = await crossPullRequest(
+    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
+    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
+  );
+  const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
+  const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
+    .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
+  const merged = await mergedTarget(
+    mergedHistoryGit(ctx.cwd), gh, targetBase?.ok ? targetBase.ref : null, targetCommit, targetRef, paths,
+    async (repo) => {
+      const symbolic = targetPin.symbolic;
+      if (symbolic === null || symbolic.kind === "other") return null;
+      const branch = await rangeBranch(symbolic, await pullSourceFor(repo, git), git);
+      return branch.upstreamBranch ?? branch.branch ??
+        { code: "gh.target_unconfirmed", reason: "The named target could not be tied to the GitHub repository used for the lookup." };
+    },
+    ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
+  );
+  const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
+  if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
+  const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
+  const timeline = gh === null ? undefined : await readPullTimeline((number) => gh.remote.pullIssueLinks(number), overlap, merged, evaluatedAt);
+  const contactInputs = intersectingPulls(overlap, merged);
+  const contacts = gh === null || contactInputs.length === 0 ? undefined : await readPullContacts({
+    async pullRoles(number) {
+      const metadata = await gh.remote.pullIssueLinks(number);
+      if ("code" in metadata) return metadata;
+      return metadata.roles ?? { code: "gh.pull_roles_unavailable", reason: "GitHub did not supply pull request authorship and review requests." };
+    },
+  }, await readCodeowners(hunkGit, baseId, contactInputs.flatMap(({ sharedPaths }) => sharedPaths)), contactInputs);
+  let issueMentions: IssueMentionSearch | undefined;
+  if (gh !== null && changes.length > 0) {
+    const repo = await gh.repository();
+    if ("code" in repo) {
+      issueMentions = { status: "unavailable", terms: [], reason: repo };
+    } else {
+      const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
+        ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
+        reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
+      };
+    }
+  }
+  if (hasRegistryEvidence) {
+    const registry = parsed.flags["--no-registry"] === undefined ? dependencyRegistry(allowance) : null;
+    const evidence = await readDependencyRegistry(dependencyInputs, registry);
+    out.result({ kind: "dependency_registry", range, evidence, markdown: renderDependencyRegistry(evidence, registryBudget) });
+  }
+  if (configuration !== undefined) out.result({
+    kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
+  });
+  if (revertScenarios !== undefined) {
+    out.result({ kind: "revert_scenarios", range, scenarios: revertScenarios, markdown: renderRevertScenarios(revertScenarios) });
+  }
+  if (persistedFormats !== undefined) {
+    out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
+  }
+  out.result({ kind: "overlap", range, overlap, merged,
+    ...(linked === undefined ? {} : { linked }),
+    ...(issueMentions === undefined ? {} : { issueMentions }),
+    ...(timeline === undefined ? {} : { timeline }),
+    ...(contacts === undefined ? {} : { contacts }),
+    ...(newUses === undefined ? {} : { newUses }),
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2),
+      merged, linked, issueMentions, contacts, timeline, newUses) });
 }
 
 /**
@@ -219,25 +401,38 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 async function crossPullRequest(
   ctx: CommandContext,
   git: GitIdentityPort,
+  gh: GhPort | null,
   changed: readonly string[],
   headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
-  mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
-): Promise<Overlap> {
+  departingNames: readonly string[],
+  mergeOpts: {
+    readonly baseTip: string | null;
+    readonly targetTip: string | null;
+    readonly explicitTarget: boolean;
+    readonly fetch: boolean;
+  },
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses }> {
   const out = ctx.out;
-  // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
-  const ghAt = resolveGh();
-  if (ghAt === null) {
-    out.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
-    return unavailableOverlap("gh.not_found", "gh is not installed or not on PATH");
+  const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
+  const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
+  async function withoutWaves(overlap: Overlap): Promise<{ overlap: Overlap; revertScenarios?: RevertScenarios }> {
+    if (!mergeOpts.explicitTarget || overlap.available) return { overlap };
+    const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch });
+    const revertScenarios = await measureReverts(runner, revertTarget, mine, [], (number) => pullSide({ number }), [], overlap.reason);
+    return { overlap, revertScenarios };
   }
-  const gh = ghCli(ghAt, ctx.cwd);
+  // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
+  if (gh === null) {
+    out.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
+    return withoutWaves(unavailableOverlap("gh.not_found", "gh is not installed or not on PATH"));
+  }
   const pulls = await listOpenPullRequests(gh);
   if (isFailure(pulls)) {
     out.step("cross-pull-request overlap unavailable", `gh resolved but could not list the open pull requests (${pulls.code}); the result states the limitation rather than omitting the section`);
     out.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedyTarget: gh.location });
-    return unavailableOverlap(pulls.code, pulls.reason);
+    return withoutWaves(unavailableOverlap(pulls.code, pulls.reason));
   }
   const source = await pullSource(gh, git);
   const branch = await rangeBranch(headRef.symbolic, source, git);
@@ -258,7 +453,7 @@ async function crossPullRequest(
   }
   const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
   // A head that moved between gh's two listings is never merged at its first commit (bot review of #98).
-  const sideOf = (n: number): Side | MergeResult => pullSide(byNumber.get(n) ?? { number: n });
+  const sideOf = (n: number) => pullSide(byNumber.get(n) ?? { number: n });
   const isSide = (s: Side | MergeResult): s is Side => "commit" in s;
   const involved = new Set([...fileLevel.conflicts.flatMap((c) => [c.a, c.b]), ...fileLevel.overlapping.map((o) => o.number)]);
   for (const n of [...involved].sort((x, y) => x - y)) {
@@ -293,22 +488,31 @@ async function crossPullRequest(
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the overlap result is unaffected" });
   }
-  const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>
-    !isSide(a) ? a : !isSide(b) ? b : runner.merge(a, b);
-  const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
-  const edges = new Map<string, MergeResult>();
-  for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), sideOf(c.b)));
-  const overlapping = new Map<number, MergeResult>();
-  for (const o of fileLevel.overlapping) {
-    overlapping.set(o.number, mine === null ? notRun("this change's head is not a commit") : await mergeOf(mine, sideOf(o.number)));
-  }
-  const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
+  const pairs: MergePair[] = [];
+  const queue = (a: Side | MergeResult, b: Side | MergeResult): number | MergeResult => {
+    if (!isSide(a)) return a;
+    if (!isSide(b)) return b;
+    return pairs.push({ a, b }) - 1;
+  };
+  const edgeWork = fileLevel.conflicts.map((c) => [edgeKey(c.a, c.b), queue(sideOf(c.a), sideOf(c.b))] as const);
+  const overlappingWork = fileLevel.overlapping.map((o) => [o.number,
+    mine === null ? notRun("this change's head is not a commit") : queue(mine, sideOf(o.number)),
+  ] as const);
+  const baseWork = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : queue({ commit: mergeOpts.baseTip }, mine);
+  const answers = await runner.mergeMany(pairs);
+  const answer = (request: number | MergeResult): MergeResult => typeof request === "number"
+    ? answers[request] ?? notRun("missing merge result") : request;
+  const edges = new Map(edgeWork.map(([key, request]) => [key, answer(request)]));
+  const overlapping = new Map(overlappingWork.map(([number, request]) => [number, answer(request)]));
+  const base = answer(baseWork);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges });
+  const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
+  const result = { overlap, ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
-    `git merge-tree --write-tree on each pair of heads and on this change's head and its base's tip; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} merges, each stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
+    `git merge-tree --write-tree --stdin on pairs of heads, grouped by merge base; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} pair attempts, each batch stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
   );
   const counted = (lv: string) => overlap.conflicts.filter((c) => c.symbolLevel.level === lv).length;
   if (symbols !== undefined) out.step(
@@ -323,7 +527,13 @@ async function crossPullRequest(
   if (overlap.truncated) {
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
-  return overlap;
+  if (self === null && !mergeOpts.explicitTarget) return result;
+  const revertSubject = mine === null || self === null ? mine : { ...mine, pr: self };
+  const revertScenarios = await measureReverts(
+    runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
+    overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
+  );
+  return { ...result, revertScenarios };
 }
 
 /**
@@ -335,41 +545,47 @@ async function crossPullRequest(
 async function resolved(args: string[], command: string): Promise<Record<string, unknown>> {
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   const flags = parsed.ok ? parsed.flags : {};
   if (command === "comment") {
-    return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null };
+    return { command, pull_request: parsed.ok ? parsed.positionals[0] ?? null : null, report: flags["--report"] ?? null, change: flags["--change"] ?? null, reason: flags["--reason"] ?? null, remarks: flags["--remarks"] ?? null,
+      ...(retiredPublicationIssuer === undefined ? {} : { retired_publication_issuer: retiredPublicationIssuer }),
+    };
   }
   const given = (parsed.ok ? parsed.positionals[0] : args.find((a) => !a.startsWith("-"))) ?? null;
   const spec = given ?? (await defaultBase());
   const range = spec === null ? null : spec.includes("..") ? spec : `${spec}...HEAD`;
   const ends = range === null ? null : rangeEnds(range);
   const git = gitIdentity(".");
+  const targetRef = flags["--target"] ?? ends?.base ?? null;
+  const targetCommit = targetRef === null || targetRef === "" ? null : (await pinTarget(git, targetRef)).commit;
+  const baseCommit = ends === null ? null : targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: ends === null ? null : await git.resolve(ends.base), head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
     ...(flags["--no-fetch"] === undefined ? {} : { no_fetch: true }),
+    ...(flags["--no-registry"] === undefined ? {} : { no_registry: true }),
   };
 }
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
-  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact"], command === "comment" ? [] : ["--no-fetch"]);
+  const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
   return path === undefined ? [] : [{ path }];
 }
 
 /** gh where it is installed, run in `cwd`; null when it is not on PATH. */
-function ghFor(cwd: string): GhPort | null {
+function ghFor(cwd: string, allowance?: RemoteAllowance): GhPort | null {
   const at = resolveGh();
-  return at === null ? null : ghCli(at, cwd);
+  return at === null ? null : ghCli(at, cwd, allowance === undefined ? {} : { allowance });
 }
 
 const status = await runCli(process.argv.slice(2), {
   footprint,
-  comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd) }),
+  comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd), retiredPublicationIssuer }),
 }, { resolved, inputs });
 process.exit(status);

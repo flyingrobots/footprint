@@ -48,8 +48,8 @@ export interface GitPort {
   changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure>;
   /** The zero-context hunks of one file change, with ranges on both sides. */
   diffHunks(base: CommitId, head: CommitId, change: FileChange): Promise<readonly DiffHunk[] | Failure>;
-  /** A file's content at a commit; null when the commit has no such file. */
-  readFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  /** A committed file, optionally refused before content is read when it exceeds maxBytes. */
+  readFile(commit: CommitId, path: string, maxBytes?: number): Promise<string | null | Failure>;
   /** Every tracked path of the working tree, or null when the index cannot be read. */
   trackedFiles(): Promise<readonly string[] | null>;
   /** The branch HEAD is on, or null when it is detached. */
@@ -59,8 +59,64 @@ export interface GitPort {
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
 }
 
+export type NumstatEvidence =
+  | { readonly changes: readonly FileChange[]; readonly ambiguous: ReadonlySet<string> }
+  | { readonly exitCode: number; readonly detail: string };
+
+export interface NumstatGitPort {
+  numstat(range: string, ignoreWhitespace: boolean): Promise<NumstatEvidence>;
+}
+
 /** Git reads needed to pin a range and identify its pull request branch. */
 export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;
 
 /** Git reads needed to place source hunks against an outline. */
 export type HunkGitPort = Pick<GitPort, "diffHunks" | "readFile">;
+
+export interface TargetIdentifierGitPort {
+  /** Pinned tree files that contain any requested literal, before whole-word filtering. */
+  targetCandidatePaths(commit: CommitId, symbols: readonly string[]): Promise<readonly string[] | Failure>;
+  /** Decode a regular pinned blob, or identify it as binary from its bytes. */
+  readTargetText(commit: CommitId, path: string, maxBytes: number): Promise<string | { readonly binary: true } | Failure>;
+}
+
+export interface GitContributor {
+  readonly commit: CommitId;
+  readonly name: string;
+  readonly bot: boolean;
+}
+
+export interface ContributionGitPort extends Pick<GitPort, "readFile"> {
+  shallowHistory(): Promise<boolean | Failure>;
+  /** Text hunks from the pinned base to the tracked working file used by the lexical scan. */
+  workingHunks(base: CommitId, path: string, previousPath?: string): Promise<readonly DiffHunk[] | Failure>;
+  workingRenames(base: CommitId): Promise<ReadonlyMap<string, string> | Failure>;
+  /** Candidate introductions returned by Git's rename-following path history. */
+  fileIntroductions(base: CommitId, path: string, limit: number): Promise<readonly GitContributor[] | Failure>;
+  /** Attribution at base-file coordinates after ignoring the listed commits. */
+  blameLines(base: CommitId, path: string, lines: readonly number[], ignored: readonly CommitId[]): Promise<ReadonlyMap<number, GitContributor | null> | Failure>;
+}
+
+/** One commit on the target's first-parent history that changed the path. */
+export interface PathHistoryEntry {
+  readonly commit: CommitId;
+  readonly firstParent: CommitId | null;
+  readonly pullRequest: number | null;
+}
+
+export interface TargetGitPort extends Pick<HunkGitPort, "diffHunks"> {
+  /** A regular file as byte-preserving text for line comparison, or null for an absent path. */
+  readComparableFile(commit: CommitId, path: string, maxBytes?: number): Promise<string | null | Failure>;
+  /** At most limit first-parent path changes, most recent first. */
+  recentPathHistory(commit: CommitId, file: FileChange, limit: number): Promise<readonly PathHistoryEntry[] | Failure>;
+}
+
+export interface TargetHistory {
+  readonly entries: readonly { readonly commit: CommitId; readonly sharedFiles: readonly string[] }[];
+  readonly scanLimited: boolean;
+}
+
+export interface MergedHistoryGit {
+  history(base: CommitId, target: CommitId, paths: readonly string[]): Promise<TargetHistory | Failure>;
+  hasIntegrationCommit(base: CommitId, target: CommitId, source: CommitId, integration: CommitId): Promise<boolean | Failure>;
+}

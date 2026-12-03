@@ -10,7 +10,8 @@
 // (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
 import { $ } from "bun";
-import { SCAN_METHOD, scanCallSites, sitesFor, type CallSiteScan } from "./callsites.ts";
+import { classify } from "./classify.ts";
+import { SCAN_METHOD, scanCallSites, sitesFor, trackedFiles, type CallSiteScan } from "./callsites.ts";
 import {
   MITIGATION_RULE,
   SYSTEM_RULE,
@@ -20,6 +21,8 @@ import {
   systemCounts,
   type AssignedCallSite,
   type SystemRow,
+  workspaceSystems,
+  type WorkspaceLayout,
 } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { GraftPort } from "./ports/index.ts";
@@ -60,6 +63,7 @@ export interface ExportSurface {
   readonly semverImpact: string | null;
   /** How the call sites on the symbols above were found, or that they were not looked for. */
   readonly callSiteScan: CallSiteScan;
+  readonly workspace?: WorkspaceLayout;
 }
 
 export type Exports =
@@ -120,14 +124,16 @@ export function rangeEnds(range: string): { base: string; head: string; threeDot
  * the stated reason rather than a column of zeroes. An unavailable surface has no symbol to look
  * up and passes through untouched.
  */
-export function withCallSites(exports: Exports, scan: CallSiteScan): Exports {
+export function withCallSites(exports: Exports, scan: CallSiteScan, workspace?: WorkspaceLayout): Exports {
   if (!exports.available) return exports;
+  const labels = scan.available && workspace !== undefined && workspace.packages.length > 0
+    ? workspaceSystems(scan.sites.values(), workspace.packages) : undefined;
   const attach = (s: ExportedSymbol): ExportedSymbol => {
     const sites = sitesFor(scan, s.symbol);
     // The system and the mitigation are attached here, not in the scan, because the mitigation
     // reads the symbol's declaring file and the scan is per *name*: two symbols sharing a name
     // share one site list and can honestly carry different mitigations for the same `file:line`.
-    return sites === null ? s : { ...s, callSites: sites.map((site) => assignCallSite(s.file, site)) };
+    return sites === null ? s : { ...s, callSites: sites.map((site) => assignCallSite(s.file, site, labels?.get(site.file))) };
   };
   const s = exports.surface;
   return {
@@ -138,6 +144,7 @@ export function withCallSites(exports: Exports, scan: CallSiteScan): Exports {
       removed: s.removed.map(attach),
       signatureChanged: s.signatureChanged.map(attach),
       callSiteScan: scan,
+      ...(workspace === undefined ? {} : { workspace }),
     },
   };
 }
@@ -145,6 +152,32 @@ export function withCallSites(exports: Exports, scan: CallSiteScan): Exports {
 /** Every symbol the surface names, in the order the result lists them. */
 export function surfaceSymbols(surface: ExportSurface): readonly ExportedSymbol[] {
   return [...surface.added, ...surface.removed, ...surface.signatureChanged];
+}
+
+/** Partition the observed lexical rows by file classification, including declaring files. */
+export function callSiteCounts(sites: readonly AssignedCallSite[]): { test: number; nonTest: number } {
+  const test = sites.filter(({ file }) => classify(file) === "test").length;
+  return { test, nonTest: sites.length - test };
+}
+
+export function addedExportMentions(surface: ExportSurface) {
+  if (surface.added.length === 0) return undefined;
+  const scan = surface.callSiteScan;
+  const symbols = surface.added.flatMap(({ symbol, file, callSites }) => {
+    if (callSites === undefined) return [];
+    let testLines = 0;
+    let nonTestLines = 0;
+    for (const site of callSites) {
+      if (site.file === file) continue;
+      if (site.mitigationBasis === "test_file") testLines += 1;
+      else nonTestLines += 1;
+    }
+    return [{ symbol, file, testLines, nonTestLines }];
+  });
+  const status = !scan.available || symbols.length === 0 ? "unavailable"
+    : scan.skipped.unreadable > 0 || symbols.length !== surface.added.length ? "partial"
+    : "available";
+  return { status, symbols };
 }
 
 /**
@@ -164,10 +197,16 @@ export function surfaceCallSiteRows(surface: ExportSurface): readonly SystemRow[
  * Run the scan for a surface's symbols and attach it. The one impure step: it reads the tracked
  * files of the working tree. An unavailable surface is returned unchanged and no tree is read.
  */
-export async function attachCallSites(exports: Exports, repo: string): Promise<Exports> {
+export async function attachCallSites(
+  exports: Exports, repo: string, readWorkspace?: (paths: readonly string[]) => Promise<WorkspaceLayout>,
+): Promise<Exports> {
   if (!exports.available) return exports;
-  const scan = await scanCallSites(repo, surfaceSymbols(exports.surface).map((s) => s.symbol));
-  return withCallSites(exports, scan);
+  const symbols = surfaceSymbols(exports.surface).map((s) => s.symbol);
+  if (readWorkspace === undefined || symbols.length === 0) return withCallSites(exports, await scanCallSites(repo, symbols));
+  const paths = await trackedFiles(repo);
+  const scan = await scanCallSites(repo, symbols, paths);
+  const workspace = paths === null ? undefined : await readWorkspace(paths);
+  return withCallSites(exports, scan, workspace);
 }
 
 /**

@@ -1,13 +1,21 @@
 # Cross-pull-request overlap
 
+A visible callout names open pull requests whose text merges conflict with the evaluated change,
+whose symbol overlap remains possible without a text merge result, or whose edges put them in an
+earlier proposed wave. The callout shows a bounded set of pull requests and shared paths. When a
+team wants to preserve an ordering across branches in the same repository, it can use a GitHub
+stack. Auto-merge for a stacked pull request waits for every pull request below it to meet the
+merge requirements. [GitHub stack auto-merge](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests#auto-merge)
+
 Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. footprint answers three questions in one run, as the fourth result beside the
-composition, the landing plan and the blast radius:
+merge fails. The overlap result follows the composition, landing plan, blast radius and any
+applicable additional results. It answers four questions:
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
    that forces one.
 3. **What is stacked above and below this pull request?** From the listed branch links.
+4. **Which merged pull requests touched the same paths on the target?** From Git history and GitHub associations.
 
 It reports. It does not change a branch, does not rebase anything, and is not a gate. It never
 writes to the clone: the merges it runs, and the pull request heads it fetches for them, live in a
@@ -22,7 +30,7 @@ scratch repository footprint owns ([where merges run](#where-merges-run)).
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
 | The top-level symbols of that file at each end | `graft read outline <file> --json`, its jump table |
-| Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --name-only --no-messages -z <a> <b>`; see [Merge results](#merge-results) |
+| Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --stdin`; see [Merge results](#merge-results) |
 | A pull request head **not in the local clone** | `git fetch --quiet --no-tags --no-write-fetch-head <source> +refs/pull/<n>/head:refs/footprint/pull/<n>` in the scratch repository, the source being the repository gh lists ([fetching](#merge-results)), unless `--no-fetch` |
 | The same two facts for a pull request whose head or base commit is still **not in the local clone** | `gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>` (merge base and per-file patch) and `gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>` at the merge base and the head; see [Commits the clone lacks](#commits-the-clone-lacks) |
 
@@ -36,6 +44,33 @@ heads ([merge results](#merge-results)), and the edge is compared at the
 [symbol level](#the-symbol-level), file by file. A file-level overlap is a reason to look; a
 symbol-level one is a sharper reason; a conflicted merge says git will stop on those paths. A
 clean merge is textual evidence only: it does not say the two changes work together.
+
+## Merged pull requests on the target
+
+Footprint pins the target to the left endpoint of the range or to the separate
+`--target` ref. It finds the merge base of that commit and the candidate head.
+A first-parent Git log after that base supplies paths changed against each commit’s first parent.
+Footprint keeps exact path matches. Both names
+of a candidate rename can match. The path lookup includes only literal names.
+
+The GitHub commit association supplies the pull request number. Footprint retains
+merged associations for the selected repository. For a named branch, it also verifies
+the destination branch, resolving an upstream alias to its configured branch name. If
+it cannot connect a named target to the repository, coverage is unavailable. For a raw
+commit or tag, it reports the recorded destination in each row because a snapshot has
+no single destination branch. The integration commit must be on the same
+first-parent history after the merge base. A rebase can associate several commits
+with the same pull request, so their paths combine in one row. A direct push with
+an empty association contributes no row.
+[GitHub commit associations](https://docs.github.com/en/rest/commits/commits#list-pull-requests-associated-with-a-commit)
+
+The Git path scan reads at most 1025 records and filters out descendant-only changes
+before applying the limit of 64 matches. Footprint uses the same
+32-call GitHub budget as the open-PR symbol analysis. That analysis runs first.
+A rate limit ends further API requests. Verifying a rebase integration point
+checks at most the first 1025 entries in the target's first-parent range.
+When a limit or failure leaves evidence incomplete, the report keeps the verified
+rows and shows the limitation.
 
 ## Stacked pull requests
 
@@ -212,16 +247,11 @@ stopped after 20 seconds (`REMOTE_TIMEOUT_MS`), cached by request, and none afte
 
 The symbol level says which top-level symbols two pull requests touch in a shared file. It cannot
 say whether git would conflict, and on two real repositories it left 173 of 175 shared-file edges
-undetermined (flyingrobots/footprint#79). So footprint asks git (flyingrobots/footprint#80):
-
-```text
-git --attr-source=<merge base of a and b> -c core.attributesFile=/dev/null \
-  merge-tree --write-tree --name-only --no-messages -z <a> <b>
-```
-
-It performs the three-way merge without a checkout or the index and names the conflicted paths.
-It runs in footprint's scratch repository, with no user configuration
-([where merges run](#where-merges-run)). It runs on:
+undetermined (flyingrobots/footprint#79). Footprint asks Git for the three-way merge and
+conflicted paths (flyingrobots/footprint#80). `@git-stunts/plumbing` runs
+`git merge-tree --write-tree --stdin` in an isolated session using the scratch object store.
+Pairs with the same merge base share a process and that base supplies the committed
+attributes (flyingrobots/footprint#105). Footprint checks:
 
 - **every edge**, the two pull requests' heads: the edge's `merge`;
 - **every overlapping pull request**, against this change's head: the entry's `merge`;
@@ -240,13 +270,13 @@ The `unavailable` codes:
 | Code | When |
 | --- | --- |
 | `merge.not_run` | the merge was not attempted: no head commit for this change, or none for its base |
-| `merge.budget_spent` | this run's merges are spent (300, `MERGE_BUDGET` in `src/mergetree.ts`) |
-| `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree`, or no `--attr-source` |
-| `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1, or the two commits have no common commit; the reason carries git's message. A missing object also removes the scratch repository, which the next run rebuilds |
+| `merge.budget_spent` | this run's merges are spent (300 pair attempts) |
+| `git.merge_tree_unsupported` | isolated merge sessions require Git 2.43 or later |
+| `git.merge_tree_failed` | the batch failed, or the two commits have no common commit. The reason carries Git's message when available. A missing object also removes the scratch repository, which the next run rebuilds |
 | `merge.scratch_failed` | the scratch repository could not be created or pointed at the clone, or something footprint did not make sits at its path; the reason says why |
 | `git.partial_clone` | the clone is a partial clone, so blobs a merge reads are missing, and reading them would fetch them into the clone; a full clone makes them available |
 | `git.shallow_clone` | the clone is shallow, so the history a merge base needs is missing; `git fetch --unshallow` (in actions/checkout, `fetch-depth: 0`) makes it available |
-| `git.timeout` | a merge (10 s) or a fetch (30 s) did not answer and was stopped |
+| `git.timeout` | a merge batch (10 s) or a fetch (30 s) did not answer and was stopped |
 | `git.head_missing` | a head is not in the clone and was not fetched: `--no-fetch`, the fetch budget (100) spent, or gh reported no head; the reason names the `git fetch <source> pull/<n>/head` to run |
 | `git.fetch_failed` | `git fetch` failed; the reason carries git's first line |
 | `git.head_moved` | the fetched `refs/pull/<n>/head` is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see. The fetched ref is deleted |
@@ -280,8 +310,9 @@ flyingrobots/footprint#80, into the scratch repository:
 The clone is not written. `--no-fetch` turns fetching off, and such an edge is `unavailable` with
 the command to run.
 `mergeAnalysis` on the result records `fetch`, `mergesRun`, `mergeBudget`, `mergeTimeoutMs`,
-`fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each pair is merged once
-per run, however often it is asked for.
+`fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each ordinary pair is attempted at most once per run, however often
+it is requested. The budget counts pairs. The timeout applies to each batch and separately
+to each checkpoint merge.
 
 **Waves.** A `conflicted` edge separates waves and a `clean` one does not. With no merge result
 (`unavailable`), the symbol level decides, as the decision below describes.
@@ -309,10 +340,12 @@ repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
   reported as `merge.scratch_failed` for every later merge in that run, and made again on the
   next. Half-made `.new-*` directories older than an hour are swept.
 - **Objects.** Its `objects/info/alternates` names the clone's object store, so nothing is copied.
-  Fetched heads, and the trees `merge-tree` writes, are its own objects.
+  Fetched heads and merged trees are its own objects. Plumbing's private session directory
+  uses that object store and is removed when the batch ends.
 - **No user configuration.** Every merge runs with no `GIT_*` variable from the caller,
   `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1` and
-  `core.attributesFile=/dev/null`.
+  private Git configuration that disables personal attribute files. Revert checkpoints
+  use footprint's own isolated scratch Git configuration.
 - **The repository's attributes.** `--attr-source` reads `.gitattributes` from the two commits'
   merge base: the repository's committed merge rules apply, and nobody's checkout or personal
   attributes do.
@@ -441,4 +474,39 @@ per message, one ledger for the messages.
 
 ## Reading it
 
-The JSON Lines result is `footprint.overlap` 2.4.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-240).
+The open issue search looks for changed paths and changed exported names in GitHub Search.
+Footprint checks each returned candidate's title and body for the literal path or the whole-word
+identifier. Common symbols show GitHub's candidate count. The scan uses at most 12 searches
+and shares the run's remote budget. Search rate limits and incomplete results remain visible.
+
+The linked issues fold lists issues mentioned by the evaluated pull request or a pull request
+that shares a changed path. Footprint combines GitHub's closing references and issue links in
+the body HTML rendered by GitHub, then merges references that resolve to the same issue. Each row shows its source pull requests,
+issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
+failures and budget limits appear as unavailable evidence.
+
+When the branch listing verifies a stack, the report includes a Git graph of its branch
+links and highlights the evaluated pull request. Pull request numbers label the branches. The diagram uses a schematic base node.
+A separate figure can show proposed conflict-wave groups when a stack graph is present.
+The wave groups carry no required order. A listing with no verified order leaves out the graph.
+
+The pull request roles fold lists PR authors, requested reviewers and declared owners of
+shared files for overlapping, stacked and recently merged pull requests. Authors and review
+requests come from GitHub. Declared owners come from CODEOWNERS at the pinned comparison
+base. Team names are labeled and GitHub mentions are suppressed.
+
+The intersecting work timeline charts each measured pull request from its GitHub opening
+time to its merge time or the saved evaluation time. Lifetimes retain seconds so a
+same-minute merge stays visible. The axis displays minutes in the viewer’s time zone. The chart passes epoch milliseconds to Mermaid. A table gives the displayed merges’ exact UTC endpoints. The Stack order section uses Mermaid's `after` for branch dependencies.
+The ordering markers leave the measured lifetime bars in place and use a separate marker for the evaluated pull request. The report accounts for
+unavailable dates and measured pull requests omitted for space.
+
+Footprint also scans added lines from open PR patches for names of exports this change removes
+or re-signs. Each whole-word match names the PR and head-side path and line. Those are lexical
+mentions, which can appear in code, comments or strings. When the final listing confirms the evaluated PR’s head,
+a match separates its wave from the peer’s even when their changed paths are disjoint.
+The scan requests up to eight patches and accepts up to 256 KiB per patch. The report names
+listed PRs for which evidence was unavailable or incomplete. A listing limit can leave other
+PRs outside the scan.
+
+The JSON Lines result is `footprint.overlap` 2.10.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with neither shared paths nor added-line export name matches involving the evaluated PR labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-2100).

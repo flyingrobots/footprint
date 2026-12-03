@@ -6,7 +6,7 @@ export type { EnvironmentPort } from "./environment.ts";
 export type { FetchPort } from "./fetch.ts";
 export type { FileFailure, FilesPort } from "./files.ts";
 export type { GhFailure, GhPort, GhRepository, WrittenComment } from "./gh.ts";
-export type { BranchTracking, CommitId, GitIdentityPort, GitPort, GitRef, HunkGitPort, RemoteUrl } from "./git.ts";
+export type { BranchTracking, CommitId, ContributionGitPort, GitContributor, GitIdentityPort, GitPort, GitRef, HunkGitPort, MergedHistoryGit, PathHistoryEntry, RemoteUrl, TargetGitPort, TargetHistory, TargetIdentifierGitPort } from "./git.ts";
 export type { GraftPort } from "./graft.ts";
 export type { MergesPort } from "./merges.ts";
 export type { FetchCounts, MergeAnalysis, MergeCounts, MergeResult, MergeUnavailableCode, Side } from "../merge.ts";

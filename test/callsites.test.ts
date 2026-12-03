@@ -25,8 +25,8 @@ import {
   type CallSite,
   type CallSiteScan,
 } from "../src/callsites.ts";
-import { withCallSites, type ExportSurface, type Exports } from "../src/exports.ts";
-import { parseExportSurfaceText } from "../src/adapters/graft.ts";
+import { GRAFT_EXPORTS_CONTRACT, withCallSites, type ExportSurface, type Exports } from "../src/exports.ts";
+import { parseExportSurface, parseExportSurfaceText } from "../src/adapters/graft.ts";
 import { blastRadius } from "../src/render.ts";
 import type { UnsupportedLanguage } from "../src/languages.ts";
 import { exportsRecord, BLAST_RADIUS_SCHEMA, BLAST_RADIUS_TYPE } from "../src/adapters/output.ts";
@@ -96,6 +96,40 @@ function gitAdd(dir: string, paths: string[]): void {
   const r = Bun.spawnSync(["git", "add", "--", ...paths], { cwd: dir });
   if (r.exitCode !== 0) throw new Error(`git add failed: ${new TextDecoder().decode(r.stderr)}`);
 }
+
+test("added exports use the whole-word grep oracle outside their declaring file", async () => {
+  const dir = scratchRepo();
+  const paths = ["api.ts", "api.test.ts", "index.ts", "README.md"];
+  writeFileSync(join(dir, "api.ts"), "export const tested = 1;\nexport const reused = 1;\nexport const alone = 1;\nexport const defaultPort = 1;\n");
+  writeFileSync(join(dir, "api.test.ts"), "tested;\ntested;\n");
+  writeFileSync(join(dir, "index.ts"), 'export { reused } from "./api";\n');
+  writeFileSync(join(dir, "README.md"), "The defaultPort is configurable.\n");
+  gitAdd(dir, paths);
+  const names = ["tested", "reused", "alone", "defaultPort"];
+  const added = names.map((symbol) => ({ symbol, file: "api.ts" }));
+  const scan = await scanCallSites(dir, names);
+  const surface = { ...available(parseExportSurfaceText(SIGNATURE_CHANGE)), added, signatureChanged: [] };
+  const exports = withCallSites({ available: true, surface }, scan);
+  const counts = names.map((symbol) => {
+    const sites = [...grepOracle(symbol, dir)].filter((site) => !site.startsWith("api.ts:"));
+    const testLines = sites.filter((site) => site.startsWith("api.test.ts:")).length;
+    return { symbol, file: "api.ts", test_lines: testLines, non_test_lines: sites.length - testLines };
+  });
+  const record = exportsRecord("base..head", exports, []);
+  expect(validate(enveloped(record))).toBe(true);
+  expect(record.exports).toMatchObject({ added_export_mentions: { status: "available", symbols: counts } });
+  const report = blastRadius(exports);
+  expect(report).toContain("Added exports with no non-test matches outside their declaring files");
+  expect(report).toContain("| `tested` | `api.ts` | 2 |");
+  expect(report).toContain("| `alone` | `api.ts` | 0 |");
+  expect(report).not.toContain("| `reused` | `api.ts` | 0 |");
+  expect(report).not.toContain("| `defaultPort` | `api.ts` | 0 |");
+
+  unlinkSync(join(dir, "index.ts"));
+  const partial = withCallSites({ available: true, surface }, await scanCallSites(dir, names));
+  expect(exportsRecord("base..head", partial, []).exports).toMatchObject({ added_export_mentions: { status: "partial" } });
+  expect(blastRadius(partial)).not.toContain("Added exports with no non-test matches outside their declaring files");
+});
 
 describe("the call-site scan is a pure function over one file's text", () => {
   test("a whole-word occurrence is a call site and a substring is not", () => {
@@ -284,8 +318,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.1.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.1.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.7.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.7.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));
@@ -304,9 +338,31 @@ describe("the record carries the call sites", () => {
     ]);
     const dev = (ex.added as Array<Record<string, unknown>>).find((s) => s.symbol === "devDependencies")!;
     expect(dev.call_sites).toEqual([]);
+    expect(changed.call_site_counts).toEqual({ test: 1, non_test: 1 });
+    expect(dev.call_site_counts).toEqual({ test: 0, non_test: 0 });
+    const report = blastRadius(withSites);
+    expect(report).toContain("1 non-test / 1 test");
+    expect(report).toContain("0 non-test / 0 test");
   });
 
-  test("the call sites and the unanalysed languages ride the same 1.1.0 version side by side", () => {
+  test("a fixture that declares the export is still classified as a test file", () => {
+    const path = "test/fixtures/example.min.js";
+    const surface = parseExportSurface({
+      _schema: GRAFT_EXPORTS_CONTRACT, base: "a", head: "b", semverImpact: "minor", removed: [], changed: [],
+      added: [{ filePath: path, symbol: "forTest", kind: "function", signature: "forTest()" }],
+    });
+    const scan: CallSiteScan = {
+      available: true, filesScanned: 1, skipped: { binary: 0, unreadable: 0 },
+      sites: new Map([["forTest", [{ file: path, line: 1 }]]]),
+    };
+    const line: Record<string, unknown> = record(withCallSites(surface, scan));
+    expect(line.exports).toMatchObject({ added: [{
+      call_site_counts: { test: 1, non_test: 0 },
+      call_sites: [{ file: path, line: 1, mitigation_basis: "declaring_file" }],
+    }] });
+  });
+
+  test("call sites and unanalysed languages appear in the same blast-radius result", () => {
     const unanalysed: UnsupportedLanguage[] = [{ extension: ".hs", count: 2 }];
     const line = record(withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN), unanalysed) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));

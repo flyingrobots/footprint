@@ -8,11 +8,11 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 
 | Stream | Carries |
 | --- | --- |
-| stdout | The bootstrap line, four `result` lines — the composition, the landing plan, the blast radius, then the cross-pull-request overlap — and the `end` line. JSON Lines, always; nothing depends on a TTY. |
+| stdout | The bootstrap line, the result lines in the order described below, and the `end` line. JSON Lines, always; nothing depends on a TTY. |
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
-`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison found additions. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
+`--human` (alias `--humanize`) prints one Markdown report on success. It opens with `# Footprint` and Status and facts. Intersecting work and Blast radius follow. What it adds appears when the export comparison finds additions or a test name occurs only on added lines for its path. Evidence, Where it changed, and Landing complete the report. Open the folds for details and numbered captions.
 
 Save the report and use `footprint comment` to update the pull request's single report and append a Changelog row. [Pull-request comment workflow](../comment/README.md).
 
@@ -24,11 +24,12 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-Four result lines, in this order and in the same run: the composition, then the landing plan, then
-the blast radius, then the cross-pull-request overlap. One result type per message, each with its
-own schema and its own version.
+The composition, landing plan, and blast radius come first. Dependency registry evidence,
+configuration names, revert scenarios, and persisted-format signals follow when applicable,
+in that order. Cross-pull-request overlap completes the run. Each result type has its own schema
+and version.
 
-### `footprint.composition` 1.3.0
+### `footprint.composition` 1.7.0
 
 What the change touches, schema `schemas/footprint.composition.schema.json`:
 
@@ -41,7 +42,29 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
 | `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
-| `digest` | SHA-256 over the canonical JSON of the seven fields above, so two runs compare with one string |
+| `test_declarations` | Literal names found on changed lines of supported test files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
+| `whitespace` | Per-file and total differences between raw and whitespace-filtered numstat. Git compares the same range with `-w --ignore-blank-lines`. Binary files are inapplicable. Path changes, increased counts, and command failures leave the affected comparison unavailable. |
+| `moved_blocks` | Exact-text matches between removed and added hunk lines. Counts include each position once per side and list possible source paths with matching removals. Binaries, renames and copies are outside this comparison. The result records unavailable paths. |
+| `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
+| `digest` | SHA-256 over the canonical JSON of the evidence fields above, so two runs compare with one string |
+
+Test declaration detection applies to paths classified as test files. It scans JavaScript and
+TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
+`#[test]` and `proptest!` functions, and Python `def test_…` declarations.
+The JavaScript and TypeScript parser identifies call expressions with literal names. Names retain source spelling inside the quotes, including escapes.
+The added side uses the head path and Git line numbers. The removed side uses the base.
+A declaration whose body changed on the same line can appear on both sides. Test execution
+and coverage have their own evidence. The human report shows up to ten declarations and
+directs readers to the receipt for omitted entries and unavailable reads. It puts test names
+under **What it adds** when a name occurs only on the added side for its path or the export
+comparison reports additions. Otherwise it uses **Changed test declarations**.
+
+The target result reports `no_changes` for an empty range and `contained` when every path
+has matching evidence. One measured miss sets `not_contained`, and any unmeasured paths
+remain in `unavailable_files`. If evidence is missing and no measured path misses, the
+status is `unavailable`. The human report uses 🔁 Added lines found on target when
+the evidence is complete and the patch has an added line. The matching rule establishes
+ordered added-text presence and any separately measured whole-file deletions.
 
 Each entry in `hunk_placements.files` names the source file and, for a rename or copy, its
 `previous_path`. Each text hunk carries `base` and `head` ranges with `start` and `count` from
@@ -107,7 +130,7 @@ tracked separately. [Where it changed issue](https://github.com/flyingrobots/foo
 The receipt copy of the same line also carries `files` (the listing from `git diff --numstat`) and
 `markdown` (the composition's Markdown evidence, with its own caption numbering).
 
-### `footprint.landing` 1.0.0
+### `footprint.landing` 1.1.0
 
 How the change lands, schema `schemas/footprint.landing.schema.json`. The reference for what is
 read and how the guard rule is computed is [landing](../landing/README.md).
@@ -115,7 +138,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 | Field | Meaning |
 | --- | --- |
 | `range` | The git range compared, as given to `git diff` |
-| `before_merge.items` | One entry per before-merge rule that matched the changed-file list: `migration` (with its ordering constraint), `generated`, `regenerate`. Each carries the `paths` that matched and what it `says`. |
+| `before_merge.items` | An entry per matching before-merge rule: `migration`, `generated`, `regenerate`, or `contract`. Each carries the matching `paths` and what the rule `says`. |
 | `before_merge.guards` | The changed files matching the guard rule, each with its `kind`: `migration`, `flag` or `version` |
 | `before_merge.unguarded` | True when a changed file classifies as `source` and no changed file matches the guard rule. Path patterns only; an observation, never a verdict. |
 | `before_merge.unguarded_because` | Always stated: the guards found, that no source file changed, or the rule that found none |
@@ -128,7 +151,11 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.1.0
+### `footprint.blast_radius` 1.7.0
+
+When exports are added, `exports.added_export_mentions` carries the number of matching test and
+non-test lines for each added name outside its declaring file. Unreadable tracked files make
+the counts partial. An unavailable scan produces no counts.
 
 The export-surface diff and the call sites of every symbol in it, grouped by the system that
 contains them, the third result line of the run, after the landing plan (`schemas/footprint.blast_radius.schema.json`). What it lists, the graft
@@ -143,15 +170,20 @@ bound for the call-site scan is stated there too, under
 | `exports.available` | `false` when graft could not be resolved, failed, or answered under a contract version footprint does not read |
 | `exports.reason` | Present when `available` is `false`: `code` — one of `graft.not_resolved`, `graft.exports_failed`, `graft.output_unreadable`, `graft.schema_mismatch`, `range.unresolved` — and a `detail` to act on. The section is stated, never omitted. |
 | `exports.base`, `exports.head` | The refs passed to graft: the merge base for a three-dot range, the given base otherwise |
+| `target_identifier_matches` | Whole-word matches in the pinned target tree after complete added-line evidence. Includes the target commit, an optional GitHub repository for links, matches grouped by name, and scan limits or unavailable evidence. |
+| `contributions` | Git history at the pinned merge base. Each file carries `file_author` and rows with a working-tree `line`, its `base_line`, and the last `contributor`. An unavailable history carries the reason. |
 | `exports.added`, `exports.removed`, `exports.signature_changed` | The symbols, each with `symbol` and `file`, plus `kind` and `signature` when graft reported them, and `previous_signature` on a signature change. Sorted by file then symbol, so the digest follows the surface rather than graft's ordering. |
 | `<symbol>.call_sites` | Where that symbol's name occurs as a whole word in the tracked, non-binary files of the working tree: one entry per line, ordered by file then line. Each carries `file`, `line`, the `system` containing it, its `mitigation` and the `mitigation_basis` that derived it. Empty means the scan found none — a symbol nothing references is listed, never dropped. Absent means no scan ran, which `call_site_scan.reason` states. |
-| `exports.call_site_systems` | The grouping, with the rule named on it: `rule` is `path_prefix`, `rule_detail` and `mitigation_rule` state both rules in words, `unassigned` is the literal `(unassigned)`, and `systems` lists each system with its `call_sites` count, ordered by name with the unassigned group last. The counts sum to `counts.call_sites`. Present exactly when the scan ran. |
+| `<symbol>.call_site_counts` | Observed matching lines split between files classified as `test` and all other scanned files. Contains `test` and `non_test`, including explicit zeros. Their sum equals the length of `call_sites`. Declaring files follow the same classifier. |
+| `exports.call_site_systems` | The grouping, with the rule named on it: `rule` is `workspace_package_or_path_prefix` when a package was resolved and `path_prefix` otherwise. `rule_detail` and `mitigation_rule` state the rules in words, `unassigned` is the literal `(unassigned)`, and `systems` lists each system with its `call_sites` count, ordered by name with the unassigned group last. The counts sum to `counts.call_sites`. Present exactly when the scan ran. |
+| `exports.call_site_systems.unavailable_workspace_manifests` | Paths and reasons for tracked workspace manifests the run could not use. The list is present when there was an unavailable manifest. |
 | `exports.call_site_scan` | How the call sites were found: `method` is always `identifier_scan`, with `files_scanned` and `files_skipped` (`binary`, `unreadable`). `available: false` carries a `reason` — `scan.not_run` or `scan.ls_files_failed` — and then no symbol carries `call_sites` at all. |
 | `exports.counts` | `added`, `removed`, `signature_changed` — the lengths of those three lists — and `call_sites`, their call sites added up, present only when the scan ran |
 | `exports.semver_impact` | graft's own judgement, verbatim; `null` when it reported none. footprint derives no semver impact. |
 | `exports.contract` | The graft CLI contract that answered: `graft.cli.struct_exports` 1.0.0 |
 | `unanalysed_languages` | Changed source files in languages footprint does not recognise as one graft's grammars can parse, grouped by extension with a count. Present and empty when every changed file was in a supported language — never omitted. Independent of `exports`: a parse failure in a *supported* language is never counted here, because this is extension-only and does not depend on whether graft ran or what it returned. |
-| `digest` | SHA-256 over the canonical JSON of `range`, `exports` and `unanalysed_languages` |
+| `codeowners` | Ownership declarations from the pinned left endpoint. `available` includes the selected `source`, `base_commit` and one `files` row per unique matching file. Empty `owners` means the rules assigned no declared owner. `missing` means no file was found. `unavailable` carries a reason. |
+| `digest` | SHA-256 over the canonical JSON of `range`, `exports`, `unanalysed_languages` and `codeowners` when present |
 
 Every `symbol`, `kind` and `signature` is graft's, passed through unchanged. The `call_sites` are
 footprint's own conservative whole-word identifier scan — `grep -w`'s boundary, a letter, digit or
@@ -159,7 +191,7 @@ underscore in any script, over `git ls-files` — so they count the declaration 
 prose, and they miss dynamic dispatch and a re-export under another name. Both limits are printed
 under the list in the `--human` section. The receipt copy carries the `markdown` of this section.
 
-The blast-radius section of `--human` carries a `Call sites` column on the symbol table and, below
+The blast-radius section of `--human` carries an `Identifier matches` column split by file classification on the symbol table and, below
 it, one Markdown table per system — `| Symbol | Call site | Mitigation |` — in the same order as
 `call_site_systems.systems`. Inside a system it spells out up to twenty call sites per symbol and
 names the remainder in a sentence under the table, because the result line carries every one of
@@ -168,15 +200,73 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
-### `footprint.overlap` 2.4.0
+### `footprint.dependency_registry` 1.0.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.4.0
+Emitted when the pinned manifest comparison identifies changed direct dependencies or unreadable manifests.
+Each package carries its manifest, lockfile, requested constraint, exact locked version when known,
+observations from public registry responses, and limitations. Each observation identifies the endpoint
+URL and response field. The digest covers the range, package records and unavailable manifest paths.
+
+The supported lockfiles are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
+`Cargo.lock`, and `uv.lock`. The report follows a dependency to the public registry only when the
+lock identifies an exact release. Pinned private npm routing prevents a public lookup.
+An npm shrinkwrap takes precedence over a package lock in the same directory. The registry and GitHub reads share a 32-request budget.
+`--no-registry` preserves the pinned dependency comparison and skips public registry requests.
+
+### `footprint.configuration_names` 1.0.0
+
+Emitted when a supported literal configuration read or flag definition appears on an added source
+line, or when the scan has a stated limitation. Each name carries its added file and line, its
+novelty relative to the pinned base, and other tracked text paths with whole-word mentions at the
+pinned head. A missing base or mention observation remains explicit.
+
+The source patterns cover `process.env.NAME`, `Bun.env.NAME`, `std::env::var("NAME")`,
+`os.getenv("NAME")`, `os.environ["NAME"]`, and long flags in recognized Commander, Clap and argparse
+definitions. For example, Commander accepts the long alias in `-p, --port <value>`. The scan skips
+computed names, indirect reads, JavaScript template literals and JSX expressions. The result
+contains names and locations only.
+
+### `footprint.revert_scenarios` 1.0.0
+
+When Footprint identifies the open subject pull request or receives `--target`, this result
+records the pinned target and subject commits, the target-alone checkpoint, and one checkpoint
+per proposed wave that contains other pull requests. Each checkpoint carries their numbers and the result of a
+text merge. Conflicts include paths. A failed or bounded forward integration identifies
+excluded pull requests and leaves dependent checkpoints unavailable.
+
+Footprint subtracts the simulated subject integration from the target and from each cumulative
+wave. The scratch merge uses the integrated subject as its explicit ancestor and the pinned
+pre-integration target as the inverse side. If open pull request evidence is unavailable, an
+explicit target still permits the baseline simulation. The fallback records why waves are missing.
+
+### `footprint.persisted_formats` 1.0.0
+
+The result records one row per measured hunk with an observed signal. Schema and migration path
+matches name the changed path on the applicable side. For lexical candidates, the result names
+the changed type, side, and whole-word locations in decoder or recovery contexts in that pinned
+tree. The scan excludes declaration spans, test files, fixture or fuzz directories, and Rust
+items with explicit `#[test]` or `#[cfg(test)]` attributes and modules with `#![cfg(test)]`.
+
+The two signals come from [the persisted-format study](../../research/persisted-format-signals.md).
+They indicate where to inspect the change. A claim about persistence or decoder behavior
+requires evidence from the producer or consumer. The result reports scan limitations alongside
+the measured evidence.
+
+### `footprint.overlap` 2.10.0
+
+The overlap result follows the blast radius and any applicable additional results. Its schema is
+`footprint.overlap` 2.10.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 
 | Field | Meaning |
 | --- | --- |
-| `range` | The git range whose files were compared against the open pull requests |
+| `range` | The Git range whose files were compared with open and merged pull requests |
+| `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the resolved repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
+| `new_uses` | Bounded added-line matches for removed or re-signed export names. Includes the request and accepted-byte limits, fully scanned PR numbers, hit locations, named limitations, and the confirmed wave subject when available. |
+| `pull_timeline` | GitHub opening and merge times for intersecting pull requests, the saved evaluation time for open bars, stack parents, and any unavailable dates. |
+| `issue_mentions` | Open issue searches for changed paths and exported names. Each term reports GitHub's candidate count, verified issue matches and any search limitation. Common symbol terms report candidate counts. |
+| `pull_contacts` | GitHub authors and requested reviewers for intersecting PRs, alongside the declared CODEOWNERS of shared files at the pinned base. Missing evidence is shown explicitly. |
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |
@@ -189,10 +279,17 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `…merge` | `result`: `clean`; `conflicted` with the conflicted `paths`; or `unavailable` with a `code` and a `reason`. See [the overlap reference](../overlap/README.md#merge-results) |
 | `overlap.baseMerge` | A `merge`: git merge-tree on this change's head and its base's tip |
 | `overlap.mergeAnalysis` | `fetch` (false with `--no-fetch`), `mergesRun`, `mergeBudget`, `mergeTimeoutMs`, `fetched`, `fetchBudget` and `fetchTimeoutMs`: how the merges and the read-only fetches of missing heads were bounded |
-| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint; the stack reports branch prerequisites separately and they take precedence |
+| `overlap.waves` | The proposed merge order: `wave` and its `pullRequests`. Two that share a file are in different waves when their merge is `conflicted`, may share one when it is `clean`, and otherwise share one only when the edge is symbol-disjoint. An added-line name match separates the confirmed, uniquely identified evaluated PR from an eligible peer. Stack prerequisites take precedence |
 | `overlap.symbolAnalysis` | `outlinesRun`, `outlineBudget` and `outlineTimeoutMs`: how many graft outline calls the symbol level took, the most a run may take, and the timeout on each; `remoteCalls`, `remoteBudget` and `remoteTimeoutMs` the same for the read-only `gh api` calls that read a pull request not in the clone |
 | `overlap.undetermined` | Open pull requests whose files `gh` would not report, kept out of the graph and the waves rather than assumed disjoint |
-| `digest` | SHA-256 over the canonical JSON of `range` and `overlap` |
+| `merged_since_base` | Pinned `merge_base` and `target_commit`, the supplied `target_ref`, the GitHub `repository` and `target_branch` when identified, and `pull_requests` with their `number`, `base_branch`, `integration_commit` and `shared_files`. Incomplete evidence includes `reason` |
+| `digest` | SHA-256 over the canonical JSON of all the semantic fields |
+
+With `merged_since_base.status` of `complete`, all relevant first-parent candidates were
+checked within the stated budget. `partial` preserves verified rows and explains where
+coverage stopped or a read failed. `unavailable` describes an unresolved range or an
+unavailable tool. An empty array accompanied by a limitation does not establish that
+no merged pull request shared a path.
 
 `isDraft` is an observation, like every flag footprint emits. The receipt copy of this line also
 carries `markdown` for **Intersecting work**.
@@ -203,6 +300,13 @@ overlap, and the `digest` is what moves when they do.
 
 The JSON Lines result order follows evaluation. The Markdown report follows reading order and numbers its captions across the assembled report. Receipt fragments number captions within each result.
 
+### Sources in the human report
+
+The folded Sources appendix pairs each displayed caption with the command or computation behind
+it. Caption numbers follow the final reading order. When the size limit removes a table, its
+citation is removed too. Omitted rows are available in the corresponding result record. A detector
+that could only measure part of its input states that limitation separately.
+
 ### The size of the `--human` report
 
 GitHub rejects a comment body over **65536 characters**, and the report is one comment, so
@@ -212,7 +316,7 @@ it left out. Nothing is dropped silently.
 
 | Section | What is cut | How |
 | --- | --- | --- |
-| Composition | The changed-file table, and the paths graft labels `formatting` | 200 files and 20 formatting paths, then `N more files omitted` (the receipt's `files` field has every one) and `N more formatting-labelled files omitted`; at most 16384 characters for the section |
+| Composition | Hunk placements and file rows, and the paths graft labels `formatting` | Up to 200 placement and file rows and 20 formatting paths. The report gives the omitted row counts. The receipt carries the full measured placements and paths. At most 16384 characters for the section. |
 | Blast radius, `Exported symbols` | Table rows | 100 rows, signature-changed and removed before added, then `N more exported symbols omitted` |
 | Blast radius, `Call sites by system` | Rows of each system's table, the summary table, and the names of symbols with no call site | 100 rows per system, rows whose mitigation is not `None needed` first, then `N more call sites in this system omitted (K of them with a mitigation other than None needed)`; the `…and N more for <symbol>` remainder notes name at most 10 symbols per system and count the rest together |
 | Overlap | Pull requests, conflicts, waves, and the files one pull request shares | 50 of each and 10 shared files, then `N more pull requests omitted`, `and N more files`; at most 8192 characters for the section |
@@ -302,8 +406,8 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
-default command, `footprint`, and carries `footprint.composition` 1.3.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.1.0, `footprint.overlap` 2.4.0, `parley.error` 2.0.0 and
+default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
+1.1.0, `footprint.blast_radius` 1.7.0, `footprint.overlap` 2.10.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

@@ -21,7 +21,7 @@ the working directory.
 ## `footprint comment`
 
 ```text
-footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]
+footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]
 ```
 
 `comment` must be the first argument that is not a flag. Every flag takes a value; an unknown flag
@@ -43,6 +43,57 @@ done.
 When the current user has more than one marked (or, in case 3, more than one unmarked) Footprint
 comment, the most recent is written and the others are named in a `comment.duplicates` warning.
 They are never deleted.
+
+### Comparing reports
+
+The rendered report carries a compact, versioned summary in a hidden `footprint:summary/1`
+marker. It stores the evaluated head, comparison base and target, composition counts, and
+available export and open-work counts. The saved overlap figure counts pull requests with
+shared changed paths. An unavailable figure is saved as `null`. The optional
+Parley run ID identifies the receipt without publishing a local path. The marker counts
+toward the same report and comment limits as the visible Markdown.
+
+When `--change` is omitted, the publisher compares the saved summary with the one in the
+previous comment. It reports measured differences and changes to known comparison commits. A
+fresh runner reads the previous baseline from GitHub. An existing comment without a compatible
+summary yields “Previous report baseline unavailable.” The first post yields “First report.”
+Use `--change` to supply the Change cell directly.
+
+### Evaluation time and posting time
+
+The report opening preserves the evaluated head and the UTC time captured by the
+report generator. The Changelog timestamp records the later publication operation.
+When GitHub’s live head differs, the posted report shows both commits in a notice
+beside the existing evaluation identity.
+
+Before writing, the publisher checks the current comment’s evaluation identity.
+If the current comment records a newer evaluation, this invocation leaves it in
+place. An incoming report for a different head also leaves an existing evaluation of
+the observed head in place. Once the current comment carries provenance, replacements
+must carry it too.
+
+The managed Actions publisher holds one queue for each pull request through both
+publication and its bounded refresh. Across runs, the newer workflow run takes
+precedence. Within a run, an evaluation of a later observed snapshot takes
+precedence over a retry of the original event. Within each phase, the newer
+attempt takes precedence. A refresh updates the same comment. A superseded
+evaluation can leave a Changelog row while preserving newer evidence.
+Separate manual clients using the same GitHub account need a shared queue for
+publication ordering across hosts.
+
+A replacement reusable workflow can supply the retired workflow’s issuer through
+the managed publisher’s environment. That issuer authorizes a handoff only when
+it matches the existing managed comment and the GitHub Actions bot owns the comment.
+The [workflow runbook](../../workflows/footprint/README.md#upgrade-a-workflow-installed-before-managed-freshness)
+describes the retirement and the consumer input.
+
+### Readback
+
+After a successful write, Footprint fetches the saved comment by ID. It compares the length and
+SHA-256 of the sent and saved bodies after normalizing line endings. A mismatch emits
+`comment.readback_mismatch` with the original character counts. A failed read emits
+`comment.readback_unavailable`. Either warning leaves the successful write result available
+for inspection at the returned URL.
 
 ### The comment's shape
 
@@ -130,41 +181,35 @@ The body goes on standard input as `{"body": ...}`, never on the command line.
 symbol tables first, and every trim says how many rows it left out. Outside the range it is
 `args.invalid`.
 
-## The Impact and Data flow columns
+## Call-site readings
 
-footprint finds call sites by a whole-word scan; it cannot see what a change does at one at run
-time, and it reports rather than judges ([`AGENTS.md`](../../../AGENTS.md)). The agent running the
-skill can read the code, and supplies its reading with `--impact <file>`:
+The posting agent can add its reading of the code with `--impact <file>`. Footprint identifies
+call sites through its whole-word scan. The Sources appendix credits the posting agent for
+the behavioural readings.
 
 ```json
-{"symbol": "blastRadius", "system": "src", "impact": "...", "dataFlow": "..."}
-{"symbol": "blastRadius", "system": "src", "file": "src/cli.ts", "impact": "...", "dataFlow": "..."}
+{"symbol":"blastRadius","system":"src","impact":"...","dataFlow":"..."}
+{"symbol":"blastRadius","system":"src","file":"src/cli.ts","impact":"...","dataFlow":"...","changesBehaviourWhen":"...","forGood":"...","forBad":"..."}
 ```
 
-<sub>Illustrative: the `...` are where the agent's reading goes.</sub>
+| Key | Column | What to put in it |
+| --- | --- | --- |
+| `impact` | Impact | The observed or anticipated effect in this part of the code |
+| `dataFlow` | Data flow | Where the input comes from and where the result goes |
+| `changesBehaviourWhen` | Changes behaviour when | The inputs or conditions under which behaviour changes |
+| `forGood` | For good | The benefit the code reading supports |
+| `forBad` | For bad | The downside the code reading supports |
 
-- **Impact**: how run-time behaviour changes at the call site and downstream of it in that system.
-- **Data flow**: what reads the value, what writes it, where the call's arguments come from.
+Each line is a JSON object. `symbol`, `system`, `impact`, and `dataFlow` are required.
+`file` and the three behavioural readings are optional. Each supplied value is a non-empty
+string. Blank lines are allowed. Repeating a `(symbol, system, file)` key or supplying
+invalid input produces `impact.invalid` with the line number.
 
-The header names are one constant, `IMPACT_COLUMNS` in `src/impact.ts`. The owner named the first;
-"Data flow" is a reading of the second and may be renamed there.
+A file-specific entry applies to that symbol in the named file and takes precedence over the
+system entry. The summarised-symbols table uses the system entry. Missing readings appear as
+`not assessed`. The readings appear only in human reports and the Markdown stored in receipts.
+They count against the report's size bound.
 
-How entries apply:
-
-| Entry | Covers |
-| --- | --- |
-| `symbol`, `system`, `file` | That symbol's rows in that file. Wins over the system-wide entry |
-| `symbol`, `system` | Every row of that symbol in that system, and that system's line in the summarised-symbols table |
-| none | The row says `not assessed`. A cell is never blank, and nothing is filled in for the agent |
-
-With `--impact`, every call-site table gains the two columns and the section carries a note that
-they are the posting agent's reading of the code at this head, not footprint's measurement. The
-summarised-symbols table gets them too, one line per system. Without `--impact` the tables are
-exactly what they were. No result line ever carries the entries: the JSON Lines stay footprint's
-measurement. The columns count against the report's size bound like every other cell.
-
-The file is one JSON object per line, blank lines skipped, with exactly the keys above, each a
-non-empty string, and no `(symbol, system, file)` twice; anything else is `impact.invalid` naming
-the line, and the run writes no report. An entry that matches no call-site row of the range is an
+An entry that matches no call-site row of the range is an
 `impact.unmatched` warning, because it is a typo or was written for an earlier head. Entries are
 never carried from one run to the next: every run is a new head and is assessed again.

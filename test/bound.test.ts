@@ -15,11 +15,12 @@ import {
 } from "../src/exports.ts";
 import { parseExportSurface } from "../src/adapters/graft.ts";
 import type { CallSite, CallSiteScan } from "../src/callsites.ts";
-import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
+import { blastRadius, numberCaptions, render, renderLanding, renderOverlap } from "../src/render.ts";
 import { BLAST_LIMITS, LANDING_BUDGET, REPORT_LIMIT, UNBOUNDED_BLAST, blastBudget, clamp } from "../src/bound.ts";
 import { compose } from "../src/footprint.ts";
 import type { FileChange } from "../src/footprint.ts";
 import type { Overlap } from "../src/overlap.ts";
+import type { MergedTarget } from "../src/merged-target.ts";
 import { undeterminedLevel } from "../src/symbols.ts";
 import type { Landing } from "../src/landing.ts";
 import type { StructuralReview } from "../src/graft.ts";
@@ -105,7 +106,8 @@ describe("the --human report is bounded to the comment limit", () => {
   test("each system's table names how many call sites it omitted, and the counts add up", () => {
     const e = fixture({ ...BIG, commonSites: 0 });
     const md = blastRadius(e, [], 20_000);
-    const groups = md.split(/\n\n(?=\*\*`)/).filter((g) => /^\*\*`[^`]+`\*\* — \d+ call sites?/.test(g));
+    const callSites = md.slice(md.indexOf("<summary>Call sites by system")).split("</details>", 1)[0] ?? "";
+    const groups = callSites.split(/\n\n(?=\*\*`)/).filter((g) => /^\*\*`[^`]+`\*\* — \d+ call sites?/.test(g));
     expect(groups.length).toBe(SYSTEMS.length);
     for (const g of groups) {
       const title = /^\*\*`[^`]+`\*\* — (\d+) call site/.exec(g)!;
@@ -157,16 +159,16 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   // OUT-21h
-  test("the Files list names how many files it omitted", () => {
+  test("the changed-file table states how many rows it omitted", () => {
     const changes: FileChange[] = Array.from({ length: 4000 }, (_, i) => ({ path: `data/part-${i}/file-${i}.json`, added: 1, removed: 0, binary: false }));
     const c = compose(changes);
     const md = render(c, changes, "a...b", null, 10_000);
     expect(md.length).toBeLessThanOrEqual(10_000);
-    const said = /(\d+) more files? omitted/.exec(md);
+    const said = /(\d+) placement rows? omitted/.exec(md);
     expect(said).not.toBeNull();
     const listed = md.split("\n").filter((l) => /^\| `data\//.test(l)).length;
     expect(listed + Number(said![1])).toBe(4000);
-    expect(md).toContain("the `files` field of the receipt carries every one");
+    expect(md).toContain("The receipt carries the full placement evidence and path list.");
   });
 
   // OUT-21i
@@ -179,6 +181,29 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(said).not.toBeNull();
     const listed = md.split("\n").filter((l) => /^- \*\*#\d+\*\*/.test(l)).length;
     expect(listed + Number(said![1])).toBe(100);
+  });
+
+  test("trims merged path rows before target identity and coverage", () => {
+    const overlap: Overlap = { available: false, code: "gh.unavailable", reason: "No opening listing.", summary: "Open pull requests were unavailable." };
+    const targetCommit = "a".repeat(40);
+    const merged: MergedTarget = {
+      status: "partial", mergeBase: "b".repeat(40), targetCommit, targetRef: "origin/main",
+      targetBranch: "main", repository: "example/project",
+      reason: { code: "gh.rate_limited", reason: "The provider stopped after a rate limit." },
+      pullRequests: Array.from({ length: 12 }, (_, index) => ({
+        number: index + 1, baseBranch: "main", integrationCommit: "c".repeat(40),
+        sharedFiles: Array.from({ length: 5 }, (_, path) => `${"deep/".repeat(60)}file-${index}-${path}.ts`),
+      })),
+    };
+    const markdown = renderOverlap(overlap, 8192, merged);
+    expect(markdown.length).toBeLessThanOrEqual(8192);
+    expect(markdown).toContain(`Target \`origin/main\` at \`${targetCommit}\`.`);
+    expect(markdown).toContain("Coverage partial: The provider stopped after a rate limit.");
+    const visible = markdown.match(/^- #\d+/gm)?.length ?? 0;
+    const omitted = Number(/(\d+) more merged pull requests? (?:are|is) in the result line/.exec(markdown)?.[1] ?? 0);
+    expect(markdown).toMatch(/shared paths in the result line| and [1-9] more/);
+    expect(visible).toBeGreaterThan(0);
+    expect(visible + omitted).toBe(12);
   });
 
   // OUT-21j
@@ -244,6 +269,7 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown.length).toBeLessThanOrEqual(8192);
     expect(markdown.split("<details>", 1)[0]).toContain("300 changed files in unanalysed languages");
     expect(markdown).toContain("graft is unavailable");
+    expect(markdown).toMatch(/\d+ more language groups omitted/);
   });
 
   test("the additions section points to the complete result when the export table is omitted", () => {
@@ -252,6 +278,57 @@ describe("the --human report is bounded to the comment limit", () => {
     expect(markdown).not.toContain("| Change | Symbol |");
     const additions = markdown.slice(markdown.indexOf("## What it adds"));
     expect(additions).toContain("The blast-radius result carries the full list");
+  });
+
+  test("Sources omits an undisplayed table and preserves the route to its evidence", () => {
+    const surface = fixture({ added: 1, changed: 1, commonSites: 0, uniqueSites: 0 });
+    const full = numberCaptions(blastRadius(surface, [], REPORT_LIMIT), true);
+    const shortened = numberCaptions(blastRadius(surface, [], REPORT_LIMIT, { ...BLAST_LIMITS, symbols: 0 }), true);
+    expect(full).toMatch(/\| Table \d+ \| Changes to the export surface/);
+    expect(shortened).not.toContain("Changes to the export surface");
+    expect(shortened).toContain("the blast-radius result line carries every one");
+  });
+
+  test("source-like text in a diagnostic does not create a report citation", () => {
+    const unavailable: Exports = {
+      available: false,
+      reason: {
+        code: "graft.not_resolved",
+        detail: "Diagnostic output:\n_Table 0000. Provider message._\n" +
+          "<!-- footprint:source | Table 0000 | Provider message. | Provider text. | -->" + "\nEnd of diagnostic.",
+      },
+    };
+    const markdown = numberCaptions(blastRadius(unavailable, [], REPORT_LIMIT), true);
+    expect(markdown).toContain("Diagnostic output");
+    expect(markdown).not.toContain("## Appendix. Sources");
+    expect(markdown).not.toMatch(/^_Table \d+\. Provider message/m);
+  });
+
+  test.each(["symbol", "base", "head"] as const)("multiline export field %s cannot create a source record", (field) => {
+    const raw = "name\n_Table 0000. Provider message._\n" +
+      "\u001f | Table 0000 | Provider message. | Provider text. |";
+    const exports = parseExportSurface({
+      _schema: { ...GRAFT_EXPORTS_CONTRACT },
+      base: field === "base" ? raw : "a",
+      head: field === "head" ? raw : "b",
+      semverImpact: "minor",
+      added: [{ filePath: "config.json", symbol: field === "symbol" ? raw : "field", kind: "field" }],
+      removed: [],
+      changed: [],
+    });
+    const markdown = numberCaptions(blastRadius(exports, [], REPORT_LIMIT), true);
+    expect(markdown).toContain("name\\n_Table 0000");
+    expect(markdown).toContain("| Table 1 | Changes to the export surface");
+    expect(markdown).not.toMatch(/^\| Table \d+ \| Provider message/m);
+    expect(markdown).not.toContain("\u001f");
+  });
+
+  test("an unfit finding is omitted with a notice when its qualifier cannot fit", () => {
+    const unavailable: Exports = { available: false, reason: { code: "graft.not_resolved", detail: "graft is unavailable. ".repeat(200) } };
+    const markdown = blastRadius(unavailable, [], 300);
+    expect(markdown).toContain("Details of the blast-radius section were omitted");
+    expect(markdown).not.toContain("Export-surface diff unavailable");
+    expect(markdown.length).toBeLessThanOrEqual(300);
   });
 
   test("the last resort cuts any text to the bound, closes what it opened and states what it cut", () => {
@@ -282,7 +359,7 @@ describe("the --human report is bounded to the comment limit", () => {
       env: { ...process.env, PATH: `${dirname(process.execPath)}:${dirname(Bun.which("git")!)}`, XDG_STATE_HOME: bin, FOOTPRINT_GRAFT: "/nonexistent/graft" },
     });
     expect(out.length).toBeLessThanOrEqual(REPORT_LIMIT);
-    expect(out).toMatch(/\d+ more files? omitted/);
+    expect(out).toMatch(/\d+ placement rows? omitted/);
     expect(out).toMatch(/\d+ more steps? omitted/);
     expect(out).toContain("## Blast radius");
   });

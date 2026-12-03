@@ -14,9 +14,12 @@
 
 import { z } from "zod";
 import type { ByteReader } from "../bounded.ts";
-import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type Remote, type RemoteApi, type RemoteCompare } from "../remote.ts";
+import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 import { classifyFailure } from "./gh.ts";
+import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
+import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
+import { ISSUE_SEARCH_PAGE_SIZE } from "../open-issue-mentions.ts";
 
 // GitHub's compare. Read in the order footprint has always checked it: the merge base, then the
 // file list, then each file, where an entry without a file name is left out.
@@ -106,14 +109,36 @@ async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number,
 }
 
 /** The two reads over `gh api`, unbounded: each call runs, under its deadline, when asked. */
+const CommitPulls = z.array(z.object({
+  number: z.int().positive(),
+  merged_at: z.string().nullable(),
+  merge_commit_sha: z.string().regex(FULL_COMMIT).nullable(),
+  base: z.object({ ref: z.string().min(1), repo: z.object({ full_name: z.string().min(1) }) }),
+}));
+
+function decodeCommitPulls(text: string): readonly CommitPullRequest[] | Failure {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch {
+    return { code: "gh.response_invalid", reason: "GitHub's commit pull request response was not JSON." };
+  }
+  const pulls = CommitPulls.safeParse(data);
+  if (!pulls.success) return { code: "gh.response_invalid", reason: "GitHub returned invalid commit pull request associations." };
+  if (pulls.data.length >= 100) return { code: "gh.commit_pulls_truncated", reason: "GitHub reached the commit pull request response limit." };
+  return pulls.data.filter((pull) => pull.merged_at !== null).map((pull) => ({
+    number: pull.number, baseRepository: pull.base.repo.full_name, baseBranch: pull.base.ref, mergeCommit: pull.merge_commit_sha,
+  }));
+}
+
 export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
-  const read = async (args: string[], what: string, maxBytes: number): Promise<string | Failure> => {
+  const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | Failure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
-    if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
+    if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
-      return f.code === "gh.rate_limited" ? f : { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
+      if (f.code === "gh.rate_limited") return f;
+      if (acceptsPartial?.(r.out)) return r.out;
+      return { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
     }
     return r.out;
   };
@@ -123,6 +148,32 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       const out = await read(["api", `repos/{owner}/{repo}/compare/${base}...${head}`], compareLabel(base, head), 64 * MAX_CONTENT_BYTES);
       return typeof out === "string" ? parseCompare(out) : out;
     },
+    async commitPullRequests(commit) {
+      const out = await read(["api", `repos/{owner}/{repo}/commits/${commit}/pulls?per_page=100`], `pull requests associated with ${commit.slice(0, 12)}`, 8 * MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeCommitPulls(out) : out;
+    },
+    async pullIssueLinks(number) {
+      const out = await read([
+        "api", "graphql", "-f", "query=" + LINKED_PULL_QUERY, "-F", "owner={owner}", "-F", "name={repo}",
+        "-F", "number=" + number,
+      ], "links on pull request #" + number, MAX_CONTENT_BYTES, (text) => !("code" in decodePullIssueLinks(text)));
+      return typeof out === "string" ? decodePullIssueLinks(out) : out;
+    },
+    async linkedIssue(repository, number) {
+      const path = linkedIssuePath(repository, number);
+      if (typeof path !== "string") return path;
+      const out = await read(["api", path], "issue " + repository + "#" + number, MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeLinkedIssue(out) : out;
+    },
+    async searchOpenIssues(repository, term) {
+      const query = openIssueQuery(repository, term);
+      if (typeof query !== "string") return query;
+      const out = await read([
+        "api", "search/issues", "--method", "GET", "-f", "q=" + query,
+        "-F", "per_page=" + ISSUE_SEARCH_PAGE_SIZE,
+      ], "open issues in " + repository, 4 * MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeOpenIssueSearch(out) : out;
+    },
     content: (sha, path) => read(["api", "-H", "Accept: application/vnd.github.raw", contentsPath(sha, path)], contentLabel(sha, path), MAX_CONTENT_BYTES),
   };
 }
@@ -131,6 +182,6 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
  * The real remote reader, over `gh`: `budget` calls per run (counted when started, cached by
  * request), `timeoutMs` each, and no further call after a rate limit.
  */
-export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeoutMs?: number } = {}): Remote {
-  return boundedRemote(ghApi(gh, cwd, opts.timeoutMs ?? REMOTE_TIMEOUT_MS), opts.budget === undefined ? {} : { budget: opts.budget });
+export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeoutMs?: number; allowance?: RemoteAllowance } = {}): Remote {
+  return boundedRemote(ghApi(gh, cwd, opts.timeoutMs ?? REMOTE_TIMEOUT_MS), { ...(opts.budget === undefined ? {} : { budget: opts.budget }), ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }) });
 }

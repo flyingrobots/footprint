@@ -9,7 +9,9 @@ import { canonical, defineTool, main, sha256, type Run } from "@flyingrobots/par
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
-import { GRAFT_EXPORTS_CONTRACT, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
+import { encodeSummary } from "./report-summary.ts";
+import type { ReportSummary } from "../report-summary.ts";
+import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, callSiteCounts, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
@@ -17,21 +19,46 @@ import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
+import type { MoveEvidence } from "../moved-blocks.ts";
+import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { RevertScenarios } from "../revert-scenarios.ts";
+import type { LinkedIssues } from "../linked-issues.ts";
+import type { IssueMentionSearch } from "../open-issue-mentions.ts";
+import type { DependencyRegistryResult } from "../ports/dependencies.ts";
+import type { ConfigurationEvidence } from "../configuration-evidence.ts";
+import type { PersistedFormats } from "../persisted-formats.ts";
+import type { PullContacts } from "../pull-contacts.ts";
+import type { NewUses } from "../new-uses.ts";
+import type { PullTimeline } from "../pull-timeline.ts";
+import type { TestDeclarations } from "../test-declarations.ts";
+import type { WhitespaceEvidence } from "../whitespace.ts";
+import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
-import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
+import type { Codeowners } from "../codeowners.ts";
+import type { Contributions } from "../contributions.ts";
+import type { TargetIdentifierMatches } from "../target-identifiers.ts";
+import { MITIGATION_RULE, SYSTEM_RULE, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE, WORKSPACE_SYSTEM_RULE_DETAIL, UNASSIGNED_SYSTEM, systemCounts } from "../systems.ts";
 import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail } from "../ports/index.ts";
 
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
 
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
-export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.3.0" } as const;
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
-export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.1.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.4.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
+export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
+export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
+export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
+export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const;
+export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
+export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
+export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
+export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -120,12 +147,27 @@ export function compositionRecord(
   hunkPlacements: HunkPlacements,
   markdownPlacements: MarkdownHunkPlacements,
   configPlacements: ConfigHunkPlacements,
+  testDeclarations: TestDeclarations,
+  containment: TargetContainment,
+  moves: MoveEvidence,
+  whitespace: WhitespaceEvidence,
 ) {
   const semantic = {
     range, composition, gut_check: gut, structural: structuralOf(review),
     hunk_placements: hunkPlacementsPayload(hunkPlacements),
     markdown_placements: markdownPlacementsPayload(markdownPlacements),
     config_placements: configPlacementsPayload(configPlacements),
+    test_declarations: testDeclarations,
+    moved_blocks: moves,
+    whitespace,
+    target_containment: {
+      target_ref: containment.targetRef,
+      target_commit: containment.targetCommit,
+      status: containment.status,
+      contained_files: containment.containedFiles,
+      unavailable_files: containment.unavailableFiles,
+      merged_pull_requests: containment.mergedPullRequests,
+    },
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -141,13 +183,126 @@ export function landingRecord(range: string, landing: Landing) {
  * live state of the open pull requests, so — unlike the composition's — it moves when they move,
  * under the same `inv`.
  */
-export function overlapRecord(range: string, overlap: Overlap) {
-  const semantic = { range, overlap };
+function pullContactsPayload(contacts: PullContacts) {
+  const { ownership, pulls } = contacts;
+  return {
+    ownership: { status: ownership.status, base_commit: ownership.base,
+      ...(ownership.source === undefined ? {} : { source: ownership.source }),
+      ...(ownership.reason === undefined ? {} : { reason: ownership.reason }),
+    },
+    pull_requests: pulls.map(({ number, relations, author, requestedReviewers, reviewersTruncated, declaredOwners, unavailable }) => ({
+      number, relations, author: author === null ? null : noMentions(author),
+      requested_reviewers: requestedReviewers?.map(({ kind, name }) => ({ kind, name: noMentions(name) })) ?? null,
+      reviewers_truncated: reviewersTruncated,
+      declared_owners: declaredOwners.map(({ path, owners }) => ({ path, owners: owners.map(noMentions) })),
+      ...(unavailable === undefined ? {} : { unavailable }),
+    })),
+  };
+}
+
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses) {
+  const mergedSinceBase = {
+    status: merged.status,
+    merge_base: merged.mergeBase,
+    target_commit: merged.targetCommit,
+    target_ref: merged.targetRef,
+    target_branch: merged.targetBranch,
+    repository: merged.repository,
+    pull_requests: merged.pullRequests.map((row) => ({
+      number: row.number, base_branch: row.baseBranch, integration_commit: row.integrationCommit, shared_files: row.sharedFiles,
+    })),
+    ...(merged.reason === undefined ? {} : { reason: { code: merged.reason.code, reason: merged.reason.reason } }),
+  };
+  const semantic = { range, overlap, merged_since_base: mergedSinceBase,
+    ...(contacts === undefined ? {} : { pull_contacts: pullContactsPayload(contacts) }),
+    ...(linked === undefined ? {} : { linked_issues: {
+      status: linked.status,
+      issues: linked.issues.map(({ repository, number, state, blockedBy, pullRequests, unavailable }) => ({
+        repository, number, state, pull_requests: pullRequests,
+        ...(blockedBy === undefined ? {} : { blocked_by: blockedBy }),
+        ...(unavailable === undefined ? {} : { unavailable }),
+      })),
+      ...(linked.unavailablePullRequests === undefined ? {} : { unavailable_pull_requests: linked.unavailablePullRequests }),
+      ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
+    } }),
+    ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
+    ...(newUses === undefined ? {} : { new_uses: {
+      request_limit: newUses.requestLimit,
+      requests_attempted: newUses.requestsAttempted,
+      max_patch_bytes: newUses.maxPatchBytes,
+      listing_truncated: newUses.listingTruncated,
+      wave_subject: newUses.waveSubject,
+      possible_subjects: newUses.possibleSubjects,
+      scanned: newUses.scanned,
+      hits: newUses.hits,
+      unavailable: newUses.unavailable,
+    } }),
+    ...(timeline === undefined ? {} : { pull_timeline: {
+      evaluated_at: timeline.evaluatedAt,
+      ...(timeline.subject === undefined ? {} : { subject: timeline.subject }),
+      pull_requests: timeline.pulls.map(({ number, title, group, openedAt, mergedAt, parent }) => ({
+        number, title, group, opened_at: openedAt, merged_at: mergedAt,
+        ...(parent === undefined ? {} : { parent }),
+      })),
+      unavailable: timeline.unavailable,
+    } }),
+  };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
-export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[]) {
-  const semantic = { range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })) };
+function revertScenariosRecord(range: string, scenarios: RevertScenarios) {
+  const semantic = {
+    range,
+    target_commit: scenarios.target,
+    subject_commit: scenarios.subject,
+    checkpoints: scenarios.checkpoints.map(({ wave, pullRequests, result }) => ({
+      wave, pull_requests: pullRequests,
+      ...(result.result === "clean" ? { result: result.result } : result),
+    })),
+    excluded_pull_requests: scenarios.excluded,
+    waves_limitation: scenarios.wavesLimitation,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+function codeownersPayload(codeowners: Codeowners) {
+  const base = { status: codeowners.status, base_commit: codeowners.base };
+  switch (codeowners.status) {
+    case "available":
+      return { ...base, source: codeowners.source, files: Array.from(codeowners.files, ([path, owners]) => ({ path, owners })) };
+    case "unavailable":
+      return { ...base, reason: codeowners.reason };
+    case "missing":
+      return base;
+  }
+}
+
+function contributionsPayload(contributions: Contributions) {
+  return {
+    base_commit: contributions.baseCommit,
+    ...(contributions.unavailable === undefined ? {} : { unavailable: contributions.unavailable }),
+    files: Array.from(contributions.files, ([path, file]) => ({
+      path,
+      ...(file.previousPath === undefined ? {} : { previous_path: file.previousPath }),
+      file_author: file.fileAuthor === null ? null : noMentions(file.fileAuthor),
+      lines: Array.from(file.lines.values(), ({ line, baseLine, contributor }) => ({
+        line, base_line: baseLine, contributor: contributor === null ? null : noMentions(contributor),
+      })),
+      ...(file.unavailable === undefined ? {} : { unavailable: file.unavailable }),
+    })),
+  };
+}
+
+export function exportsRecord(range: string, exports: Exports, unanalysed: readonly UnsupportedLanguage[], codeowners?: Codeowners, contributions?: Contributions, target?: TargetIdentifierMatches) {
+  const semantic = {
+    range, exports: exportsPayload(exports), unanalysed_languages: unanalysed.map((u) => ({ ...u })),
+    ...(codeowners === undefined ? {} : { codeowners: codeownersPayload(codeowners) }),
+    ...(contributions === undefined ? {} : { contributions: contributionsPayload(contributions) }),
+    ...(target === undefined ? {} : { target_identifier_matches: {
+      target_commit: target.targetCommit, repository: target.repository, status: target.status, symbols: target.symbols,
+      skipped_candidate_files: target.skippedFiles, ...(target.reason === undefined ? {} : { reason: target.reason }),
+    } }),
+  };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
@@ -156,11 +311,18 @@ function exportsPayload(exports: Exports) {
   const s = exports.surface;
   const scan = s.callSiteScan;
   const sites = scan.available ? surfaceSymbols(s).reduce((n, x) => n + (x.callSites?.length ?? 0), 0) : null;
+  const mentions = addedExportMentions(s);
   return {
     available: true,
     base: s.base,
     head: s.head,
     added: s.added.map(wire),
+    ...(mentions === undefined ? {} : { added_export_mentions: {
+      status: mentions.status,
+      symbols: mentions.symbols.map(({ symbol, file, testLines, nonTestLines }) => ({
+        symbol, file, test_lines: testLines, non_test_lines: nonTestLines,
+      })),
+    } }),
     removed: s.removed.map(wire),
     signature_changed: s.signatureChanged.map(wire),
     counts: {
@@ -185,11 +347,14 @@ function exportsPayload(exports: Exports) {
  * system of each individual call site rides the call site itself rather than being listed twice.
  */
 function systemsPayload(surface: ExportSurface) {
+  const workspace = surface.workspace;
+  const grouped = (workspace?.packages.length ?? 0) > 0;
   return {
-    rule: SYSTEM_RULE,
-    rule_detail: SYSTEM_RULE_DETAIL,
+    rule: grouped ? WORKSPACE_SYSTEM_RULE : SYSTEM_RULE,
+    rule_detail: grouped ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL,
     mitigation_rule: MITIGATION_RULE,
     unassigned: UNASSIGNED_SYSTEM,
+    ...((workspace?.unavailable.length ?? 0) > 0 ? { unavailable_workspace_manifests: workspace?.unavailable } : {}),
     systems: systemCounts(surfaceCallSiteRows(surface).map((r) => r.site)).map((c) => ({ system: c.system, call_sites: c.callSites })),
   };
 }
@@ -206,15 +371,17 @@ function scanPayload(scan: CallSiteScan) {
 }
 
 function wire(s: ExportedSymbol) {
+  const counts = s.callSites === undefined ? undefined : callSiteCounts(s.callSites);
   return {
     symbol: s.symbol,
     file: s.file,
     ...(s.kind === undefined ? {} : { kind: s.kind }),
     ...(s.signature === undefined ? {} : { signature: s.signature }),
     ...(s.previousSignature === undefined ? {} : { previous_signature: s.previousSignature }),
-    ...(s.callSites === undefined
+    ...(s.callSites === undefined || counts === undefined
       ? {}
       : {
+          call_site_counts: { test: counts.test, non_test: counts.nonTest },
           call_sites: s.callSites.map((c) => ({
             file: c.file,
             line: c.line,
@@ -241,6 +408,38 @@ export function commentRecord(o: CommentOutcome) {
     chars: o.chars,
     limit: o.limit,
   };
+}
+
+export function registryRecord(range: string, evidence: DependencyRegistryResult) {
+  const packages = evidence.packages.map(({ name, registry, manifest, requested, lockfile, locked, previousVersion, reason, facts, limitations }) => ({
+    name, registry, manifest, requested: reason === "non_registry_source" ? "external source" : requested,
+    ...(lockfile === undefined ? {} : { lockfile }),
+    ...(locked === undefined ? {} : { locked_version: locked.version }),
+    ...(previousVersion === undefined ? {} : { previous_version: previousVersion }),
+    facts, limitations,
+  }));
+  const semantic = { range, packages, unavailable_manifests: evidence.unavailableManifests };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+export function configurationRecord(range: string, evidence: ConfigurationEvidence) {
+  const semantic = { range, base_commit: evidence.base, head_commit: evidence.head, names: evidence.names, limitations: evidence.limitations };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
+function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
+  const semantic = {
+    range, base_commit: evidence.base, head_commit: evidence.head,
+    hunks: evidence.hunks.map(({ path, previousPath, base, head, pathEvidence, types }) => ({
+      path, ...(previousPath === undefined ? {} : { previous_path: previousPath }), base, head,
+      path_evidence: pathEvidence,
+      lexical_types: types.map(({ name, kind, side, decoderMentions }) => ({
+        name, kind, side, decoder_mentions: decoderMentions,
+      })),
+    })),
+    limitations: evidence.limitations,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
 /** What `footprint comment --human` prints for its result. */
@@ -287,7 +486,12 @@ interface Human {
   landing: string;
   blast: string;
   overlap: string;
+  registry: string;
+  configuration: string;
+  reverts: string;
+  persistedFormats: string;
   comment: CommentOutcome | null;
+  summary?: ReportSummary;
 }
 
 /** An OutputPort over a parley Run. */
@@ -297,7 +501,21 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements), COMPOSITION_TYPE, {
+          human.summary = {
+            subject: r.hunkPlacements.headCommit,
+            base: r.hunkPlacements.baseCommit,
+            target: null,
+            files: r.composition.files,
+            added: r.composition.added,
+            removed: r.composition.removed,
+            open: null,
+            intersecting: null,
+            exportsAdded: null,
+            exportsRemoved: null,
+            exportsChanged: null,
+            receipt: /^[0-9A-HJKMNP-TV-Z]{26}$/.test(run.id) ? run.id : null,
+          };
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves, r.whitespace), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });
@@ -308,11 +526,45 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "blast_radius":
           human.blast = r.markdown;
-          run.result(exportsRecord(r.range, r.exports, r.unanalysed), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
+          if (human.summary !== undefined && r.exports.available) {
+            const surface = r.exports.surface;
+            human.summary = {
+              ...human.summary,
+              exportsAdded: surface.added.length,
+              exportsRemoved: surface.removed.length,
+              exportsChanged: surface.signatureChanged.length,
+            };
+          }
+          run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          if (human.summary !== undefined) {
+            const complete = r.overlap.available && !r.overlap.truncated;
+            human.summary = {
+              ...human.summary,
+              target: r.merged.targetCommit,
+              open: complete ? r.overlap.openPullRequests : null,
+              intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
+            };
+          }
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "dependency_registry":
+          human.registry = r.markdown;
+          run.result(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "configuration_names":
+          human.configuration = r.markdown;
+          run.result(configurationRecord(r.range, r.evidence), CONFIGURATION_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "revert_scenarios":
+          human.reverts = r.markdown;
+          run.result(revertScenariosRecord(r.range, r.scenarios), REVERT_SCENARIOS_TYPE, { markdown: r.markdown });
+          return;
+        case "persisted_formats":
+          human.persistedFormats = r.markdown;
+          run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
           return;
         case "comment":
           human.comment = r.outcome;
@@ -346,13 +598,13 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
     commands: {
       footprint: {
-        intent: "Report what a change touches: its composition by file kind, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
+        intent: "Report what a change touches: its composition by file kind, which files are already on the target, the gut-check flags, which exported symbols moved and where they are called from, how it lands -- what the diff puts before a reviewer, and the after-merge steps read from the repository's own RELEASE.md and AGENTS.md -- and which open pull requests it overlaps",
         // The network is read-only and optional: `gh` for the open pull requests and the repository
         // they belong to, and a `git fetch` of a pull request head the clone lacks, into footprint's
         // scratch repository (flyingrobots/footprint#80).
@@ -362,16 +614,16 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // In a partial clone, git itself fetches the blobs the composition's diff and the call-site
         // scan read, as any git diff there does; the overlap never does (GIT_NO_LAZY_FETCH, and a
         // partial clone is a stated limitation for merges and the symbol level).
-        effects: { reads: ["<cwd>/.git", "<cwd>"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
+        effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
-      // `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`.
+      // `footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]`.
       comment: {
-        intent: "Post a footprint --human report as the pull request's one Footprint comment: find the comment whose first line is <!-- footprint:report --> (or adopt the most recent unmarked '# Footprint' or '## Footprint' comment by the current gh user), carry its Changelog rows over verbatim, append one row (UTC timestamp, the head's short SHA, --change, --reason, --remarks), and update it in place or create it; never edits another user's comment; at most 65536 characters",
+        intent: "Post a footprint --human report as the pull request's one Footprint comment. Find the marked comment by the current gh user or adopt their most recent unmarked Footprint report. Preserve Changelog rows and append the posting timestamp, head's short SHA, computed or supplied change, reason, and remarks. Create or update that comment within the 65536-character limit.",
         effects: { reads: ["<--report>"], writes: ["github:<pr> issue comment (one, created or edited in place)"], network: true, idempotent: false },
         secrets: [],
         emits: [{ ...COMMENT_TYPE, schema: COMMENT_SCHEMA }],
@@ -387,10 +639,15 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.blast, evidence, changedFiles, human.landing].join("\n\n")));
+      const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
+      const report = numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      return noMentions(summary === "" ? report : report + "\n\n" + summary);
     },
   });
-  const named = argv.find((a) => !a.startsWith("-")) === "comment" ? "comment" : "footprint";
+  // Parley dispatches on the first argument left after stripping these writer flags.
+  // Stop at a Footprint option, even if its value is a branch named "comment".
+  const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
+  const named = argv.find((arg) => !writerFlags.has(arg)) === "comment" ? "comment" : "footprint";
   const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human), cwd: run.cwd, dryRun: run.dryRun });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], (run, args) => handlers[named](context(run), args), hooks);
 }

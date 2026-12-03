@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.4.0",
-  "title": "footprint.overlap 2.4.0",
-  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one. Every figure comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.10.0",
+  "title": "footprint.overlap 2.10.0",
+  "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one, and merged pull requests sharing paths on the target. Open overlap comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
   "type": "object",
   "required": [
     "event",
@@ -11,6 +11,7 @@
     "run",
     "range",
     "overlap",
+    "merged_since_base",
     "digest",
     "_schema"
   ],
@@ -33,7 +34,7 @@
     "range": {
       "type": "string",
       "minLength": 1,
-      "description": "The git range whose files were compared against the open pull requests"
+      "description": "The git range whose files were compared against open and merged pull requests"
     },
     "overlap": {
       "type": "object",
@@ -366,10 +367,613 @@
         }
       }
     },
+    "merged_since_base": {
+      "type": "object",
+      "required": ["status", "merge_base", "target_commit", "target_ref", "target_branch", "repository", "pull_requests"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["complete", "partial", "unavailable"] },
+        "merge_base": { "type": ["string", "null"], "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+        "target_commit": { "type": ["string", "null"], "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+        "target_ref": { "type": "string", "minLength": 1 },
+        "target_branch": { "type": ["string", "null"], "minLength": 1 },
+        "repository": { "type": ["string", "null"], "minLength": 1 },
+        "pull_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["number", "base_branch", "integration_commit", "shared_files"],
+            "additionalProperties": false,
+            "properties": {
+              "number": { "type": "integer", "minimum": 1 },
+              "base_branch": { "type": "string", "minLength": 1 },
+              "integration_commit": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+              "shared_files": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        },
+        "reason": {
+          "type": "object",
+          "required": ["code", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      },
+      "if": { "properties": { "status": { "const": "complete" } } },
+      "then": {
+        "not": { "required": ["reason"] },
+        "properties": { "merge_base": { "type": "string" }, "target_commit": { "type": "string" } }
+      },
+      "else": { "required": ["reason"] }
+    },
+    "linked_issues": {
+      "type": "object",
+      "required": [
+        "status",
+        "issues"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "available",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "repository",
+              "number",
+              "state",
+              "pull_requests"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "repository": {
+                "type": "string",
+                "minLength": 1
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "state": {
+                "enum": [
+                  "open",
+                  "closed",
+                  null
+                ]
+              },
+              "pull_requests": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "blocked_by": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "unavailable": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "unavailable_pull_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reason": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "limit_reached": {
+          "type": "boolean"
+        }
+      }
+    },
+    "new_uses": {
+      "type": "object",
+      "required": [
+        "request_limit",
+        "requests_attempted",
+        "max_patch_bytes",
+        "listing_truncated",
+        "wave_subject",
+        "possible_subjects",
+        "scanned",
+        "hits",
+        "unavailable"
+      ],
+      "properties": {
+        "request_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requests_attempted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_patch_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "listing_truncated": {
+          "type": "boolean"
+        },
+        "wave_subject": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "The evaluated open PR whose live head matched the report head when the patch reads finished."
+        },
+        "possible_subjects": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "description": "PRs excluded from the peer scan because a listing matched them to the evaluated change."
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "file",
+              "line",
+              "symbol"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "symbol": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "code",
+              "reason"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Whole-word matches on added lines of open pull requests for names the evaluated change removes or re-signs. Limitations identify affected pull requests."
+    },
+    "pull_timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evaluated_at", "pull_requests", "unavailable"],
+      "properties": {
+        "evaluated_at": { "type": "string", "format": "date-time" },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["number"],
+          "properties": {
+            "number": { "type": "integer", "minimum": 1 },
+            "parent": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "pull_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "group", "opened_at", "merged_at"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 1 },
+              "title": { "type": "string" },
+              "group": { "enum": ["stack", "open", "merged"] },
+              "opened_at": { "type": "string", "format": "date-time" },
+              "merged_at": { "type": ["string", "null"], "format": "date-time" },
+              "parent": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "reason"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 1 },
+              "reason": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "reason"],
+                "properties": {
+                  "code": { "type": "string", "minLength": 1 },
+                  "reason": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "issue_mentions": {
+      "type": "object",
+      "required": [
+        "status",
+        "terms"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "available",
+            "partial",
+            "unavailable"
+          ]
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "type": "object",
+          "required": [
+            "code",
+            "reason"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "kind",
+              "name",
+              "status",
+              "candidates",
+              "issues"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "enum": [
+                  "path",
+                  "symbol"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "available",
+                  "common",
+                  "partial",
+                  "unavailable"
+                ]
+              },
+              "candidates": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "reason": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "issues": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "number",
+                    "title"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "pull_contacts": {
+      "type": "object",
+      "required": [
+        "ownership",
+        "pull_requests"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ownership": {
+          "type": "object",
+          "required": [
+            "status",
+            "base_commit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "available",
+                "missing",
+                "unavailable"
+              ]
+            },
+            "base_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "object",
+              "required": [
+                "code",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "pull_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "relations",
+              "author",
+              "requested_reviewers",
+              "reviewers_truncated",
+              "declared_owners"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "relations": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "overlapping",
+                    "stacked",
+                    "merged"
+                  ]
+                }
+              },
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requested_reviewers": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "account",
+                        "team"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "reviewers_truncated": {
+                "type": "boolean"
+              },
+              "declared_owners": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "owners"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "owners": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "unavailable": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "SHA-256 over the canonical JSON of range and overlap (spec §7.1). Unlike inv, it moves with the live state of the open pull requests."
+      "description": "SHA-256 over the canonical JSON of range, overlap and merged_since_base (spec §7.1). Unlike inv, it moves with live GitHub evidence."
     },
     "_schema": {
       "type": "object",
@@ -383,7 +987,7 @@
           "const": "footprint.overlap"
         },
         "version": {
-          "const": "2.4.0"
+          "const": "2.10.0"
         }
       }
     }

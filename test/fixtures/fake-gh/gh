@@ -30,6 +30,8 @@ interface Comment { id: number; login: string; body: string; created_at: string 
 interface Answer { out?: string; err?: string; code?: number; sleep?: number }
 interface State {
   login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number;
+  limitOpenListingAt?: number; checkoutOnFirstList?: string; base?: string; headReads?: string[]; baseReads?: string[];
+  readback?: "match" | "crlf" | "truncated" | "altered" | "missing";
   pulls?: unknown; files?: Record<string, string[]>; repository?: unknown; api?: Record<string, Answer>; fail?: Record<string, { err: string; code?: number }>;
 }
 
@@ -51,6 +53,12 @@ const failing = state.fail?.[args.join(" ")];
 if (failing !== undefined) fail(failing.err, failing.code ?? 1);
 
 if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
+  const lists = state.calls.filter(({ args: request }) => request[0] === "pr" && request[1] === "list").length;
+  if (state.limitOpenListingAt === lists) fail("API rate limit exceeded");
+  if (lists === 1 && state.checkoutOnFirstList !== undefined) {
+    const moved = Bun.spawnSync(["git", "switch", "-q", state.checkoutOnFirstList]);
+    if (!moved.success) fail(moved.stderr.toString());
+  }
   out(state.pulls);
 } else if (args[0] === "pr" && args[1] === "diff" && state.files !== undefined) {
   const files = state.files[String(args[2])];
@@ -59,8 +67,9 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
 } else if (args[0] === "repo" && args[1] === "view") {
   if (state.repository === undefined) fail("no git remotes found");
   out(state.repository);
-} else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint.includes("/compare/") || endpoint.includes("/contents/"))) {
-  const hit = state.api[endpoint];
+} else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint === "graphql" || endpoint.includes("/compare/") || endpoint.includes("/contents/") || endpoint.includes("/commits/"))) {
+  const key = endpoint === "graphql" ? args.find((arg) => arg.startsWith("number="))?.replace("number=", "graphql:") : endpoint;
+  const hit = key === undefined ? undefined : state.api[key];
   if (hit === undefined) fail("gh: Not Found (HTTP 404)");
   if (hit!.sleep !== undefined) await Bun.sleep(hit!.sleep);
   if (hit!.err !== undefined) process.stderr.write(`${hit!.err}\n`);
@@ -69,11 +78,27 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
   process.exit(hit!.code ?? 0);
 } else if (args[0] === "pr" && args[1] === "view") {
   if (Number(args[2]) !== state.pr) fail(`no pull requests found for ${args[2]}`);
-  out(state.head);
+  const fields = args[args.indexOf("--json") + 1];
+  if (fields === "headRefOid,baseRefOid") out((state.headReads?.shift() ?? state.head) + "\t" + (state.baseReads?.shift() ?? state.base ?? state.head));
+  else if (fields === "baseRefOid") out(state.base ?? state.head);
+  else out(state.headReads?.shift() ?? state.head);
 } else if (args[0] === "api" && endpoint === "user") {
   out(state.login);
 } else if (args[0] === "api" && endpoint === `repos/{owner}/{repo}/issues/${state.pr}/comments` && method === "GET") {
-  for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+  if (args.includes("--slurp")) {
+    out([state.comments.map((c) => ({ id: c.id, user: { login: c.login }, body: c.body, created_at: c.created_at }))]);
+  } else {
+    for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+  }
+} else if (args[0] === "api" && endpoint?.startsWith("repos/{owner}/{repo}/issues/comments/") && method === "GET") {
+  const id = Number(endpoint.split("/").at(-1));
+  const comment = state.comments.find((c) => c.id === id);
+  if (comment === undefined || state.readback === "missing") fail("gh: Not Found (HTTP 404)");
+  let body = comment!.body;
+  if (state.readback === "crlf") body = body.replace(/\n/g, "\r\n");
+  if (state.readback === "truncated") body = body.slice(0, -5);
+  if (state.readback === "altered") body = "X" + body.slice(1);
+  out({ id, body });
 } else if (args[0] === "api" && endpoint === `repos/{owner}/{repo}/issues/${state.pr}/comments` && method === "POST") {
   const id = state.nextId ?? 1000 + state.comments.length;
   state.nextId = id + 1;

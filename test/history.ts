@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripGitRepositoryLocation } from "../src/git-environment.ts";
 
 export const HISTORY_BUNDLE = join(import.meta.dir, "fixtures/history.bundle");
 
@@ -13,7 +14,7 @@ export const HISTORY_BUNDLE = join(import.meta.dir, "fixtures/history.bundle");
 export const HISTORY_TAGS = ["base", "signature", "tests", "rename", "wide", "docs"] as const;
 
 /** git with no user or system configuration, so the clone is the same on every machine. */
-export const ISOLATED_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+export const ISOLATED_GIT_ENV = { ...stripGitRepositoryLocation(process.env), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 let clone: string | undefined;
 

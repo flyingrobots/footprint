@@ -1,19 +1,40 @@
 // The human report leads with observations and folds the evidence under the relevant sections.
 
+import type { ConfigHunkPlacements, ConfigKeyEdit } from "./config-hunks.ts";
+import type { DiffHunk, HunkPlacements } from "./hunks.ts";
+import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
+import type { DependencyRegistryResult } from "./ports/dependencies.ts";
+import type { ConfigurationEvidence } from "./configuration-evidence.ts";
 import { classify } from "./classify.ts";
+import { renderEvaluation, type EvaluationIdentity } from "./report-freshness.ts";
+import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
-import { surfaceCallSiteRows } from "./exports.ts";
-import type { MergeResult } from "./mergetree.ts";
-import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
-import type { UnsupportedLanguage } from "./languages.ts";
+import { addedExportMentions, callSiteCounts, surfaceCallSiteRows } from "./exports.ts";
+import type { MergeResult } from "./merge.ts";
+import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
+import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
+import type { MergedTarget } from "./merged-target.ts";
+import type { NewUses } from "./new-uses.ts";
 import type { Overlap } from "./overlap.ts";
+import type { LinkedIssues } from "./linked-issues.ts";
+import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import type { MoveEvidence } from "./moved-blocks.ts";
+import type { PullContacts } from "./pull-contacts.ts";
+import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
-import type { SymbolLevel } from "./symbols.ts";
-import { IMPACT_COLUMNS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
+import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
+import type { TestDeclarations } from "./test-declarations.ts";
+import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
+import type { TargetIdentifierMatches } from "./target-identifiers.ts";
+import type { Failure, SymbolLevel } from "./symbols.ts";
+import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
+import { caption, numberCaptions } from "./report-sources.ts";
+import type { Codeowners } from "./codeowners.ts";
+import type { Contributions } from "./contributions.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, REPORT_LIMIT, clamp, shrinkToFit, type BlastLimits, type Rendered } from "./bound.ts";
 
 export interface GutCheck {
@@ -21,11 +42,13 @@ export interface GutCheck {
   readonly flags: readonly string[];
 }
 
+const DOCS_ONLY_OBSERVATION = "Documentation only. No executable surface touched.";
+
 /**
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false, changes: readonly FileChange[] = []): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -47,23 +70,42 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
       } hand-written lines; skim the rest.`,
     );
   }
-  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs") {
-    flags.push("Documentation only. No executable surface touched.");
+  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs" &&
+    !changes.some(({ path, previousPath }) => docsSource(path) || (previousPath !== undefined && docsSource(previousPath)))) {
+    flags.push(DOCS_ONLY_OBSERVATION);
   }
   if (dependencyBump) flags.push("⬆️ Dependency bump");
   return { headline, flags };
 }
 
-function table(c: Composition): string {
-  const head = "| Kind | Files | +/- | Share |\n| --- | ---: | ---: | ---: |";
-  const rows = c.byCategory.map(
-    (r) => `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |`,
-  );
-  // Computed like each row's share (flyingrobots/footprint#67): a change with no changed lines
-  // has 0% of nothing, not 100%.
+function table(c: Composition, whitespace?: WhitespaceEvidence, moves?: MoveEvidence): string {
+  const head = "| Kind | Files | +/- | Share |" + (whitespace === undefined ? "" : " Whitespace-only +/- |") +
+    "\n| --- | ---: | ---: | ---: |" + (whitespace === undefined ? "" : " ---: |");
+  const measured = new Map<string, { added: number; removed: number; unavailable: boolean; known: boolean }>();
+  for (const file of whitespace?.files ?? []) {
+    const kind = classify(file.path);
+    const count = measured.get(kind) ?? { added: 0, removed: 0, unavailable: false, known: false };
+    if (file.status === "measured") {
+      count.added += file.added;
+      count.removed += file.removed;
+      count.known = true;
+    }
+    if (file.status === "unavailable") count.unavailable = true;
+    measured.set(kind, count);
+  }
+  const rows = c.byCategory.map((r) => {
+    const count = measured.get(r.category);
+    const cell = count?.known === true ? "+" + count.added + "/-" + count.removed + (count.unavailable ? " (partial)" : "") : "—";
+    return `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |` + (whitespace === undefined ? "" : " " + cell + " |");
+  });
   const totalShare = c.added + c.removed === 0 ? 0 : 100;
   const total = `| **total** | **${c.files}** | **+${c.added}/-${c.removed}** | **${totalShare}%** |`;
-  return [head, ...rows, total].join("\n");
+  const whitespaceTotal = whitespace === undefined ? "" : whitespace.status === "unavailable" ? " — |" :
+    " **+" + whitespace.added + "/-" + whitespace.removed + "**" + (whitespace.status === "partial" ? " (partial)" : "") + " |";
+  const movedRow = moves === undefined || moves.added + moves.removed === 0 ? "" :
+    "| Matched moved blocks" + (moves.status === "partial" ? " in measured paths" : "") + " (within total) | " +
+    moves.files.length + " | +" + moves.added + "/-" + moves.removed + " | — |" + (whitespace === undefined ? "" : " — |");
+  return [head, ...rows, total + whitespaceTotal, movedRow].filter(Boolean).join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -78,21 +120,16 @@ export interface CompositionSections {
 }
 
 /** Render each report section around its evidence. A section can be a single statement. */
+/** Provider text stays on its own line and cannot contain an internal citation record. */
+function evidenceText(text: string): string {
+  return noMentions(text.replace(/\r\n|[\u0000-\u001f\u007f]/g, " "));
+}
+
 function section(title: string, opening: string, ...parts: string[]): string {
   return [`## ${title}`, opening, ...parts].filter((part) => part !== "").join("\n\n");
 }
 
-type CaptionKind = "Figure" | "Table" | "Listing";
-
-/** Reserve enough digits for every caption in a bounded report before allocating the budgets. */
-function caption(kind: CaptionKind, description: string): string {
-  return `_${kind} 0000. ${description}_`;
-}
-
-export function numberCaptions(markdown: string): string {
-  const next: Record<CaptionKind, number> = { Figure: 0, Table: 0, Listing: 0 };
-  return markdown.replace(/^_(Figure|Table|Listing) 0000\. /gm, (_, kind: CaptionKind) => `_${kind} ${++next[kind]}. `);
-}
+export { numberCaptions };
 
 export function render(
   c: Composition,
@@ -109,34 +146,102 @@ const FORMATTING_SHOWN = 20;
 const FILES_SHOWN = 200;
 const COMPOSITION_SEPARATORS = 4;
 
+function renderTargetContainment(result: TargetContainment | undefined): string {
+  if (result === undefined || (result.containedFiles.length === 0 && result.unavailableFiles.length === 0)) return "";
+  const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
+  if (result.containedFiles.length > 0) {
+    lines.push("Paths whose added lines occur in order on the target, or whose file deletion is present:");
+    lines.push(result.containedFiles.slice(0, 12).map((path) => `- ${codeSpan(path)}`).join("\n"));
+    if (result.containedFiles.length > 12) lines.push(`${result.containedFiles.length - 12} more contained paths in the result.`);
+  }
+  if (result.unavailableFiles.length > 0) {
+    lines.push(`Containment could not be measured for ${result.unavailableFiles.length} changed ${result.unavailableFiles.length === 1 ? "path" : "paths"}.`);
+  }
+  if (result.mergedPullRequests.length > 0) {
+    lines.push(`Target history attributes some or all of this evidence to ${result.mergedPullRequests.map((number) => `#${number}`).join(", ")}.`);
+  }
+  return details("See target containment", lines.join("\n\n"));
+}
+
+interface WherePlacements {
+  readonly source: HunkPlacements;
+  readonly markdown: MarkdownHunkPlacements;
+  readonly config: ConfigHunkPlacements;
+}
+
+const SOURCE_FILE_EXTENSIONS = new Set([
+  ".bash", ".c", ".cc", ".cjs", ".clj", ".cpp", ".cs", ".cts", ".cxx", ".dart", ".ex", ".exs", ".fs", ".fsx", ".go",
+  ".h", ".hpp", ".hs", ".java", ".js", ".jsx", ".kt", ".kts", ".lua", ".mjs", ".ml", ".mts", ".php",
+  ".pl", ".ps1", ".py", ".pyi", ".rb", ".rs", ".scala", ".sh", ".sql", ".svelte", ".swift", ".ts", ".tsx",
+  ".vue", ".zig", ".zsh",
+]);
+
+function docsSource(path: string): boolean {
+  return /(?:^|\/)docs?\//.test(path) && SOURCE_FILE_EXTENSIONS.has(extensionOf(path));
+}
+
+function layoutPathList(paths: readonly string[]): string {
+  const shown = paths.filter((path) => path.length <= 160).slice(0, 4);
+  const omitted = paths.length - shown.length;
+  const examples = shown.map((path) => codeSpan(path)).join(", ");
+  if (shown.length === 0) return `${paths.length} matching paths`;
+  return omitted === 0 ? examples : `${examples} and ${omitted} more`;
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
   range: string,
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
-  gut: GutCheck = gutCheck(c),
+  gut: GutCheck = gutCheck(c, undefined, false, changes),
+  containment?: TargetContainment,
+  placements?: WherePlacements,
+  whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
+  identity?: EvaluationIdentity,
 ): CompositionSections {
+  const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
-    : `**${gut.headline}** · ${codeSpan(range)}`;
-  const flags = gut.flags.map((fact) => `- ${fact}`).join("\n");
-  const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, flags === "" ? "" : details("See the composition observations", flags), "The sections below show the evidence for this range.")}`,
-    budget,
-    "the report opening",
-  );
+    : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
+  const layoutPaths = [...new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))].sort();
+  const sourcePaths = layoutPaths.filter(docsSource);
+  const buildPaths = layoutPaths.filter((path) => /(?:^|\/)(?:build|out)\//.test(path));
+  const layoutNotes = [
+    ...(sourcePaths.length === 0 ? [] : [
+      `The diff touches files with source extensions under \`doc/\` or \`docs/\` (${layoutPathList(sourcePaths)}). Keep source outside these directories so it is classified with other source files.`,
+    ]),
+    ...(buildPaths.length === 0 ? [] : [
+      `The diff touches tracked paths under \`build/\` or \`out/\` (${layoutPathList(buildPaths)}). Keep build output out of Git and add its paths to \`.gitignore\`.`,
+    ]),
+  ];
+  const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
+  const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
+    .map((fact) => `- ${fact}`).join("\n");
+  const evaluation = identity === undefined ? "" : renderEvaluation(identity);
+  const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
+    renderTargetContainment(containment), "The sections below show the evidence for this range."];
+  const complete = `# Footprint\n\n${section("Status and facts", headline, evaluation, ...notes)}`;
+  const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
+  const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
+    ? [identityOpening, clamp([headline, ...notes].filter(Boolean).join("\n\n"),
+      budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
+    : clamp(complete, budget, "the report opening", true);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,
     available,
     "the composition and structural evidence",
+    true,
   );
   const filesBudget = available - evidence.length;
+  const rows = changedFileRows(changes, placements);
   const changedFiles = clamp(
-    shrinkToFit({ files: FILES_SHOWN }, (limits) => compositionFiles(changes, limits.files), filesBudget).text,
+    shrinkToFit({ rows: FILES_SHOWN }, (limits) => compositionFiles(changes.length, rows, limits.rows), filesBudget).text,
     filesBudget,
     "the changed files",
+    true,
   );
   return { opening, evidence, changedFiles };
 }
@@ -145,14 +250,17 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
+  whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
 ): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
   if (review != null) {
     const s = structuralSummary(review);
     evidence.push(
-      `**Structural**, as \`graft struct review\` reads it: ${s.structural} file${s.structural === 1 ? "" : "s"} changed shape` +
-        ` (+${s.symbolsAdded}/-${s.symbolsRemoved}/~${s.symbolsChanged} symbols), ${s.formatting} labelled \`formatting\`.`,
+      `**Structural**, from \`graft struct review\`: ${s.structural} file${s.structural === 1 ? "" : "s"} labelled \`structural\`` +
+        ` (${s.symbolsAdded} added, ${s.symbolsRemoved} removed, ${s.symbolsChanged} changed symbols), ${s.formatting} labelled \`formatting\`. ` +
+        "Graft compares method names and parameters. Bodies and modifiers are outside that signature comparison.",
     );
     const formatting = review.files.filter((file) => file.category === "formatting");
     if (formatting.length > 0) {
@@ -160,15 +268,12 @@ function compositionEvidence(
       const left = formatting.length - shown.length;
       const paths = shown.map((file) => codeSpan(file.path)).join(", ");
       const omitted = left === 0 ? "" : `${paths === "" ? "" : ", and "}${left} more formatting-labelled file${left === 1 ? "" : "s"} omitted (the \`files\` field of the receipt and graft's own output name every one)`;
-      const note = `- graft's label, not footprint's claim: it saw no symbol added, removed or changed in ${paths}${omitted}. A changed value inside an existing symbol (a rule table, a constant) can carry that label, so read the diff.`;
+      const note = `- Graft labelled these files \`formatting\`: ${paths}${omitted}. A change to a body, modifier or initializer can carry graft's label.`;
       formattingSize = note.length;
       evidence.push(note);
     }
     if (review.breakingChanges.length > 0) {
       evidence.push(`> :warning: **${review.breakingChanges.length} breaking change(s)**, as \`graft struct review\` lists them.`);
-    }
-    if (s.symbolsAdded + s.symbolsRemoved + s.symbolsChanged === 0 && s.structural === 0) {
-      evidence.push("- No symbol was added, removed or changed. Nothing's public shape moved.");
     }
   }
 
@@ -177,46 +282,173 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
-  evidence.push(table(c), caption("Table", "Changed lines and files by kind."));
+  const moveSource = moves !== undefined && moves.added + moves.removed > 0
+    ? " The moved-block subset matches exact text in Git’s zero-context hunks." : "";
+  const method = "`git diff --numstat` and Footprint’s file classifier." + (whitespace === undefined ? "" :
+    " The whitespace column subtracts a second numstat run with `-w --ignore-blank-lines`.");
+  evidence.push(table(c, whitespace, moves), caption("Table", "Changed lines and files by kind.", method + moveSource));
+  if (whitespace?.status === "partial") evidence.push("The whitespace comparison is partial. The composition result lists the incomparable paths and reasons.");
+  if (whitespace?.status === "unavailable") evidence.push("The whitespace comparison was unavailable. " + evidenceText(whitespace.reason ?? "See the composition result for the reasons."));
+
+  if (moves !== undefined && moves.added > 0) {
+    const sourcePaths = [...new Set(moves.files.flatMap(({ sources }) => sources))].sort();
+    const shown = sourcePaths.filter((path) => path.length <= 100).slice(0, 3);
+    const sources = shown.length === 0 ? "" : " from " + shown.map(codeSpan).join(", ");
+    const more = sourcePaths.length > shown.length ? " The composition result lists the remaining sources." : "";
+    evidence.push(moves.added + " of " + c.added + " added lines match moved blocks" + sources + "." + more);
+  }
+  if (moves?.status === "partial") evidence.push("Moved-block evidence is partial. See the composition result for unmeasured paths.");
+  if (moves?.status === "unavailable") evidence.push("Moved-block evidence is unavailable. " + evidenceText(moves.reason?.reason ?? ""));
   return {
     text: section("Evidence", opening,
-      details("See composition and structural evidence", evidence.join("\n\n")),
-      "Figures computed from \`git diff --numstat\`."),
+      details("See composition and structural evidence", evidence.join("\n\n"))),
     sizes: { formatting: formattingSize },
   };
 }
 
-function compositionFiles(changes: readonly FileChange[], limit: number): Rendered<"files"> {
-  if (changes.length === 0) return { text: section("Where it changed", "No files changed."), sizes: { files: 0 } };
-  const byCategory = new Map<string, FileChange[]>();
-  for (const file of changes) {
-    const kind = classify(file.path);
-    const bucket = byCategory.get(kind);
-    if (bucket === undefined) byCategory.set(kind, [file]);
-    else bucket.push(file);
-  }
-  const ordered = [...byCategory.entries()].flatMap(([kind, files]) =>
-    files.map((file) => ({ kind, file })));
-  const visible = ordered.slice(0, limit);
+function renderTestDeclarations(tests: TestDeclarations | undefined, limit: number): string {
+  if (tests === undefined) return "";
+  const { added, removed, unavailable } = tests;
+  const total = added.length + removed.length;
+  if (total === 0 && unavailable.length === 0) return "";
+  const fitsRow = ({ name, path }: { readonly name: string; readonly path: string }): boolean =>
+    name.length + path.length <= 512;
+  const shownAdded = added.filter(fitsRow).slice(0, limit);
+  const shownRemoved = removed.filter(fitsRow).slice(0, limit - shownAdded.length);
+  const lines = [
+    `**Test declarations on changed lines** · ${added.length} on added lines, ${removed.length} on removed lines.`,
+    "Footprint quotes names from Git's zero-context diff in supported test files. A declaration can appear on both sides.",
+    ...shownAdded.map(({ name, path, line }) => `- Added line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
+    ...shownRemoved.map(({ name, path, line }) => `- Removed line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
+  ];
+  const omitted = total - shownAdded.length - shownRemoved.length;
+  if (omitted > 0) lines.push(`The receipt lists ${omitted} more declaration${omitted === 1 ? "" : "s"}.`);
+  if (unavailable.length > 0) lines.push("Some changed test paths could not be assessed. The receipt records the affected paths and reasons.");
+  return lines.join("\n");
+}
+
+interface ChangedFileRow {
+  readonly where: string;
+  readonly added: number | "—";
+  readonly removed: number | "—";
+}
+
+function hunkRow(hunk: DiffHunk, where: string): ChangedFileRow {
+  return { where, added: hunk.head.count, removed: hunk.base.count };
+}
+
+const PLACEMENT_DIAGNOSTICS: Readonly<Record<string, string>> = {
+  "file.unreadable": "Git could not read the committed document.",
+  "git.hunk_content_failed": "Git could not read the committed file.",
+  "git.hunks_failed": "Git could not read the file's hunks.",
+  "graft.outline_failed": "Graft could not read the source outline.",
+  "graft.outline_partial": "Graft returned a partial source outline.",
+  "graft.outline_refused": "Graft declined to outline this file.",
+  "graft.outline_timeout": "Graft's source outline timed out.",
+};
+
+function unplaced(failure: Failure): string {
+  const reason = Object.hasOwn(PLACEMENT_DIAGNOSTICS, failure.code) ? PLACEMENT_DIAGNOSTICS[failure.code] : undefined;
+  return `Unplaced · ${codeSpan(reason ?? failure.reason)}`;
+}
+
+function headingPath(parts: readonly string[]): string {
+  return parts.map(codeSpan).join(" › ");
+}
+
+function keyPath(path: ConfigKeyEdit["path"]): string {
+  if (path.length === 0) return "Document root";
+  return path.map((segment) => {
+    if (typeof segment === "string") return codeSpan(segment);
+    if (typeof segment === "number") return `${codeSpan(String(segment))} (index)`;
+    const { value, yaml_type: yamlType } = segment;
+    const spelling = value !== null && typeof value === "object" ? value.decimal : String(value);
+    const type = yamlType ?? (value === null ? "null" : typeof value === "boolean" ? "boolean" : "integer");
+    return `${codeSpan(spelling)} (YAML ${type} key)`;
+  }).join(" › ");
+}
+
+function changedFileRows(
+  changes: readonly FileChange[],
+  placements: WherePlacements | undefined,
+): readonly (ChangedFileRow & { readonly path: string })[] {
+  const source = new Map(placements?.source.files.map((file) => [file.path, file] as const));
+  const markdown = new Map(placements?.markdown.files.map((file) => [file.path, file] as const));
+  const config = new Map(placements?.config.files.map((file) => [file.path, file] as const));
+  return changes.flatMap((change) => {
+    const { path } = change;
+    const fileRow = (where: string): ChangedFileRow => ({
+      where, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
+    });
+    const sourceFile = source.get(path);
+    const markdownFile = markdown.get(path);
+    const configFile = config.get(path);
+    const rows: ChangedFileRow[] = [];
+    if (sourceFile !== undefined) {
+      if (sourceFile.hunks === null) rows.push(fileRow(unplaced(sourceFile.reason)));
+      else {
+        for (const hunk of sourceFile.hunks) {
+          const { placement } = hunk;
+          const where = placement.kind === "unplaced" ? unplaced(placement)
+            : placement.kind === "outside" ? "Outside top-level symbols"
+            : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
+          rows.push(hunkRow(hunk, where));
+        }
+      }
+    }
+    if (markdownFile !== undefined) {
+      if (markdownFile.hunks === null) rows.push(fileRow(unplaced(markdownFile.reason)));
+      else {
+        for (const hunk of markdownFile.hunks) {
+          rows.push(hunkRow(hunk, hunk.locations.map((location) => {
+            if (location.kind === "heading") return headingPath(location.path) + (location.newHeading ? " (new heading)" : "");
+            if (location.kind === "outside") return "Outside Markdown headings";
+            return unplaced(location);
+          }).join("<br>")));
+        }
+      }
+    }
+    if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason)));
+    if (configFile?.status === "unparsed") {
+      const reasons = configFile.issues.map((issue) => `${issue.side}: ${unplaced(issue)}`).join("<br>");
+      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons));
+    }
+    if (configFile?.status === "parsed") {
+      for (const hunk of configFile.hunks) {
+        const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path)).join("<br>") : "Outside changed configuration keys";
+        rows.push(hunkRow(hunk, where));
+      }
+    }
+    if (rows.length === 0) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
+    return rows.map((row) => ({ path, ...row }));
+  });
+}
+
+function compositionFiles(
+  fileCount: number,
+  rows: readonly (ChangedFileRow & { readonly path: string })[],
+  limit: number,
+): Rendered<"rows"> {
+  if (fileCount === 0) return { text: section("Where it changed", "No files changed."), sizes: { rows: 0 } };
+  const visible = rows.slice(0, limit);
   const parts: string[] = [];
   if (visible.length > 0) {
-    const rows = visible.map(({ kind, file }) => `| ${pipes(codeSpan(file.path))} | ${file.binary ? `${kind} (binary)` : kind} | ${file.binary ? "—" : file.added} | ${file.binary ? "—" : file.removed} |`);
-    parts.push(["| File | Kind | Added | Removed |", "| --- | --- | ---: | ---: |", ...rows].join("\n"),
-      caption("Table", "Changed paths by file kind."));
+    const lines = visible.map(({ path, where, added, removed }) => `| ${pipes(codeSpan(path))} | ${pipes(where)} | ${added} | ${removed} |`);
+    parts.push(["| File | Where | + | − |", "| --- | --- | ---: | ---: |", ...lines].join("\n"),
+      caption("Table", "Changed paths and hunk placements.", "`git diff -U0`, Graft source outlines, Markdown headings, and JSON and YAML key paths. File-only rows use `git diff --numstat`."));
   }
-  const omitted = changes.length - visible.length;
-  if (omitted > 0) {
-    parts.push(`<sub>${omitted} more file${omitted === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the \`files\` field of the receipt carries every one.</sub>`);
-  }
-  const listing = details(`See the ${changes.length} changed file${changes.length === 1 ? "" : "s"}`, parts.join("\n\n"));
+  const omitted = rows.length - visible.length;
+  if (omitted > 0) parts.push(`${omitted} placement row${omitted === 1 ? "" : "s"} omitted to fit the report.`);
+  const listing = details(`See placements for ${fileCount} changed file${fileCount === 1 ? "" : "s"}`, parts.join("\n\n"));
   return {
-    text: section("Where it changed", "The changed paths are grouped by file kind.",
-      listing, "The receipt carries the complete path list and the available line counts."),
-    sizes: { files: listing.length },
+    text: section("Where it changed", "Hunks are grouped by file. Files without a hunk row show their file totals.",
+      listing, "The receipt carries the full placement evidence and path list."),
+    sizes: { rows: listing.length },
   };
 }
 
 const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
+  contract: "Contract paths",
   migration: "Migration.",
   generated: "Generated files.",
   regenerate: "May need regenerating.",
@@ -229,7 +461,7 @@ const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
  * observation about paths, not a verdict, and the sentence says which rule found it.
  */
 export function renderLanding(l: Landing, budget: number = LANDING_BUDGET): string {
-  return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section");
+  return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section", true);
 }
 
 /** How many before-merge items and after-merge steps are written out before the rest are counted. */
@@ -239,16 +471,16 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const before = l.before_merge;
   const after = l.after_merge;
   const alert = before.unguarded
-    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${noMentions(before.unguarded_because)}`
+    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${evidenceText(before.unguarded_because)}`
     : "";
-  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${noMentions(item.says)}`);
+  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`);
   const itemsLeft = before.items.length - rows.length;
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
-  if (!before.unguarded && before.items.length === 0) rows.push(`- ${noMentions(before.unguarded_because)}`);
+  if (!before.unguarded && before.items.length === 0) rows.push(`- ${evidenceText(before.unguarded_because)}`);
   const steps = after.steps.slice(0, limit).map((step) =>
-    `- [ ] ${noMentions(step.step)} <sub>— \`${step.file}\` › ${noMentions(step.heading)}</sub>`);
+    `- [ ] ${evidenceText(step.step)} <sub>— ${codeSpan(step.file)} › ${evidenceText(step.heading)}</sub>`);
   const left = after.steps.slice(limit);
   if (left.length > 0) {
     const files = [...new Set(left.map((step) => step.file))].map((file) => codeSpan(file)).join(", ");
@@ -256,7 +488,7 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   }
   const body = [
     rows.length === 0 ? "" : `### Before merge\n\n${rows.join("\n")}`,
-    `### After merge\n\n${noMentions(after.statement)}`,
+    `### After merge\n\n${evidenceText(after.statement)}`,
     steps.join("\n"),
   ].filter((part) => part !== "").join("\n\n");
   return {
@@ -288,29 +520,103 @@ export function blastRadius(
   budget: number = REPORT_LIMIT,
   limits: BlastLimits = BLAST_LIMITS,
   impact?: ImpactIndex,
+  codeowners?: Codeowners,
+  testDeclarations?: TestDeclarations,
+  contributions?: Contributions,
+  targetIdentifiers?: TargetIdentifierMatches,
 ): string {
-  const start = { symbols: limits.symbols, sites: limits.sites };
-  return clamp(shrinkToFit(start, (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact), budget).text, budget, "the blast-radius section");
+  const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length, tests: 10 };
+  return clamp(shrinkToFit(start,
+    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations, contributions, targetIdentifiers),
+    budget).text, budget, "the blast-radius section", true);
+}
+
+function renderTargetIdentifiers(result: TargetIdentifierMatches | undefined, limit: number): string {
+  if (result === undefined) return "";
+  const basis = "Pinned target " + codeSpan(result.targetCommit) + ". Matches use whole-word identifier text.";
+  if (result.status === "unavailable") {
+    return details("See target identifier matches", basis + " " + evidenceText(result.reason?.reason ?? "The target scan was unavailable."));
+  }
+  const limitations = result.skippedFiles === 0 ? "" :
+    result.skippedFiles + " target candidate files were skipped or only partly measured. " + evidenceText(result.reason?.reason ?? "");
+  const total = result.symbols.reduce((sum, entry) => sum + entry.matches.length, 0);
+  if (total === 0) {
+    return details("See target identifier matches", [basis, "The scan found no matches in the files it read.", limitations].filter(Boolean).join("\n\n"));
+  }
+  const rows: string[] = [];
+  for (const entry of result.symbols) {
+    for (const site of entry.matches) {
+      if (rows.length >= limit) break;
+      const path = site.file.split("/").map((part) => encodeURIComponent(part).replace(/[()]/g, (char) => char === "(" ? "%28" : "%29")).join("/");
+      const link = result.repository === null ? "—" :
+        "[Open line](https://github.com/" + result.repository + "/blob/" + result.targetCommit + "/" + path + "#L" + site.line + ")";
+      rows.push("| " + pipes(codeSpan(entry.symbol)) + " | " + pipes(codeSpan(site.file + ":" + site.line)) + " | " + link + " |");
+    }
+  }
+  const table = rows.length === 0 ? "" : [
+    "| Symbol | Target file and line | Source |",
+    "| --- | --- | --- |",
+    ...rows,
+    "",
+    caption("Table", "Identifier matches in the pinned target tree.", "Git tree candidate files and Footprint’s whole-word identifier scan at the target commit."),
+  ].join("\n");
+  const omitted = total - rows.length;
+  return details("See target identifier matches", [basis, table, limitations,
+    omitted === 0 ? "" : omitted + " additional measured target matches are in the blast-radius result.",
+  ].filter(Boolean).join("\n\n"));
+}
+
+function codeownersNote(codeowners: Codeowners | undefined): string {
+  switch (codeowners?.status) {
+    case "available":
+      return `Declared owners come from ${codeSpan(codeowners.source)} at the pinned base ${codeSpan(codeowners.base)}. GitHub account and team permissions were not checked.`;
+    case "missing":
+      return `No CODEOWNERS file at the pinned base ${codeSpan(codeowners.base)}.`;
+    case "unavailable":
+      return `Declared CODEOWNERS unavailable. ${evidenceText(codeowners.reason.reason)}`;
+    default:
+      return "";
+  }
 }
 
 /** One rendering of the section at the given limits, with how much each trimmable part took. */
-function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguage[], limits: BlastLimits, impact: ImpactIndex | undefined): Rendered<"symbols" | "sites"> {
+function blastSections(
+  exports: Exports,
+  unanalysed: readonly UnsupportedLanguage[],
+  limits: BlastLimits & { readonly languages: number; readonly tests: number },
+  impact: ImpactIndex | undefined,
+  codeowners: Codeowners | undefined,
+  testDeclarations: TestDeclarations | undefined,
+  contributions: Contributions | undefined,
+  targetIdentifiers: TargetIdentifierMatches | undefined,
+): Rendered<"symbols" | "sites" | "languages" | "tests"> {
   const out: string[] = [];
-  const sizes = { symbols: 0, sites: 0 };
-  const languages = languageCoverage(unanalysed);
+  const languages = languageCoverage(unanalysed, limits.languages);
+  const tests = renderTestDeclarations(testDeclarations, limits.tests);
+  const exportCount = exports.available ? exports.surface.added.length : 0;
+  const exportAdditions = exportCount === 0 ? "" :
+    `Graft reported ${exportCount} addition${exportCount === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`;
+  const removedNames = new Set(testDeclarations?.removed.map(({ path, name }) => `${path}\0${name}`));
+  const newName = testDeclarations?.added.some(({ path, name }) => !removedNames.has(`${path}\0${name}`)) ?? false;
+  const title = exportCount > 0 || newName ? "What it adds" : "Changed test declarations";
+  const additions = exportAdditions === "" && tests === "" ? "" : section(title, exportAdditions, tests);
+  const target = renderTargetIdentifiers(targetIdentifiers, limits.sites);
+  const sizes = { symbols: 0, sites: target.length, languages: languages.detail.length, tests: tests.length };
   if (!exports.available) {
     out.push(
-      `Export-surface diff unavailable (\`${exports.reason.code}\`): ${noMentions(exports.reason.detail)}.`,
+      `Export-surface diff unavailable (\`${exports.reason.code}\`): ${evidenceText(exports.reason.detail)}.`,
       "",
       FROM_GRAFT,
       "",
       languages.detail,
     );
     return {
-      text: section("Blast radius", "The export-surface comparison could not run.",
+      text: [section("Blast radius", "The export-surface comparison could not run.",
         languages.summary,
+        codeownersNote(codeowners),
         details("See the unavailable evidence and language coverage", out.join("\n")),
-        "The report cannot establish which exports changed."),
+        target,
+        "The report cannot establish which exports changed."), additions].filter(Boolean).join("\n\n"),
       sizes,
     };
   }
@@ -322,25 +628,32 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     ...s.signatureChanged.map((x) => ["signature-changed", x] as const),
   ];
   const scan = s.callSiteScan;
-  const opening = `**+${s.added.length} added / -${s.removed.length} removed / ~${s.signatureChanged.length} signature-changed exported symbols**` +
-    ` · \`${s.base}\` → \`${s.head}\`` +
-    (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${s.semverImpact}** change.`);
+  const opening = `**${s.added.length} added, ${s.removed.length} removed, ${s.signatureChanged.length} signature-changed exported symbols**` +
+    ` · ${codeSpan(s.base)} → ${codeSpan(s.head)}` +
+    (s.semverImpact === null ? "." : ` · \`graft struct exports\` reads this as a **${evidenceText(s.semverImpact)}** change.`);
   if (rows.length === 0) {
     out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
   } else {
     const head = scan.available
-      ? "| Change | Symbol | File | Kind | Call sites | Signature |\n| --- | --- | --- | --- | ---: | --- |"
+      ? "| Change | Symbol | File | Kind | Identifier matches | Signature |\n| --- | --- | --- | --- | ---: | --- |"
       : "| Change | Symbol | File | Kind | Signature |\n| --- | --- | --- | --- | --- |";
     // Past the limit the table keeps the symbols whose change matters most -- signature-changed,
     // then removed, then added -- and prints them in the order the full table would.
     const kept = keepFirst(rows, limits.symbols, ([change]) => (change === "signature-changed" ? 0 : change === "removed" ? 1 : 2));
-    const body = kept.map(([change, x]) =>
-      `| ${change} | \`${x.symbol}\` | ${pipes(codeSpan(x.file))} | ${x.kind ?? ""} | ` +
-      (scan.available ? `${x.callSites === undefined ? "—" : x.callSites.length} | ` : "") +
-      `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`,
-    );
+    const body = kept.map(([change, x]) => {
+      const counts = x.callSites === undefined ? undefined : callSiteCounts(x.callSites);
+      const tally = counts === undefined ? "—" : `${counts.nonTest} non-test / ${counts.test} test`;
+      return `| ${change} | ${pipes(codeSpan(x.symbol))} | ${pipes(codeSpan(x.file))} | ${x.kind === undefined ? "" : pipes(evidenceText(x.kind))} | ` +
+        (scan.available ? `${tally} | ` : "") +
+        `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`;
+    });
     const left = rows.length - kept.length;
-    const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.")] : [];
+    const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.", EXPORT_SOURCE)] : [];
+    if (body.length > 0 && scan.available) {
+      parts.push(scan.skipped.unreadable > 0
+        ? "Identifier counts cover the readable files. Some tracked files could not be read."
+        : "Identifier counts use the file classifier and include matching lines in declaring files.");
+    }
     if (left > 0) {
       parts.push(
         `<sub>${left} more exported symbol${left === 1 ? "" : "s"} omitted (${kept.length} of ${rows.length} shown, signature-changed and removed first) ` +
@@ -356,7 +669,7 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
   // (flyingrobots/footprint#11). Collapsed, because this is the longest part of the comment, and
   // stated when the scan could not run: an absent list would read as a symbol nothing calls.
   if (!scan.available) {
-    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${noMentions(scan.reason.detail)}.`), "");
+    out.push(details("See the unavailable identifier scan", `Call sites not listed (\`${scan.reason.code}\`): ${evidenceText(scan.reason.detail)}.`), "");
   } else if (rows.length > 0) {
     const siteRows = surfaceCallSiteRows(s);
     const groups = groupBySystem(siteRows);
@@ -364,28 +677,68 @@ function blastSections(exports: Exports, unanalysed: readonly UnsupportedLanguag
     const heavy = heavySymbols(siteRows, limits.summariseAbove);
     const body = [
       ...(heavy.length > 0 ? [heavyTable(heavy, limits.summariseAbove, limits.sites, impact)] : []),
-      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact)),
+      ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined, contributions)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
+    const attribution = impact !== undefined && body.includes(`| ${IMPACT_COLUMNS.changesBehaviourWhen} |`)
+      ? caption("Listing", "Behaviour, benefits and downsides in the call-site tables.",
+        "Readings supplied by the posting agent through `--impact`.")
+      : "";
     const summary =
       `Call sites by system (${total} across ${groups.length} system${groups.length === 1 ? "" : "s"}, ` +
       `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"}) are listed below`;
-    const block = details(summary, body);
-    sizes.sites = block.length;
+    const block = details(summary, [body, attribution].filter(Boolean).join("\n\n"));
+    sizes.sites += block.length;
     out.push(block, "");
   }
 
+  const mentions = addedExportMentions(s);
+  if (mentions !== undefined && mentions.status !== "available") {
+    out.push("The identifier scan could not establish which added exports have no matches in other non-test files.", "");
+  } else if (mentions !== undefined) {
+    const unmatched = mentions.symbols.filter(({ nonTestLines }) => nonTestLines === 0);
+    const displayed = unmatched.slice(0, limits.symbols);
+    const lines = displayed.map(({ symbol, file, testLines }) =>
+      `| ${pipes(codeSpan(symbol))} | ${pipes(codeSpan(file))} | ${testLines} |`);
+    if (unmatched.length > 0) {
+      const table = lines.length === 0 ? "" : [
+        "| Added export | Declaring file | Matching test lines |",
+        "| --- | --- | ---: |",
+        ...lines,
+      ].join("\n");
+      const omitted = displayed.length === unmatched.length ? ""
+        : `${unmatched.length - displayed.length} more rows in the blast-radius result.`;
+      const block = details("Added exports with no non-test matches outside their declaring files",
+        [table, omitted, "Whole-word matches in tracked non-binary files of the working tree. The counts exclude the declaring file."].filter(Boolean).join("\n\n"));
+      sizes.symbols += block.length;
+      out.push(block, "");
+    }
+  }
+
   const method = [FROM_GRAFT];
-  if (scan.available) method.push(FROM_SCAN, FROM_GROUPING);
+  if (scan.available) {
+    const detail = (s.workspace?.packages.length ?? 0) > 0 ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL;
+    method.push(FROM_SCAN, `**The grouping.** ${detail} **The mitigations.** ${MITIGATION_RULE}`);
+    const unavailable = s.workspace?.unavailable.length ?? 0;
+    if (unavailable > 0) {
+      method.push(`Workspace grouping could not use ${unavailable} manifest${unavailable === 1 ? "" : "s"}. The receipt lists the paths and reasons.`);
+    }
+  }
   if (impact !== undefined && scan.available && rows.length > 0) method.push(IMPACT_NOTE);
+  if (contributions?.unavailable !== undefined) {
+    method.push("Contribution history unavailable. " + evidenceText(contributions.unavailable.reason));
+  } else if (contributions?.baseCommit != null) {
+    const unavailable = [...contributions.files.values()].filter((file) => file.unavailable !== undefined).length;
+    method.push("File authors come from rename-following Git history at " + codeSpan(contributions.baseCommit)
+      + ". Last line contributors come from Git blame on unchanged lines aligned to that base. Bot identities and revisions listed in the base ignore-revisions file are skipped."
+      + (unavailable === 0 ? "" : " Contribution history was unavailable for " + unavailable + " files. See the blast-radius result for the reasons."));
+  }
   method.push(languages.detail);
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening,
     scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
-    languages.summary, out.join("\n"),
+    languages.summary, codeownersNote(codeowners), out.join("\n"), target,
     "The export comparison lists structural evidence for the evaluated range.");
-  const additions = s.added.length === 0 ? "" : section("What it adds",
-    `Graft reported ${s.added.length} addition${s.added.length === 1 ? "" : "s"} to the export surface. The blast-radius result carries the full list.`);
   return { text: [text, additions].filter((part) => part !== "").join("\n\n"), sizes };
 }
 
@@ -440,17 +793,20 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
     const systems = [...h.bySystem.entries()].sort(([a], [b]) => a.localeCompare(b));
     const per = systems.map(([sys, n]) => `${pipes(codeSpan(sys))} ${n}`).join(", ");
     // A summarised symbol is assessed per system: one line per system it is called in.
-    const assessed = (pick: "impact" | "dataFlow") =>
-      systems.map(([sys]) => `${pipes(codeSpan(sys))}: ${cellText(impact?.forSystem(h.symbol, sys)?.[pick] ?? NOT_ASSESSED)}`).join("<br>");
-    return `| \`${h.symbol}\` | ${h.total} | ${per} | ${h.needLook} |` + (impact === undefined ? "" : ` ${assessed("impact")} | ${assessed("dataFlow")} |`);
+    const row = `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |`;
+    if (impact === undefined) return row;
+    const assessments = systems.map(([system]) => ({ label: pipes(codeSpan(system)), assessment: impact.forSystem(h.symbol, system) }));
+    const assessed = IMPACT_FIELDS.map((field) =>
+      assessments.map(({ label, assessment }) => `${label}: ${cellText(assessment?.[field] ?? NOT_ASSESSED)}`).join("<br>"));
+    return `${row} ${assessed.join(" | ")} |`;
   });
   const out = [
     `**Symbols with more than ${above} call sites** — counted by system instead of listed, because a name that common matches whole-word almost anywhere. The result line carries every site.`,
   ];
-  const head = impact === undefined
-    ? "| Symbol | Call sites | By system | Not `None needed` |\n| --- | ---: | --- | ---: |"
-    : `| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | ---: | --- | ---: | --- | --- |`;
-  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system."));
+  const columns = ["Symbol", "Call sites", "By system", "Not `None needed`"];
+  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map((_, index) => index === 1 || index === 3 ? "---:" : "---").join(" | ")} |`;
+  if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system.", IDENTIFIER_SOURCE));
   const left = heavy.length - shown.length;
   if (left > 0) {
     out.push("", `<sub>${left} more symbol${left === 1 ? "" : "s"} with more than ${above} call sites omitted; the blast-radius result line carries every one.</sub>`);
@@ -475,10 +831,16 @@ const NOTES_SHOWN = 10;
  * in `skip` are the summarised ones and have no row here. At most `limit` rows are written; the
  * ones with a mitigation other than `None needed` are kept first, and the rest are counted.
  */
-function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined): string {
-  const head = impact === undefined
-    ? "| Symbol | Call site | Mitigation |\n| --- | --- | --- |"
-    : `| Symbol | Call site | Mitigation | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |\n| --- | --- | --- | --- | --- |`;
+function ownerCell(owners: readonly string[]): string {
+  return owners.length === 0 ? "—" : owners.map((owner) => pipes(codeSpan(owner))).join(", ");
+}
+
+function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined, owners: ReadonlyMap<string, readonly string[]> | undefined, contributions?: Contributions): string {
+  const columns = ["Symbol", "Call site", "Mitigation"];
+  if (owners !== undefined) columns.push("Declared owners");
+  if (contributions !== undefined) columns.push("File author", "Last line contributor");
+  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const candidates: SystemRow[] = [];
   const elided = new Map<string, number>();
   let symbol: string | null = null;
@@ -501,16 +863,32 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
   const assessed = (row: SystemRow): string => {
     if (impact === undefined) return "";
     const a = impact.forRow(row.symbol, row.site.system, row.site.file);
-    return ` ${cellText(a?.impact ?? NOT_ASSESSED)} | ${cellText(a?.dataFlow ?? NOT_ASSESSED)} |`;
+    return ` ${IMPACT_FIELDS.map((field) => cellText(a?.[field] ?? NOT_ASSESSED)).join(" | ")} |`;
   };
-  const body = kept.map((row) => `| \`${row.symbol}\` | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${assessed(row)}`);
+  const body = kept.map((row) => {
+    const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
+    const file = contributions?.files.get(row.site.file);
+    const line = file?.lines.get(row.site.line);
+    const missing = file?.unavailable !== undefined || contributions?.unavailable !== undefined ? "Unavailable" : "None";
+    const missingLine = line?.baseLine != null ? "Unavailable" : missing;
+    const attribution = contributions === undefined ? "" :
+      ` ${cellText(file?.fileAuthor ?? missing)} | ${cellText(line?.contributor ?? missingLine)} |`;
+    return `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${declared}${attribution}${assessed(row)}`;
+  });
   const title = `**${codeSpan(group.system)}** — ${group.rows.length} call site${group.rows.length === 1 ? "" : "s"}`;
   const notes: string[] = [];
+  if (owners !== undefined && summarised > 0) {
+    const grouped = [...new Set(group.rows.filter((row) => skip.has(row.symbol)).flatMap((row) => owners.get(row.site.file) ?? []))].sort();
+    const shownOwners = grouped.slice(0, Math.min(10, limit));
+    const omittedOwners = grouped.length - shownOwners.length;
+    const more = omittedOwners === 0 ? "" : ` ${omittedOwners} more declared owner${omittedOwners === 1 ? "" : "s"} in the result.`;
+    notes.push(`Declared owners for the files of summarised matches: ${ownerCell(shownOwners)}.${more}`);
+  }
   // One note per capped symbol, up to NOTES_SHOWN of them and never more than the row limit; the
   // symbols past that are counted together, so the total of omitted sites stays exact.
   const all = [...elided.entries()];
   const noted = all.slice(0, Math.max(0, Math.min(limit, NOTES_SHOWN)));
-  const rest = noted.map(([sym, n]) => `…and ${n} more for \`${sym}\``);
+  const rest = noted.map(([sym, n]) => `…and ${n} more for ${codeSpan(sym)}`);
   const more = all.slice(noted.length);
   if (more.length > 0) {
     const sites = more.reduce((n, [, c]) => n + c, 0);
@@ -526,7 +904,7 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
         `to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the blast-radius result line carries every one.`,
     );
   }
-  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.")] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
+  return [title, "", ...(body.length > 0 ? [head, ...body, "", caption("Table", "Identifier matches listed for this system.", owners === undefined ? IDENTIFIER_SOURCE : `${IDENTIFIER_SOURCE} Declared owners use CODEOWNERS from the pinned comparison base.`)] : []), ...(notes.length === 0 ? [] : ["", `<sub>${notes.join(" ")}</sub>`])].join("\n");
 }
 
 /**
@@ -535,8 +913,8 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
  * from one nothing references.
  */
 function unreferenced(symbols: readonly ExportedSymbol[], limit: number): string[] {
-  const none = symbols.filter((x) => x.callSites !== undefined && x.callSites.length === 0).map((x) => `\`${x.symbol}\``);
-  const missing = symbols.filter((x) => x.callSites === undefined).map((x) => `\`${x.symbol}\``);
+  const none = symbols.filter((x) => x.callSites !== undefined && x.callSites.length === 0).map((x) => codeSpan(x.symbol));
+  const missing = symbols.filter((x) => x.callSites === undefined).map((x) => codeSpan(x.symbol));
   const names = (all: readonly string[]): string => {
     const shown = all.slice(0, Math.max(0, limit));
     const left = all.length - shown.length;
@@ -565,31 +943,35 @@ function pipes(text: string): string {
   return text.replace(/\|/g, "\\|");
 }
 
-const FROM_GROUPING = `<sub>**The grouping.** ${SYSTEM_RULE_DETAIL} **The mitigations.** ${MITIGATION_RULE}</sub>`;
 
 const FROM_SCAN =
-  "<sub>Call sites are footprint's own whole-word identifier scan, not graft's: every whole-word occurrence of the name in the tracked, non-binary files of the working tree (`grep -w`'s boundary -- a letter, digit or underscore in any script). It counts the declaration itself and a mention in a comment, a string or prose, and it cannot see a call through dynamic dispatch or a re-export under another name. Evidence to check, not a call graph.</sub>";
+  "Call sites are footprint's own whole-word identifier scan, not graft's: every whole-word occurrence of the name in the tracked, non-binary files of the working tree (`grep -w`'s boundary -- a letter, digit or underscore in any script). It counts the declaration itself and a mention in a comment, a string or prose, and it cannot see a call through dynamic dispatch or a re-export under another name. Evidence to check, not a call graph.";
 
 /**
  * The languages this change could not have been symbol-analysed in, independent of whether graft
  * itself ran: present whether the exports section above succeeded, failed, or was unavailable
  * (flyingrobots/footprint#12).
  */
-function languageCoverage(unanalysed: readonly UnsupportedLanguage[]): { summary: string; detail: string } {
+function languageCoverage(unanalysed: readonly UnsupportedLanguage[], limit: number): { summary: string; detail: string } {
   if (unanalysed.length === 0) {
     return {
       summary: "",
-      detail: "<sub>Every changed source file was in a language footprint recognises graft's grammars can parse.</sub>",
+      detail: "Every changed source file was in a language footprint recognises graft's grammars can parse.",
     };
   }
   const total = unanalysed.reduce((n, u) => n + u.count, 0);
   const count = `${total} changed file${total === 1 ? "" : "s"} in unanalysed language${unanalysed.length === 1 ? "" : "s"}`;
-  const byExtension = unanalysed.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
-  return { summary: `${count}.`, detail: `**${count}:** ${byExtension}.` };
+  const shown = unanalysed.slice(0, limit);
+  const left = unanalysed.length - shown.length;
+  const byExtension = shown.map((u) => `${u.count} ${codeSpan(u.extension)}`).join(", ");
+  const omission = left === 0 ? "" : `${left} more language group${left === 1 ? "" : "s"} omitted. The blast-radius result carries them all.`;
+  return { summary: `${count}.`, detail: [byExtension === "" ? "" : `**${count}:** ${byExtension}.`, omission].filter((line) => line !== "").join(" ") };
 }
 
 const FROM_GRAFT =
-  "<sub>Exported symbols from `graft struct exports --json` (`graft.cli.struct_exports` 1.0.0). Whatever graft parses counts as an export surface, including fields in config and lock files.</sub>";
+  "Graft’s export surface includes fields in config and lock files.";
+const EXPORT_SOURCE = "`graft struct exports --json` (`graft.cli.struct_exports` 1.0.0). Identifier counts, when shown, come from Footprint’s whole-word scan.";
+const IDENTIFIER_SOURCE = "Footprint’s whole-word scan of tracked, non-binary working-tree files.";
 
 /** A signature is verbatim in the result; a table cell cannot carry its newlines or pipes. */
 function cell(signature: string | undefined): string {
@@ -602,8 +984,282 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT): string {
-  return clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), budget).text, budget, "the overlap section");
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses): string {
+  const alertBudget = Math.min(1100, Math.floor(budget / 2));
+  const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
+    const text = overlapCallout(o, peers);
+    return { text, sizes: { peers: text.length } };
+  }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
+  const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
+  const timelineBudget = Math.floor(sectionBudget / 3);
+  const timelineText = timeline === undefined ? "" : clamp(
+    shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), timelineBudget).text,
+    timelineBudget, "the intersecting work timeline", true,
+  );
+  const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
+  const supplements = [merged, linked, issueMentions, contacts, newUses].filter((part) => part !== undefined).length;
+  const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
+  const issueBudget = supplementBudget;
+  const issueText = issueMentions === undefined ? "" : clamp(
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
+    supplementBudget, "open issue mentions", true,
+  );
+  const linkedBudget = supplementBudget;
+  const linkedText = linked === undefined ? "" : clamp(
+    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
+    linkedBudget, "issues linked by pull requests", true,
+  );
+  const contactText = contacts === undefined ? "" : clamp(
+    shrinkToFit({ pulls: 12, paths: 4 }, ({ pulls, paths }) => renderPullContacts(contacts, pulls, paths), supplementBudget).text,
+    supplementBudget, "pull request roles", true,
+  );
+  const mergedBudget = supplementBudget;
+  const mergedText = merged === undefined ? "" : clamp(
+    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
+    mergedBudget,
+    "merged pull requests on the target",
+    true,
+  );
+  const newUsesText = newUses === undefined ? "" : clamp(
+    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits), supplementBudget).text,
+    supplementBudget, "added-line export name matches", true,
+  );
+  const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const remaining = Math.max(0, sectionBudget - occupied);
+  const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls, newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null), remaining).text, remaining, "the overlap section", true);
+  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }): Rendered<"hits" | "unavailable"> {
+  const hits = result.hits.slice(0, limits.hits).map(({ number, file, line, symbol }) =>
+    `- #${number} · ${codeSpan(file + ":" + line)} · ${codeSpan(symbol)}`);
+  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, reason }) =>
+    `- #${number} · ${evidenceText(reason)}`);
+  const omittedHits = result.hits.length - hits.length;
+  const omittedPulls = result.unavailable.length - unavailable.length;
+  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
+  const text = [
+    scope,
+    "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",
+    ...(result.listingTruncated ? ["GitHub’s open PR list reached its limit. Other PRs may be outside the scan."] : []),
+    ...(result.possibleSubjects.length > 1 ? ["Multiple PRs matched the evaluated head. The scan excluded those candidates and their numbers are in the overlap result."] : []),
+    ...(hits.length > 0 ? [hits.join("\n")] : []),
+    ...(omittedHits > 0 ? [`${omittedHits} more matches in the overlap result.`] : []),
+    ...(unavailable.length > 0 ? ["**PR diffs with incomplete or unavailable evidence**", unavailable.join("\n")] : []),
+    ...(omittedPulls > 0 ? [`${omittedPulls} more PRs with incomplete or unavailable evidence in the overlap result.`] : []),
+  ].join("\n\n");
+  return { text: details("See added-line export name matches", text), sizes: {
+    hits: hits.join("\n").length, unavailable: unavailable.join("\n").length,
+  } };
+}
+
+export function renderConfigurationEvidence(result: ConfigurationEvidence, budget: number): string {
+  function render({ names }: { names: number }): Rendered<"names"> {
+    const tableRows = result.names.slice(0, names).map((row) => {
+      const reading = row.reads.slice(0, 4).map(({ path, line }) => codeSpan(path + ":" + line)).join(", ");
+      const readNote = row.reads.length <= 4 ? "" : " and " + (row.reads.length - 4) + " more";
+      const mentions = row.mentions.files.slice(0, 5).map(codeSpan).join(", ");
+      const mentionNote = row.mentions.files.length <= 5 ? "" : " and " + (row.mentions.files.length - 5) + " more";
+      const mentionLabel = row.mentions.status === "unavailable" ? "Mention lookup unavailable" :
+        row.mentions.status === "partial" ? (mentions === "" ? "Mention lookup partial" : mentions + mentionNote + " (partial)") :
+          mentions === "" ? "Mentioned nowhere else" : mentions + mentionNote;
+      const novelty = row.novelty === "new" ? "" : " (base unconfirmed)";
+      return "| " + pipes(codeSpan(row.name)) + " | " + (row.kind === "environment" ? "Environment variable" : "Long flag") +
+        novelty + " | " + pipes(reading + readNote) + " | " + pipes(mentionLabel) + " |";
+    });
+    const parts: string[] = [];
+    if (tableRows.length > 0) parts.push([
+      "| Name | Kind | Added reads or definitions | Other tracked mention paths |",
+      "| --- | --- | --- | --- |", ...tableRows, "",
+      caption("Table", "Configuration names on added source lines.", "Supported literal patterns on pinned Git hunks, a base scan for the same patterns, and whole-word matches in pinned tracked text."),
+    ].join("\n"));
+    if (result.limitations.length > 0) parts.push("Some evidence was unavailable. The configuration result names the affected stages and paths.");
+    if (tableRows.length < result.names.length) parts.push("More names are in the configuration result.");
+    return { text: details("See configuration names", parts.join("\n\n")), sizes: { names: tableRows.join("\n").length } };
+  }
+  return clamp(shrinkToFit({ names: 12 }, render, budget).text, budget, "configuration names", true);
+}
+
+function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"> {
+  const chart = pullTimelineChart(timeline, limit);
+  const omitted = timeline.pulls.length - Math.min(timeline.pulls.length, limit);
+  const notes: string[] = [];
+  if (chart !== "") notes.push(
+    "```mermaid\n" + chart + "\n```",
+    "The axis uses your browser time. Open bars end at the saved evaluation time. Stack order markers indicate branch dependencies. Very short merged spans may appear as a merge marker.",
+    caption("Figure", "When intersecting pull requests were open.", "GitHub pull request opening and merge times, verified stack branches, and the saved evaluation time."),
+  );
+  const merged = timeline.pulls.slice(0, limit).flatMap(({ number, openedAt, mergedAt }) =>
+    mergedAt === null ? [] : ["| #" + number + " | " + openedAt + " | " + mergedAt + " |"]);
+  if (merged.length > 0) notes.push([
+    "| Pull request | Opened (UTC) | Merged (UTC) |",
+    "| --- | --- | --- |", ...merged, "",
+    caption("Table", "Exact timestamps for displayed merges.", "GitHub pull request opening and merge times."),
+  ].join("\n"));
+  if (timeline.unavailable.length > 0) notes.push(
+    "Usable dates were unavailable for " + timeline.unavailable.slice(0, 5).map(({ number }) => "#" + number).join(", ") +
+    (timeline.unavailable.length > 5 ? " and " + (timeline.unavailable.length - 5) + " more" : "") + ". See the overlap result for the reasons.",
+  );
+  if (omitted > 0) notes.push("Measured dates for " + omitted + (omitted === 1 ? " more pull request are" : " more pull requests are") + " in the overlap result.");
+  return { text: details("See when intersecting work was open", notes.join("\n\n")), sizes: { pulls: chart.length } };
+}
+
+export function renderDependencyRegistry(result: DependencyRegistryResult, budget: number): string {
+  const byRelease = new Map<string, DependencyRegistryResult["packages"][number][]>();
+  for (const row of result.packages) {
+    const key = [row.registry, row.name, row.locked?.version ?? row.requested].join("\0");
+    const group = byRelease.get(key) ?? [];
+    if (group.length === 0) byRelease.set(key, group);
+    group.push(row);
+  }
+  function render({ packages }: { packages: number }): Rendered<"packages"> {
+    const rows = [...byRelease.values()].slice(0, packages).flatMap((group) => {
+      const row = group[0];
+      if (row === undefined) return [];
+      const version = row.locked === undefined ? "Unavailable" : codeSpan(row.locked.version);
+      const details = group.flatMap(({ facts }) => facts.map(({ label, value, url, field }) =>
+        pipes(evidenceText(label) + " " + evidenceText(String(value)) + " ([registry](" + url + ") " + codeSpan(field) + ")")));
+      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url }) =>
+        pipes(evidenceText(field) + " unavailable: " + evidenceText(reason) + (url === undefined ? "" : " ([registry](" + url + "))"))));
+      return ["| " + pipes(codeSpan(row.name)) + " (" + row.registry + ") | " + version + " | " +
+        [...new Set([...details, ...limitations])].join("<br>") + " |"];
+    });
+    const body: string[] = ["Dependency versions come from pinned manifest and lockfile comparisons."];
+    if (rows.length !== 0) body.push([
+      "| Package | Locked version | Registry observations |",
+      "| --- | --- | --- |", ...rows, "",
+      caption("Table", "Registry evidence for changed dependencies.", "Pinned manifests and lockfiles, with the public endpoint and field named beside each fact."),
+    ].join("\n"));
+    if (rows.length < byRelease.size) body.push("Additional packages and their lookup status are in the dependency registry result.");
+    if (result.unavailableManifests.length > 0) body.push("Some manifests could not be compared. See the dependency registry result for their paths.");
+    return { text: details("See registry evidence for changed dependencies", body.join("\n\n")), sizes: { packages: rows.join("\n").length } };
+  }
+  return clamp(shrinkToFit({ packages: 10 }, render, budget).text, budget, "dependency registry evidence", true);
+}
+
+function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit: number): Rendered<"pulls" | "paths"> {
+  const { ownership, pulls } = contacts;
+  const basis = ownership.status === "available" && ownership.source !== undefined
+    ? "Declared owners come from " + codeSpan(ownership.source) + " at " + codeSpan(ownership.base ?? "") + "."
+    : ownership.status === "missing" ? "The pinned comparison base has no CODEOWNERS file."
+      : "Declared owners unavailable. " + evidenceText(ownership.reason?.reason ?? "");
+  let pathSize = 0;
+  const rows = pulls.slice(0, pullLimit).map((pull) => {
+    const name = (value: string) => pipes(codeSpan(noMentions(value)));
+    const author = pull.author === null ? "Unavailable" : name(pull.author);
+    const reviewers = pull.requestedReviewers === null ? "Unavailable" :
+      pull.requestedReviewers.map(({ kind, name: value }) => name(value) + (kind === "team" ? " (team)" : "")).join(", ") || "None returned";
+    const reviewerCell = reviewers + (pull.reviewersTruncated ? " · Partial" : "");
+    const declarations = pull.declaredOwners.slice(0, pathLimit).map(({ path, owners }) =>
+      name(path) + " · " + (owners.length === 0 ? "None declared" : owners.map(name).join(", ")));
+    const remainingPaths = pull.declaredOwners.length - declarations.length;
+    if (remainingPaths > 0) declarations.push(remainingPaths + " more shared paths in the result");
+    const declared = declarations.join("<br>") || "—";
+    pathSize += declared.length;
+    return "| #" + pull.number + " | " + pull.relations.join(", ") + " | " + author + " | " + reviewerCell + " | " + declared + " |";
+  });
+  const omitted = pulls.length - rows.length;
+  const incomplete = pulls.filter(({ unavailable }) => unavailable !== undefined).length;
+  const table = rows.length === 0 ? "" : [
+    "| Pull request | Relation | PR author | Requested reviewers | Declared owners of shared files |",
+    "| --- | --- | --- | --- | --- |", ...rows, "",
+    caption("Table", "Roles for intersecting pull requests.", "GitHub pull request authors and review requests, and CODEOWNERS at the pinned comparison base."),
+  ].join("\n");
+  return {
+    text: details("See pull request roles", [basis, table,
+      incomplete === 0 ? "" : "GitHub role evidence was unavailable for " + incomplete + " pull requests. See the overlap result for details.",
+      omitted === 0 ? "" : omitted + " additional pull requests are in the overlap result.",
+    ].filter(Boolean).join("\n\n")),
+    sizes: { pulls: rows.join("\n").length - pathSize, paths: pathSize },
+  };
+}
+
+function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {
+  const shown = search.terms.filter((term) => term.issues.length > 0 || term.status === "common");
+  let issueSize = 0;
+  const rows = shown.slice(0, termLimit).map((term) => {
+    const links = term.issues.slice(0, issueLimit).map(({ number }) => search.repository === undefined ? "#" + number :
+      "[#" + number + "](https://github.com/" + search.repository + "/issues/" + number + ")").join(", ");
+    const omitted = term.issues.length - Math.min(issueLimit, term.issues.length);
+    issueSize += links.length;
+    const matches = term.status === "common" ? term.candidates + " GitHub search candidates. Common symbol." :
+      links + (omitted === 0 ? "" : " and " + omitted + " more verified matches");
+    return "| " + term.kind + " | " + pipes(codeSpan(term.name)) + " | " + matches + " |";
+  });
+  const text: string[] = [];
+  if (search.status !== "available") {
+    const reasons = new Map<string, string>();
+    for (const reason of [search.reason, ...search.terms.map((term) => term.reason)]) {
+      if (reason !== undefined && !reasons.has(reason.code)) reasons.set(reason.code, reason.reason);
+    }
+    text.push(search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.");
+    if (reasons.size > 0) text.push([...reasons.values()].map((reason) => "- " + evidenceText(reason)).join("\n"));
+  } else if (shown.length === 0) {
+    text.push("No verified open issue mentions for the searched terms.");
+  }
+  const tableSize = rows.join("\n").length;
+  if (rows.length > 0) text.push([
+    "| Kind | Search term | Measured issue evidence |",
+    "| --- | --- | --- |", ...rows, "",
+    caption("Table", "Open issues mentioning changed paths or exported names.", "GitHub Search candidates checked against the issue title and body."),
+  ].join("\n"));
+  const skipped = search.terms.filter((term) => term.status === "unavailable").length;
+  if (skipped > 0) text.push(skipped + " search terms lack evidence. See the overlap result for each reason.");
+  if (shown.length > rows.length) text.push((shown.length - rows.length) + " more terms with results are in the overlap result.");
+  return { text: details("See open issue mentions", text.join("\n\n")), sizes: { terms: tableSize - issueSize, issues: issueSize } };
+}
+
+function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issues"> {
+  const body: string[] = [];
+  if (linked.status !== "available") {
+    body.push(linked.status === "partial" ? "Some linked issue evidence is unavailable." : "Linked issue evidence is unavailable.");
+    const firstFailure = linked.unavailablePullRequests?.[0];
+    if (firstFailure !== undefined) body.push("Pull request #" + firstFailure.number + " · " + evidenceText(firstFailure.reason.reason));
+    if (linked.limitReached) body.push("The reference limit was reached.");
+  }
+  const rows = linked.issues.slice(0, limit).map((issue) => {
+    const key = issue.repository + "#" + issue.number;
+    const link = "[" + key + "](https://github.com/" + issue.repository + "/issues/" + issue.number + ")";
+    const state = issue.state ?? "Unavailable";
+    const dependencies = issue.blockedBy?.slice(0, 8).map((ref) => pipes(codeSpan(ref))).join(", ");
+    const remaining = Math.max(0, (issue.blockedBy?.length ?? 0) - 8);
+    const blocked = (dependencies || "—") + (remaining === 0 ? "" : " and " + remaining + " more");
+    return "| " + link + " | " + state + " | " + issue.pullRequests.map((n) => "#" + n).join(", ") + " | " + blocked + " |";
+  });
+  if (rows.length > 0) body.push([
+    "| Issue | State | Linked by | Declared dependencies |",
+    "| --- | --- | --- | --- |", ...rows, "",
+    caption("Table", "Issues linked by the evaluated and intersecting pull requests.", "GitHub closing references, rendered pull request links, and issue-dag/2 frontmatter."),
+  ].join("\n"));
+  if (linked.issues.length === 0 && linked.status === "available") body.push("No issue links in the inspected pull requests.");
+  const omitted = linked.issues.length - rows.length;
+  if (omitted > 0) body.push(omitted + " additional issues are in the overlap result.");
+  return { text: details("See linked issues", body.join("\n\n")), sizes: { issues: rows.join("\n").length } };
+}
+
+function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
+  let pathSize = 0;
+  const rows = merged.pullRequests.slice(0, limits.pulls).map(({ number, baseBranch, sharedFiles }) => {
+    const shown = sharedFiles.slice(0, limits.paths);
+    const paths = shown.map(codeSpan).join(", ");
+    const more = sharedFiles.length - shown.length;
+    pathSize += paths.length;
+    const evidence = paths === "" ? `${more} shared path${more === 1 ? "" : "s"} in the result line` :
+      paths + (more === 0 ? "" : ` and ${more} more`);
+    return `- #${number}${merged.targetBranch === null ? ` → ${codeSpan(baseBranch)}` : ""} · ${evidence}`;
+  });
+  const pullSize = rows.join("\n").length - pathSize;
+  const omitted = merged.pullRequests.length - rows.length;
+  if (omitted > 0) rows.push(`- ${omitted} more merged pull request${omitted === 1 ? " is" : "s are"} in the result line.`);
+  if (merged.reason !== undefined) {
+    rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
+  } else if (rows.length === 0) rows.push("No merged pull request on the target touched a changed path in this range.");
+  const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
+  const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
+  return {
+    text: `### Merged since the target merge base\n\n${target}${destination}\n\n${rows.join("\n")}`,
+    sizes: { paths: pathSize, pulls: pullSize },
+  };
 }
 
 /** How many pull requests, conflicts and waves the overlap section names before it counts the rest. */
@@ -626,13 +1282,13 @@ function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, in
     if (xs.length === 0) return "no symbol";
     const shown = xs.slice(0, Math.min(limit, SYMBOLS_SHOWN));
     const left = xs.length - shown.length;
-    return shown.map((x) => `\`${x}\``).join(", ") + (left > 0 ? ` and ${left} more` : "");
+    return shown.map((x) => codeSpan(x)).join(", ") + (left > 0 ? ` and ${left} more` : "");
   };
   const out = level.files.slice(0, cap).map((f) => {
     const via = f.github === undefined ? "" : ` <sub>(${f.github.map((x) => (x === "a" ? a : b)).join(" and ")} read over the GitHub API)</sub>`;
     if (f.level === "symbol-disjoint") return `${indent}- ${codeSpan(f.path)}: different symbols — ${a} ${names(f.a!.symbols)}; ${b} ${names(f.b!.symbols)}${via}`;
     if (f.level === "symbol-overlapping") return `${indent}- ${codeSpan(f.path)}: the same symbols — ${names(f.shared!)}${via}`;
-    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${noMentions(f.reason ?? "no reason given")}`;
+    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${evidenceText(f.reason ?? "no reason given")}`;
   });
   const left = level.files.length - Math.min(level.files.length, cap);
   if (left > 0) out.push(`${indent}- <sub>${left} more shared file${left === 1 ? "" : "s"} at the symbol level omitted; the overlap result line carries every one.</sub>`);
@@ -648,7 +1304,7 @@ function mergeText(m: MergeResult, limit: number): string {
     if (m.paths.length === 0) return "git merge-tree conflicts but names no single file (a directory-rename split, for one)";
     return `git merge-tree conflicts in ${shown.map((f) => codeSpan(f)).join(", ")}${left > 0 ? ` and ${left} more file${left === 1 ? "" : "s"}` : ""}`;
   }
-  return `merge result unavailable (\`${m.code}\`): ${noMentions(m.reason)}`;
+  return `merge result unavailable (\`${m.code}\`): ${evidenceText(m.reason)}`;
 }
 
 function stackLines(stack: PullStack | null, limit: number): readonly string[] {
@@ -681,13 +1337,111 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   return lines;
 }
 
-function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
+function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
+  const { self, stack } = o;
+  if (self === null || stack === null || stack.cycleAt !== null || limit === 0) return "";
+  const stackLimit = Math.min(limit, 6);
+  const below = stack.below.slice(0, stackLimit).reverse();
+  const shown = new Set([...below, self]);
+  const stackGraph = ["gitGraph", '    commit id:"Stack base"'];
+  for (const number of [...below, self]) {
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"' + (number === self ? " type:HIGHLIGHT" : ""));
+  }
+  let current = self;
+  for (const { number, parent } of stack.above.slice(0, stackLimit)) {
+    if (shown.has(number) || !shown.has(parent)) continue;
+    if (parent !== current) stackGraph.push("    checkout pr-" + parent);
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"');
+    shown.add(number);
+    current = number;
+  }
+  if (shown.size < 2) return "";
+  const graph = (root: string, lines: readonly string[]) =>
+    "```mermaid\n---\nconfig:\n  gitGraph:\n    mainBranchName: " + root + "\n---\n" + lines.join("\n") + "\n```";
+  const notes = [
+    graph("stack-base", stackGraph),
+    "The highlighted node is the evaluated pull request. The stack-base node is schematic. Each PR branch follows its verified stack parent.",
+    caption("Figure", "Verified pull request stack order.", "Confirmed head and base branch matches from the second GitHub pull request listing."),
+  ];
+  const omitted = stack.below.length + stack.above.length + 1 - shown.size;
+  if (omitted > 0) notes.push("Additional confirmed stack links are in the overlap result.");
+
+  const conflicts = new Set(o.conflicts.filter(({ symbolLevel, merge }) => separatesWaves(symbolLevel, merge)).flatMap(({ a, b }) => [a, b]));
+  const proposed = o.waves.flatMap(({ wave, pullRequests }) => pullRequests.filter((number) => conflicts.has(number)).map((number) => ({ wave, number })));
+  const waveLimit = Math.min(limit, 8);
+  const representatives = new Map<number, number>();
+  for (const { wave, number } of proposed) {
+    if (!representatives.has(wave)) representatives.set(wave, number);
+  }
+  const selected = new Set([...representatives.values()].slice(0, waveLimit));
+  for (const { number } of proposed) {
+    if (selected.size >= waveLimit) break;
+    selected.add(number);
+  }
+  const waveRows = proposed.filter(({ number }) => selected.has(number));
+  if (representatives.size > 1 && waveRows.length > 1) {
+    const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
+    for (const { number, wave } of waveRows) {
+      wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
+    }
+    notes.push(graph("wave-proposal", wavesGraph), "Wave labels are a proposal. The shared root is schematic.",
+      caption("Figure", "Proposed conflict waves.", "The greedy first-fit wave calculation and the recorded file, symbol and text-merge comparisons."));
+    if (waveRows.length < proposed.length) notes.push("Additional proposed wave entries are in the overlap result.");
+  } else if (representatives.size > 1) {
+    notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
+  }
+  return details("See how the stack is ordered", notes.join("\n\n"));
+}
+
+function overlapCallout(o: OverlapAvailable, limit: number): string {
+  const peers = new Map<number, { paths: readonly string[]; reason: string }>();
+  for (const peer of o.overlapping) {
+    if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
+    const reason = peer.merge.result === "conflicted" ? "Text merge conflicts."
+      : peer.symbolLevel.level === "symbol-overlapping" ? "Same symbols changed; text merge unavailable."
+      : "Symbol overlap undetermined.";
+    peers.set(peer.number, { paths: peer.sharedFiles, reason });
+  }
+  const subjectWave = o.waves.find(({ pullRequests }) => o.self !== null && pullRequests.includes(o.self))?.wave;
+  if (subjectWave !== undefined && subjectWave > 1) {
+    const earlier = new Set(o.waves.filter(({ wave }) => wave < subjectWave).flatMap(({ pullRequests }) => pullRequests));
+    for (const edge of o.conflicts) {
+      const peer = edge.a === o.self ? edge.b : edge.b === o.self ? edge.a : null;
+      if (peer === null || !earlier.has(peer) || !separatesWaves(edge.symbolLevel, edge.merge)) continue;
+      const existing = peers.get(peer);
+      const reason = existing === undefined ? "An earlier peer in the proposed waves."
+        : existing.reason + " An earlier peer in the proposed waves.";
+      const paths = [...new Set([...(existing?.paths ?? []), ...edge.sharedFiles])];
+      peers.set(peer, { paths, reason });
+    }
+  }
+  if (peers.size === 0) return "";
+  const visible = [...peers].slice(0, Math.max(1, Math.min(limit, 4)));
+  const examples = visible.map(([number, { paths, reason }]) => {
+    const shown = paths.filter((path) => path.length <= 100).slice(0, 2).map(codeSpan);
+    const remaining = paths.length - shown.length;
+    const location = [...shown, ...(remaining > 0 ? [`${remaining} more shared path${remaining === 1 ? "" : "s"}`] : [])].join(", ");
+    return `> - #${number}${location === "" ? "" : " · " + location} · ${reason}`;
+  });
+  const omitted = peers.size - visible.length;
+  return [
+    "> [!IMPORTANT]",
+    "> **Intersecting pull requests to inspect**",
+    ">",
+    ...examples,
+    ...(omitted > 0 ? [`> - ${omitted} more intersecting pull requests in the overlap result.`] : []),
+    ">",
+    "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+  ].join("\n");
+}
+
+function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
 
   if (!o.available) {
-    return { text: section("Intersecting work", noMentions(o.summary)), sizes: { pulls: 0 } };
+    return { text: section("Intersecting work", evidenceText(o.summary)), sizes: { pulls: 0 } };
   }
 
 
@@ -698,7 +1452,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
   const stackNote = cyclic ? "The cycle leaves stack order unresolved."
     : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
-    : unconfirmed ? "Stack order is unconfirmed." : "";
+    : unconfirmed ? "Stack order is unconfirmed."
+    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -706,13 +1461,13 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
   for (const p of o.overlapping.slice(0, limit)) {
-    out.push(`- **#${p.number}** ${noMentions(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
+    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
     out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  "));
   }
   if (o.overlapping.length > limit) out.push("", omitted(o.overlapping.length - limit, `pull request${o.overlapping.length - limit === 1 ? "" : "s"}`));
   if (o.overlapping.length > 0) out.push("");
 
-  for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${noMentions(u.title)} — files unknown: ${noMentions(u.reason)}`);
+  for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${evidenceText(u.title)} — files unknown: ${evidenceText(u.reason)}`);
   if (o.undetermined.length > limit) out.push("", omitted(o.undetermined.length - limit, `pull requests whose files are unknown`));
   if (o.undetermined.length > 0) out.push("");
 
@@ -726,23 +1481,25 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
       .join("\n\n");
     const edges = o.conflicts.length === 0
       ? "No two open pull requests change the same file."
-      : o.conflicts.slice(0, limit).map((c) => [`- ${noMentions(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
+      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
       ...(o.conflicts.length > limit ? [omitted(o.conflicts.length - limit, `conflict${o.conflicts.length - limit === 1 ? "" : "s"}`)] : []),
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
-    const rule = disjoint === 0 ? "" : `<sub>${disjoint} symbol-disjoint edge${disjoint === 1 ? " is" : "s are"} listed but ${disjoint === 1 ? "does" : "do"} not separate waves; that is not a claim git will merge the two cleanly.</sub>`;
-    const label = o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
-    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    const rule = disjoint === 0 ? "" : `<sub>Symbol analysis found disjoint symbols in ${disjoint} shared-file comparison${disjoint === 1 ? "" : "s"}. Wave placement also considers text merges and added-line matches.</sub>`;
+    const label = includesNameEdges ? "Proposed waves" : o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
+    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
-  const method = "<sub>The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
-    ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree\` on the two heads` +
-    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} merges; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. A conflicted edge separates waves and a clean one does not. Merge waves are greedy first-fit over the conflict graph: a proposal, not a minimum, and not a gate.</sub>`;
+  const method = "The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from `gh pr diff --name-only`; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
+    ` (${o.symbolAnalysis.outlinesRun} of at most ${o.symbolAnalysis.outlineBudget} outline calls${o.symbolAnalysis.remoteCalls > 0 ? ` and ${o.symbolAnalysis.remoteCalls} read-only \`gh api\` calls for pull requests not in the clone` : ""} this run); merge results from \`git merge-tree --write-tree --stdin\` on head pairs grouped by merge base` +
+    ` (${o.mergeAnalysis.mergesRun} of at most ${o.mergeAnalysis.mergeBudget} pair attempts; ${o.mergeAnalysis.fetch ? `${o.mergeAnalysis.fetched} missing head${o.mergeAnalysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository, never the clone` : "\`--no-fetch\`: no head was fetched"}), textual evidence and not a guarantee the changes work together. Text conflicts separate waves. Added-line export name matches can also separate waves. Merge waves are greedy first-fit over the recorded edges: a proposal, not a minimum, and not a gate.`;
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);
+  const orderGraphs = mergeOrderGraphs(o, limit);
+  if (orderGraphs !== "") out.push(orderGraphs);
   const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
@@ -750,7 +1507,7 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
     ...stackLines(o.stack, limit),
     o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
     stackNote,
-    `**${o.summary}**`,
+    `**${evidenceText(o.summary)}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");

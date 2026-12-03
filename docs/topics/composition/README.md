@@ -17,9 +17,56 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `N files changed` | 40 or more files, the threshold where a branch has usually grown past its intent |
 | `Source changed, no tests changed` | a `source` row exists and a `test` row does not |
 | `% generated or vendored` | `generated` is at least half the changed lines, so most of the diff needs skimming rather than reading |
-| `Documentation only` | exactly one category, and it is `docs` |
+| `🔁 Added lines found on target` | the patch adds at least one line and the ordered added lines match at the pinned target commit |
+| `Documentation only` | all changed files classify as `docs`, with no detected source extensions in documentation directories |
+
+The human opening warns when the diff touches a source-language extension under `doc/` or
+`docs/`, or a tracked path under `build/` or `out/`. It shows examples and keeps the counts from
+the existing classification rules. For source-looking paths under a documentation directory,
+the warning takes the place of the documentation-only observation in Markdown.
 
 Flags are observations, not verdicts. A large change is not automatically risky.
+
+## Where it changed
+
+The folded table places changed hunks under their files. Source rows name the top-level
+symbol and the compared side. Markdown rows name heading paths. JSON and YAML rows
+name changed key paths and label array indices and non-string YAML keys. One row can
+contain several paths from the same hunk, with its
+Git additions and removals shown once. A hunk outside those locations says where the
+placement scope ended. When a placement could not be measured, the row gives the reason.
+The receipt retains full operational diagnostics.
+
+Files without a hunk row show their file totals. Binary files use a dash for unavailable
+line counts. The table states how many rows it omitted for space, and the composition
+result and receipt retain the measured placements and paths.
+
+## Changes already on the target
+
+For `A...B`, footprint reads added lines from the merge-base-to-`B` diff and compares
+them with the committed file at `A`. For `A..B`, the diff starts at `A` directly.
+For a stacked change, set a different integration target while preserving the range
+that isolates the change under review.
+
+```bash
+bun src/cli.ts candidate-parent..candidate --target origin/main --human
+```
+
+The target may have extra lines before, between or after the additions. Footprint looks
+for the added lines in their original order and compares their bytes, including spaces,
+line endings and repeated lines. A deleted file counts as contained when the target also
+lacks the path. For a renamed file with text additions, the old path must be absent too.
+Binary paths, mode-only changes, deletions within an existing file that add no text, and
+unreadable or ambiguously decoded paths have unavailable evidence. The report shows contained paths independently
+in a partial change. The badge describes the checked lines and paths. A replacement's old
+lines and the behavior of the program are outside the comparison.
+
+When all paths are contained, footprint checks up to 24 paths and 24 first-parent changes
+per path in local history. It attributes a path to a merge with a GitHub pull-request
+subject when the merge contains its evidence and the first parent lacks it. History
+lookups cover the pinned target, and attribution can be absent in a shallow clone, after
+a squash merge, or when the relevant merge falls outside the examined history.
+[Target containment issue](https://github.com/flyingrobots/footprint/issues/141)
 
 ## Categories
 
@@ -50,11 +97,10 @@ Vendored code and generated files are `generated` (flyingrobots/footprint#68): a
 `out/`, `target/`, `node_modules/` or `vendor/` path component; any file ending `.lock`, plus
 `package-lock.json`, `npm-shrinkwrap.json`, `packages.lock.json`, `bun.lockb`, `pnpm-lock.yaml`,
 `go.sum`, `Package.resolved` and `gradle.lockfile`; and the names `*.generated.*`, `*.pb.go`,
-`*_pb2.py`, `*_pb2_grpc.py` and `*.g.dart`, as well as minified files and source maps. The directory rules and the
-minified and source-map rules come before the test rules, so `test/fixtures/node_modules/...` and
-`test/fixtures/x.min.js` are `generated`; the lockfile and name rules come after them, so
-`test/fixtures/Gemfile.lock` is `test`, and so is a real lockfile under a test directory such as
-`tests/e2e/package-lock.json`. Any `vendor/` path component is `generated`, hand-written code in a
+`*_pb2.py`, `*_pb2_grpc.py` and `*.g.dart`, as well as minified files and source maps. The directory
+rules come first, so `test/fixtures/node_modules/...` stays `generated`. The test rules then take
+precedence over generated filenames and CI conventions, including fixture workflows and
+container files. Any `vendor/` path component is `generated`, hand-written code in a
 directory named `vendor` included. Not every lockfile is covered:
 `.terraform.lock.hcl` is `source`, and Julia's `Manifest.toml` and `conda-lock.yml` are `config`.
 
@@ -81,19 +127,14 @@ written. A three-dot range with no merge base leaves the section unavailable, wi
 When graft resolves, the report adds a line path-based classification cannot produce:
 
 ```text
-**Structural**, as `graft struct review` reads it: 1 file changed shape (+2/-0/~0 symbols), 1 labelled `formatting`.
+**Structural**, from `graft struct review`: 1 file labelled `structural` (2 added, 0 removed, 0 changed symbols), 1 labelled `formatting`. Graft compares method names and parameters. Bodies and modifiers are outside that signature comparison.
 ```
 
-Graft classifies a changed file by what happened to its **symbols**, so a source file whose diff
-adds, removes and changes nothing is labelled `formatting` **by graft**, and the line says so: it
-names `graft struct review` as the reader, and lists each file so labelled beneath it as graft's
-label, not footprint's claim. The label is not a finding of "no behavior change": on
-flyingrobots/footprint#43 graft's own JSON labelled `src/classify.ts` `formatting` for a change
-whose only edit was a new entry in the `RULES` array, a changed value inside an existing symbol
-(flyingrobots/footprint#44). Breaking changes are surfaced in the gut check.
-
-The two views are complementary and both are shown: composition answers "what kind of files", the
-structural signal answers "did anything's shape actually move".
+The report lists each file graft labelled `formatting`. Edits to a body, modifier or
+initializer can carry that label. For example, graft labelled `src/classify.ts` as
+`formatting` when a new entry changed the `RULES` array in flyingrobots/footprint#43.
+The structural counts describe Graft's comparison. The composition counts describe
+changed lines and file kinds.
 
 When graft is unavailable the report says so explicitly. It never omits the section silently.
 

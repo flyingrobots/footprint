@@ -24,6 +24,12 @@ export interface GhRepository {
   readonly url: string;
 }
 
+export interface AddedPullLine {
+  readonly file: string;
+  readonly line: number;
+  readonly text: string;
+}
+
 export interface GhPort {
   /** The gh that answers, as the steps and remedies name it. */
   readonly location: string;
@@ -31,14 +37,17 @@ export interface GhPort {
   openPullRequests(limit: number): Promise<readonly ListedPullRequest[] | PullsFailure>;
   /** The paths a pull request changes, or null when gh could not list them. */
   changedFiles(pullRequest: number): Promise<readonly string[] | null>;
+  addedLines(pullRequest: number, maxBytes: number): Promise<readonly AddedPullLine[] | Failure>;
   /** The repository gh lists pull requests from, as owner/name and its clone URL. */
   repository(): Promise<GhRepository | Failure>;
   /** Commit contents and compares over the API, for heads that are not local; bounded per run. */
   readonly remote: Remote;
+  rateLimit(): Failure | null;
   /** The login gh is authenticated as. */
   login(): Promise<string | GhFailure>;
   headCommit(pullRequest: number): Promise<CommitId | GhFailure>;
   comments(pullRequest: number): Promise<readonly PullComment[] | GhFailure>;
+  commentBody(id: number): Promise<string | GhFailure>;
   createComment(pullRequest: number, body: string): Promise<WrittenComment | GhFailure>;
   updateComment(id: number, body: string): Promise<WrittenComment | GhFailure>;
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.blast_radius/1.1.0",
-  "title": "footprint.blast_radius 1.1.0",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.blast_radius/1.7.0",
+  "title": "footprint.blast_radius 1.7.0",
   "description": "The export-surface diff of a footprint run: the exported symbols added, removed and signature-changed between the compared refs, each with the call sites of its name, and the changed files in languages that could not be analysed at all. Every symbol comes from graft's CLI contract `graft struct exports --json` (`graft.cli.struct_exports` 1.0.0); footprint derives the counts, the ordering, and the call sites. The call sites are footprint's own conservative whole-word identifier scan of the tracked files of the working tree -- no graft contract answers with a call site's line -- so they include the declaration itself and a mention in a comment, a string or prose, and they cannot see a call through dynamic dispatch or a re-export under another name. Each call site also names the system that contains it and carries a mitigation derived from reported facts alone, and exports.call_site_systems names the grouping rule, the mitigation derivation and every system with its call-site count. When graft is unavailable the exports section is stated as unavailable with a reason, never omitted, and the same holds for the scan. unanalysed_languages is independent of graft: it is present and empty when every changed file was in a supported language.",
   "type": "object",
   "required": ["event", "t", "seq", "run", "range", "exports", "unanalysed_languages", "digest", "_schema"],
@@ -11,6 +11,133 @@
     "seq": { "type": "integer", "minimum": 1 },
     "run": { "type": "string", "minLength": 1 },
     "range": { "type": "string", "minLength": 1, "description": "The git range compared, as given to git diff" },
+    "target_identifier_matches": {
+      "description": "Whole-word identifier matches measured in the pinned target tree after complete added-line evidence.",
+      "type": "object",
+      "required": ["target_commit", "repository", "status", "symbols", "skipped_candidate_files"],
+      "additionalProperties": false,
+      "properties": {
+        "target_commit": { "$ref": "#/$defs/commit" },
+        "repository": { "type": ["string", "null"] },
+        "status": { "enum": ["available", "partial", "unavailable"] },
+        "skipped_candidate_files": { "type": "integer", "minimum": 0 },
+        "reason": { "$ref": "#/$defs/contribution_failure" },
+        "symbols": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["symbol", "matches"],
+            "additionalProperties": false,
+            "properties": {
+              "symbol": { "type": "string", "minLength": 1 },
+              "matches": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["file", "line"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "file": { "type": "string", "minLength": 1 },
+                    "line": { "type": "integer", "minimum": 1 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "contributions": {
+      "description": "File introductions and line attribution from local Git history at the selected diff base. Lines are indexed in the working tree and include the corresponding base line when one aligns.",
+      "type": "object",
+      "required": ["base_commit", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "base_commit": { "oneOf": [{ "$ref": "#/$defs/commit" }, { "type": "null" }] },
+        "unavailable": { "$ref": "#/$defs/contribution_failure" },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "file_author", "lines"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "previous_path": { "type": "string", "minLength": 1 },
+              "file_author": { "type": ["string", "null"] },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["line", "base_line", "contributor"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "line": { "type": "integer", "minimum": 1 },
+                    "base_line": { "type": ["integer", "null"], "minimum": 1 },
+                    "contributor": { "type": ["string", "null"] }
+                  }
+                }
+              },
+              "unavailable": { "$ref": "#/$defs/contribution_failure" }
+            }
+          }
+        }
+      }
+    },
+    "codeowners": {
+      "description": "Declared owners from the pinned comparison base, with one entry per distinct identifier-match path. GitHub account and team permissions are outside this result.",
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["status", "base_commit", "source", "files"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "available" },
+            "base_commit": { "$ref": "#/$defs/commit" },
+            "source": { "enum": [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["path", "owners"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "owners": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["status", "base_commit"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "missing" },
+            "base_commit": { "$ref": "#/$defs/commit" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["status", "base_commit", "reason"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "const": "unavailable" },
+            "base_commit": { "oneOf": [{ "$ref": "#/$defs/commit" }, { "type": "null" }] },
+            "reason": {
+              "type": "object",
+              "required": ["code", "reason"],
+              "additionalProperties": false,
+              "properties": {
+                "code": { "type": "string", "minLength": 1 },
+                "reason": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      ]
+    },
     "exports": {
       "type": "object",
       "required": ["available"],
@@ -31,6 +158,29 @@
         "base": { "type": "string", "minLength": 1, "description": "The base ref passed to graft: the merge base for a three-dot range, the given base otherwise" },
         "head": { "type": "string", "minLength": 1, "description": "The head ref passed to graft" },
         "added": { "$ref": "#/$defs/symbols", "description": "Exported symbols present at head and absent at base" },
+        "added_export_mentions": {
+          "description": "Whole-word matching lines for added names in tracked non-binary files outside their declaring file. Test paths follow Footprint's classification.",
+          "type": "object",
+          "required": ["status", "symbols"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "enum": ["available", "partial", "unavailable"] },
+            "symbols": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["symbol", "file", "test_lines", "non_test_lines"],
+                "additionalProperties": false,
+                "properties": {
+                  "symbol": { "type": "string", "minLength": 1 },
+                  "file": { "type": "string", "minLength": 1 },
+                  "test_lines": { "type": "integer", "minimum": 0 },
+                  "non_test_lines": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
         "removed": { "$ref": "#/$defs/symbols", "description": "Exported symbols present at base and absent at head" },
         "signature_changed": { "$ref": "#/$defs/symbols", "description": "Exported symbols present at both ends whose signature differs; each carries previous_signature when graft reported one" },
         "counts": {
@@ -93,10 +243,24 @@
           "required": ["rule", "rule_detail", "mitigation_rule", "unassigned", "systems"],
           "additionalProperties": false,
           "properties": {
-            "rule": { "const": "path_prefix", "description": "The grouping rule: a system is the first path segment of a call site's repository-relative path" },
+            "rule": { "enum": ["path_prefix", "workspace_package_or_path_prefix"], "description": "The rule used to assign a call site to a workspace package or the first path segment" },
+            "unavailable_workspace_manifests": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Tracked workspace manifests that could not be read or decoded.",
+              "items": {
+                "type": "object",
+                "required": ["path", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": { "type": "string", "minLength": 1 },
+                  "reason": { "type": "string", "minLength": 1 }
+                }
+              }
+            },
             "rule_detail": { "type": "string", "minLength": 1, "description": "The rule in words, so the output explains its own grouping without a reader fetching this schema" },
             "mitigation_rule": { "type": "string", "minLength": 1, "description": "How every row's mitigation was derived, in words, for the same reason" },
-            "unassigned": { "const": "(unassigned)", "description": "The group holding every call site in no system -- a file at the repository root. Named and listed last, never dropped." },
+            "unassigned": { "const": "(unassigned)", "description": "The group holding every call site in no system -- a repository-root file outside a workspace package. Named and listed last, never dropped." },
             "systems": {
               "type": "array",
               "description": "One entry per system holding at least one call site, ordered by name with the unassigned group last so the grouping follows the tree rather than the order the scan found the sites in",
@@ -105,7 +269,7 @@
                 "required": ["system", "call_sites"],
                 "additionalProperties": false,
                 "properties": {
-                  "system": { "type": "string", "minLength": 1, "description": "The first path segment, or \"(unassigned)\" for the call sites in no system" },
+                  "system": { "type": "string", "minLength": 1, "description": "The workspace package, first path segment, or \"(unassigned)\" for a site in no system" },
                   "call_sites": { "type": "integer", "minimum": 1 }
                 }
               }
@@ -141,9 +305,9 @@
           "then": {
             "required": ["call_site_systems"],
             "properties": {
-              "added": { "items": { "required": ["symbol", "file", "call_sites"] } },
-              "removed": { "items": { "required": ["symbol", "file", "call_sites"] } },
-              "signature_changed": { "items": { "required": ["symbol", "file", "call_sites"] } },
+              "added": { "items": { "required": ["symbol", "file", "call_sites", "call_site_counts"] } },
+              "removed": { "items": { "required": ["symbol", "file", "call_sites", "call_site_counts"] } },
+              "signature_changed": { "items": { "required": ["symbol", "file", "call_sites", "call_site_counts"] } },
               "counts": { "required": ["added", "removed", "signature_changed", "call_sites"] }
             }
           }
@@ -176,10 +340,20 @@
       "type": "object",
       "required": ["id", "version"],
       "additionalProperties": false,
-      "properties": { "id": { "const": "footprint.blast_radius" }, "version": { "const": "1.1.0" } }
+      "properties": { "id": { "const": "footprint.blast_radius" }, "version": { "const": "1.7.0" } }
     }
   },
   "$defs": {
+    "contribution_failure": {
+      "type": "object",
+      "required": ["code", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "commit": { "type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$" },
     "symbols": {
       "type": "array",
       "items": {
@@ -192,6 +366,16 @@
           "kind": { "type": "string", "minLength": 1, "description": "graft's kind for the symbol (function, interface, field, export, ...); graft's vocabulary, not footprint's" },
           "signature": { "type": "string", "description": "The signature at head, verbatim from graft, newlines and all" },
           "previous_signature": { "type": "string", "description": "The signature at base, present only on a signature change graft reported one for" },
+          "call_site_counts": {
+            "type": "object",
+            "description": "Observed matching lines partitioned by Footprint's file classifier, including declarations and retaining any limits of the underlying scan.",
+            "required": ["test", "non_test"],
+            "additionalProperties": false,
+            "properties": {
+              "test": { "type": "integer", "minimum": 0 },
+              "non_test": { "type": "integer", "minimum": 0 }
+            }
+          },
           "call_sites": {
             "type": "array",
             "description": "Where the symbol's name occurs as a whole word in the tracked, non-binary files of the working tree, ordered by file then line, one entry per line however many times it occurs on that line. Each one names the system that contains it and carries its row's mitigation. Empty means the scan found none, which is reported rather than dropped; absent means no scan ran, which `call_site_scan.reason` states.",
@@ -202,7 +386,7 @@
               "properties": {
                 "file": { "type": "string", "minLength": 1, "description": "Repository-relative path, as `git ls-files` printed it" },
                 "line": { "type": "integer", "minimum": 1, "description": "1-based line number, as `grep -n` would print it" },
-                "system": { "type": "string", "minLength": 1, "description": "The system containing this call site: the first path segment of `file`, or \"(unassigned)\" when it has none (flyingrobots/footprint#11)" },
+                "system": { "type": "string", "minLength": 1, "description": "The workspace package containing the file, its first directory when outside a package, or \"(unassigned)\" when it has neither." },
                 "mitigation": { "type": "string", "minLength": 1, "description": "This row's mitigation, derived from two reported facts and nothing else -- whether the call site is in the symbol's own declaring file, and what footprint's classification calls the file. Exactly one of three forms: the literal \"None needed\"; \"Call site in <system>, outside the changed file.\"; or \"Call site outside every known system, outside the changed file.\". Never a judgement about importance, risk or coverage, and never advice: footprint reports and does not judge." },
                 "mitigation_basis": {
                   "enum": ["declaring_file", "test_file", "other_system", "unassigned"],

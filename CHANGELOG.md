@@ -7,6 +7,89 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
+  persists with each comment and supports factual Changelog differences across runners.
+
+- **Layout warnings** (flyingrobots/footprint#69). The human report opening identifies source
+  extensions under documentation directories and tracked paths under `build/` or `out/`.
+
+- **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
+  shows the difference from a second Git numstat run for each comparable file.
+
+- **Registry evidence for changed dependencies** (flyingrobots/footprint#168). The independent
+  `footprint.dependency_registry` result cites the registry's release fields and reports
+  unavailable facts within the shared remote-read budget.
+
+- **Simulated revert checkpoints** (flyingrobots/footprint#170). The independent
+  `footprint.revert_scenarios` result reports a textual revert on the pinned target and after
+  proposed waves, including conflicted paths and unmeasured scenarios.
+
+- **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
+  matched additions, removals and source paths within the existing diff totals.
+
+- **Persisted-format signals** (flyingrobots/footprint#172). A separate result reports changed
+  hunks in schema and migration paths and lexical decoder candidates for changed types.
+
+- **Contract paths in landing evidence** (flyingrobots/footprint#89). Landing 1.1.0 names
+  changed paths that match documented schema, protocol, OpenAPI or environment conventions.
+
+- **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
+  reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
+
+- **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
+  when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
+  evaluation boundary behind the chart.
+
+- **Export names in other open PRs’ added lines** (flyingrobots/footprint#88). Overlap 2.10.0
+  records lexical matches for removed or re-signed exports, their locations and scan limits.
+
+- **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
+  splits each scanned export’s lexical matching lines by file classification.
+
+- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
+  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
+  with test and non-test counts and scan availability.
+
+- **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
+  Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
+
+- **Roles for intersecting pull requests** (flyingrobots/footprint#147). Overlap 2.8.0
+  shows PR authors, requested reviewers and declared owners of shared files.
+
+- **Issues linked by intersecting pull requests** (flyingrobots/footprint#145). Overlap
+  2.6.0 records closing and textual issue references, issue state and declared dependencies.
+
+- **Identifier matches on the pinned target** (flyingrobots/footprint#142). Blast radius
+  1.5.0 adds target-tree matches after complete added-line evidence.
+
+- **Attributed call-site behaviour readings** (flyingrobots/footprint#140). The human
+  report accepts three optional `--impact` fields and credits the posting agent in Sources.
+
+- **Call-site contribution history** (flyingrobots/footprint#139). Blast radius 1.4.0
+  reports file introductions and last line contributors from Git history at the merge
+  base, with names separate from declared CODEOWNERS.
+
+- **Workspace call-site systems** (flyingrobots/footprint#138). Blast radius
+  1.3.0 groups call sites by declared Cargo, npm, and pnpm workspace packages.
+  Paths outside packages use their first directory.
+
+- **Changed test declarations** (flyingrobots/footprint#131). Composition 1.5.0
+  records added and removed names found in changed test files for JavaScript, TypeScript,
+  Rust and Python. The human report shows a bounded list of declarations.
+
+- **Declared CODEOWNERS for call-site files** (flyingrobots/footprint#85). Blast radius
+  1.2.0 records ownership declarations from the pinned comparison base and reports when
+  the chosen source is missing or unavailable.
+
+- **Merged pull requests on the target** (flyingrobots/footprint#144). Overlap 2.5.0
+  lists confirmed merged pull requests sharing paths with the candidate after the target merge
+  base and reports gaps in the history or GitHub evidence.
+
+- **Target containment** (flyingrobots/footprint#141). Composition 1.4.0 identifies
+  added lines already on the target, lists the contained paths, and names their introducing
+  merge pull requests where local history supports it. `--target` allows a separate integration
+  target for a stacked comparison.
+
 - **Configuration hunk key paths** (flyingrobots/footprint#130). Composition 1.3.0
   reports typed before-and-after values for JSON and YAML hunks. It preserves ranges
   when one side cannot be parsed and adds a ⬆️ Dependency bump observation for
@@ -62,6 +145,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
   `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
   before.
+
+- **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
+  the evaluated pull request in the stack and shows any proposed conflict waves separately.
+
+- **Comment readback verification** (flyingrobots/footprint#86). After a write, Footprint
+  compares the saved comment and reports a warning when the body differs or the read fails.
 
 ### Fixed
 
@@ -127,6 +216,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   updated.
 
 ### Changed
+
+- **Overlap merges share a Git process per merge base** (flyingrobots/footprint#105). Fetching and
+  merging sit behind separate ports. The pinned `@git-stunts/plumbing` release candidate runs
+  the ordinary pairs in isolated sessions on Git 2.43 or later. Revert checkpoint simulations
+  keep their explicit-base scratch merge. The JSON Lines schemas are unchanged.
 
 - **The human report follows reading order** (flyingrobots/footprint#124). It has one title, folded evidence, numbered tables, and a Changelog at the foot of the posted comment. The JSON Lines results keep their existing schemas and order.
 

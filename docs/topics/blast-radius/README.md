@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.1.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.7.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -45,7 +45,9 @@ breaking by the first while the second reads it as minor; neither is footprint's
 | `signature_changed` | Exported at both ends under the same name, with a different signature; carries `previous_signature` when graft reported one |
 
 Each entry carries `symbol` and `file`, plus `kind` and `signature` when graft reported them, and
-its `call_sites`, each of which names the system containing it and carries that row's mitigation. A
+its `call_sites`, each of which names the system containing it and carries that row's mitigation.
+`call_site_counts` splits those same matching lines into test and non-test files, including
+matching lines in the declaring file. The two counts sum to the length of `call_sites`. A
 renamed export therefore appears twice: the old name under `removed`, the new one under `added`.
 Nothing in graft's answer says "renamed", and footprint does not infer it — a removal and an
 addition that happen to be a rename and a removal that is a deletion look the same from the
@@ -54,6 +56,46 @@ outside, and guessing which is which would be a figure that was not computed.
 The base is the **merge base** when the range is written with three dots (`origin/main...HEAD`,
 which is the default), so symbols the default branch moved elsewhere are not attributed to this
 change. A two-dot range is compared end to end, exactly as given.
+
+## Identifier matches on the target
+
+The target scan runs after complete added-line evidence for a patch with an addition.
+It uses the pinned target tree, the changed exports reported by Graft, and Footprint's
+whole-word matching rule. Both the target and the checkout can contain declarations,
+comments and other textual mentions. Each GitHub source link uses the target commit.
+When Git cannot tie the target to a GitHub repository, the report shows the commit,
+path and line. Text eligibility comes from the pinned blob's bytes. The scan reads
+up to 64 candidate files, up to 1 MiB per file, and retains at most 2,000 matches.
+The result records a partial scan when it reaches a limit. The report separately
+identifies measured rows omitted from its display.
+
+## Call-site contribution history
+
+The blast-radius result groups contribution history by file and working-tree line. Footprint
+aligns each unchanged line to its coordinate at the merge base, then uses `git blame` there.
+For the file author, `git log --diff-filter=A --follow` follows file history across earlier
+renames. When Git detects a rename in the current patch, the receipt carries the previous
+path at the merge base. The report shows contribution history beside declared CODEOWNERS.
+
+Footprint follows Git's attribution through recognized `[bot]` accounts and revisions listed
+in `.git-blame-ignore-revs` at that merge base. A new line without a corresponding base line
+has no base contributor. File, line and retry limits bound the history reads. The result
+records the reason when a file's history is unavailable. Footprint checks the aligned
+lines against the working-tree text and reports line attribution as unavailable when
+index flags can hide edits.
+
+## Declared CODEOWNERS
+
+The report uses the pinned left endpoint of the range for CODEOWNERS. In a three-dot range
+that is the named base branch's pinned commit. The export comparison has its own merge base.
+Footprint reads the first file it finds in `.github/CODEOWNERS`, `CODEOWNERS`, and
+`docs/CODEOWNERS`, in that order.
+
+For each file found by the identifier scan, the last matching valid rule supplies the declared
+owners. An ownerless rule can override an earlier match. Owner labels are rendered in code spans.
+The result records these declarations, and GitHub determines account and team eligibility.
+A missing or unreadable CODEOWNERS file is reported once without an owners column.
+[GitHub CODEOWNERS syntax](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners#codeowners-syntax)
 
 ## Call sites, and why they are footprint's own
 
@@ -124,27 +166,31 @@ carries it, under `exports.call_site_systems`.
 
 ### What a system is
 
-> A **system** is the first path segment of a call site's repository-relative path: the directory
-> immediately under the repository root, however deep the file sits inside it. A file at the
-> repository root has no such segment and is grouped under **`(unassigned)`**.
+A **system** is the deepest workspace package containing the call-site file.
+Footprint uses the package's declared name, such as `alpha-core` or `@flight/web`.
+It reads tracked workspace manifests from the same working tree as the identifier
+scan. Package membership is resolved from the repository root.
 
-On the wire that rule is named `path_prefix`, and `rule_detail` carries it in words so the output
-explains its own grouping. `src/render.ts` and `src/nested/deep/thing.ts` are both `src`;
-`.github/workflows/ci.yml` is `.github`; `CHANGELOG.md` and `package.json` are `(unassigned)`.
+- Cargo uses `Cargo.toml` workspace members and exclusions, including local path
+  dependencies of workspace packages. A named root package supplies a root system.
+  [Cargo workspace membership](https://doc.rust-lang.org/stable/cargo/reference/workspaces.html)
+- npm uses the root `package.json` workspace array or its `workspaces.packages`
+  array. pnpm uses `pnpm-workspace.yaml` when present, with positive and negative
+  member patterns. A wildcard skips hidden directories unless a pattern names
+  a dotted segment. A named root package is included.
+  [pnpm workspace settings](https://pnpm.io/settings)
 
-`(unassigned)` is a group, not a gap. It is named, listed **last**, and carries its call sites like
-any other — the edge flyingrobots/footprint#11 names, "a call site outside every known system",
-is a table, not a silence. Systems are otherwise ordered by name, so the grouping follows the tree
-rather than the order the scan happened to find the sites in; that is what lets it sit inside the
-digest.
+Membership expands patterns over tracked member manifest paths. If a directory
+declares both a Cargo and a JavaScript workspace package, the Cargo name takes
+precedence. Paths outside every resolved package use their first directory.
+Repository-root files outside a root package use `(unassigned)`. If the same name
+would identify distinct systems, the package label includes its directory.
 
-Two rules were considered and rejected, and the owner may overrule either:
-
-- **`src/` descending one more level.** `src/` in this repository is flat, so the extra clause
-  would never fire on the run that proves the feature. A rule whose extra clause nobody can check
-  is worse than no extra clause.
-- **A configurable list of systems.** It would make the grouping depend on a setting rather than on
-  the tree, and a reviewer reading the output could not tell which systems were even considered.
+The wire rule is `workspace_package_or_path_prefix` when a workspace package
+was resolved. It is `path_prefix` when the run uses directory grouping alone.
+`rule_detail` explains the selected rule and `unavailable_workspace_manifests`
+records tracked manifests that could not be used. Systems are ordered by name
+with `(unassigned)` last.
 
 The per-system `call_sites` counts sum to `counts.call_sites`, because every call site is in
 exactly one system, `(unassigned)` included. That sum is asserted, not assumed: OUT-14f and

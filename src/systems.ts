@@ -5,17 +5,8 @@
 // containment mitigation, allowing "None needed" so a row is never padded. Two things have to be
 // defined precisely for that to be a report rather than an opinion, and both are here.
 //
-// 1. WHAT A SYSTEM IS. The first path segment of a call site's repository-relative path -- the
-//    directory immediately under the repository root. A path with no directory component, a file
-//    at the repository root, belongs to no system and is grouped under `(unassigned)`: present and
-//    named, never dropped.
-//
-//    This is the simplest rule that groups anything, and it needs no configuration and no list to
-//    keep. `src/` descending one more level was considered and rejected: `src/` in this repository
-//    is flat, so the branch would have no effect on the run that proves the feature, and a rule
-//    whose extra clause never fires is a rule nobody can check. A configurable list was rejected
-//    for the same reason -- it would make the grouping depend on a setting rather than on the
-//    tree, and a reviewer could not tell from the output which systems were even considered.
+// 1. WHAT A SYSTEM IS. A declared workspace package where one contains the
+//    file. Otherwise use its first directory, or (unassigned) at the root.
 //
 // 2. WHAT A MITIGATION IS. `AGENTS.md`: report, never judge. So a mitigation here is not advice.
 //    It is one of three sentences, chosen by two facts about the call site and nothing else:
@@ -45,6 +36,20 @@ import type { CallSite } from "./callsites.ts";
 
 /** What the grouping calls itself on the wire, so a reader knows which rule produced it. */
 export const SYSTEM_RULE = "path_prefix" as const;
+export const WORKSPACE_SYSTEM_RULE = "workspace_package_or_path_prefix" as const;
+
+export interface WorkspacePackage {
+  readonly directory: string;
+  readonly name: string;
+}
+
+export interface WorkspaceLayout {
+  readonly packages: readonly WorkspacePackage[];
+  readonly unavailable: readonly { readonly path: string; readonly reason: string }[];
+}
+
+export const WORKSPACE_SYSTEM_RULE_DETAIL =
+  "A call site belongs to the deepest declared workspace package containing its file. Paths outside those packages use their first directory, or (unassigned) for a repository-root file. A package label that collides with another system includes its directory. Systems are ordered by name, with (unassigned) last.";
 
 /** The system of a call site that is in no system. A name, not a null: a group, not a gap. */
 export const UNASSIGNED_SYSTEM = "(unassigned)" as const;
@@ -87,10 +92,10 @@ export function systemOf(path: string): string {
  * declaration, and `classify()` wins over the system, because a test fixture at the repository
  * root is a test file before it is a file in no system.
  */
-export function mitigationBasis(symbolFile: string, siteFile: string): MitigationBasis {
+export function mitigationBasis(symbolFile: string, siteFile: string, system = systemOf(siteFile)): MitigationBasis {
   if (siteFile === symbolFile) return "declaring_file";
   if (classify(siteFile) === "test") return "test_file";
-  return systemOf(siteFile) === UNASSIGNED_SYSTEM ? "unassigned" : "other_system";
+  return system === UNASSIGNED_SYSTEM ? "unassigned" : "other_system";
 }
 
 /** The sentence for a basis. Three forms, and no fourth: see OUT-14e. */
@@ -106,10 +111,60 @@ export function mitigationFor(basis: MitigationBasis, system: string): string {
   }
 }
 
+/** Resolve package labels without conflating a package with an unrelated directory system. */
+export function workspaceSystems(
+  sites: Iterable<readonly CallSite[]>,
+  packages: readonly WorkspacePackage[],
+): ReadonlyMap<string, string> {
+  const byDirectory = new Map(packages.map((pkg) => [pkg.directory, pkg]));
+  const files = new Map<string, WorkspacePackage | undefined>();
+  const used = new Set<WorkspacePackage>();
+  const fallback = new Set<string>();
+  for (const group of sites) {
+    for (const { file } of group) {
+      if (files.has(file)) continue;
+      let pkg = byDirectory.get("");
+      for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
+        const member = byDirectory.get(file.slice(0, slash));
+        if (member !== undefined) {
+          pkg = member;
+          break;
+        }
+      }
+      files.set(file, pkg);
+      if (pkg === undefined) fallback.add(systemOf(file));
+      else used.add(pkg);
+    }
+  }
+
+  const counts = new Map<string, number>();
+  for (const { name } of used) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const reserved = new Set([...fallback, ...counts.keys()]);
+  const labels = new Map<WorkspacePackage, string>();
+  for (const pkg of [...used].sort((a, b) => a.directory.localeCompare(b.directory))) {
+    const { name, directory } = pkg;
+    if (!fallback.has(name) && counts.get(name) === 1) {
+      labels.set(pkg, name);
+      continue;
+    }
+    const qualified = `${name} (${directory || "."})`;
+    let label = qualified;
+    for (let number = 2; reserved.has(label); number += 1) label = `${qualified} #${number}`;
+    labels.set(pkg, label);
+    reserved.add(label);
+  }
+
+  const systems = new Map<string, string>();
+  for (const [file, pkg] of files) {
+    const label = pkg === undefined ? undefined : labels.get(pkg);
+    if (label !== undefined) systems.set(file, label);
+  }
+  return systems;
+}
+
 /** A call site, placed in its system and given its row's mitigation. */
-export function assignCallSite(symbolFile: string, site: CallSite): AssignedCallSite {
-  const system = systemOf(site.file);
-  const basis = mitigationBasis(symbolFile, site.file);
+export function assignCallSite(symbolFile: string, site: CallSite, system = systemOf(site.file)): AssignedCallSite {
+  const basis = mitigationBasis(symbolFile, site.file, system);
   return { file: site.file, line: site.line, system, mitigation: mitigationFor(basis, system), mitigationBasis: basis };
 }
 

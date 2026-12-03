@@ -121,10 +121,18 @@ export function shrinkToFit<K extends string>(
  * is never silent. Reached only by a section that is not a list, or by lists whose cut-to-nothing
  * form is still too long.
  */
-export function clamp(raw: string, max: number, what: string): string {
+export function clamp(raw: string, max: number, what: string, preserveEvidence = false): string {
   // Cut as posted, escaped (flyingrobots/footprint#78); escaping again later changes nothing.
   const text = noMentions(raw);
   if (text.length <= max) return text;
+  // A report finding can depend on evidence or qualifications later in the section.
+  if (preserveEvidence) {
+    const heading = text.split("\n", 1)[0] ?? "";
+    const notice = `Details of ${what} were omitted to fit the report. The corresponding result record carries the measured evidence.`;
+    const withHeading = `${heading}\n\n${notice}`;
+    if (withHeading.length <= max) return withHeading;
+    return notice.length <= max ? notice : "";
+  }
   const notice = (cut: number): string =>
     `<sub>${cut} character${cut === 1 ? "" : "s"} of ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit.</sub>`;
   let keep = Math.max(0, max - 400);

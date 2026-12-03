@@ -1,6 +1,6 @@
 // One Footprint comment per pull request (flyingrobots/footprint#59).
 //
-// `footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]`
+// `footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]`
 // finds the pull request's Footprint comment and updates it in place, or creates it, and appends
 // one row to the Changelog at its foot. The comment is identified by a hidden marker on its first
 // line. A comment someone else wrote is never edited. GitHub is read and written through the
@@ -8,11 +8,15 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
+import { adoptsRetiredPublication, comparePublications, readEvaluation, readPublication, showObservedHead } from "./report-freshness.ts";
 import { resolve } from "node:path";
+import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
 import { cellText, noMentions } from "./cell.ts";
+import { decodeSummary } from "./adapters/report-summary.ts";
+import { compareReports } from "./report-summary.ts";
 import type { ClockPort, FilesPort, GhFailure, GhPort, WrittenComment } from "./ports/index.ts";
 
 /** The first line of the Footprint comment, and the only thing that identifies it. */
@@ -171,6 +175,7 @@ export interface CommentSystem {
   readonly clock: ClockPort;
   /** Null when gh is not installed. */
   readonly gh: GhPort | null;
+  readonly retiredPublicationIssuer?: string;
 }
 
 /** The `comment` command. */
@@ -183,7 +188,7 @@ export async function commentCommand(ctx: CommandContext, args: readonly string[
   }
 }
 
-const USAGE = "footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]";
+const USAGE = "footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]";
 
 async function post(ctx: CommandContext, argv: readonly string[], system: CommentSystem): Promise<void> {
   const out = ctx.out;
@@ -194,7 +199,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   if (positionals.length !== 1 || pr === undefined || !/^[1-9][0-9]*$/.test(pr)) {
     throw new Refused("args.invalid", `expected one pull request number, got ${JSON.stringify(positionals)}`, `usage: ${USAGE}`);
   }
-  for (const f of ["--report", "--change", "--reason"]) {
+  for (const f of ["--report", "--reason"]) {
     if (flags[f] === undefined) throw new Refused("args.invalid", `${f} is required`, `usage: ${USAGE}`);
   }
   const reportPath = resolve(ctx.cwd, flags["--report"]!);
@@ -208,7 +213,6 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   if (gh === null) throw new Refused("gh.not_found", "gh is not installed or not on PATH; the comment cannot be read or written without it", "install gh and run gh auth login");
   const number = Number(pr);
   const login = answered(await gh.login(), gh);
-  const head = answered(await gh.headCommit(number), gh);
   const comments = answered(await gh.comments(number), gh);
 
   const target = findTarget(comments, login);
@@ -235,12 +239,61 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
     });
   }
 
+  const evaluation = readEvaluation(report);
+  const saved = target.kind === "none" ? "" : target.comment.body;
+  const previous = readEvaluation(saved);
+  const publication = readPublication(report);
+  const previousPublication = readPublication(saved);
+  const adopts = login === "github-actions[bot]" && publication !== undefined && publication !== "unreadable" &&
+    previousPublication !== undefined && previousPublication !== "unreadable" &&
+    publication.issuer !== previousPublication.issuer &&
+    (adoptsRetiredPublication(publication, previousPublication) ||
+      previousPublication.issuer === system.retiredPublicationIssuer);
+  if (publication === "unreadable" || previousPublication === "unreadable" ||
+      (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer && !adopts)) {
+    throw new Refused("comment.publication_unconfirmed",
+      "The managed Footprint publisher could not verify a shared workflow identity.",
+      "Render and publish from the workflow that owns the comment.");
+  }
+  if ((previous !== undefined || publication !== undefined) && evaluation === undefined) {
+    throw new Refused("comment.evaluation_unidentified",
+      "The incoming report has no readable evaluation identity.",
+      "Render a report from the current pull request head with this version of Footprint.");
+  }
+  const older = publication !== undefined && previousPublication !== undefined
+    ? !adopts && comparePublications(publication, previousPublication) < 0
+    : evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt;
+  if (older) {
+    throw new Refused("comment.evaluation_superseded",
+      "A newer Footprint evaluation is already on this pull request.",
+      "Render a new report from the current pull request head.");
+  }
+  const head = answered(await gh.headCommit(number), gh);
+  if (previous?.head === head && evaluation?.head !== head) {
+    throw new Refused("comment.evaluation_superseded",
+      "The existing Footprint already describes the live pull request head.",
+      "Render a new report from the current pull request head.");
+  }
+  const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
+  if (evaluation?.head != null && evaluation.head !== head) {
+    out.warning({
+      code: "comment.head_moved",
+      problem: "GitHub reported head " + head + " after Footprint evaluated " + evaluation.head + ".",
+      remedy: "Evaluate the observed pull request head and publish the refreshed report.",
+      remedyTarget: head,
+    });
+  }
   const carried = target.kind === "none" ? { rows: [], dropped: 0 } : parseChangelog(target.comment.body);
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
-  const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change: flags["--change"]!, reason: flags["--reason"]!, remarks };
+  const change = flags["--change"] ?? compareReports(
+    target.kind !== "none",
+    target.kind === "none" ? undefined : decodeSummary(target.comment.body),
+    decodeSummary(report),
+  );
+  const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change, reason: flags["--reason"]!, remarks };
   let built: Built;
   try {
-    built = buildComment(report, carried, rowLine(row));
+    built = buildComment(reportForPosting, carried, rowLine(row));
   } catch (e) {
     throw new Refused("comment.too_long", e instanceof Error ? e.message : String(e), `write the report with --max-chars ${COMMENT_REPORT_LIMIT}`, reportPath);
   }
@@ -253,6 +306,28 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   let written: WrittenComment | null = null;
   if (!ctx.dryRun) {
     written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
+    const saved = await gh.commentBody(written.id);
+    if (typeof saved !== "string") {
+      out.warning({
+        code: "comment.readback_unavailable",
+        problem: `GitHub accepted the write, but Footprint could not read comment ${written.id} (${saved.code}).`,
+        remedy: "Open the saved comment and check its contents.",
+        remedyTarget: written.url,
+      });
+    } else {
+      const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
+      const digest = (body: string) => createHash("sha256").update(body).digest("hex");
+      const sent = normalize(built.body);
+      const returned = normalize(saved);
+      if (sent.length !== returned.length || digest(sent) !== digest(returned)) {
+        out.warning({
+          code: "comment.readback_mismatch",
+          problem: `GitHub returned a different body for comment ${written.id}: sent ${built.body.length} characters, read ${saved.length} characters.`,
+          remedy: "Open the saved comment and check its contents.",
+          remedyTarget: written.url,
+        });
+      }
+    }
   }
   const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
   out.result({

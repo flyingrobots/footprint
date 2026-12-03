@@ -37,20 +37,25 @@ _Table 1. Three ways to run footprint. All three take the same arguments; footpr
 - **macOS:** never type a bare `footprint`. `/usr/bin/footprint` is an unrelated Apple memory tool that comes first on `PATH`.
 - **Agents:** the skill in [`skills/footprint/SKILL.md`](skills/footprint/SKILL.md) covers the whole pull-request workflow, from the run to the posted comment.
 
+- **Merge evidence:** overlap comparisons use the isolated merge sessions in `@git-stunts/plumbing`
+  4.0.0-rc.1 and require Git 2.43 or later. An older Git leaves that evidence unavailable.
+
 ## What it reports
 
-One run writes four JSON Lines results, each with its own schema. `--human` puts the same evidence into a Markdown report in reading order.
+One run writes the core JSON Lines results and any applicable additional results, each with its own schema. `--human` puts the same evidence into a Markdown report in reading order.
 
 | Result | Section | What it says |
 | --- | --- | --- |
-| `footprint.composition` | Status and facts, Evidence, Where it changed | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, Graft's structural summary, and source, Markdown and configuration hunk placements in JSON Lines |
+| `footprint.composition` | Status and facts, Evidence, Where it changed, test declaration evidence | Files and changed lines by kind (source, test, docs, config, CI, generated, assets), the gut-check flags, Graft's structural summary, named test declarations, and source, Markdown and configuration hunk placements in JSON Lines |
 | `footprint.landing` | Landing | Migrations, generated files and manifests without their lockfile; then the after-merge steps quoted from the repository's own `RELEASE.md` and `AGENTS.md` |
 | `footprint.blast_radius` | Blast radius, What it adds | The exported symbols added, removed or re-signed, each with its call sites grouped by system |
+| `footprint.dependency_registry` | Registry evidence for changed dependencies | Exact lockfile pins and available public registry facts for changed direct dependencies |
+| `footprint.configuration_names` | Configuration names | New literal environment reads and flag definitions, with other tracked paths that mention the names |
 | `footprint.overlap` | Intersecting work | Open pull requests sharing files, symbol comparisons, proposed merge waves, and pull requests stacked above or below this one |
 
-_Table 2. The four results of one run. Each states its own limits: a section that could not be computed says why, rather than disappearing._
+_Table 2. Result types and where their evidence appears. Each reports limits specific to its measurement._
 
-The report opens with **Status and facts**, followed by **Intersecting work** and **Blast radius**. **What it adds** appears when graft reports export additions. **Evidence** and **Where it changed** carry the composition and changed paths, then **Landing** shows the guard observation and the repository's declared steps. Open a fold to see the detail and numbered captions. On a PR comment, the Changelog comes last.
+The report opens with **Status and facts**, followed by **Intersecting work** and **Blast radius**. **What it adds** appears when Graft finds export additions or a test name occurs only on added lines for its path. **Evidence** and **Where it changed** carry the composition and changed paths, then **Landing** shows the guard observation and the repository's declared steps. Open a fold to see the detail and numbered captions. On a PR comment, the Changelog comes last.
 
 The details live in the topic docs: [composition](docs/topics/composition/README.md), [landing](docs/topics/landing/README.md), [blast radius](docs/topics/blast-radius/README.md), [overlap](docs/topics/overlap/README.md), [output](docs/topics/output/README.md) and [the comment](docs/topics/comment/README.md).
 
@@ -74,7 +79,7 @@ Overlap is evidence of possible interference, not proof of a conflict: nothing i
 - **Blast radius.** The symbols come from graft's `struct exports` contract. The call sites are footprint's own: every whole-word occurrence of the name in the tracked files, which is `grep -w`'s rule. That count includes the declaration, comments and prose, and cannot see dynamic dispatch, so it is evidence a reviewer can check with one `grep`, not a call graph.
 - **Landing.** Merging is not landing. Before merge, footprint names what the changed paths show by documented patterns. After merge, it quotes the steps a repository declares, citing file and heading, and invents none.
 
-`@flyingrobots/parley-emit` writes Parley JSON Lines. `zod` checks what git, graft and `gh` answer before it reaches footprint's logic. The JSON and YAML hunk readers use `jsonc-parser` and `yaml` for syntax tree positions, which tie each changed key to its Git line range. The JSON reader requires standard JSON syntax. `typescript` is a development dependency that lets the tests check where footprint performs IO.
+`@flyingrobots/parley-emit` writes Parley JSON Lines. `zod` checks what git, graft and `gh` answer before it reaches footprint's logic. The JSON and YAML hunk readers use `jsonc-parser` and `yaml` for syntax tree positions, which tie each changed key to its Git line range. The JSON reader requires standard JSON syntax. `typescript` supplies syntax trees for test declaration detection in JavaScript and TypeScript. The architecture tests use the same parser to check where footprint performs IO. `picomatch` matches JavaScript workspace glob patterns against tracked paths and preserves the distinction between wildcard and explicitly named hidden directories.
 
 graft is optional. Without it, the report says the structural and blast-radius sections are unavailable and why, instead of leaving them out. Both `bun install` and `npm install` get it; this repository's `.npmrc` skips a native build graft's dependency chain cannot complete on newer Node, and nothing footprint uses needs it.
 

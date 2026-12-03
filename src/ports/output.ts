@@ -2,8 +2,19 @@
 // is the only code that imports @flyingrobots/parley-emit, and it encodes each value into its
 // footprint.* wire shape and renders --human. The output must stay byte-identical across that move.
 import type { SkippedFiles } from "../callsites.ts";
+import type { DependencyRegistryResult } from "./dependencies.ts";
+import type { ConfigurationEvidence } from "../configuration-evidence.ts";
+import type { PersistedFormats } from "../persisted-formats.ts";
 import type { ChangelogRow } from "../comment.ts";
 import type { Exports } from "../exports.ts";
+import type { Codeowners } from "../codeowners.ts";
+import type { Contributions } from "../contributions.ts";
+import type { LinkedIssues } from "../linked-issues.ts";
+import type { TargetIdentifierMatches } from "../target-identifiers.ts";
+import type { IssueMentionSearch } from "../open-issue-mentions.ts";
+import type { PullContacts } from "../pull-contacts.ts";
+import type { NewUses } from "../new-uses.ts";
+import type { PullTimeline } from "../pull-timeline.ts";
 import type { Composition, FileChange } from "../footprint.ts";
 import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
@@ -11,7 +22,13 @@ import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import type { StructuralReview } from "../graft.ts";
 import type { DocumentRead, Guard, Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
+import type { MoveEvidence } from "../moved-blocks.ts";
+import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { RevertScenarios } from "../revert-scenarios.ts";
+import type { TestDeclarations } from "../test-declarations.ts";
+import type { WhitespaceEvidence } from "../whitespace.ts";
+import type { TargetContainment } from "../target-containment.ts";
 import type { CompositionSections, GutCheck } from "../render.ts";
 
 /** What `footprint comment` did: footprint.comment 1.0.0. */
@@ -33,10 +50,14 @@ export interface CommentOutcome {
  * src/render.ts. The adapter assembles the human report in reading order.
  */
 export type FootprintResult =
-  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly hunkPlacements: HunkPlacements; readonly markdownPlacements: MarkdownHunkPlacements; readonly configPlacements: ConfigHunkPlacements; readonly files: readonly FileChange[]; readonly sections: CompositionSections }
+  | { readonly kind: "composition"; readonly range: string; readonly composition: Composition; readonly gut: GutCheck; readonly review: StructuralReview | null; readonly hunkPlacements: HunkPlacements; readonly markdownPlacements: MarkdownHunkPlacements; readonly configPlacements: ConfigHunkPlacements; readonly testDeclarations: TestDeclarations; readonly containment: TargetContainment; readonly moves: MoveEvidence; readonly whitespace: WhitespaceEvidence; readonly files: readonly FileChange[]; readonly sections: CompositionSections }
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
-  | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly markdown: string }
-  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly markdown: string }
+  | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly codeowners?: Codeowners; readonly contributions?: Contributions; readonly targetIdentifiers?: TargetIdentifierMatches; readonly markdown: string }
+  | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly linked?: LinkedIssues; readonly issueMentions?: IssueMentionSearch; readonly contacts?: PullContacts; readonly timeline?: PullTimeline; readonly newUses?: NewUses; readonly markdown: string }
+  | { readonly kind: "dependency_registry"; readonly range: string; readonly evidence: DependencyRegistryResult; readonly markdown: string }
+  | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
+  | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
+  | { readonly kind: "persisted_formats"; readonly range: string; readonly evidence: PersistedFormats; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */

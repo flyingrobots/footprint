@@ -3,9 +3,10 @@
 // These cases render whole --human reports and hold every alert line outside every collapsed block.
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { compose, type FileChange } from "../src/footprint.ts";
+import { COMPOSITION_BUDGET } from "../src/bound.ts";
 import { landingPlan } from "../src/landing.ts";
-import { unavailableOverlap } from "../src/overlap.ts";
-import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
+import { computeOverlap, unavailableOverlap } from "../src/overlap.ts";
+import { blastRadius, compositionSections, render, renderLanding, renderOverlap } from "../src/render.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -36,6 +37,16 @@ const UNGUARDED: FileChange[] = [{ path: "src/app.ts", added: 3, removed: 1, bin
 const WITH_MIGRATION: FileChange[] = [...UNGUARDED, { path: "migrations/001_init.sql", added: 10, removed: 0, binary: false }];
 
 describe("no alert is rendered inside <details> (flyingrobots/footprint#82)", () => {
+  test("an unresolved shared path is visible at the top level of intersecting work", () => {
+    const peer = { number: 7, title: "peer", isDraft: false, files: ["src/a.ts"] };
+    const overlap = computeOverlap(["src/a.ts"], [peer]);
+    const markdown = renderOverlap(overlap);
+    expect(alertsAndDepth(markdown)).toEqual([{ line: "> [!IMPORTANT]", insideDetails: false }]);
+    expect(markdown.split("<details>", 1)[0]).toContain("#7 · `src/a.ts` · Symbol overlap undetermined.");
+    expect(markdown).toContain("For branches in the same repository");
+    expect(markdown).toContain("it and every pull request below it must meet the merge requirements");
+  });
+
   test("every alert in a report is outside every collapsed block, and there is at least one", () => {
     const alerts = [UNGUARDED, WITH_MIGRATION].flatMap((c) => alertsAndDepth(report(c)));
     expect(alerts.length).toBeGreaterThanOrEqual(1); // witnesses: a report with no alert proves nothing
@@ -47,4 +58,29 @@ describe("no alert is rendered inside <details> (flyingrobots/footprint#82)", ()
     expect(alertsAndDepth("<details>\n<details>\n</details>\n> [!NOTE]\n</details>")).toEqual([{ line: "> [!NOTE]", insideDetails: true }]);
     expect(alertsAndDepth("<details>\n</details>\n\n> [!IMPORTANT]")).toEqual([{ line: "> [!IMPORTANT]", insideDetails: false }]);
   });
+});
+
+
+test("the opening shows the captured evaluation time and pinned head", () => {
+  const head = "d".repeat(40);
+  const evaluatedAt = "2026-12-02T18:00:12.345Z";
+  const c = compose(UNGUARDED);
+  const sections = compositionSections(c, UNGUARDED, "main...review", null, undefined, undefined,
+    undefined, undefined, undefined, undefined, { head, evaluatedAt });
+  expect(sections.opening.split("<details>", 1)[0])
+    .toContain("Evaluated head `" + head + "` · `" + evaluatedAt + "`");
+  const unknown = compositionSections(c, UNGUARDED, "main..tree", null, undefined, undefined,
+    undefined, undefined, undefined, undefined, { head: null, evaluatedAt });
+  expect(unknown.opening).toContain("Evaluated head unavailable · `" + evaluatedAt + "`");
+});
+
+test("an oversized range leaves the evaluation identity visible", () => {
+  const head = "d".repeat(40);
+  const evaluatedAt = "2026-12-02T18:00:12.345Z";
+  const range = "main...refs/heads/" + "x".repeat(COMPOSITION_BUDGET);
+  const sections = compositionSections(compose(UNGUARDED), UNGUARDED, range, null, COMPOSITION_BUDGET,
+    undefined, undefined, undefined, undefined, undefined, { head, evaluatedAt });
+  expect(sections.opening).toContain("Evaluated head `" + head + "` · `" + evaluatedAt + "`");
+  expect(sections.opening).toContain("were omitted to fit the report");
+  expect(sections.opening.length).toBeLessThanOrEqual(COMPOSITION_BUDGET);
 });

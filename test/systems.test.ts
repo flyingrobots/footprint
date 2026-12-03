@@ -184,9 +184,9 @@ describe("call sites are grouped by system, one group per system", () => {
     expect(groups[1]!.rows.map((r) => r.site.file)).toEqual(["test/cli.test.ts"]);
 
     const md = blastRadius(e, []);
-    const tables = md.split("\n").filter((l) => l.startsWith("| --- |"));
-    // One table for the symbol list, and one per system.
-    expect(tables.length).toBe(3);
+    const lines = md.split("\n");
+    expect(lines.filter((line) => line.startsWith("| Change | Symbol |"))).toHaveLength(1);
+    expect(lines.filter((line) => line.startsWith("| Symbol | Call site |"))).toHaveLength(2);
     expect(md).toContain("`src`");
     expect(md).toContain("`test`");
   });
@@ -257,7 +257,7 @@ describe("call sites are grouped by system, one group per system", () => {
 describe("the record carries the grouping with the rule named", () => {
   // OUT-14g
   test("a scanned surface carries the rule, the systems, and a mitigation on every call site", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.1.0");
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.7.0");
     const e = exportsOf({ render: [{ file: "src/cli.ts", line: 7 }, { file: "test/cli.test.ts", line: 90 }] });
     const g = grouping(e);
     expect(g.rule).toBe(SYSTEM_RULE);
