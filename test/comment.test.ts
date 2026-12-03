@@ -42,12 +42,13 @@ function validateAll(text: string, stream: string): Line[] {
 }
 
 interface Comment { id: number; login: string; body: string; created_at: string }
-interface State { login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[] }
+type Readback = "match" | "crlf" | "truncated" | "altered" | "missing";
+interface State { login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; readback?: Readback }
 
-function world(comments: Comment[] = [], login = "me") {
+function world(comments: Comment[] = [], login = "me", readback: Readback = "match") {
   const dir = mkdtempSync(join(tmpdir(), "footprint-comment-"));
   const statePath = join(dir, "gh-state.json");
-  writeFileSync(statePath, JSON.stringify({ login, head: HEAD, pr: 7, comments, calls: [] } satisfies State));
+  writeFileSync(statePath, JSON.stringify({ login, head: HEAD, pr: 7, comments, calls: [], readback } satisfies State));
   const report = join(dir, "report.md");
   writeFileSync(report, "## Footprint\n\n**1 file, +1/-0** · `origin/main...origin/x`\n");
   const state = () => JSON.parse(readFileSync(statePath, "utf8")) as State;
@@ -107,6 +108,32 @@ test("a fresh posting runner compares the saved comment and honors explicit Chan
   expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Previous report baseline unavailable");
   expect((await comment(fresh, [...args(fresh), "--change", "Manual observation"])).status).toBe(0);
   expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Manual observation");
+});
+
+test("verifies saved comment contents by id and keeps a successful write result", async () => {
+  for (const mode of ["match", "crlf", "truncated", "altered", "missing"] as const) {
+    const w = world([], "me", mode);
+    const run = await comment(w, [...run1, "--report", w.report]);
+    expect(run.status).toBe(0);
+    const stored = w.state().comments[0];
+    if (stored === undefined) throw Error("Expected a successful comment write");
+    const reads = w.state().calls.filter(({ args }) =>
+      !args.includes("--method") && args.includes(`repos/{owner}/{repo}/issues/comments/${stored.id}`));
+    expect(reads).toHaveLength(1);
+    expect(writes(w.state())).toHaveLength(1);
+    const warnings = validateAll(run.stderr, "stderr");
+    if (mode === "match" || mode === "crlf") expect(warnings).toEqual([]);
+    if (mode === "missing") expect(warnings).toMatchObject([{ code: "comment.readback_unavailable" }]);
+    if (mode === "truncated" || mode === "altered") {
+      const size = stored.body.length;
+      expect(warnings).toMatchObject([{ code: "comment.readback_mismatch" }]);
+      expect(warnings[0]?.problem).toContain(`sent ${size} characters`);
+      expect(warnings[0]?.problem).toContain(`read ${mode === "truncated" ? size - 5 : size} characters`);
+    }
+    expect(validateAll(run.stdout, "stdout").find((line) => line.event === "result")).toMatchObject({
+      action: "created", comment: { id: stored.id },
+    });
+  }
 });
 
 describe("the Footprint comment (flyingrobots/footprint#59)", () => {

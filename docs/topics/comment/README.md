@@ -58,6 +58,14 @@ fresh runner reads the previous baseline from GitHub. An existing comment withou
 summary yields “Previous report baseline unavailable.” The first post yields “First report.”
 Use `--change` to supply the Change cell directly.
 
+### Readback
+
+After a successful write, Footprint fetches the saved comment by ID. It compares the length and
+SHA-256 of the sent and saved bodies after normalizing line endings. A mismatch emits
+`comment.readback_mismatch` with the original character counts. A failed read emits
+`comment.readback_unavailable`. Either warning leaves the successful write result available
+for inspection at the returned URL.
+
 ### The comment's shape
 
 ```text

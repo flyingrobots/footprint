@@ -9,6 +9,7 @@
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
 import { resolve } from "node:path";
+import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "./bound.ts";
 import { parseArgs } from "./args.ts";
@@ -260,6 +261,28 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   let written: WrittenComment | null = null;
   if (!ctx.dryRun) {
     written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
+    const saved = await gh.commentBody(written.id);
+    if (typeof saved !== "string") {
+      out.warning({
+        code: "comment.readback_unavailable",
+        problem: `GitHub accepted the write, but Footprint could not read comment ${written.id} (${saved.code}).`,
+        remedy: "Open the saved comment and check its contents.",
+        remedyTarget: written.url,
+      });
+    } else {
+      const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
+      const digest = (body: string) => createHash("sha256").update(body).digest("hex");
+      const sent = normalize(built.body);
+      const returned = normalize(saved);
+      if (sent.length !== returned.length || digest(sent) !== digest(returned)) {
+        out.warning({
+          code: "comment.readback_mismatch",
+          problem: `GitHub returned a different body for comment ${written.id}: sent ${built.body.length} characters, read ${saved.length} characters.`,
+          remedy: "Open the saved comment and check its contents.",
+          remedyTarget: written.url,
+        });
+      }
+    }
   }
   const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
   out.result({
