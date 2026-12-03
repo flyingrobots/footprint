@@ -5,7 +5,7 @@ import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { compose, type FileChange } from "../src/footprint.ts";
 import { landingPlan } from "../src/landing.ts";
 import { computeOverlap, unavailableOverlap } from "../src/overlap.ts";
-import { blastRadius, render, renderLanding, renderOverlap } from "../src/render.ts";
+import { blastRadius, compositionSections, render, renderLanding, renderOverlap } from "../src/render.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -57,4 +57,18 @@ describe("no alert is rendered inside <details> (flyingrobots/footprint#82)", ()
     expect(alertsAndDepth("<details>\n<details>\n</details>\n> [!NOTE]\n</details>")).toEqual([{ line: "> [!NOTE]", insideDetails: true }]);
     expect(alertsAndDepth("<details>\n</details>\n\n> [!IMPORTANT]")).toEqual([{ line: "> [!IMPORTANT]", insideDetails: false }]);
   });
+});
+
+
+test("the opening shows the captured evaluation time and pinned head", () => {
+  const head = "d".repeat(40);
+  const evaluatedAt = "2026-12-02T18:00:12.345Z";
+  const c = compose(UNGUARDED);
+  const sections = compositionSections(c, UNGUARDED, "main...review", null, undefined, undefined,
+    undefined, undefined, undefined, undefined, { head, evaluatedAt });
+  expect(sections.opening.split("<details>", 1)[0])
+    .toContain("Evaluated head `" + head + "` · `" + evaluatedAt + "`");
+  const unknown = compositionSections(c, UNGUARDED, "main..tree", null, undefined, undefined,
+    undefined, undefined, undefined, undefined, { head: null, evaluatedAt });
+  expect(unknown.opening).toContain("Evaluated head unavailable · `" + evaluatedAt + "`");
 });
