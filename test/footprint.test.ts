@@ -425,6 +425,21 @@ describe("human status headings (#126)", () => {
     expect(opening("unavailable")).toContain("Comparable CI test results were unavailable.");
   });
 
+  test("a CI pass-to-fail observation outranks a structural breaking change", () => {
+    const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
+    const composition = compose(changes);
+    const baseCommit = "a".repeat(40);
+    const headCommit = "b".repeat(40);
+    const view = compositionSections(
+      composition, changes, "base..head", { files: [], breakingChanges: ["removed exported function"] },
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, { targetMeasured: true },
+      { availability: "available", passedToFailed: { name: "parses the fixture", baseCommit, headCommit } },
+    );
+    expect(view.opening).toStartWith("# Footprint\n\n## 💔 Breaks tests");
+    expect(view.opening).toContain(`CI reports that \`parses the fixture\` passed at the evaluated base \`${baseCommit}\` and failed at the evaluated head \`${headCommit}\`.`);
+    expect(view.opening).toContain("**Also found** · 💥 Breaking changes");
+  });
+
   test("the fallback puts unavailable evidence beside the heading", () => {
     const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
     const report = render(compose(changes), changes, "base...head");
