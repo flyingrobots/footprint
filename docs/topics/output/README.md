@@ -391,7 +391,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
-1.0.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.9.0, `parley.error` 2.0.0 and
+1.1.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.9.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds
