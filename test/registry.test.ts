@@ -188,3 +188,43 @@ test("the offline CLI emits a distinct result and resolves the locked version", 
   expect(report).toContain("`esbuild` (npm) | `0.28.1`");
   expect(report).toContain("Registry evidence for changed dependencies.");
 });
+
+test("recognizes private scoped registry routing before looking up an omitted resolved URL", async () => {
+  const map = new Map([
+    ["head:package.json", JSON.stringify({ dependencies: { "@example/private-fixture": "^1.2.0" } })],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/@example/private-fixture": { version: "1.2.3" } } })],
+    ["head:.npmrc", "@example:registry=https://packages.example.invalid/\nomit-lockfile-registry-resolved=true\n"],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "non_registry_source" }]);
+  expect(result.dependencies[0]?.locked).toBeUndefined();
+});
+
+test("npm shrinkwrap remains authoritative when an ignored package lock changes", async () => {
+  const manifest = JSON.stringify({ dependencies: { example: "^1.0.0" } });
+  const lock = (version: string) => JSON.stringify({ packages: { "node_modules/example": { version } } });
+  const map = new Map([
+    ["base:package.json", manifest], ["head:package.json", manifest],
+    ["base:npm-shrinkwrap.json", lock("1.2.0")], ["head:npm-shrinkwrap.json", lock("1.2.0")],
+    ["base:package-lock.json", lock("1.0.0")], ["head:package-lock.json", lock("1.3.0")],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toEqual([]);
+});
+
+test("an added lockfile alone does not prove an existing direct dependency changed", async () => {
+  const manifest = JSON.stringify({ dependencies: { example: "^1.0.0" } });
+  const map = new Map([
+    ["base:package.json", manifest], ["head:package.json", manifest],
+    ["head:package-lock.json", JSON.stringify({ packages: { "node_modules/example": { version: "1.3.0" } } })],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 0, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies).toEqual([]);
+  expect(result.unavailableManifests).toEqual(["package.json"]);
+});
