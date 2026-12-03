@@ -169,3 +169,12 @@ describe("the scan itself", () => {
     ]) expect(notTypes(src).length).toBeGreaterThan(0);
   });
 });
+
+test("orchestration suites do not start child processes (#111)", () => {
+  const suites = ["comment", "landing", "overlap", "symbols", "symbols-remote"];
+  const offenders = suites.filter((suite) => {
+    const file = `test/${suite}.test.ts`;
+    return (offences(readFileSync(join(ROOT, file), "utf8"), file).process ?? 0) > 0;
+  });
+  expect(offenders).toEqual([]);
+});

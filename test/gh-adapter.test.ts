@@ -381,6 +381,19 @@ describe("the gh adapter states an answer it cannot read; it never throws (flyin
     expect(calls).toEqual([{ args: ["api", "--method", "POST", "repos/{owner}/{repo}/issues/7/comments", "--input", "-", "--jq", "{id, html_url} | @json"], stdin: JSON.stringify({ body }) }]);
   });
 
+  test("updating and reading back a comment address its exact issue-comment ID", async () => {
+    const { gh, dir } = standIn({ comments: [{ ...LEGACY, id: 11 }] });
+    const port = ghCli(gh, dir);
+    const body = "updated Footprint";
+    await port.updateComment(11, body);
+    await port.commentBody(11);
+    const calls = (JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as { calls: { args: string[]; stdin?: string }[] }).calls;
+    expect(calls).toEqual([
+      { args: ["api", "--method", "PATCH", "repos/{owner}/{repo}/issues/comments/11", "--input", "-", "--jq", "{id, html_url} | @json"], stdin: JSON.stringify({ body }) },
+      { args: ["api", "repos/{owner}/{repo}/issues/comments/11", "--jq", "{id, body} | @json"] },
+    ]);
+  });
+
   test("a gh that is not there is a stated failure on every call", async () => {
     const port = ghCli(join(SCRATCH, "no-such-gh", "gh"), SCRATCH);
     expect(await port.login()).toMatchObject({ code: "gh.call_failed", reason: expect.stringContaining("could not start") });
