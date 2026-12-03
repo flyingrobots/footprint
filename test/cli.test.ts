@@ -1954,9 +1954,11 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
     const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.cochanges");
     expect(receipt?.markdown).toContain("## Often changed together");
+    expect(receipt?.markdown).toMatch(/_Table \d+\. Co-change evidence by touched path\._/);
     const human = await shared([...args, "--human"]);
     expect(human.stdout).toContain("## Often changed together");
     expect(human.stdout).toContain("See the sampled co-changes.");
+    expect(human.stdout.match(/^\| Table \d+ \| Co-change evidence by touched path\. \|/gm)).toHaveLength(1);
     expect(readEvaluation(human.stdout)?.head).toMatch(/^[0-9a-f]{40}$/);
   });
 

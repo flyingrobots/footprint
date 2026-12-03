@@ -600,7 +600,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
           return;
         case "cochanges":
-          run.result(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: r.markdown });
+          run.result(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;

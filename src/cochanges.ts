@@ -1,5 +1,6 @@
 import { classify } from "./classify.ts";
 import { cellText, codeSpan } from "./cell.ts";
+import { caption } from "./report-sources.ts";
 import type { CoChangeGit } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -128,7 +129,9 @@ export function renderCoChanges(evidence: CoChanges): string {
     rows.length > 0 ? "| Touched path | Unchanged partner | Sampled together |\n| --- | --- | ---: |" :
       "The diff has no eligible touched paths to compare.",
   ];
-  let chars = opening.length + bounded[0]!.length + 256;
+  const tableCaption = caption("Table", "Co-change evidence by touched path.",
+    "`git log --topo-order --name-only --no-renames`, with an eligible-commit denominator for each touched path.");
+  let chars = opening.length + bounded[0]!.length + tableCaption.length + 256;
   let displayed = 0;
   let displayedPairs = 0;
   for (const { text, paired } of rows) {
@@ -141,5 +144,5 @@ export function renderCoChanges(evidence: CoChanges): string {
   if (displayed === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
   const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
   const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
-  return [opening, bounded.join("\n"), scope, "</details>"].join("\n\n");
+  return [opening, bounded.join("\n"), displayed === 0 ? "" : tableCaption, scope, "</details>"].filter(Boolean).join("\n\n");
 }
