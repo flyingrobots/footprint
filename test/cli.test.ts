@@ -1206,6 +1206,12 @@ describe("the CLI speaks the Parley output protocol", () => {
       commitFiles("implement candidate", header + headA, header + headB);
       const head = git("rev-parse", "HEAD");
 
+      git("switch", "-qc", "mixed-change", comparisonBase);
+      commitFiles("add text and remove an old line", headA, header + headB);
+
+      git("switch", "-qc", "deletion-only", comparisonBase);
+      commitFiles("remove an old line", "", header);
+
       git("switch", "-qc", "landed", comparisonBase);
       commitFiles("implement with extra lines", header + "target note\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
       git("switch", "-q", "main");
@@ -1313,6 +1319,34 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { result, markdown } = await fromRange("main...candidate");
       expect(markdown).toContain("🔁 Added lines found on target");
       expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("shows only the measured added lines when the target retains a requested deletion", async () => {
+      const { dir, target } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...mixed-change", "--target", "main", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(target);
+      expect(opening).toContain("This checks added lines only");
+      expect(opening).not.toContain("Merged into");
+    });
+
+    test("shows that there are no added lines to compare for a deletion-only diff", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...deletion-only", "--target", "main", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toContain("No added lines to compare");
+      expect(stdout).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("names an unavailable path without promoting the partial match to a status", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["raw-distinct-target...raw-distinct-head", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toContain("Unavailable added-line comparison paths");
+      expect(stdout).toContain("x\uFFFD.txt");
+      expect(stdout).not.toContain("🔁 Added lines found on target");
     });
 
     test("recognizes an empty tracked file deletion also present on the target", async () => {
