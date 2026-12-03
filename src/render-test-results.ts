@@ -26,6 +26,7 @@ const issueLabel: Record<TestLimitation["reason"], string> = {
   cancelled: "CI job cancelled",
   "setup-failed": "CI job setup failed",
   "absent-shard": "test shard absent",
+  "unattributed-jobs": "job identity or test context unreadable",
   "ambiguous-job-attempt": "more than one job reported the same attempt and test context",
 };
 
@@ -43,7 +44,8 @@ function limitationLine(limitation: TestLimitation): string {
   const revision = "expectedCommit" in limitation
     ? ` · evaluated ${codeSpan(limitation.expectedCommit.slice(0, 12))}`
     : "";
-  return `- **${side}** · ${issueLabel[reason]}${scope}${revision}`;
+  const count = "count" in limitation ? ` · ${limitation.count} ${limitation.count === 1 ? "job" : "jobs"}` : "";
+  return `- **${side}** · ${issueLabel[reason]}${scope}${revision}${count}`;
 }
 
 function runsText(runs: TestComparison["base"]): string {

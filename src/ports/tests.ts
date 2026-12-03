@@ -11,6 +11,7 @@ export interface TestRevision {
   readonly run: string;
   readonly source: string;
   readonly jobs: readonly TestJobAttempt[];
+  readonly unattributedJobs?: number;
 }
 
 export interface TestJobAttempt {

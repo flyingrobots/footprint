@@ -449,8 +449,11 @@ function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
 export function testResultsRecord(range: string, result: TestComparisonResult) {
   const source = (side: TestSide) => {
     if (side.state === "unavailable") return side;
-    const { repository, checkedOutCommit, run, source } = side.revision;
-    return { state: "observed", repository, checked_out_commit: checkedOutCommit, run, source };
+    const { repository, checkedOutCommit, run, source, jobs, unattributedJobs } = side.revision;
+    return {
+      state: "observed", repository, checked_out_commit: checkedOutCommit, run, source, jobs,
+      ...(unattributedJobs === undefined ? {} : { unattributed_jobs: unattributedJobs }),
+    };
   };
   const semantic = {
     range,

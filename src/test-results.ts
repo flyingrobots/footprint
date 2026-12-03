@@ -40,6 +40,7 @@ export type TestLimitation =
   | { readonly side: Side; readonly reason: Extract<TestSide, { state: "unavailable" }>["reason"] }
   | { readonly side: Side; readonly reason: "revision-mismatch"; readonly expectedCommit: string; readonly checkedOutCommit: string }
   | { readonly side: Side; readonly reason: "repository-mismatch"; readonly repository: string }
+  | { readonly side: Side; readonly reason: "unattributed-jobs"; readonly count: number }
   | { readonly side: Side; readonly reason: TestUnavailable; readonly context: TestContext; readonly job: string; readonly attempt: number }
   | { readonly side: Side; readonly reason: "ambiguous-job-attempt"; readonly context: TestContext; readonly attempt: number };
 
@@ -65,6 +66,9 @@ function observedRevision(input: TestSide, request: TestRequest, side: Side, lim
     return undefined;
   }
   const { revision } = input;
+  if (revision.unattributedJobs) {
+    limitations.push({ side, reason: "unattributed-jobs", count: revision.unattributedJobs });
+  }
   if (revision.repository !== request.repository) {
     limitations.push({ side, reason: "repository-mismatch", repository: revision.repository });
     return undefined;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TestSide } from "../ports/tests.ts";
+import type { TestJobAttempt, TestSide } from "../ports/tests.ts";
 import { FULL_COMMIT } from "../remote.ts";
 
 const names = z.string().min(1);
@@ -26,16 +26,17 @@ const job = z.object({
   job: names,
   attempt: z.int().positive(),
   context,
-  result: z.union([
-    z.object({ state: z.literal("results"), cases }),
-    z.object({ state: z.enum(["missing-artifact", "cancelled", "setup-failed", "absent-shard", "unreadable"]) }),
-  ]),
+  result: z.unknown(),
 });
+const jobResult = z.union([
+  z.object({ state: z.literal("results"), cases }),
+  z.object({ state: z.enum(["missing-artifact", "cancelled", "setup-failed", "absent-shard", "unreadable"]) }),
+]);
 const payload = z.object({
   version: z.literal(1),
   checkedOutCommit: z.string().regex(FULL_COMMIT),
   run: names,
-  jobs: z.array(job).min(1),
+  jobs: z.array(z.unknown()).min(1),
 });
 const apiCheck = z.object({
   id: z.int().positive(),
@@ -57,13 +58,25 @@ export function decodeTestCheck(text: string, repository: string, id: number, ap
     // The reviewed revision is independent of the result's stated checkout. Require the
     // check publisher to attach the evidence to that checkout before passing it to the domain.
     if (!report.success || report.data.checkedOutCommit !== check.data.head_sha) return unreadable;
+    const jobs: TestJobAttempt[] = [];
+    let unattributedJobs = 0;
+    for (const entry of report.data.jobs) {
+      const identified = job.safeParse(entry);
+      if (!identified.success) {
+        unattributedJobs++;
+        continue;
+      }
+      const result = jobResult.safeParse(identified.data.result);
+      jobs.push({ ...identified.data, result: result.success ? result.data : { state: "unreadable" } });
+    }
     return {
       state: "observed",
       revision: {
         repository,
         checkedOutCommit: check.data.head_sha,
         run: report.data.run,
-        jobs: report.data.jobs,
+        jobs,
+        ...(unattributedJobs === 0 ? {} : { unattributedJobs }),
         source: `https://github.com/${repository}/runs/${id}`,
       },
     };
