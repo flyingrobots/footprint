@@ -21,21 +21,26 @@ const LineRange = z.object({ start: z.int().nonnegative(), count: z.int().nonneg
 const Hunk = z.object({ base: LineRange, head: LineRange }).refine(({ base, head }) => base.count > 0 || head.count > 0);
 const ContentEntry = z.tuple([z.string().regex(/^100(?:644|755) blob (?:[a-f0-9]{40}|[a-f0-9]{64})$/), z.literal("")]);
 
+export function parseHunkHeader(line: string): DiffHunk | null {
+  const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: |$)/.exec(line);
+  const hunk = Hunk.safeParse({
+    base: { start: Number(match?.[1]), count: Number(match?.[2] ?? 1) },
+    head: { start: Number(match?.[3]), count: Number(match?.[4] ?? 1) },
+  });
+  return hunk.success ? hunk.data : null;
+}
+
 function parseHunks(patch: string, change?: FileChange): readonly DiffHunk[] | Failure {
   const hunks: DiffHunk[] = [];
   let added = 0;
   let removed = 0;
   for (const line of patch.split("\n")) {
     if (!line.startsWith("@@ ")) continue;
-    const match = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?: |$)/.exec(line);
-    const hunk = Hunk.safeParse({
-      base: { start: Number(match?.[1]), count: Number(match?.[2] ?? 1) },
-      head: { start: Number(match?.[3]), count: Number(match?.[4] ?? 1) },
-    });
-    if (!hunk.success) return { code: "git.hunks_unreadable", reason: "Git returned an invalid hunk header." };
-    hunks.push(hunk.data);
-    added += hunk.data.head.count;
-    removed += hunk.data.base.count;
+    const hunk = parseHunkHeader(line);
+    if (hunk === null) return { code: "git.hunks_unreadable", reason: "Git returned an invalid hunk header." };
+    hunks.push(hunk);
+    added += hunk.head.count;
+    removed += hunk.base.count;
   }
   if (change !== undefined && (added !== change.added || removed !== change.removed)) {
     return { code: "git.hunks_unreadable", reason: "The hunk ranges do not account for Git's numstat totals for this file." };

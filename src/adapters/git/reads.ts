@@ -4,6 +4,7 @@ import { changedLines } from "../../symbols.ts";
 import type { Failure } from "../../symbols.ts";
 import type { GitReadPort, SymbolGitPort } from "../../ports/git.ts";
 import { runBounded, type Bounded } from "../bounded.ts";
+import { parseHunkHeader } from "./hunks.ts";
 
 const TIMEOUT_MS = 20_000;
 const ObjectId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
@@ -45,6 +46,41 @@ function decodeBlobs(ids: readonly string[], output: string): ReadonlyMap<string
     start += bytes + 1;
   }
   return start === output.length ? answers : invalid;
+}
+
+/** Verify complete hunk bodies and restore Git's optional omitted blank context indicator. */
+function framedPatch(patch: string): string | null {
+  if (patch === "") return patch;
+  const rows = patch.split("\n");
+  if (rows.pop() !== "") return null;
+  let hunk: { base: number; head: number; previousLine: boolean } | null = null;
+  const complete = () => hunk === null || (hunk.base === 0 && hunk.head === 0);
+
+  for (const [index, line] of rows.entries()) {
+    if (line.startsWith("diff --git ")) {
+      if (!complete()) return null;
+      hunk = null;
+    } else if (line.startsWith("@@")) {
+      if (!complete()) return null;
+      const header = parseHunkHeader(line);
+      if (header === null) return null;
+      hunk = { base: header.base.count, head: header.head.count, previousLine: false };
+    } else if (hunk !== null) {
+      if (line.startsWith("\\ ")) {
+        if (!hunk.previousLine) return null;
+        hunk.previousLine = false;
+        continue;
+      }
+      const prefix = line[0] ?? " ";
+      if (prefix !== "+" && prefix !== "-" && prefix !== " ") return null;
+      if (prefix !== "+") hunk.base -= 1;
+      if (prefix !== "-") hunk.head -= 1;
+      if (hunk.base < 0 || hunk.head < 0) return null;
+      hunk.previousLine = true;
+      if (line === "") rows[index] = " ";
+    }
+  }
+  return complete() ? rows.join("\n") + "\n" : null;
 }
 
 /** Exit 1 with quiet, empty output is Git's absence response for these lookup commands. */
@@ -126,9 +162,10 @@ export function gitReadQueries(
       ], "git read changed lines");
       const label = `git diff ${base.slice(0, 12)} ${head.slice(0, 12)} -- ${codeSpan(path)}`;
       if (result.ok && result.code === 0) {
-        const parsed = ChangedLineEvidence.safeParse(changedLines(result.out));
+        const patch = framedPatch(result.out);
+        const parsed = ChangedLineEvidence.safeParse(patch === null ? null : changedLines(patch));
         return parsed.success ? parsed.data
-          : { code: "git.diff_failed", reason: `${label} returned invalid changed-line coordinates.` };
+          : { code: "git.diff_failed", reason: `${label} returned invalid changed-line coordinates or incomplete hunk framing.` };
       }
       const detail = result.ok ? result.err.trim().split("\n")[0] || "(no message)" : result.reason;
       return { code: "git.diff_failed", reason: `${label} failed: ${detail}` };

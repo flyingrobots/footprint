@@ -44,7 +44,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   records lexical matches for removed or re-signed exports, their locations and scan limits.
 
 - **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
-  splits each scanned export’s lexical matching lines by file classification.
+  splits each scanned export’s lexical matching lines by file classification. Its
+  `scan.ls_files_failed` description covers both command failures and unreadable index output.
 
 - **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
   Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
