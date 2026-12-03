@@ -19,10 +19,14 @@ export function renderPullPatchComparisons(result: PullPatchComparisons): string
   const completeMatches: string[] = [];
   let matchingPairs = 0;
   let historicalPartial = 0;
+  let shallowHistory = false;
   let completeUnavailable = 0;
   let hasMeasuredComparison = false;
   for (const { number, patch } of result.comparisons) {
     if (patch.commits.status !== "complete") historicalPartial++;
+    shallowHistory ||= [patch.commits.subject, patch.commits.peer].some((history) =>
+      "entries" in history && history.entries.some(({ patch }) =>
+        typeof patch === "object" && patch?.code === "git.patch_history_shallow"));
     if (patch.complete.status === "unavailable") completeUnavailable++;
     if (patch.commits.status === "complete" || patch.complete.status !== "unavailable") hasMeasuredComparison = true;
     matchingPairs += patch.commits.matches.length;
@@ -37,6 +41,7 @@ export function renderPullPatchComparisons(result: PullPatchComparisons): string
   }
   const limitations = [];
   if (historicalPartial > 0) limitations.push(`Commit evidence was incomplete or unavailable for ${historicalPartial} compared PR${historicalPartial === 1 ? "" : "s"}.`);
+  if (shallowHistory) limitations.push("Some commits have no visible parent in the shallow clone.");
   if (completeUnavailable > 0) limitations.push(`Complete patches were unavailable for ${completeUnavailable} compared PR${completeUnavailable === 1 ? "" : "s"}.`);
   if (limitations.length > 0) lines.push(limitations.join(" ") + " See the result for the affected PRs and reasons.");
   if (result.skipped.length > 0) {

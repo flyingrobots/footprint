@@ -2116,7 +2116,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const human = await cli([...args, "--human"], dir, env);
     expect(human.status, human.stderr).toBe(0);
     expect(human.stdout).toContain("matching commit patches");
-    expect(human.stdout).toContain("git.patch_history_shallow");
+    expect(human.stdout).toContain("Some commits have no visible parent in the shallow clone.");
   });
 
   test("the CLI reports historical matches and complete PR matches separately", async () => {

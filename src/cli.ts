@@ -613,7 +613,11 @@ async function crossPullRequest(
     ...patchGit,
     async peerRange({ number, baseTip, head }) {
       const missing = await runner.ensure({ commit: head, pr: number });
-      if (missing?.result === "unavailable") return { code: missing.code, reason: missing.reason };
+      // The merge runner refuses shallow history. Patch reads can still use pinned local
+      // commits with available parents and mark the boundary rows unavailable.
+      if (missing?.result === "unavailable" && missing.code !== "git.shallow_clone") {
+        return { code: missing.code, reason: missing.reason };
+      }
       const base = await patchQueries.mergeBase(baseTip, head);
       if (typeof base === "string") return { base, head };
       return base ?? { code: "git.patch_merge_base_unavailable", reason: "Git found no common ancestor for the pinned PR revisions." };
