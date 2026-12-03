@@ -411,7 +411,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       issueMentions = { status: "unavailable", terms: [], reason: repo };
     } else {
       const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
-      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names, ctx.containsCapturedCredential);
       issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
         ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
         reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
