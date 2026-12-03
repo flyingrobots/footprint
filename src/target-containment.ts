@@ -13,6 +13,10 @@ export interface TargetContainment {
   readonly mergedPullRequests: readonly number[];
 }
 
+export function hasTargetAdditions(result: TargetContainment | undefined, additions: number): boolean {
+  return result?.status === "contained" && additions > 0;
+}
+
 type Comparison = { readonly base: CommitId; readonly head: CommitId };
 type Evidence = { readonly kind: "added"; readonly lines: readonly string[] } | { readonly kind: "deleted" };
 type Containment = "contained" | "not_contained" | "unavailable";

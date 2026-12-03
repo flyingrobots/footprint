@@ -30,7 +30,7 @@ const byPair = new Map<string, ReturnType<typeof ajv.compile>>();
 for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema));
 byPair.set("footprint.composition@1.5.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
-byPair.set("footprint.blast_radius@1.4.0", ajv.compile(BLAST_RADIUS));
+byPair.set("footprint.blast_radius@1.5.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.7.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -72,7 +72,7 @@ type Run = { stdout: string; stderr: string; status: number; tempDir: string };
 
 async function cli(args: string[], cwd = REPO, environment: Readonly<Record<string, string>> = {}): Promise<Run> {
   const tempDir = mkdtempSync(join(OUTLINE_SCRATCH, "run-"));
-  const env = { ...process.env, PATH: BIN, TMPDIR: tempDir, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")), ...environment };
+  const env = { ...ISOLATED_GIT_ENV, PATH: BIN, TMPDIR: tempDir, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")), ...environment };
   const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { stdout, stderr, status, tempDir };
@@ -1005,6 +1005,116 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
   });
 
+  test.skipIf(process.env.FOOTPRINT_REQUIRE_GRAFT !== "1")("target identifier matches come from the pinned target tree when added lines match", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "target-identifier-matches-"));
+    function git(...args: string[]): string {
+      const result = Bun.spawnSync(
+        ["git", "-C", dir, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        { env: ISOLATED_GIT_ENV },
+      );
+      if (!result.success) throw Error(result.stderr.toString());
+      return result.stdout.toString().trim();
+    }
+    function commit(message: string): string {
+      git("add", ".");
+      git("commit", "--no-gpg-sign", "-qm", message);
+      return git("rev-parse", "HEAD");
+    }
+
+    git("init", "-qb", "main");
+    git("remote", "add", "origin", "https://github.com/example/footprint-fixture.git");
+    git("config", "branch.main.remote", "origin");
+    git("config", "branch.main.merge", "refs/heads/main");
+    mkdirSync(join(dir, "src"));
+    const decoder = join(dir, "src/decoder.ts");
+    const oldLine = 'export function decode(data: string): string { return data; }\n';
+    const newLine = 'export function decode(data: string, width?: number): string { return data.slice(0, width); }\n';
+    const obsolete = "// obsolete\n";
+    writeFileSync(decoder, obsolete + oldLine);
+    const base = commit("seed decoder");
+
+    git("switch", "-qc", "candidate");
+    writeFileSync(decoder, newLine);
+    const candidate = commit("remove the old note and change decoder");
+
+    git("switch", "-q", "main");
+    writeFileSync(decoder, obsolete + newLine);
+    writeFileSync(join(dir, "src/recovery.ts"), 'import { decode } from "./decoder";\nexport const recovery = decode("from target");\n');
+    writeFileSync(join(dir, "src/target.dat"), "\0decode\n");
+    writeFileSync(join(dir, "target-note.txt"), "decode appears outside the invocation directory\n");
+    const target = commit("add the signature and target-only recovery");
+    git("update-ref", "refs/remotes/origin/main", target);
+
+    git("switch", "-q", "candidate");
+    writeFileSync(join(dir, "src/worktree.ts"), 'import { decode } from "./decoder";\nexport const worktree = decode("from checkout");\n');
+    commit("add a checkout-only use");
+    writeFileSync(join(dir, ".gitattributes"), "src/recovery.ts -diff\n");
+
+    const run = await cli([`${base}..${candidate}`, "--target", "main", "--no-fetch"], dir);
+    expect(run.status).toBe(0);
+    const records = validateAll(run.stdout, "stdout");
+    const blast = records.find((record) => record._schema.id === "footprint.blast_radius");
+    expect(blast?.target_identifier_matches).toMatchObject({
+      target_commit: target,
+      status: "available",
+      symbols: [{ symbol: "decode", matches: [
+        { file: "src/decoder.ts", line: 2 },
+        { file: "src/recovery.ts", line: 1 },
+        { file: "src/recovery.ts", line: 2 },
+        { file: "target-note.txt", line: 1 },
+      ] }],
+    });
+    const nested = await cli([`${base}..${candidate}`, "--target", "main", "--no-fetch"], join(dir, "src"));
+    expect(nested.status).toBe(0);
+    expect(validateAll(nested.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches)
+      .toEqual(blast?.target_identifier_matches);
+    const receipts = receiptOf(records);
+    const report = receipts.find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
+    expect(report).toContain(`https://github.com/example/footprint-fixture/blob/${target}/src/recovery.ts#L2`);
+    expect(report).not.toContain(`/blob/${candidate}/src/recovery.ts`);
+    const composition = receipts.find((record) => record._schema.id === "footprint.composition")?.markdown;
+    expect(composition).toContain("Added lines found on target");
+    expect(composition).not.toContain("Already on");
+
+    const partial = await cli([`${base}..${candidate}`, "--target", base, "--no-fetch"], dir);
+    expect(partial.status).toBe(0);
+    expect(validateAll(partial.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+
+    git("switch", "-qc", "many-target-matches", target);
+    writeFileSync(join(dir, "src/pre-recovery.ts"), "// decode\n".repeat(2_005));
+    const crowded = commit("add more candidate matches than the scan budget");
+    const bounded = await cli([`${base}..${candidate}`, "--target", crowded, "--no-fetch"], dir);
+    expect(bounded.status).toBe(0);
+    const boundedRecords = validateAll(bounded.stdout, "stdout");
+    const boundedBlast = boundedRecords.find((record) => record._schema.id === "footprint.blast_radius");
+    expect(boundedBlast?.target_identifier_matches).toMatchObject({
+      target_commit: crowded, status: "partial", reason: { code: "git.target_identifiers_match_budget" },
+      symbols: [{ symbol: "decode", matches: expect.any(Array) }],
+    });
+    expect(boundedBlast?.target_identifier_matches).toMatchObject({
+      symbols: [{ matches: expect.not.arrayContaining([{ file: "src/recovery.ts", line: 1 }]) }],
+    });
+
+    git("switch", "-qc", "no-identifier", base);
+    writeFileSync(decoder, "// replacement marker\n");
+    const replacement = commit("remove the export and add a marker");
+    const zero = await cli([`${base}..${replacement}`, "--target", replacement, "--no-fetch"], dir);
+    expect(zero.status).toBe(0);
+    const zeroRecords = validateAll(zero.stdout, "stdout");
+    expect(zeroRecords.find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toMatchObject({
+      target_commit: replacement, status: "available", symbols: [{ symbol: "decode", matches: [] }],
+    });
+
+    git("switch", "-qc", "deletion-only", base);
+    git("rm", "src/decoder.ts");
+    const deletion = commit("delete decoder without adding lines");
+    const deletionRun = await cli([`${base}..${deletion}`, "--target", deletion, "--no-fetch"], dir);
+    expect(deletionRun.status).toBe(0);
+    const deletionRecords = validateAll(deletionRun.stdout, "stdout");
+    expect(deletionRecords.find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches).toBeUndefined();
+    expect(receiptOf(deletionRecords).find((record) => record._schema.id === "footprint.composition")?.markdown).not.toContain("Added lines found on target");
+  });
+
   describe("target containment", () => {
     let fixture: ReturnType<typeof targetHistory> | undefined;
 
@@ -1124,7 +1234,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         contained_files: ["a.txt", "b.txt"],
         merged_pull_requests: [42],
       });
-      expect(markdown).toContain("🔁 Already on");
+      expect(markdown).toContain("🔁 Added lines found on target");
       expect(markdown).toContain("#42");
       expect(markdown).not.toContain("#88");
     });
@@ -1144,10 +1254,10 @@ describe("the CLI speaks the Parley output protocol", () => {
       });
     });
 
-    test("keeps the Already on badge in the human report", async () => {
+    test("keeps the added lines found badge in the human report", async () => {
       const { result, markdown } = await fromRange("main...candidate");
-      expect(markdown).toContain("🔁 Already on");
-      expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Already on");
+      expect(markdown).toContain("🔁 Added lines found on target");
+      expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Added lines found on target");
     });
 
     test("recognizes an empty tracked file deletion also present on the target", async () => {
@@ -1218,7 +1328,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(result?.target_containment).toMatchObject({
         target_ref: branch, status: "not_contained", contained_files: paths,
       });
-      expect(markdown).not.toContain("🔁 Already on");
+      expect(markdown).not.toContain("🔁 Added lines found on target");
       expect(markdown).toContain(paths[0]);
     });
   });
@@ -1387,7 +1497,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const results = out.filter((o) => o.event === "result");
     expect(results.map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const blast = results[2] as Line & { range: string; digest: string; exports: Record<string, unknown>; unanalysed_languages: Array<{ extension: string; count: number }> };
-    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.4.0" });
+    expect(blast._schema).toEqual({ id: "footprint.blast_radius", version: "1.5.0" });
     expect(blast.range).toBe(RANGE);
     expect(blast.digest).toMatch(/^[0-9a-f]{64}$/);
     const ex = blast.exports as { available: boolean; reason?: { code: string; detail: string }; added?: unknown[]; removed?: unknown[]; signature_changed?: unknown[]; counts?: Record<string, number>; contract?: unknown };
@@ -1566,7 +1676,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.7.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.7.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1597,7 +1707,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.4.0", "footprint.overlap@2.7.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.7.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);

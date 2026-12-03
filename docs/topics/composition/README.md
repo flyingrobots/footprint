@@ -17,7 +17,7 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `N files changed` | 40 or more files, the threshold where a branch has usually grown past its intent |
 | `Source changed, no tests changed` | a `source` row exists and a `test` row does not |
 | `% generated or vendored` | `generated` is at least half the changed lines, so most of the diff needs skimming rather than reading |
-| `🔁 Already on <target>` | every changed path has containment evidence at the pinned target commit |
+| `🔁 Added lines found on target` | the patch adds at least one line and the ordered added lines match at the pinned target commit |
 | `Documentation only` | exactly one category, and it is `docs` |
 
 Flags are observations, not verdicts. A large change is not automatically risky.

@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.4.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.5.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -54,6 +54,18 @@ outside, and guessing which is which would be a figure that was not computed.
 The base is the **merge base** when the range is written with three dots (`origin/main...HEAD`,
 which is the default), so symbols the default branch moved elsewhere are not attributed to this
 change. A two-dot range is compared end to end, exactly as given.
+
+## Identifier matches on the target
+
+The target scan runs after complete added-line evidence for a patch with an addition.
+It uses the pinned target tree, the changed exports reported by Graft, and Footprint's
+whole-word matching rule. Both the target and the checkout can contain declarations,
+comments and other textual mentions. Each GitHub source link uses the target commit.
+When Git cannot tie the target to a GitHub repository, the report shows the commit,
+path and line. Text eligibility comes from the pinned blob's bytes. The scan reads
+up to 64 candidate files, up to 1 MiB per file, and retains at most 2,000 matches.
+The result records a partial scan when it reaches a limit. The report separately
+identifies measured rows omitted from its display.
 
 ## Call-site contribution history
 

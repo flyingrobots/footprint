@@ -21,6 +21,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { runBounded } from "./bounded.ts";
+import { stripGitRepositoryLocation } from "./git-environment.ts";
 
 import type { MergeAnalysis, MergeResult, MergeUnavailableCode, Side } from "./merge.ts";
 export type { MergeAnalysis, MergeResult, MergeUnavailableCode, Side } from "./merge.ts";
@@ -84,12 +85,9 @@ const PINNED = ["-c", "core.attributesFile=/dev/null"];
  * hooks, `!` aliases and linked worktrees, and a fetch that inherited it would write into the clone
  * (review of #98). The fetch keeps everything else of the user's environment, credentials included.
  */
-const LOCATING = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE", "GIT_NO_REPLACE_OBJECTS", "GIT_GRAFT_FILE", "GIT_QUARANTINE_PATH"];
 function unlocated(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  const out: Record<string, string | undefined> = { ...env };
-  for (const k of LOCATING) delete out[k];
   // GIT_NO_LAZY_FETCH: a read in a partial clone must not fetch the object it lacks into the clone.
-  return { ...out, GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
+  return { ...stripGitRepositoryLocation(env), GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1" };
 }
 
 /**
