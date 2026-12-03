@@ -11,7 +11,7 @@ import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
-import { addedExportMentions, surfaceCallSiteRows } from "./exports.ts";
+import { addedExportMentions, callSiteCounts, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
@@ -630,18 +630,25 @@ function blastSections(
     out.push(details("See the export comparison", "No exported symbol was added, removed or re-signed."), "");
   } else {
     const head = scan.available
-      ? "| Change | Symbol | File | Kind | Call sites | Signature |\n| --- | --- | --- | --- | ---: | --- |"
+      ? "| Change | Symbol | File | Kind | Identifier matches | Signature |\n| --- | --- | --- | --- | ---: | --- |"
       : "| Change | Symbol | File | Kind | Signature |\n| --- | --- | --- | --- | --- |";
     // Past the limit the table keeps the symbols whose change matters most -- signature-changed,
     // then removed, then added -- and prints them in the order the full table would.
     const kept = keepFirst(rows, limits.symbols, ([change]) => (change === "signature-changed" ? 0 : change === "removed" ? 1 : 2));
-    const body = kept.map(([change, x]) =>
-      `| ${change} | ${pipes(codeSpan(x.symbol))} | ${pipes(codeSpan(x.file))} | ${x.kind === undefined ? "" : pipes(evidenceText(x.kind))} | ` +
-      (scan.available ? `${x.callSites === undefined ? "—" : x.callSites.length} | ` : "") +
-      `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`,
-    );
+    const body = kept.map(([change, x]) => {
+      const counts = x.callSites === undefined ? undefined : callSiteCounts(x.callSites);
+      const tally = counts === undefined ? "—" : `${counts.nonTest} non-test / ${counts.test} test`;
+      return `| ${change} | ${pipes(codeSpan(x.symbol))} | ${pipes(codeSpan(x.file))} | ${x.kind === undefined ? "" : pipes(evidenceText(x.kind))} | ` +
+        (scan.available ? `${tally} | ` : "") +
+        `${cell(x.previousSignature === undefined ? x.signature : `${x.previousSignature} → ${x.signature ?? ""}`)} |`;
+    });
     const left = rows.length - kept.length;
     const parts = body.length > 0 ? [[head, ...body].join("\n"), caption("Table", "Changes to the export surface reported by graft.", EXPORT_SOURCE)] : [];
+    if (body.length > 0 && scan.available) {
+      parts.push(scan.skipped.unreadable > 0
+        ? "Identifier counts cover the readable files. Some tracked files could not be read."
+        : "Identifier counts use the file classifier and include matching lines in declaring files.");
+    }
     if (left > 0) {
       parts.push(
         `<sub>${left} more exported symbol${left === 1 ? "" : "s"} omitted (${kept.length} of ${rows.length} shown, signature-changed and removed first) ` +
