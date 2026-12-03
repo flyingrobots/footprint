@@ -22,6 +22,31 @@ function pr(number: number, files: readonly string[] | null, extra: Partial<Pull
 }
 
 describe("overlap with this change", () => {
+  test("only text conflicts, unresolved symbols, or relevant earlier waves trigger the alert", () => {
+    const overlap = computeOverlap(["a.ts"], [pr(7, ["a.ts"]), pr(9, ["a.ts"]), pr(17, ["b.ts"])], { self: 9 });
+    const original = overlap.overlapping[0]!;
+    const markdownFor = (merge: MergeResult, symbolLevel: SymbolLevel) => renderOverlap({
+      ...overlap, conflicts: [], overlapping: [{ ...original, merge, symbolLevel }],
+    });
+    const disjoint: SymbolLevel = { level: "symbol-disjoint", files: [] };
+    expect(markdownFor(NOT_RUN, disjoint)).not.toContain("[!IMPORTANT]");
+    expect(markdownFor({ result: "clean" }, notAnalysed(["a.ts"]))).not.toContain("[!IMPORTANT]");
+    expect(markdownFor({ result: "conflicted", paths: ["a.ts"] }, disjoint)).toContain("[!IMPORTANT]");
+    expect(renderOverlap(overlap)).toContain("#7");
+    expect(renderOverlap(overlap).split("[!IMPORTANT]", 2)[1]?.split("<details>", 1)[0]).not.toContain("#17");
+    expect(renderOverlap(unavailableOverlap("gh.not_found", "missing gh"))).not.toContain("[!IMPORTANT]");
+  });
+
+  test("an alert lists only a bounded number of peers and states the remaining count", () => {
+    const prs = Array.from({ length: 25 }, (_, index) => pr(index + 1, ["src/shared.ts"]));
+    const markdown = renderOverlap(computeOverlap(["src/shared.ts"], prs), 1800);
+    const alert = markdown.split("[!IMPORTANT]", 2)[1]?.split("<details>", 1)[0] ?? "";
+    expect(alert).toContain("more intersecting pull requests");
+    expect(alert).toContain("#1");
+    expect(alert).not.toContain("#25");
+    expect(markdown.length).toBeLessThanOrEqual(1800);
+  });
+
   test("a pull request sharing a file is reported with its number and title", () => {
     const o = computeOverlap(["src/audit.ts", "README.md"], [pr(7, ["src/audit.ts", "src/other.ts"])]);
     expect(o.available).toBe(true);

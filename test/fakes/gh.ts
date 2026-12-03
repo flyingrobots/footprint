@@ -106,6 +106,9 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       if (n !== pr) return { code: "gh.call_failed", reason: `gh api repos/{owner}/{repo}/issues/${n}/comments --paginate failed: no pull requests found for ${n}` };
       return [...comments];
     },
+    async commentBody(id) {
+      return comments.find((comment) => comment.id === id)?.body ?? notFound("comment " + id);
+    },
     async createComment(n, body): Promise<WrittenComment | GhFailure> {
       if (n !== pr) return { code: "gh.call_failed", reason: `gh api --method POST failed: no pull requests found for ${n}` };
       const id = nextId ?? 1000 + comments.length;

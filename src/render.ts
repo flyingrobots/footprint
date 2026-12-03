@@ -11,7 +11,7 @@ import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
-import { surfaceCallSiteRows } from "./exports.ts";
+import { addedExportMentions, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
@@ -678,6 +678,29 @@ function blastSections(
     out.push(block, "");
   }
 
+  const mentions = addedExportMentions(s);
+  if (mentions !== undefined && mentions.status !== "available") {
+    out.push("The identifier scan could not establish which added exports have no matches in other non-test files.", "");
+  } else if (mentions !== undefined) {
+    const unmatched = mentions.symbols.filter(({ nonTestLines }) => nonTestLines === 0);
+    const displayed = unmatched.slice(0, limits.symbols);
+    const lines = displayed.map(({ symbol, file, testLines }) =>
+      `| ${pipes(codeSpan(symbol))} | ${pipes(codeSpan(file))} | ${testLines} |`);
+    if (unmatched.length > 0) {
+      const table = lines.length === 0 ? "" : [
+        "| Added export | Declaring file | Matching test lines |",
+        "| --- | --- | ---: |",
+        ...lines,
+      ].join("\n");
+      const omitted = displayed.length === unmatched.length ? ""
+        : `${unmatched.length - displayed.length} more rows in the blast-radius result.`;
+      const block = details("Added exports with no non-test matches outside their declaring files",
+        [table, omitted, "Whole-word matches in tracked non-binary files of the working tree. The counts exclude the declaring file."].filter(Boolean).join("\n\n"));
+      sizes.symbols += block.length;
+      out.push(block, "");
+    }
+  }
+
   const method = [FROM_GRAFT];
   if (scan.available) {
     const detail = (s.workspace?.packages.length ?? 0) > 0 ? WORKSPACE_SYSTEM_RULE_DETAIL : SYSTEM_RULE_DETAIL;
@@ -948,14 +971,20 @@ function cell(signature: string | undefined): string {
  * composition section above stays exactly what it was.
  */
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline): string {
-  const timelineBudget = Math.floor(budget / 3);
+  const alertBudget = Math.min(1100, Math.floor(budget / 2));
+  const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
+    const text = overlapCallout(o, peers);
+    return { text, sizes: { peers: text.length } };
+  }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
+  const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
+  const timelineBudget = Math.floor(sectionBudget / 3);
   const timelineText = timeline === undefined ? "" : clamp(
     shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), timelineBudget).text,
     timelineBudget, "the intersecting work timeline", true,
   );
   const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
   const supplements = [merged, linked, issueMentions, contacts].filter((part) => part !== undefined).length;
-  const supplementBudget = Math.floor((budget - timelineSize) / Math.max(3, supplements * 2));
+  const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
     shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
@@ -978,9 +1007,9 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     true,
   );
   const occupied = [mergedText, issueText, linkedText, contactText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
-  const remaining = Math.max(0, budget - occupied);
+  const remaining = Math.max(0, sectionBudget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [alert, open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
 }
 
 export function renderConfigurationEvidence(result: ConfigurationEvidence, budget: number): string {
@@ -1321,6 +1350,48 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
     notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
   }
   return details("See how the stack is ordered", notes.join("\n\n"));
+}
+
+function overlapCallout(o: OverlapAvailable, limit: number): string {
+  const peers = new Map<number, { paths: readonly string[]; reason: string }>();
+  for (const peer of o.overlapping) {
+    if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
+    const reason = peer.merge.result === "conflicted" ? "Text merge conflicts."
+      : peer.symbolLevel.level === "symbol-overlapping" ? "Same symbols changed; text merge unavailable."
+      : "Symbol overlap undetermined.";
+    peers.set(peer.number, { paths: peer.sharedFiles, reason });
+  }
+  const subjectWave = o.waves.find(({ pullRequests }) => o.self !== null && pullRequests.includes(o.self))?.wave;
+  if (subjectWave !== undefined && subjectWave > 1) {
+    const earlier = new Set(o.waves.filter(({ wave }) => wave < subjectWave).flatMap(({ pullRequests }) => pullRequests));
+    for (const edge of o.conflicts) {
+      const peer = edge.a === o.self ? edge.b : edge.b === o.self ? edge.a : null;
+      if (peer === null || !earlier.has(peer) || !separatesWaves(edge.symbolLevel, edge.merge)) continue;
+      const existing = peers.get(peer);
+      const reason = existing === undefined ? "An earlier peer in the proposed waves."
+        : existing.reason + " An earlier peer in the proposed waves.";
+      const paths = [...new Set([...(existing?.paths ?? []), ...edge.sharedFiles])];
+      peers.set(peer, { paths, reason });
+    }
+  }
+  if (peers.size === 0) return "";
+  const visible = [...peers].slice(0, Math.max(1, Math.min(limit, 4)));
+  const examples = visible.map(([number, { paths, reason }]) => {
+    const shown = paths.filter((path) => path.length <= 100).slice(0, 2).map(codeSpan);
+    const remaining = paths.length - shown.length;
+    const location = [...shown, ...(remaining > 0 ? [`${remaining} more shared path${remaining === 1 ? "" : "s"}`] : [])].join(", ");
+    return `> - #${number}${location === "" ? "" : " · " + location} · ${reason}`;
+  });
+  const omitted = peers.size - visible.length;
+  return [
+    "> [!IMPORTANT]",
+    "> **Intersecting pull requests to inspect**",
+    ">",
+    ...examples,
+    ...(omitted > 0 ? [`> - ${omitted} more intersecting pull requests in the overlap result.`] : []),
+    ">",
+    "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+  ].join("\n");
 }
 
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {

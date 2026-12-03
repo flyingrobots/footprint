@@ -1,5 +1,12 @@
 # Cross-pull-request overlap
 
+A visible callout names open pull requests whose text merges conflict with the evaluated change,
+whose symbol overlap remains possible without a text merge result, or whose edges put them in an
+earlier proposed wave. The callout shows a bounded set of pull requests and shared paths. When a
+team wants to preserve an ordering across branches in the same repository, it can use a GitHub
+stack. Auto-merge for a stacked pull request waits for every pull request below it to meet the
+merge requirements. [GitHub stack auto-merge](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests#auto-merge)
+
 Two open pull requests that change the same file conflict, and nothing says so until the second
 merge fails. The overlap result follows the composition, landing plan, blast radius and any
 applicable additional results. It answers four questions:
