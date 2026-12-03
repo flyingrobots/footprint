@@ -1,7 +1,7 @@
 import type { BoardPair, IntegrationBoard } from "./board.ts";
 import { REPORT_LIMIT } from "./bound.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
-import { caption, SOURCES_FRAME_BUDGET } from "./report-sources.ts";
+import { caption, numberCaptions } from "./report-sources.ts";
 
 const PAIRS_SHOWN = 24;
 const PATHS_SHOWN = 5;
@@ -36,8 +36,12 @@ function patchScope(pair: BoardPair): string {
 
 export function renderIntegrationBoard(board: IntegrationBoard): string {
   const base = repositoryUrl(board.repository?.url);
-  const link = (number: number) => base === null ? "#" + number :
-    `[#${number}](<${new URL(base.pathname.replace(/\/$/, "") + "/pull/" + number, base.origin).href.replaceAll("@", "%40")}>)`;
+  const link = (number: number) => {
+    if (base === null) return "#" + number;
+    const path = base.pathname.replace(/\/$/, "") + "/pull/" + number;
+    const escaped = path.replace(/[&@|]/g, (character) => "%" + character.charCodeAt(0).toString(16).toUpperCase());
+    return `[#${number}](<${base.origin + escaped}>)`;
+  };
   const sections = [
     "# Footprint integration board",
     `Evaluated ${codeSpan(board.evaluatedAt)} · ${codeSpan(board.repository?.nameWithOwner.slice(0, 160) ?? "repository unavailable")}`,
@@ -59,20 +63,6 @@ export function renderIntegrationBoard(board: IntegrationBoard): string {
   const pairIntro = board.pairs.length === 0 ? "" :
     `## Pair evidence\n\n${unavailable} of ${board.pairs.length} pairs had at least one unknown observation.`;
 
-  const omitted = (count: number, label: string) => `${count} ${label} omitted here. See the machine-readable result.`;
-  function appendRows(
-    rows: readonly string[], total: number, label: string, format: (lines: readonly string[]) => string, reserved: number,
-  ): void {
-    const shown: string[] = [];
-    for (const row of rows) {
-      const candidate = [format([...shown, row]), omitted(total, label)].join("\n\n");
-      const length = noMentions([...sections, candidate].join("\n\n")).length;
-      if (length + reserved <= REPORT_LIMIT - SOURCES_FRAME_BUDGET) shown.push(row);
-    }
-    if (shown.length > 0) sections.push(format(shown));
-    if (total > shown.length) sections.push(omitted(total - shown.length, label));
-  }
-
   const pullRows = board.pulls.map(({ number, title, base: baseId, head, revisions, stack }) => {
     const short = (id: string | null) => id === null ? "Unavailable" : codeSpan(id.slice(0, 12));
     const parent = stack?.below[0];
@@ -87,35 +77,54 @@ export function renderIntegrationBoard(board: IntegrationBoard): string {
     ...board.groups.map((group, index) => `- Group ${index + 1} · ${group.map(link).join(", ")}`),
     ...(board.ungrouped.length === 0 ? [] : ["- Ungrouped · " + board.ungrouped.map(link).join(", ")]),
   ];
-  const laterPairs = board.pairs.length === 0 ? 0 : pairIntro.length + omitted(board.pairs.length, "pair rows").length + 4;
-  const laterGroups = groups.length === 0 ? 0 : groupsIntro.length + omitted(groups.length, "group rows").length + 4;
-  appendRows(pullRows, pullRows.length, "open PR rows", (rows) => [
-    "| PR | Observed base | Observed head | Stack |",
-    "| --- | --- | --- | --- |",
-    ...rows,
-    "",
-    caption("Table", "Observed open pull request revisions.", "Base and head commit IDs from two GitHub listings and pinned PR branch relationships."),
-  ].join("\n"), laterGroups + laterPairs);
+  const pairRows = board.pairs.slice(0, PAIRS_SHOWN).map((pair) => {
+    const merge = pair.merge.result === "unavailable" ? "Unknown (" + cellText(pair.merge.code) + ")" :
+      pair.merge.result === "clean" ? "Clean" : "Conflicted";
+    return `| ${link(pair.left)} and ${link(pair.right)} | ${patchScope(pair)} | ${merge} |`;
+  });
 
-  if (groups.length > 0) {
-    sections.push(groupsIntro);
-    appendRows(groups, groups.length, "group rows", (rows) => rows.join("\n"), laterPairs);
+  function table(headers: string, rules: string, rows: readonly string[], description: string, method: string): string {
+    return [headers, rules, ...rows, "", caption("Table", description, method)].join("\n");
   }
 
-  if (board.pairs.length > 0) {
-    sections.push(pairIntro);
-    const pairRows = board.pairs.slice(0, PAIRS_SHOWN).map((pair) => {
-      const merge = pair.merge.result === "unavailable" ? "Unknown (" + cellText(pair.merge.code) + ")" :
-        pair.merge.result === "clean" ? "Clean" : "Conflicted";
-      return `| ${link(pair.left)} and ${link(pair.right)} | ${patchScope(pair)} | ${merge} |`;
-    });
-    appendRows(pairRows, board.pairs.length, "pair rows", (rows) => [
-      "| PRs | Paths | Text merge |",
-      "| --- | --- | --- |",
-      ...rows,
-      "",
-      caption("Table", "Observed file overlap and text-merge results.", "Pinned GitHub PR file lists and Git merge-tree checks between the recorded head commits."),
-    ].join("\n"), 0);
+  function rowSection(
+    intro: string, rows: readonly string[], total: number, label: string, format: (rows: readonly string[]) => string,
+  ) {
+    const shown: string[] = [];
+    return {
+      rows,
+      shown,
+      render: () => {
+        const missing = total - shown.length;
+        return [
+          intro,
+          shown.length === 0 ? "" : format(shown),
+          missing === 0 ? "" : `${missing} ${label} omitted here. See the machine-readable result.`,
+        ];
+      },
+    };
   }
-  return sections.join("\n\n");
+
+  const rowSections = [
+    rowSection("", pullRows, pullRows.length, "open PR rows", (rows) => table(
+      "| PR | Observed base | Observed head | Stack |", "| --- | --- | --- | --- |", rows,
+      "Observed open pull request revisions.",
+      "Base and head commit IDs from two GitHub listings and pinned PR branch relationships.",
+    )),
+    rowSection(groupsIntro, groups, groups.length, "group rows", (rows) => rows.join("\n")),
+    rowSection(pairIntro, pairRows, board.pairs.length, "pair rows", (rows) => table(
+      "| PRs | Paths | Text merge |", "| --- | --- | --- |", rows,
+      "Observed file overlap and text-merge results.",
+      "Pinned GitHub PR file lists and Git merge-tree checks between the recorded head commits.",
+    )),
+  ];
+
+  const render = () => [...sections, ...rowSections.flatMap((section) => section.render())].filter(Boolean).join("\n\n");
+  for (const { rows, shown } of rowSections) {
+    for (const row of rows) {
+      shown.push(row);
+      if (noMentions(numberCaptions(render(), true)).length > REPORT_LIMIT) shown.pop();
+    }
+  }
+  return render();
 }
