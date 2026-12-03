@@ -10,6 +10,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
 
+- **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
+  when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
+  evaluation boundary behind the chart.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 
