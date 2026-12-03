@@ -221,10 +221,12 @@ function reportStatuses(
   }
   if (merge?.conflict !== undefined) {
     const { left, right, paths } = merge.conflict;
-    const first = paths[0];
+    const shortest = paths.map(codeSpan).reduce<string | undefined>(
+      (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
+    );
     const remaining = paths.length - 1;
-    const pathScope = first === undefined ? "Git reported no individual path."
-      : `Git reported ${codeSpan(first)}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
+    const pathScope = shortest === undefined ? "Git reported no individual path."
+      : `Git reported ${shortest}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
