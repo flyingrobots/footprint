@@ -42,7 +42,7 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
 | `test_declarations` | Literal names found on changed lines of supported test files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
-| `moved_blocks` | Exact-text matches between removed and added hunk lines. Counts include each position once per side and list the measured source paths. Binaries, renames and copies are outside this comparison. The result records unavailable paths. |
+| `moved_blocks` | Exact-text matches between removed and added hunk lines. Counts include each position once per side and list possible source paths with matching removals. Binaries, renames and copies are outside this comparison. The result records unavailable paths. |
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
 | `digest` | SHA-256 over the canonical JSON of the nine fields above, so two runs compare with one string |
 

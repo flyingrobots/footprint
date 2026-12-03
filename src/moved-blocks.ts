@@ -144,15 +144,23 @@ export async function collectMovedBlocks(
     }
     inspected += 1;
     changedLines += change.added + change.removed;
+    const baseText = change.removed === 0 ? "" : await git.readComparableFile(range.base, path, MAX_MOVE_FILE_BYTES);
+    if (typeof baseText !== "string") {
+      unmeasured.push(path);
+      continue;
+    }
+    const headText = change.added === 0 ? "" : await git.readComparableFile(range.head, path, MAX_MOVE_FILE_BYTES);
+    if (typeof headText !== "string") {
+      unmeasured.push(path);
+      continue;
+    }
     const hunks = await git.diffHunks(range.base, range.head, change);
     if ("code" in hunks) {
       unmeasured.push(path);
       continue;
     }
-    const baseText = change.removed === 0 ? "" : await git.readComparableFile(range.base, path, MAX_MOVE_FILE_BYTES);
-    const headText = change.added === 0 ? "" : await git.readComparableFile(range.head, path, MAX_MOVE_FILE_BYTES);
-    const base = typeof baseText === "string" ? hunkBlocks(path, hunks, baseText, "base") : null;
-    const head = typeof headText === "string" ? hunkBlocks(path, hunks, headText, "head") : null;
+    const base = hunkBlocks(path, hunks, baseText, "base");
+    const head = hunkBlocks(path, hunks, headText, "head");
     if (base === null || head === null) {
       unmeasured.push(path);
       continue;
