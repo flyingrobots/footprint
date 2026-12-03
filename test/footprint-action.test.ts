@@ -30,4 +30,8 @@ test("the publisher loads the trusted tool and submits the generated report", ()
   expect(publish.find(({ id }: { id?: string }) => id === "tool").with.repository).toBe("flyingrobots/footprint");
   expect(publish.some(({ uses }: { uses?: string }) => uses?.startsWith("actions/download-artifact"))).toBe(true);
   expect(publish.at(-1).run).toContain('--report "$REPORT_PATH"');
+  const identity = publish.find(({ id }: { id?: string }) => id === "identity");
+  expect(identity.run).toContain("github-actions[bot]");
+  expect(identity.run).toContain('exec "$FOOTPRINT_REAL_GH" "$@"');
+  expect(publish.at(-1).run).toContain("comment.other_author");
 });
