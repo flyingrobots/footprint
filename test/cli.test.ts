@@ -174,6 +174,7 @@ describe("added credential evidence (#120)", () => {
     writeFileSync(join(dir, "renamed.txt"), [kept, ...samples.map(([, sample]) => sample),
       "ghr_", "s".repeat(36), "a".repeat(40), ...filler, ""].join("\n"));
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ ordinary: repeated, [repeated]: "visible" }) + "\n");
+    writeFileSync(join(dir, "CHANGELOG.md"), "# Changelog\n");
     if (includeBinary) writeFileSync(join(dir, "blob.bin"), "\0" + repeated + "\n");
     if (collideWithBase) writeFileSync(join(dir, "bearer.txt"), `Bearer ${base}\n`);
     git("add", ".");
@@ -199,7 +200,7 @@ describe("added credential evidence (#120)", () => {
       { path: "settings.json", line: 1, detector: "github.token" },
     ]);
     expect(result?.binary_files).toBe(1);
-    expect(result?.scanned_lines).toBe(14);
+    expect(result?.scanned_lines).toBe(15);
     const receiptLines = receiptOf(output);
     const receipt = resultsInBundle(receiptLines, receiptPathOf(output));
     const recorded = receipt.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
@@ -208,6 +209,7 @@ describe("added credential evidence (#120)", () => {
       expect(JSON.stringify([receiptLines, receipt]).includes(sample)).toBe(false);
     }
     expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
+    expect(human.stdout).toContain("🚢 Version file matched");
     expect(human.stdout).toContain("Skipped 1 binary file.");
   });
 
@@ -1451,7 +1453,9 @@ describe("the CLI speaks the Parley output protocol", () => {
       symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
       const state = join(tools, "state.json");
       writeFileSync(state, JSON.stringify({
-        login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+        login: "fixture", head, pr: 100, comments: [], calls: [],
+        pulls: [{ number: 100, title: "candidate", isDraft: true, headRefOid: head, headRefName: "candidate", baseRefName: "partial", baseRefOid: partial, isCrossRepository: false }],
+        files: { 100: ["a.txt", "b.txt"] },
         repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
       }));
       const { status, stdout } = await cli(["partial...candidate", "--target", "partial", "--no-fetch", "--human"], dir, {
@@ -1463,6 +1467,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toContain(partial);
       expect(opening).toContain(head);
       expect(opening).toContain("`b.txt`");
+      expect(opening).toMatch(/^📚 Docs only · 🐣 Draft$/m);
     });
 
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
