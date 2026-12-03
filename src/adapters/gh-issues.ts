@@ -23,6 +23,10 @@ const RequestedReviewer = z.discriminatedUnion("__typename", [
 const LinkedPull = z.object({
   data: z.object({ repository: z.object({ pullRequest: z.object({
     bodyHTML: z.string(),
+    title: z.string().optional(),
+    state: z.enum(["OPEN", "CLOSED", "MERGED"]).optional(),
+    createdAt: z.iso.datetime({ offset: true }).optional(),
+    mergedAt: z.iso.datetime({ offset: true }).nullable().optional(),
     author: z.object({ login: z.string().min(1) }).nullable().optional(),
     reviewRequests: z.object({
       pageInfo: z.object({ hasNextPage: z.boolean() }),
@@ -39,6 +43,10 @@ export const LINKED_PULL_QUERY = `query($owner: String!, $name: String!, $number
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       bodyHTML
+      title
+      state
+      createdAt
+      mergedAt
       author { login }
       reviewRequests(first: 50) {
         pageInfo { hasNextPage }
@@ -72,7 +80,7 @@ function decode<T>(text: string, schema: z.ZodType<T>): T | Failure {
 export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
   const decoded = decode(text, LinkedPull);
   if ("code" in decoded) return decoded;
-  const { bodyHTML, closingIssuesReferences, author, reviewRequests } = decoded.data.repository.pullRequest;
+  const { bodyHTML, closingIssuesReferences, title, state, createdAt, mergedAt, author, reviewRequests } = decoded.data.repository.pullRequest;
   const references: IssueReference[] = [];
   new HTMLRewriter().on("a[href]", {
     element(anchor) {
@@ -83,6 +91,12 @@ export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
       if (repository.success && number.success) references.push({ repository: repository.data, number: number.data });
     },
   }).transform(bodyHTML);
+  const dates = title === undefined || state === undefined || createdAt === undefined || mergedAt === undefined ? undefined : {
+    title,
+    state,
+    openedAt: new Date(createdAt).toISOString(),
+    mergedAt: mergedAt === null ? null : new Date(mergedAt).toISOString(),
+  };
   const reviewers: PullReviewer[] = [];
   const reviewerNodes = reviewRequests?.nodes;
   for (const node of reviewerNodes ?? []) {
@@ -102,6 +116,7 @@ export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
     { number: issue.number, repository: issue.repository.nameWithOwner },
   ]);
   return {
+    ...(dates === undefined ? {} : { dates }),
     references,
     closing,
     truncated: closingNodes == null || closing.length < closingNodes.length || closingIssuesReferences?.pageInfo.hasNextPage === true,

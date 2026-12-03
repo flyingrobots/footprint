@@ -191,10 +191,10 @@ export function gitHunks(cwd: string): HunkGitPort & TargetGitPort & Contributio
       return parseHunks(result.out, change);
     },
     readFile: (commit, path, maxBytes) => readFile(commit, path, undefined, maxBytes),
-    readComparableFile(commit, path) {
+    readComparableFile(commit, path, maxBytes) {
       // Compare encoded bytes, including a BOM or malformed UTF-8, without folding distinct
       // bytes into the same replacement character. This single-byte decoder preserves LF.
-      return readFile(commit, path, new TextDecoder("windows-1252", { ignoreBOM: true }));
+      return readFile(commit, path, new TextDecoder("windows-1252", { ignoreBOM: true }), maxBytes);
     },
     async recentPathHistory(commit, file, limit) {
       const paths = file.previousPath === undefined ? [file.path] : [file.path, file.previousPath];

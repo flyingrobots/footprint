@@ -6,6 +6,7 @@ import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
 import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
+import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
 import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
@@ -17,6 +18,7 @@ import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from ".
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
+import { collectMovedBlocks } from "./moved-blocks.ts";
 import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
@@ -94,6 +96,7 @@ const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--
 
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
+  const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
   const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
@@ -203,6 +206,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const ambiguous = ambiguousNumstatPaths(diff.stdout);
+  const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
     : await gitDependencyInputs(hunkGit).changedDependencies(changes, hunkRange.base, hunkRange.head, ambiguous);
@@ -217,8 +221,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     source: hunkPlacements,
     markdown: markdownPlacements,
     config: configPlacements,
-  });
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, files: changes, sections });
+  }, moves);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.
@@ -316,6 +320,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
   if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
   const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
+  const timeline = gh === null ? undefined : await readPullTimeline((number) => gh.remote.pullIssueLinks(number), overlap, merged, evaluatedAt);
   const contactInputs = intersectingPulls(overlap, merged);
   const contacts = gh === null || contactInputs.length === 0 ? undefined : await readPullContacts({
     async pullRoles(number) {
@@ -346,8 +351,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
+    ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts) });
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts, timeline) });
 }
 
 /**
