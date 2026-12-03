@@ -4,6 +4,8 @@ import { compareTestResults, testStatusEvidence } from "../src/test-results.ts";
 import { renderTestResults } from "../src/render-test-results.ts";
 import { compose } from "../src/footprint.ts";
 import { compositionSections } from "../src/render.ts";
+import { noMentions } from "../src/cell.ts";
+import { numberCaptions, SOURCES_FRAME_BUDGET } from "../src/report-sources.ts";
 import { testResultsRecord } from "../src/adapters/output.ts";
 
 // No deadline on any test, as enforced by test/no-deadline.test.ts.
@@ -150,6 +152,38 @@ describe("CI test result comparison", () => {
     expect(markdown).toContain("Additional CI test evidence is available");
     expect(markdown.length).toBeLessThanOrEqual(2_000);
     expect(comparison.comparisons).toHaveLength(2);
+  });
+
+  test("a retained CI comparison table names its computation in Sources", async () => {
+    const comparison = await compare(observed(request.base, [result(["passed"])]), observed(request.head, [result(["failed"])]));
+    const budget = 900;
+    const report = numberCaptions(renderTestResults(comparison, budget), true);
+    expect(report).toContain("_Table 1. Observed CI test comparisons._");
+    expect(report).toContain("| Table 1 | Observed CI test comparisons. |");
+    expect(report).toContain("selected GitHub App");
+    expect(report.length).toBeLessThanOrEqual(budget + SOURCES_FRAME_BUDGET);
+  });
+
+  test("CI run identifiers are measured at their posted length", async () => {
+    const identifier = "@".repeat(1_800);
+    const comparison = await compare(
+      observed(request.base, [result(["passed"])], identifier),
+      observed(request.head, [result(["failed"])], identifier),
+    );
+    const budget = 4_096;
+    const markdown = renderTestResults(comparison, budget);
+    expect(noMentions(markdown).length).toBeLessThanOrEqual(budget);
+    expect(markdown).toContain("See the Footprint result for the scoped CI evidence");
+  });
+
+  test("oversized mention-bearing job limitations retain a visible omission notice", async () => {
+    const context = { ...linux, target: "@".repeat(1_800) };
+    const missing = { ...result(["passed"], context), result: { state: "missing-artifact" } } as const;
+    const comparison = await compare(observed(request.base, [missing]), observed(request.head, []));
+    const budget = 2_200;
+    const markdown = renderTestResults(comparison, budget);
+    expect(noMentions(markdown).length).toBeLessThanOrEqual(budget);
+    expect(markdown).toContain("Additional CI test evidence is available");
   });
 
   test("names a failure shared by the base and head", async () => {
