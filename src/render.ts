@@ -9,7 +9,7 @@ import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
-import { surfaceCallSiteRows } from "./exports.ts";
+import { addedExportMentions, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./mergetree.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import type { UnsupportedLanguage } from "./languages.ts";
@@ -639,6 +639,29 @@ function blastSections(
     const block = details(summary, [body, attribution].filter(Boolean).join("\n\n"));
     sizes.sites += block.length;
     out.push(block, "");
+  }
+
+  const mentions = addedExportMentions(s);
+  if (mentions !== undefined && mentions.status !== "available") {
+    out.push("The identifier scan could not establish which added exports have no matches in other non-test files.", "");
+  } else if (mentions !== undefined) {
+    const unmatched = mentions.symbols.filter(({ nonTestLines }) => nonTestLines === 0);
+    const displayed = unmatched.slice(0, limits.symbols);
+    const lines = displayed.map(({ symbol, file, testLines }) =>
+      `| ${pipes(codeSpan(symbol))} | ${pipes(codeSpan(file))} | ${testLines} |`);
+    if (unmatched.length > 0) {
+      const table = lines.length === 0 ? "" : [
+        "| Added export | Declaring file | Matching test lines |",
+        "| --- | --- | ---: |",
+        ...lines,
+      ].join("\n");
+      const omitted = displayed.length === unmatched.length ? ""
+        : `${unmatched.length - displayed.length} more rows in the blast-radius result.`;
+      const block = details("Added exports with no non-test matches outside their declaring files",
+        [table, omitted, "Whole-word matches in tracked non-binary files of the working tree. The counts exclude the declaring file."].filter(Boolean).join("\n\n"));
+      sizes.symbols += block.length;
+      out.push(block, "");
+    }
   }
 
   const method = [FROM_GRAFT];

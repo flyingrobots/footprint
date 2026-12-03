@@ -118,7 +118,7 @@ test("added exports use the whole-word grep oracle outside their declaring file"
   const record = exportsRecord("base..head", exports, []);
   expect(validate(enveloped(record))).toBe(true);
   expect(record.exports).toMatchObject({ added_export_mentions: { status: "available", symbols: counts } });
-  const report = blastRadius(exports).text;
+  const report = blastRadius(exports);
   expect(report).toContain("Added exports with no non-test matches outside their declaring files");
   expect(report).toContain("| `tested` | `api.ts` | 2 |");
   expect(report).toContain("| `alone` | `api.ts` | 0 |");
@@ -128,7 +128,7 @@ test("added exports use the whole-word grep oracle outside their declaring file"
   unlinkSync(join(dir, "index.ts"));
   const partial = withCallSites({ available: true, surface }, await scanCallSites(dir, names));
   expect(exportsRecord("base..head", partial, []).exports).toMatchObject({ added_export_mentions: { status: "partial" } });
-  expect(blastRadius(partial).text).not.toContain("Added exports with no non-test matches outside their declaring files");
+  expect(blastRadius(partial)).not.toContain("Added exports with no non-test matches outside their declaring files");
 });
 
 describe("the call-site scan is a pure function over one file's text", () => {
@@ -318,8 +318,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.5.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.5.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.6.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.6.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));

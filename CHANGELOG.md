@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
+  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
+  with test and non-test counts and scan availability.
+
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
 
