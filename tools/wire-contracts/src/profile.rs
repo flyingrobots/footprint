@@ -485,6 +485,19 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_declared_unsupported_schema_application() -> Result<(), Box<dyn std::error::Error>>
+    {
+        for declaration in [
+            "schema @unsupported { query: Composition }",
+            "extend schema @unsupported",
+        ] {
+            let source = format!("directive @unsupported on SCHEMA\n{declaration}\n{SOURCE}");
+            rejects(&source, "schema: unsupported annotation @unsupported")?;
+        }
+        Ok(())
+    }
+
+    #[test]
     fn rejects_an_unsupported_rule_member() -> Result<(), Box<dyn std::error::Error>> {
         let source = SOURCE.replacen(
             "rule: {kinds: [OBJECT]}",
