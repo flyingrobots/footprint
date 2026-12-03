@@ -3,6 +3,7 @@ import { configKeyIdentity } from "./config-keys.ts";
 import type { FileChange } from "./footprint.ts";
 import type { DiffHunk, HunkRange } from "./hunks.ts";
 import type { ConfigDocument, ConfigDocumentsPort, ConfigEntry, ConfigFormat, ConfigMapKey, ConfigNode, ConfigSpan, ConfigValue, ExactConfigNumber, YamlFloatKey } from "./ports/config.ts";
+import type { CredentialDetector } from "./ports/credentials.ts";
 import type { CommitId, HunkGitPort } from "./ports/git.ts";
 import type { Failure } from "./symbols.ts";
 
@@ -18,6 +19,7 @@ export interface ConfigKeyEdit {
   readonly before: ValueSnapshot;
   readonly after: ValueSnapshot;
   readonly dependencyBump: boolean;
+  readonly historicalCredential?: true;
 }
 
 interface ConfigHunk extends DiffHunk {
@@ -249,16 +251,62 @@ function directiveTouches(directive: DirectiveEdits | undefined, range: HunkRang
   return directive.paths.some((candidate) => candidate.startsWith(identity) || identity.startsWith(candidate));
 }
 
+function visitConfigStrings(node: ConfigNode, visit: (value: string, viaAlias: boolean) => void): void {
+  if (node.kind === "scalar" && typeof node.value === "string") visit(node.value, node.aliasSpans !== undefined);
+  if (node.kind === "array") node.items.forEach((child) => visitConfigStrings(child, visit));
+  if (node.kind === "object") {
+    for (const { key, node: child } of node.entries.values()) {
+      if (typeof key === "string") visit(key, child.aliasSpans !== undefined);
+      visitConfigStrings(child, visit);
+    }
+  }
+}
+
+function captureHistoricalEdit(
+  edit: PositionedEdit, detector: Pick<CredentialDetector, "onHistoricalConfig">, inBase: (value: string) => boolean,
+): boolean {
+  let matched = false;
+  function capture(value: string) {
+    if (detector.onHistoricalConfig(value)) matched = true;
+  }
+  // A newly added leaf can still name an existing parent. The path to an added
+  // subtree stops at the first absent key, so its final segment is the new one.
+  const historicalPath = edit.before === undefined ? edit.path.slice(0, -1) : edit.path;
+  for (const part of historicalPath) if (typeof part === "string") capture(part);
+  if (edit.before !== undefined) visitConfigStrings(edit.before, capture);
+  // An alias can select historical text on a line whose other content changed.
+  // Confirm the decoded string against the pinned base document.
+  if (edit.after !== undefined) {
+    visitConfigStrings(edit.after, (value, viaAlias) => {
+      if (viaAlias && inBase(value)) capture(value);
+    });
+  }
+  return matched;
+}
+
 function parsedHunks(
   hunks: readonly DiffHunk[], edits: readonly PositionedEdit[], file: string,
   directives: { readonly base?: DirectiveEdits; readonly head?: DirectiveEdits },
+  credentials?: Pick<CredentialDetector, "onHistoricalConfig">,
+  baseDocument?: ConfigNode,
 ): readonly ConfigHunk[] {
+  let baseStrings: Set<string> | undefined;
+  function inBase(value: string): boolean {
+    if (baseDocument === undefined) return false;
+    if (baseStrings === undefined) {
+      const strings = new Set<string>();
+      visitConfigStrings(baseDocument, (text) => strings.add(text));
+      baseStrings = strings;
+    }
+    return baseStrings.has(value);
+  }
   return hunks.map((hunk) => ({
     ...hunk,
     edits: edits.filter((edit) => editTouches(edit, hunk) || directiveTouches(directives.base, hunk.base, edit.path) ||
       directiveTouches(directives.head, hunk.head, edit.path)).map((edit) => ({
       path: edit.path, before: snapshot(edit.before), after: snapshot(edit.after),
       dependencyBump: dependencyBump(file, edit),
+      ...(credentials !== undefined && captureHistoricalEdit(edit, credentials, inBase) ? { historicalCredential: true } : {}),
     })),
   }));
 }
@@ -276,6 +324,7 @@ export async function configHunkPlacements(
   range: ConfigRange,
   git: Pick<HunkGitPort, "diffHunks">,
   documents: DocumentSides | null,
+  credentials?: Pick<CredentialDetector, "onHistoricalConfig">,
 ): Promise<ConfigHunkPlacements> {
   const files: ConfigHunkFile[] = [];
   for (const change of changes) {
@@ -323,7 +372,8 @@ export async function configHunkPlacements(
     const after = head.kind === "parsed" ? configTree(change.path, head.root) : undefined;
     const edits = keyEdits(before, after);
     const directives = { base: directiveEdits(base, head, previousPath), head: directiveEdits(head, base, change.path) };
-    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path, directives) });
+    files.push({ ...file, status: "parsed", hunks: parsedHunks(hunks, edits, change.path, directives, credentials,
+      base.kind === "parsed" ? base.root : undefined) });
   }
   const commits = "code" in range
     ? { baseCommit: null, headCommit: null }

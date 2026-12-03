@@ -9,26 +9,28 @@ const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 export function credentialBoundary() {
   const captured = new Set<string>();
   let longestFirst: readonly string[] | undefined;
+  function capture(text: string): readonly string[] {
+    const names: string[] = [];
+    for (const { name, matches } of patterns) {
+      let matched = false;
+      for (const [value] of text.matchAll(matches)) {
+        if (value === undefined || value === "") continue;
+        captured.add(value);
+        if (name === "http.bearer_token") {
+          const material = value.split(/\s+/, 2)[1];
+          if (material !== undefined) captured.add(material);
+        }
+        matched = true;
+      }
+      if (matched) names.push(name);
+    }
+    if (names.length > 0) longestFirst = undefined;
+    return names;
+  }
   const detector: CredentialDetector = {
     inPath: (path) => findSecretShape(path) !== null,
-    onAddedLine(text) {
-      const names: string[] = [];
-      for (const { name, matches } of patterns) {
-        let matched = false;
-        for (const [value] of text.matchAll(matches)) {
-          if (value === undefined || value === "") continue;
-          captured.add(value);
-          if (name === "http.bearer_token") {
-            const material = value.split(/\s+/, 2)[1];
-            if (material !== undefined) captured.add(material);
-          }
-          matched = true;
-        }
-        if (matched) names.push(name);
-      }
-      if (names.length > 0) longestFirst = undefined;
-      return names;
-    },
+    onAddedLine: capture,
+    onHistoricalConfig: (text) => capture(text).length > 0,
   };
 
   function redactText(text: string): string {
@@ -52,7 +54,25 @@ export function credentialBoundary() {
       }
       if (Array.isArray(value)) return value.map((item) => visit(item));
       if (value !== null && typeof value === "object") {
-        return Object.fromEntries(Object.entries(value).map(([name, item]) => [replace(name), visit(item, name)]));
+        const assigned = new Set<string>();
+        const nextSuffix = new Map<string, number>();
+        const entries = Object.entries(value).map(([name, item]) => {
+          const cleaned = replace(name);
+          let key = cleaned;
+          // Redaction can alias otherwise distinct keys. Reserve the original keys so
+          // their ordinary values survive regardless of property order.
+          if (cleaned !== name) {
+            let suffix = nextSuffix.get(cleaned) ?? 2;
+            while (Object.hasOwn(value, key) || assigned.has(key)) {
+              key = `${cleaned} [${suffix}]`;
+              suffix += 1;
+            }
+            nextSuffix.set(cleaned, suffix);
+          }
+          assigned.add(key);
+          return [key, visit(item, name)];
+        });
+        return Object.fromEntries(entries);
       }
       return value;
     }
