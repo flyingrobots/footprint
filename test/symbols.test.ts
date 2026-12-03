@@ -268,10 +268,10 @@ describe("symbol-level overlap, computed", () => {
   });
 });
 
-describe("the overlap schema 2.9.0", () => {
+describe("the overlap schema 2.10.0", () => {
   const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
   const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
-  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, merged_since_base: { status: "unavailable", merge_base: null, target_commit: null, target_ref: "base", target_branch: null, repository: null, pull_requests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.9.0" } });
+  const record = (overlap: unknown) => ({ event: "result", t: 1, seq: 2, run: "r", range: "a...b", overlap, merged_since_base: { status: "unavailable", merge_base: null, target_commit: null, target_ref: "base", target_branch: null, repository: null, pull_requests: [], reason: { code: "git.target_merge_base", reason: "unresolved" } }, digest: "0".repeat(64), _schema: { id: "footprint.overlap", version: "2.10.0" } });
   const prs = [{ number: 1, title: "1", isDraft: false, files: ["x.ts"] }, { number: 2, title: "2", isDraft: false, files: ["x.ts"] }];
 
   // Bot review of #98: git can exit 1 naming no file (a directory-rename split).
@@ -359,7 +359,7 @@ describe("symbol-level overlap through the CLI", () => {
   async function fakeGh(
     dir: string,
     base: string,
-    prs: Array<{ number: number; head: string; branch: string; files: string[] }>,
+    prs: Array<{ number: number; head: string; branch: string; files: string[]; patch?: string }>,
   ): Promise<string> {
     const bin = scratch("bin-");
     for (const exe of ["git", "node"]) {
@@ -369,11 +369,15 @@ describe("symbol-level overlap through the CLI", () => {
     }
     const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: "main", baseRefOid: base })));
     writeFileSync(join(dir, ".git", "fake-gh-list.json"), list);
-    for (const p of prs) writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), `${p.files.join("\n")}\n`);
+    for (const p of prs) {
+      writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), `${p.files.join("\n")}\n`);
+      if (p.patch !== undefined) writeFileSync(join(dir, ".git", `fake-gh-patch-${p.number}.txt`), p.patch);
+    }
     const gh = [
       "#!/bin/sh",
       `D=${JSON.stringify(join(dir, ".git"))}`,
       'if [ "$1 $2" = "pr list" ]; then /bin/cat "$D/fake-gh-list.json"; exit 0; fi',
+      'if [ "$1 $2 $4" = "pr diff --color" ]; then /bin/cat "$D/fake-gh-patch-$3.txt"; exit $?; fi',
       'if [ "$1 $2" = "pr diff" ]; then /bin/cat "$D/fake-gh-diff-$3.txt"; exit 0; fi',
       'echo "unexpected gh $*" >&2; exit 1',
     ].join("\n");
@@ -382,7 +386,7 @@ describe("symbol-level overlap through the CLI", () => {
     return bin;
   }
 
-  withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.9.0", async () => {
+  withGraft("golden end to end: the overlap result names the other pull request's symbols and validates as 2.10.0", async () => {
     const { dir, heads, main } = await fixture({ a: { lib: alphaBody }, b: { lib: betaBody } });
     const bin = await fakeGh(dir, main, [{ number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] }, { number: 2, head: heads.b!, branch: "b", files: ["lib.ts"] }]);
     const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
@@ -394,7 +398,7 @@ describe("symbol-level overlap through the CLI", () => {
     };
     const lines = (await run(["main...a"])).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
     const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as unknown as Record<string, unknown> & { _schema: { id: string; version: string }; overlap: ReturnType<typeof computeOverlap> };
-    expect(result._schema.version).toBe("2.9.0");
+    expect(result._schema.version).toBe("2.10.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
     expect(validate(result)).toBe(true);
@@ -408,6 +412,58 @@ describe("symbol-level overlap through the CLI", () => {
     expect(human).toContain("`alpha`");
     expect(human).toContain("`beta`");
   });
+
+  withGraft("a renamed export matches only added peer lines and separates file-disjoint waves", async () => {
+    const { dir, heads, main } = await fixture({ a: { lib: renameAlpha }, b: { readme: true } });
+    const patch = [
+      "diff --git a/README.md b/README.md", "--- a/README.md", "+++ b/README.md",
+      "@@ -1,3 +1,5 @@ alpha()",
+      " alpha() in context", "-alpha() removed", "+prefix_alpha()", "+gamma()", "+alpha() added", " remaining", "",
+    ].join("\n");
+    const bin = await fakeGh(dir, main, [
+      { number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] },
+      { number: 2, head: heads.b!, branch: "b", files: ["README.md"], patch },
+    ]);
+    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), "main...a", "--no-fetch"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(status).toBe(0);
+    const result = stdout.trim().split("\n").map((line) => JSON.parse(line)).find((line) =>
+      line.event === "result" && line._schema.id === "footprint.overlap");
+    const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8"));
+    const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
+    expect(validate(result)).toBe(true);
+    expect(result, stderr).toMatchObject({
+      _schema: { id: "footprint.overlap", version: "2.10.0" },
+      new_uses: { scanned: [2], hits: [{ number: 2, file: "README.md", line: 4, symbol: "alpha" }], unavailable: [] },
+      overlap: { self: 1, overlapping: [], conflicts: [], waves: [{ wave: 1, pullRequests: [1] }, { wave: 2, pullRequests: [2] }] },
+    });
+  });
+
+  withGraft("an ambiguous exact head keeps the candidate hit without assigning a wave subject", async () => {
+    const { dir, heads, main } = await fixture({ a: { lib: renameAlpha }, b: { readme: true } });
+    const patch = [
+      "diff --git a/README.md b/README.md", "--- a/README.md", "+++ b/README.md",
+      "@@ -1,0 +2 @@",
+      "+alpha()",
+    ].join("\n");
+    const bin = await fakeGh(dir, main, [
+      { number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] },
+      { number: 2, head: heads.b!, branch: "b", files: ["README.md"], patch },
+      { number: 3, head: heads.a!, branch: "duplicate", files: ["lib.ts"] },
+    ]);
+    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), `${main}..${heads.a!}`, "--no-fetch"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, , status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(status).toBe(0);
+    const result = stdout.trim().split("\n").map((line) => JSON.parse(line)).find((line) =>
+      line.event === "result" && line._schema.id === "footprint.overlap");
+    expect(result?.new_uses).toMatchObject({
+      wave_subject: null, scanned: [2], hits: [{ number: 2, file: "README.md", line: 2, symbol: "alpha" }],
+      unavailable: [],
+    });
+  });
+
 });
 
 // Review follow-ups on the symbol level (flyingrobots/footprint#56). Each case is a way the

@@ -1,3 +1,4 @@
+import type { NewUses } from "./new-uses.ts";
 // Cross-pull-request overlap: which open pull requests touch a file this change touches, which of
 // them touch each other's files, and an order they could land in.
 //
@@ -207,14 +208,15 @@ export function separatesWaves(level: SymbolLevel | undefined, merge: MergeResul
  * proposal, not an optimum — greedy colouring can use more waves than the graph needs — and it is
  * deterministic because the input is sorted by number first.
  */
-export function mergeWaves(prs: readonly PullRequest[], symbols?: Symbols, merges?: Merges): Wave[] {
+export function mergeWaves(prs: readonly PullRequest[], symbols?: Symbols, merges?: Merges, addedNameEdges?: ReadonlySet<string>): Wave[] {
   const groups: Array<Array<PullRequest & { files: readonly string[] }>> = [];
   // Two pull requests that share a file are kept apart when git merge-tree conflicts on them, and
   // placed together when it merges them cleanly (flyingrobots/footprint#80). With no merge result,
   // the symbol level decides as before: apart unless the edge is symbol-disjoint.
   const apart = (x: PullRequest & { files: readonly string[] }, y: PullRequest & { files: readonly string[] }): boolean => {
-    if (sharedFiles(x.files, y.files).length === 0) return false;
     const key = edgeKey(x.number, y.number);
+    if (addedNameEdges?.has(key)) return true;
+    if (sharedFiles(x.files, y.files).length === 0) return false;
     return separatesWaves(symbols?.edges.get(key), merges?.edges.get(key));
   };
   for (const pr of placeable(prs)) {
@@ -262,7 +264,7 @@ function plural(n: number, one: string, many: string): string {
 export function computeOverlap(
   changed: readonly string[],
   prs: readonly PullRequest[],
-  opts: { readonly self?: number | null; readonly stack?: PullStack | null; readonly limit?: number; readonly symbols?: Symbols; readonly merges?: Merges } = {},
+  opts: { readonly self?: number | null; readonly stack?: PullStack | null; readonly limit?: number; readonly symbols?: Symbols; readonly merges?: Merges; readonly newUses?: NewUses } = {},
 ): OverlapAvailable {
   const self = opts.self ?? null;
   const limit = opts.limit ?? LIST_LIMIT;
@@ -281,6 +283,9 @@ export function computeOverlap(
     p.files === null ? [{ number: p.number, title: p.title, reason: `gh did not report the changed files of #${p.number}` }] : [],
   );
 
+  const addedNameEdges = self === null || opts.newUses?.waveSubject !== self ? undefined
+    : new Set(opts.newUses.hits.map(({ number }) => edgeKey(self, number)));
+
   return {
     available: true,
     self,
@@ -290,7 +295,7 @@ export function computeOverlap(
     truncated: prs.length >= limit,
     overlapping,
     conflicts: conflictGraph(prs, opts.symbols, opts.merges),
-    waves: mergeWaves(prs, opts.symbols, opts.merges),
+    waves: mergeWaves(prs, opts.symbols, opts.merges, addedNameEdges),
     undetermined,
     symbolAnalysis: opts.symbols?.analysis ?? { outlinesRun: 0, outlineBudget: 0, outlineTimeoutMs: 0, remoteCalls: 0, remoteBudget: 0, remoteTimeoutMs: 0 },
     baseMerge: opts.merges?.base ?? notRun(),

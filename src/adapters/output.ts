@@ -11,7 +11,7 @@ import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
 import { encodeSummary } from "./report-summary.ts";
 import type { ReportSummary } from "../report-summary.ts";
-import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
+import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, callSiteCounts, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
 import type { Composition } from "../footprint.ts";
 import type { ConfigHunkPlacements } from "../config-hunks.ts";
 import { structuralSummary, type StructuralReview } from "../graft.ts";
@@ -28,6 +28,7 @@ import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
 import type { PullContacts } from "../pull-contacts.ts";
+import type { NewUses } from "../new-uses.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
@@ -44,11 +45,11 @@ const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSyn
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
 export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
-export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
-export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.6.0" } as const;
+export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.7.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.9.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
 export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
 export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
@@ -196,7 +197,7 @@ function pullContactsPayload(contacts: PullContacts) {
   };
 }
 
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -222,6 +223,17 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
     } }),
     ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
+    ...(newUses === undefined ? {} : { new_uses: {
+      request_limit: newUses.requestLimit,
+      requests_attempted: newUses.requestsAttempted,
+      max_patch_bytes: newUses.maxPatchBytes,
+      listing_truncated: newUses.listingTruncated,
+      wave_subject: newUses.waveSubject,
+      possible_subjects: newUses.possibleSubjects,
+      scanned: newUses.scanned,
+      hits: newUses.hits,
+      unavailable: newUses.unavailable,
+    } }),
     ...(timeline === undefined ? {} : { pull_timeline: {
       evaluated_at: timeline.evaluatedAt,
       ...(timeline.subject === undefined ? {} : { subject: timeline.subject }),
@@ -356,15 +368,17 @@ function scanPayload(scan: CallSiteScan) {
 }
 
 function wire(s: ExportedSymbol) {
+  const counts = s.callSites === undefined ? undefined : callSiteCounts(s.callSites);
   return {
     symbol: s.symbol,
     file: s.file,
     ...(s.kind === undefined ? {} : { kind: s.kind }),
     ...(s.signature === undefined ? {} : { signature: s.signature }),
     ...(s.previousSignature === undefined ? {} : { previous_signature: s.previousSignature }),
-    ...(s.callSites === undefined
+    ...(s.callSites === undefined || counts === undefined
       ? {}
       : {
+          call_site_counts: { test: counts.test, non_test: counts.nonTest },
           call_sites: s.callSites.map((c) => ({
             file: c.file,
             line: c.line,
@@ -515,7 +529,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
               intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
             };
           }
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "dependency_registry":
           human.registry = r.markdown;

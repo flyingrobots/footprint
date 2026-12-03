@@ -27,12 +27,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
 
+- **Contract paths in landing evidence** (flyingrobots/footprint#89). Landing 1.1.0 names
+  changed paths that match documented schema, protocol, OpenAPI or environment conventions.
+
 - **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
   reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
 
 - **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.
+
+- **Export names in other open PRs’ added lines** (flyingrobots/footprint#88). Overlap 2.10.0
+  records lexical matches for removed or re-signed exports, their locations and scan limits.
+
+- **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
+  splits each scanned export’s lexical matching lines by file classification.
 
 - **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
   Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,

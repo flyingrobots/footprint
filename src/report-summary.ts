@@ -20,7 +20,7 @@ const FIGURES = [
   ["added", "Added lines"],
   ["removed", "Removed lines"],
   ["open", "Open pull request count"],
-  ["intersecting", "Intersecting pull request count"],
+  ["intersecting", "Shared-file pull request count"],
   ["exportsAdded", "Added exports"],
   ["exportsRemoved", "Removed exports"],
   ["exportsChanged", "Signature-changed exports"],

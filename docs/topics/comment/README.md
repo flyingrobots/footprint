@@ -48,7 +48,8 @@ They are never deleted.
 
 The rendered report carries a compact, versioned summary in a hidden `footprint:summary/1`
 marker. It stores the evaluated head, comparison base and target, composition counts, and
-available export and open-work counts. An unavailable figure is saved as `null`. The optional
+available export and open-work counts. The saved overlap figure counts pull requests with
+shared changed paths. An unavailable figure is saved as `null`. The optional
 Parley run ID identifies the receipt without publishing a local path. The marker counts
 toward the same report and comment limits as the visible Markdown.
 
