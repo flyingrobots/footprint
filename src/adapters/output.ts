@@ -43,6 +43,7 @@ import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
 import type { PullPatchComparisons } from "../pull-patches.ts";
 import type { PatchEvidence, PatchRange } from "../patch-comparison.ts";
+import type { IntegrationBoard } from "../board.ts";
 import type { Codeowners } from "../codeowners.ts";
 import type { Contributions } from "../contributions.ts";
 import type { TargetIdentifierMatches } from "../target-identifiers.ts";
@@ -71,6 +72,8 @@ export const PERSISTED_FORMATS_SCHEMA = schema("footprint.persisted_formats");
 export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", version: "1.0.0" } as const;
 export const CREDENTIAL_EVIDENCE_SCHEMA = schema("footprint.credential_evidence");
 export const CREDENTIAL_EVIDENCE_TYPE = { id: "footprint.credential_evidence", version: "1.0.0" } as const;
+export const BOARD_SCHEMA = schema("footprint.integration_board");
+export const BOARD_TYPE = { id: "footprint.integration_board", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COCHANGE_SCHEMA = schema("footprint.cochanges");
 export const COCHANGE_TYPE = { id: "footprint.cochanges", version: "1.0.0" } as const;
@@ -407,6 +410,23 @@ function wire(s: ExportedSymbol) {
 }
 
 /** The `footprint comment` result: footprint.comment 1.0.0. It carries no digest. */
+export function integrationBoardRecord(board: IntegrationBoard) {
+  const semantic = {
+    repository: board.repository === null ? null : { name: board.repository.nameWithOwner, url: board.repository.url },
+    evaluated_at: board.evaluatedAt,
+    listing: board.listing,
+    pulls: board.pulls.map(({ number, title, base, head, revisions, stack }) => ({
+      number, title, base_commit: base, head_commit: head, revisions, stack,
+    })),
+    pair_budget: board.pairBudget,
+    comparisons_attempted: board.compared,
+    pairs: board.pairs,
+    groups: board.groups,
+    ungrouped: board.ungrouped,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 export function commentRecord(o: CommentOutcome) {
   return {
     event: "result",
@@ -600,6 +620,7 @@ interface Human {
   cochanges: string;
   credentials?: string;
   comment: CommentOutcome | null;
+  board: string;
   summary?: ReportSummary;
 }
 
@@ -713,6 +734,10 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
           human.cochanges = r.markdown;
           emit(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
+        case "integration_board":
+          human.board = r.markdown;
+          emit(integrationBoardRecord(r.board), BOARD_TYPE, { markdown: noMentions(numberCaptions(r.markdown)) });
+          return;
         case "comment":
           human.comment = r.outcome;
           emit(commentRecord(r.outcome), COMMENT_TYPE);
@@ -745,17 +770,18 @@ export interface CliHooks {
 /**
  * Run footprint's tool over `argv` with these handlers, and return the exit status. `footprint` is
  * the default command: `footprint <range>` names none, so it is named here unless the first
- * positional argument is `comment` (flyingrobots/footprint#59).
+ * positional argument names `comment` or `board`.
  */
-export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks & MainOptions): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", patchComparisons: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", comment: null };
+export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler; board: Handler }, hooks: CliHooks & MainOptions): Promise<number> {
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", patchComparisons: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", comment: null, board: "" };
   const boundary = credentialBoundary();
   const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
   const dash = argv.indexOf("--");
   const own = dash === -1 ? argv : argv.slice(0, dash);
   const after = dash === -1 ? [] : argv.slice(dash + 1);
   const args = own.filter((arg) => !writerFlags.has(arg));
-  const named = args[0] === "comment" ? "comment" : "footprint";
+  const command = args[0];
+  const named = command === "comment" || command === "board" ? command : "footprint";
   const cwd = resolve(hooks.cwd ?? process.cwd());
   const env = hooks.env ?? process.env;
   let preparationFailed = false;
@@ -792,6 +818,12 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
       // `footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]`.
+      board: {
+        intent: "Measure a bounded integration snapshot of the repository's open pull requests, including observed and unavailable pair comparisons.",
+        effects: { reads: ["current repository and open GitHub pull requests", "<cwd>/.git"], writes: ["Footprint scratch Git repository: optional fetched heads and temporary merge objects"], network: true, idempotent: true },
+        secrets: [],
+        emits: [{ ...BOARD_TYPE, schema: BOARD_SCHEMA }],
+      },
       comment: {
         intent: "Post a footprint --human report as the pull request's one Footprint comment. Find the marked comment by the current gh user or adopt their most recent unmarked Footprint report. Preserve Changelog rows and append the posting timestamp, head's short SHA, computed or supplied change, reason, and remarks. Create or update that comment within the 65536-character limit.",
         effects: { reads: ["<--report>"], writes: ["github:<pr> issue comment (one, created or edited in place)"], network: true, idempotent: false },
@@ -803,7 +835,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     // Overlap supplies the subject merge evidence for the opening.
     // Render at end so a withheld structured result cannot also suppress usable human evidence.
     human: (line) => {
-      if (line.event === "result") return human.comment === null ? "" : noMentions(commentProse(human.comment));
+      if (line.event === "result") {
+        if (named === "board") return noMentions(numberCaptions(human.board, true));
+        return human.comment === null ? "" : noMentions(commentProse(human.comment));
+      }
       if (line.event !== "end" || line.status !== 0 || named !== "footprint" || human.composition.opening === "") return null;
       const { opening, evidence, changedFiles } = human.composition;
       const visibleId = (value: string | null) => value !== null && boundary.redactText(value) !== value ? null : value;
@@ -824,7 +859,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun,
     credentials: boundary.detector, containsCapturedCredential: boundary.containsCapturedCredential,
   });
-  return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {
+  return main(tool, ["footprint", ...(named === "footprint" ? ["footprint", ...argv] : argv)], async (run, args) => {
     const ctx = context(run);
     if (preparationFailed) {
       ctx.out.error({ code: "credential_evidence.preparation_failed", problem: "Footprint could not prepare the pinned comparison.", remedy: "Check the repository and rerun the comparison." });

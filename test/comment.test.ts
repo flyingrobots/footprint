@@ -114,6 +114,7 @@ async function comment(w: ReturnType<typeof world>, args: string[], opts: { gh?:
     ["comment", ...args],
     {
       async footprint() { throw new Error("The comment fixture entered the wrong command"); },
+      async board() { throw new Error("The comment fixture entered the board command"); },
       comment: (ctx, resolvedArgs) => commentCommand(ctx, resolvedArgs, {
         files: memoryFiles({ [w.report]: w.reportText }),
         clock: fixedClock(Date.now()),
@@ -551,6 +552,7 @@ test("a withheld evaluation head retains its timestamp through rendering and man
           moves: { ...emptyMeasure, unmeasured: [] }, whitespace: emptyMeasure, files, sections,
         });
       },
+      async board() { throw new Error("Unexpected board command"); },
       async comment() { throw new Error("Unexpected command"); },
     }, {
       cwd: w.dir, env: { XDG_STATE_HOME: join(w.dir, "receipts") }, history: null,

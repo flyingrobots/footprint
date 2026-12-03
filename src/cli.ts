@@ -6,6 +6,8 @@ import { PATCH_LIMITS, readPullPatchComparisons, unavailablePullPatchComparisons
 import { renderPullPatchComparisons } from "./pull-patch-render.ts";
 import { coChangeGit } from "./adapters/git/cochanges.ts";
 import { readCoChanges, renderCoChanges } from "./cochanges.ts";
+import { BOARD_PULL_LIMIT, boardOptions, readIntegrationBoard } from "./board.ts";
+import { renderIntegrationBoard } from "./render-board.ts";
 import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
 import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
@@ -162,6 +164,34 @@ async function prepareCredentials(args: readonly string[], cwd: string, detector
   await pinnedComparison(cwd, range, parsed.flags["--target"] ?? rangeEnds(range).base, detector);
 }
 
+async function board(ctx: CommandContext, args: string[]): Promise<void> {
+  const options = boardOptions(args);
+  if ("code" in options) {
+    ctx.out.error({
+      code: "args.invalid", problem: options.reason,
+      remedy: "Run footprint board [--pair-budget <n>] [--no-fetch] [--human].",
+    });
+    return;
+  }
+  const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
+  const gh = ghFor(ctx.cwd);
+  const repository = gh === null ? { code: "gh.not_found", reason: "gh is not installed or not on PATH" } : await gh.repository();
+  const unavailableMerges = { async mergeMany() { return []; } };
+  if (gh === null || "code" in repository) {
+    const failure = "code" in repository ? repository : { code: "gh.not_found", reason: "GitHub was unavailable." };
+    const evidence = await readIntegrationBoard(unavailableMerges, failure, null, evaluatedAt, options.pairBudget);
+    ctx.out.result({ kind: "integration_board", board: evidence, markdown: renderIntegrationBoard(evidence) });
+    return;
+  }
+  const pulls = await listOpenPullRequests(gh, BOARD_PULL_LIMIT);
+  const source = await pullSourceFor(repository, gitIdentity(ctx.cwd));
+  const runner = mergeRunner({
+    repo: ctx.cwd, fetch: options.fetch, fetchFrom: source.fetchFrom, mergeBudget: options.pairBudget,
+  });
+  const evidence = await readIntegrationBoard(runner, pulls, repository, evaluatedAt, options.pairBudget);
+  ctx.out.result({ kind: "integration_board", board: evidence, markdown: renderIntegrationBoard(evidence) });
+}
+
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
   const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
@@ -273,7 +303,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]),
     ambiguous.size > 0,
   );
-  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges);
+  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges, ctx.containsCapturedCredential);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }
@@ -664,6 +694,10 @@ async function crossPullRequest(
  * them a footprint run would declare no inputs and its inv would cover the arguments alone.
  */
 async function resolved(args: string[], command: string): Promise<Record<string, unknown>> {
+  if (command === "board") {
+    const options = boardOptions(args);
+    return "code" in options ? { command, args } : { command, pair_budget: options.pairBudget, fetch: options.fetch };
+  }
   // Never throws: an argument the handler will refuse is still recorded, so the refusal is an
   // error line with exit 2 rather than a startup failure.
   const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
@@ -697,6 +731,7 @@ async function resolved(args: string[], command: string): Promise<Record<string,
 
 /** The files a run reads besides the repository: the report a comment posts, the impact entries a report renders. */
 function inputs(args: string[], command: string): { path: string }[] {
+  if (command === "board") return [];
   const parsed = parseArgs(args, command === "comment" ? ["--report", "--change", "--reason", "--remarks"] : ["--max-chars", "--impact", "--target"], command === "comment" ? [] : ["--no-fetch", "--no-registry"]);
   if (!parsed.ok) return [];
   const path = command === "comment" ? parsed.flags["--report"] : parsed.flags["--impact"];
@@ -710,7 +745,7 @@ function ghFor(cwd: string, allowance?: RemoteAllowance): GhPort | null {
 }
 
 const status = await runCli(process.argv.slice(2), {
-  footprint,
+  footprint, board,
   comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd), retiredPublicationIssuer }),
 }, { resolved, inputs, prepareCredentials });
 process.exit(status);

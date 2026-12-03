@@ -11,6 +11,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
   a bounded target-history sample.
 
+- **On-demand integration board** (flyingrobots/footprint#163). `footprint board` reports
+  pinned open PR revisions, measured path and Git merge checks, stack links, and pairs left unknown.
+
 - **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
   applicable composition, export, Landing and draft observations.
 

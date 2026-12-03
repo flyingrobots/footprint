@@ -106,23 +106,27 @@ export async function readCoChanges(git: CoChangeGit, targetCommit: string | nul
   };
 }
 
-export function renderCoChanges(evidence: CoChanges): string {
+export function renderCoChanges(
+  evidence: CoChanges, withhold: (revision: string) => boolean = () => false,
+): string {
   const { window, subjects, subjectsOmitted, targetCommit } = evidence;
   if (window === null) return `## Often changed together\n\nHistory unavailable (${codeSpan(evidence.reason?.reason ?? "")}).`;
   const rows = subjects.flatMap(({ path, commits, partners }) => {
     const label = cellText(codeSpan(path));
-    return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false }] :
+    return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false, path }] :
       partners.map(({ path: partner, commits: shared }) => ({
-        text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true,
+        text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true, path,
       }));
   });
+  const revisionLabel = (revision: string, abbreviated = false): string =>
+    withhold(revision) ? "withheld" : codeSpan(abbreviated ? revision.slice(0, 12) : revision);
   const skipped = window.skipped;
   const opening = [
     "## Often changed together",
     "The target history sample shows how often touched paths changed with paths outside this diff.",
     "<details>\n<summary>See the sampled co-changes.</summary>",
-    `Target ${codeSpan(targetCommit ?? "")}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
-    `Topological window from ${codeSpan(window.firstCommit.slice(0, 12))} through ${codeSpan(window.lastCommit.slice(0, 12))}.`,
+    `Target ${targetCommit === null ? "unavailable" : revisionLabel(targetCommit)}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
+    `Topological window from ${revisionLabel(window.firstCommit, true)} through ${revisionLabel(window.lastCommit, true)}.`,
     `Skipped history · ${skipped.merges} merge, ${skipped.broad} broad, ${skipped.noEligiblePaths} with no eligible paths, ${skipped.unreadablePaths} with unreadable paths.`,
     `Denominators count eligible commits that changed the subject path. Partners changed with it at least ${COCHANGE_LIMITS.minimumShared} times and in at least half of those commits.`,
   ].join("\n\n");
@@ -133,17 +137,18 @@ export function renderCoChanges(evidence: CoChanges): string {
   const tableCaption = caption("Table", "Co-change evidence by touched path.",
     "`git log --topo-order --name-only --no-renames`, with an eligible-commit denominator for each touched path.");
   let chars = opening.length + bounded[0]!.length + tableCaption.length + 256;
-  let displayed = 0;
+  const shownSubjects = new Set<string>();
   let displayedPairs = 0;
-  for (const { text, paired } of rows) {
+  for (const { text, paired, path } of rows) {
     if (chars + 1 + text.length > COCHANGE_MARKDOWN_BUDGET) break;
-    displayed++;
+    shownSubjects.add(path);
     if (paired) displayedPairs++;
     chars += 1 + text.length;
     bounded.push(text);
   }
-  if (displayed === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
+  if (shownSubjects.size === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
   const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
-  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
-  return [opening, bounded.join("\n"), displayed === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
+  const hiddenSubjects = subjects.length - shownSubjects.size;
+  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${hiddenSubjects} measured path ${hiddenSubjects === 1 ? "row" : "rows"} omitted here. ${measured - displayedPairs} qualifying pairs omitted here.`;
+  return [opening, bounded.join("\n"), shownSubjects.size === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
 }
