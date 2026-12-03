@@ -150,3 +150,22 @@ test("counts matching removals across multiple possible source files", () => {
   expect({ added: actual.added, removed: actual.removed }).toEqual(reference);
   expect(actual.files[0]?.sources).toEqual(["old.ts", "other.ts"]);
 });
+
+test("agrees with Git when short lines can join two competing blocks", () => {
+  const blocks = (paths: Readonly<Record<string, readonly string[]>>) =>
+    Object.entries(paths).map(([path, lines]) => ({ path, lines: lines.map((line) => line + "\n") }));
+  const removed = blocks({
+    "source1.ts": ["{", "shortBBB", "shortAAA", "shortCCC", "longAAAAEnoughForSingleLine", "shortBBB", "longCCCCEnoughForSingleLine", "}"],
+    "source2.ts": ["}", "longAAAAEnoughForSingleLine", "shortCCC", "}", "}"],
+  });
+  const added = blocks({
+    "destination1.ts": ["shortCCC", "longCCCCEnoughForSingleLine", "}", "longAAAAEnoughForSingleLine"],
+    "destination2.ts": ["longBBBBEnoughForSingleLine", "{", "shortAAA", "{", "shortBBB", "longCCCCEnoughForSingleLine", "{"],
+  });
+  const before = Object.fromEntries([...added.map(({ path }) => [path, newGuard]), ...removed.map(({ path, lines }) => [path, oldGuard + lines.join("")])]);
+  const after = Object.fromEntries([...removed.map(({ path }) => [path, oldGuard]), ...added.map(({ path, lines }) => [path, newGuard + lines.join("")])]);
+  const { counts: reference } = oracle(before, after);
+  const actual = measured(removed, added);
+  expect(reference).toEqual({ added: 5, removed: 5 });
+  expect({ added: actual.added, removed: actual.removed }).toEqual(reference);
+});
