@@ -372,11 +372,27 @@ describe("human status headings (#126)", () => {
     const composition = compose(changes);
     const view = compositionSections(composition, changes, "base...head", null, undefined, gutCheck(composition),
       undefined, undefined, undefined, undefined, undefined, {
-        targetMeasured: true, conflict: { left: "a".repeat(40), right: "b".repeat(40), paths: [path, "short.txt"] },
+        targetMeasured: true, conflict: { left: "a".repeat(40), right: "b".repeat(40), paths: [path, `an-even-longer-prefix/${path}`] },
       });
     expect(view.opening).toContain("🥊 Conflicts");
     expect(view.opening).toContain(`\`${path}\``);
     expect(view.opening).toContain("1 more path");
+  });
+
+  test("keeps a fitting reported path when an earlier path cannot fit the opening", () => {
+    const left = "a".repeat(40);
+    const right = "b".repeat(40);
+    const changes = [{ path: "short.txt", added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition),
+      undefined, undefined, undefined, undefined, { head: right, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+        targetMeasured: true,
+        conflict: { left, right, paths: [`dir/${"nested/".repeat(150)}long.txt`, "short.txt"] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(left);
+    expect(view.opening).toContain(right);
+    expect(view.opening).toContain("`short.txt` and 1 more path");
   });
 
   test("the fallback puts unavailable evidence beside the heading", () => {
