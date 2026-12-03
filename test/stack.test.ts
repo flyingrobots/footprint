@@ -338,7 +338,7 @@ test("the stack is withheld when a pinned commit contradicts its tracking branch
   const remote = { kind: "tracking", ref: "refs/remotes/upstream/current" } as const;
   const git = memoryGitIdentity({ refs: { [remote.ref]: remote }, commits: { [remote.ref]: commit },
     trackingBranches: { [remote.ref]: { kind: "mapped", remote: "upstream", branch: "current" } }, remotes: [upstream] });
-  expect(await pullContextFor(remote.ref, git, [stale, listed(8, "current", "main")])).toEqual({ self: 7, stack: null });
+  expect(await pullContextFor(remote.ref, git, [stale, listed(8, "current", "main")])).toEqual({ self: 7, stack: null, draft: false });
 });
 
 test("a local alias uses its configured upstream when the commit confirms it", async () => {

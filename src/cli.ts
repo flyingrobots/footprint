@@ -282,7 +282,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
   const identity = { head: headId, evaluatedAt };
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
-    placements, whitespace, moves, identity, undefined, testSelection === null ? undefined : { availability: "pending" });
+    placements, whitespace, moves, identity, undefined, undefined, testSelection === null ? undefined : { availability: "pending" });
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -372,7 +372,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   }
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses, mergeStatus } = await crossPullRequest(
+  const { overlap, revertScenarios, newUses, mergeStatus, draft } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
@@ -431,11 +431,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
   const testStatus = testEvidence === undefined ? undefined : testStatusEvidence(testEvidence);
-  const finalComposition = mergeStatus === undefined && testStatus === undefined ? undefined
-    : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
-      placements, whitespace, moves, identity, mergeStatus, testStatus);
-  out.result({ kind: "overlap", range, overlap, merged,
-    ...(finalComposition === undefined ? {} : { finalComposition }),
+  const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
+    placements, whitespace, moves, identity, mergeStatus, {
+      landing,
+      ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
+      ...(draft === undefined ? {} : { draft }),
+    }, testStatus);
+  out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
@@ -465,7 +467,7 @@ async function crossPullRequest(
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly mergeStatus?: MergeStatusEvidence }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly mergeStatus?: MergeStatusEvidence; readonly draft?: boolean }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
@@ -502,7 +504,7 @@ async function crossPullRequest(
   }
   const source = await pullSource(gh, git);
   const branch = await rangeBranch(headRef.symbolic, source, git);
-  const { self, stack } = pullContext(pulls, { commit: headRef.commit, ...branch });
+  const { self, stack, draft } = pullContext(pulls, { commit: headRef.commit, ...branch });
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
@@ -590,7 +592,7 @@ async function crossPullRequest(
     targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
     ...(conflict === undefined ? {} : { conflict }),
   };
-  const result = { overlap, mergeStatus, ...(newUses === undefined ? {} : { newUses }) };
+  const result = { overlap, mergeStatus, ...(draft === undefined ? {} : { draft }), ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,

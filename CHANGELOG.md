@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
+  applicable composition, export, Landing and draft observations.
+
 - **CI test result comparisons** (flyingrobots/footprint#134). Opt-in GitHub App check evidence
   records each tested revision, comparable outcomes, retries and limitations in the independent
   `footprint.test_results` result.
