@@ -186,6 +186,19 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     }
   });
 
+  test.each([
+    ["arbitrary marker", "@@ -1 +1 @@\n-old\n\\ bogus\n+new\n"],
+    ["premature marker", "@@ -1,2 +1,2 @@\n-old\n\\ No newline at end of file\n+new\n unchanged\n"],
+    ["context-only hunk", "@@ -1 +1 @@\n unchanged\n"],
+  ])("a %s cannot supply changed lines", async (_name, patch) => {
+    const { repo, base, head, unusual } = history();
+    const executable = join(repo, ".git", "invalid-hunk-body");
+    writeFileSync(executable, `#!/bin/sh\n/bin/cat <<'PATCH'\n${patch}PATCH\n`);
+    chmodSync(executable, 0o755);
+    expect(await gitReadQueries(repo, { executable }).changedLines(base, head, unusual))
+      .toMatchObject({ code: "git.diff_failed" });
+  });
+
   test("legitimate blank context and no-newline markers retain their line coordinates", async () => {
     const { repo } = history();
     const path = "context.txt";
