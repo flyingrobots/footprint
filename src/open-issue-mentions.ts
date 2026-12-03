@@ -41,11 +41,12 @@ export async function searchIssueMentions(
     ...[...new Set(paths)].sort().map((name) => ({ kind: "path" as const, name })),
     ...[...new Set(symbols)].sort().map((name) => ({ kind: "symbol" as const, name })),
   ];
+  const repositoryWithheld = withhold(repository);
   const terms: IssueMentionSearch["terms"][number][] = [];
   let calls = 0;
   let stop: Failure | undefined;
   for (const term of requested) {
-    if (withhold(term.name)) {
+    if (repositoryWithheld || withhold(term.name)) {
       terms.push({
         kind: term.kind, name: "[withheld]", status: "unavailable", candidates: null, issues: [],
         reason: { code: "gh.issue_search_term_withheld", reason: "Some terms were withheld from GitHub issue search." },
@@ -88,5 +89,5 @@ export async function searchIssueMentions(
   }
   const status = terms.length > 0 && terms.every((term) => term.status === "unavailable") ? "unavailable" :
     terms.some((term) => term.status === "partial" || term.status === "unavailable") ? "partial" : "available";
-  return { status, repository, terms };
+  return { status, ...(repositoryWithheld ? {} : { repository }), terms };
 }
