@@ -42,6 +42,7 @@ export interface GutCheck {
   readonly flags: readonly string[];
 }
 
+const SOURCE_WITHOUT_TEST_FILES = "**Source changed, no tests changed.** Intentional, or missing?";
 const DOCS_ONLY_OBSERVATION = "Documentation only. No executable surface touched.";
 
 /**
@@ -61,7 +62,7 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
     flags.push(`**${c.files} files changed.** Worth checking this is the change you meant to make.`);
   }
   if (source !== undefined && test === undefined) {
-    flags.push("**Source changed, no tests changed.** Intentional, or missing?");
+    flags.push(SOURCE_WITHOUT_TEST_FILES);
   }
   if (generated !== undefined && generated.share >= 50) {
     flags.push(
@@ -193,6 +194,60 @@ function layoutPathList(paths: readonly string[]): string {
   return omitted === 0 ? examples : `${examples} and ${omitted} more`;
 }
 
+export interface MergeStatusEvidence {
+  readonly targetMeasured: boolean;
+  readonly conflict?: {
+    readonly left: string;
+    readonly right: string;
+    readonly paths: readonly string[];
+  };
+}
+
+interface StatusObservation {
+  readonly heading: string;
+  readonly explanation: string;
+}
+
+function reportStatuses(
+  composition: Composition, review: StructuralReview | null | undefined,
+  target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
+): readonly StatusObservation[] {
+  const observations: StatusObservation[] = [];
+  if (hasTargetAdditions(target)) {
+    observations.push({
+      heading: "🔁 Added lines found on target",
+      explanation: `This checks added lines only. Every line added from ${codeSpan(target.comparedRange.base)} to ${codeSpan(target.comparedRange.head)} occurs in order per changed path on ${codeSpan(target.targetRef)} at ${codeSpan(target.targetCommit)}.`,
+    });
+  }
+  if (merge?.conflict !== undefined) {
+    const { left, right, paths } = merge.conflict;
+    const mentioned = paths.slice(0, 3).map(codeSpan).join(", ");
+    const pathScope = paths.length === 0 ? "Git reported no individual path."
+      : `Paths include ${mentioned}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}.`;
+    observations.push({
+      heading: "🥊 Conflicts",
+      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
+    });
+  }
+  const breaking = (review?.breakingDescriptions ?? review?.breakingChanges)?.find((change) => change.trim() !== "");
+  if (breaking !== undefined) observations.push({
+    heading: "💥 Breaking changes",
+    explanation: `Graft struct review reports ${codeSpan(breaking)}. See Evidence for the structural comparison.`,
+  });
+  if (composition.files >= 40) observations.push({
+    heading: "🐘 Extra large",
+    explanation: `Git numstat counted ${composition.files} changed files.`,
+  });
+  if (composition.byCategory.some(({ category }) => category === "source") &&
+    !composition.byCategory.some(({ category }) => category === "test")) {
+    observations.push({
+      heading: "😱 No test files changed",
+      explanation: "The diff includes source changes and zero changed test-classified files under Footprint’s path rules.",
+    });
+  }
+  return observations;
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -205,10 +260,14 @@ export function compositionSections(
   whitespace?: WhitespaceEvidence,
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
+  merge?: MergeStatusEvidence,
 ): CompositionSections {
-  const targetMatch = hasTargetAdditions(containment) ? containment : undefined;
-  const title = targetMatch === undefined ? "Status and facts" : "🔁 Added lines found on target";
-  const scope = targetMatch === undefined ? "" : `This checks added lines only. Every line added from ${codeSpan(targetMatch.comparedRange.base)} to ${codeSpan(targetMatch.comparedRange.head)} occurs in order per changed path on ${codeSpan(targetMatch.targetRef)} at ${codeSpan(targetMatch.targetCommit)}.`;
+  const [first, ...also] = reportStatuses(c, review, containment, merge);
+  const title = first?.heading ?? "🦶 Treads lightly";
+  const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
+  const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
+  const limitations = merge?.targetMeasured === true ? "Test results were unavailable."
+    : "Test results and target mergeability were unavailable.";
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}`;
@@ -224,15 +283,17 @@ export function compositionSections(
     ]),
   ];
   const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
-  const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
+  const flags = gut.flags.filter((fact) => fact !== SOURCE_WITHOUT_TEST_FILES && (sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION))
     .map((fact) => `- ${fact}`).join("\n");
   const evaluation = identity === undefined ? "" : renderEvaluation(identity);
-  const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
+  const otherEvidence = also.length === 0 ? ""
+    : details("See what supports the other statuses", also.map(({ heading, explanation }) => `**${heading}**\n\n${explanation}`).join("\n\n"));
+  const notes = [warning, otherEvidence, flags === "" ? "" : details("See the composition observations", flags),
     renderTargetContainment(containment), "The sections below show the evidence for this range."];
-  const complete = `# Footprint\n\n${section(title, scope, headline, evaluation, ...notes)}`;
+  const complete = `# Footprint\n\n${section(title, scope, otherStatuses, limitations, headline, evaluation, ...notes)}`;
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
   const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
-    ? [identityOpening, clamp([scope, headline, ...notes].filter(Boolean).join("\n\n"),
+    ? [identityOpening, clamp([limitations, headline, ...notes].filter(Boolean).join("\n\n"),
       budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
     : clamp(complete, budget, "the report opening", true);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);

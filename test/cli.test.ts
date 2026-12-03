@@ -160,8 +160,9 @@ describe("the human report section shape (#124)", () => {
     expect(stdout.match(/^# .+$/gm)).toEqual(["# Footprint"]);
     expect(stdout).not.toMatch(/^#{5,} /m);
     const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
-    expect(sections.map((section) => section[1])).toEqual([
-      "Status and facts", "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
+    expect(sections[0]?.[1]).toMatch(/^(🔁|🥊|💥|🐘|😱|🦶) /u);
+    expect(sections.slice(1).map((section) => section[1])).toEqual([
+      "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
@@ -221,12 +222,12 @@ describe("the human report section shape (#124)", () => {
     expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0]).toContain("> [!WARNING]");
   });
 
-  test("status observations with details are folded", async () => {
+  test("the test-file classification scope is stated without the legacy wording", async () => {
     const { status, stdout } = await shared([RANGE, "--human"]);
     expect(status).toBe(0);
-    const section = stdout.match(/^## Status and facts\n([\s\S]*?)(?=^## )/m)?.[1];
-    const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
-    expect(fold).toContain("Source changed, no tests changed");
+    const section = stdout.match(/^# Footprint\n\n## [^\n]+\n([\s\S]*?)(?=^## )/m)?.[1];
+    expect(section).toContain("test-classified files");
+    expect(section).not.toContain("Source changed, no tests changed");
   });
 
   test("the changed paths use a numbered table inside the fold", async () => {
@@ -1212,6 +1213,11 @@ describe("the CLI speaks the Parley output protocol", () => {
       git("switch", "-qc", "deletion-only", comparisonBase);
       commitFiles("remove an old line", "", header);
 
+      git("switch", "-qc", "inline-tests", comparisonBase);
+      writeFileSync(join(dir, "inline.ts"), 'import { test } from "bun:test";\ntest("inline case", () => {});\n');
+      git("add", "--", "inline.ts");
+      git("commit", "-qm", "add an inline test to a source file");
+
       git("switch", "-qc", "landed", comparisonBase);
       commitFiles("implement with extra lines", header + "target note\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
       git("switch", "-q", "main");
@@ -1339,6 +1345,14 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(status).toBe(0);
       expect(stdout).toContain("No added lines to compare");
       expect(stdout).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("reports no test-classified files for a source file that adds an inline test", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...inline-tests", "--target", "main", "--no-fetch", "--human"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toStartWith("# Footprint\n\n## 😱 No test files changed\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain("zero changed test-classified files");
     });
 
     test("opens with a recorded text conflict and identifies the tested heads and path", async () => {

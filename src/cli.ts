@@ -13,7 +13,7 @@ import { $ } from "bun";
 import { compose } from "./footprint.ts";
 import { compareWhitespace } from "./whitespace.ts";
 import { gitNumstat } from "./adapters/git/numstat.ts";
-import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap, type MergeStatusEvidence } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
@@ -237,12 +237,23 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
+  const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
+  // The opening needs subject merge evidence before the report can select its first status.
+  const fetchHeads = parsed.flags["--no-fetch"] === undefined;
+  const allowance = remoteAllowance();
+  const gh = ghFor(ctx.cwd, allowance);
+  const departingNames = graftSurface.available
+    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
+  const { overlap, revertScenarios, newUses, mergeStatus } = await crossPullRequest(
+    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
+    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
+  );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements), changes);
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, {
     source: hunkPlacements,
     markdown: markdownPlacements,
     config: configPlacements,
-  }, whitespace, moves, { head: headId, evaluatedAt });
+  }, whitespace, moves, { head: headId, evaluatedAt }, mergeStatus);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -259,7 +270,6 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
-  const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
   const surface = await attachCallSites(graftSurface, ctx.cwd, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
@@ -319,16 +329,6 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contributions === undefined ? {} : { contributions }),
     ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
-  // Cross-pull-request overlap follows the blast radius and applicable additional results.
-  const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const allowance = remoteAllowance();
-  const gh = ghFor(ctx.cwd, allowance);
-  const departingNames = graftSurface.available
-    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses } = await crossPullRequest(
-    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
-    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
-  );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
@@ -413,7 +413,7 @@ async function crossPullRequest(
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly mergeStatus?: MergeStatusEvidence }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
@@ -508,7 +508,23 @@ async function crossPullRequest(
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
   const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
-  const result = { overlap, ...(newUses === undefined ? {} : { newUses }) };
+  // Consider only comparisons involving the evaluated head. Edges between other PRs
+  // can affect proposed waves, but do not describe this change's own merge result.
+  let conflict: MergeStatusEvidence["conflict"];
+  for (const request of [baseWork, ...overlappingWork.map(([, work]) => work)]) {
+    if (typeof request !== "number") continue;
+    const pair = pairs[request];
+    const observation = answers[request];
+    if (pair !== undefined && observation?.result === "conflicted") {
+      conflict = { left: pair.a.commit, right: pair.b.commit, paths: observation.paths };
+      break;
+    }
+  }
+  const mergeStatus: MergeStatusEvidence = {
+    targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
+    ...(conflict === undefined ? {} : { conflict }),
+  };
+  const result = { overlap, mergeStatus, ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,

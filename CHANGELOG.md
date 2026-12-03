@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Evidence-led status heading** (flyingrobots/footprint#126). The human report opens with
+  the first supported observation, lists the remainder in priority order, and states the scope
+  of the added-line comparison and unavailable evidence.
+
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.
 

@@ -276,7 +276,7 @@ describe("render with and without graft", () => {
     });
     expect(out).toContain("1 file labelled `structural`");
     expect(out).toContain("2 added, 0 removed, 0 changed symbols");
-    expect(out).not.toContain("unavailable");
+    expect(out).not.toContain("Structural analysis unavailable");
   });
 
   test("surfaces breaking changes in the gut check", () => {
@@ -301,6 +301,15 @@ describe("human status headings (#126)", () => {
     const opening = report.split("## Evidence")[0];
     expect(opening).toContain("removed export parseInput");
     expect(opening).toContain("**Also found** · 🐘 Extra large · 😱 No test files changed");
+  });
+
+  test("renders the symbol and reason from Graft’s recorded breaking-change result", () => {
+    const fixture = readFileSync(join(import.meta.dir, "fixtures", "graft.struct_review.history_signature.json"), "utf8");
+    const review = parseStructuralReview(fixture);
+    const changes = [{ path: "src/render.ts", added: 1, removed: 1, binary: false }];
+    const report = render(compose(changes), changes, "base...head", review);
+    expect(report).toStartWith("# Footprint\n\n## 💥 Breaking changes\n");
+    expect(report.split("## Evidence")[0]).toContain("render (signature changed)");
   });
 
   test("opens with Extra large at forty changed test files", () => {
