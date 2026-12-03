@@ -354,6 +354,10 @@ overlap, and the `digest` is what moves when they do.
 
 The JSON Lines result order follows evaluation. The Markdown report follows reading order and numbers its captions across the assembled report. Receipt fragments number captions within each result.
 
+### Draft badge attribution
+
+The Draft badge uses an exact head match from the latest GitHub listing. If the evaluated range identifies a branch in that repository, the matching PR must also agree with that branch or its configured upstream. A detached checkout can still use an unambiguous exact head match.
+
 ### Sources in the human report
 
 The folded Sources appendix pairs each displayed caption with the command or computation behind
