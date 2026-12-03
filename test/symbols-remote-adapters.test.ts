@@ -1,7 +1,7 @@
 // Real Git and gh transport contracts for the remote symbol-overlap logic.
 import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -47,39 +47,42 @@ const standIn: Outliner = async (content) => spansOf(content);
 
 type Answers = Record<string, { out?: string; err?: string; code?: number; sleep?: number }>;
 
-/**
- * A stand-in `gh` (a Node script): `api` answers from the table keyed by its path argument, and
- * every call's arguments are appended to calls.log. With `lists`, it also serves `pr list` and
- * `pr diff --name-only`. A path with no answer is a 404, as a commit GitHub does not have is.
- */
+/** A real subprocess serving canned GitHub answers and logging its exact argument bytes. */
 function fakeGh(answers: Answers, lists?: { rows: object[]; files: Record<number, string[]> }): { gh: string; calls: () => string[][] } {
   const dir = scratch("gh-");
-  writeFileSync(join(dir, "answers.json"), JSON.stringify(answers));
-  writeFileSync(join(dir, "lists.json"), JSON.stringify(lists ?? null));
   const gh = join(dir, "gh");
-  writeFileSync(gh, [
-    `#!${process.execPath}`,
-    'import { appendFileSync, readFileSync } from "node:fs";',
-    'import { join } from "node:path";',
-    `const D = ${JSON.stringify(dir)};`,
-    "const a = process.argv.slice(2);",
-    'appendFileSync(join(D, "calls.log"), JSON.stringify(a) + "\\n");',
-    'const lists = JSON.parse(readFileSync(join(D, "lists.json"), "utf8"));',
-    'if (a[0] === "pr" && a[1] === "list" && lists) { console.log(JSON.stringify(lists.rows)); process.exit(0); }',
-    'if (a[0] === "pr" && a[1] === "diff" && lists) { console.log((lists.files[a[2]] ?? []).join("\\n")); process.exit(0); }',
-    'if (a[0] === "api") {',
-    "  const hit = JSON.parse(readFileSync(join(D, \"answers.json\"), \"utf8\"))[a[a.length - 1]];",
-    '  if (!hit) { process.stderr.write("gh: Not Found (HTTP 404)\\n"); process.exit(1); }',
-    "  if (hit.sleep) await new Promise((r) => setTimeout(r, hit.sleep));",
-    "  if (hit.err) process.stderr.write(hit.err + \"\\n\");",
-    "  if (hit.out !== undefined) await new Promise((r) => process.stdout.write(hit.out, r));",
-    "  process.exit(hit.code ?? 0);",
-    "}",
-    'process.stderr.write("unexpected gh " + a.join(" ") + "\\n");',
-    "process.exit(1);",
-  ].join("\n"));
-  chmodSync(gh, 0o755);
-  return { gh, calls: () => { try { return readFileSync(join(dir, "calls.log"), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as string[]); } catch { return []; } } };
+  const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+  const script = ["#!/bin/sh", "set -e", `printf '%s\\0' "$@" > ${quote(join(dir, "call-"))}"$$"`];
+  if (lists !== undefined) {
+    const rows = join(dir, "rows.json");
+    writeFileSync(rows, JSON.stringify(lists.rows));
+    script.push('case "$1 $2" in', `  "pr list") exec /bin/cat ${quote(rows)} ;;`, '  "pr diff") case "$3" in');
+    for (const [number, files] of Object.entries(lists.files)) {
+      const output = join(dir, `pr-${number}.txt`);
+      writeFileSync(output, files.join("\n") + "\n");
+      script.push(`    ${quote(number)}) exec /bin/cat ${quote(output)} ;;`);
+    }
+    script.push("    *) exit 0 ;;", "  esac ;;", "esac");
+  }
+  script.push('if [ "$1" != api ]; then exit 1; fi', "for endpoint; do :; done", 'case "$endpoint" in');
+  for (const [i, [endpoint, response]] of Object.entries(answers).entries()) {
+    script.push(`  ${quote(endpoint)})`);
+    if (response.sleep !== undefined) script.push(`    /bin/sleep ${response.sleep / 1000}`);
+    if (response.err !== undefined) script.push(`    printf '%s\\n' ${quote(response.err)} >&2`);
+    if (response.out !== undefined) {
+      const output = join(dir, `response-${i}`);
+      writeFileSync(output, response.out);
+      script.push(`    /bin/cat ${quote(output)}`);
+    }
+    script.push(`    exit ${response.code ?? 0} ;;`);
+  }
+  script.push("  *) printf '%s\\n' 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;", "esac");
+  writeFileSync(gh, script.join("\n") + "\n", { mode: 0o755 });
+  return {
+    gh,
+    calls: () => readdirSync(dir).filter((file) => file.startsWith("call-")).map((file) =>
+      readFileSync(join(dir, file), "utf8").split("\0").slice(0, -1)),
+  };
 }
 
 const RAW = ["-H", "Accept: application/vnd.github.raw"];
@@ -145,6 +148,31 @@ describe("GitHub transport for symbol overlap", () => {
       expect(path).toMatch(/^repos\/\{owner\}\/\{repo\}\/(compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}|contents\/lib\.ts\?ref=[0-9a-f]{40})$/);
       expect(c.slice(1, -1)).toEqual(path.includes("/contents/") ? RAW : []);
     }
+  });
+
+  test("the real API reader caches the pinned merge-base content across both pull requests", async () => {
+    const moved = "1".repeat(40);
+    const w = await world({ a: alphaBody, b: betaBody });
+    const answers = { ...w.answers };
+    for (const head of Object.values(w.heads)) {
+      answers[comparePath(moved, head)] = answers[comparePath(w.main, head)]!;
+      delete answers[comparePath(w.main, head)];
+    }
+    const g = fakeGh(answers);
+    const result = await run(w, [pr(1, w.heads.a!, moved), pr(2, w.heads.b!, moved)], g.gh);
+    expect(file0(result)).toMatchObject({ level: "symbol-disjoint" });
+    const endpoints = g.calls().map((args) => args.at(-1)!);
+    expect(endpoints.filter((endpoint) => endpoint === contentsPath(w.main, "lib.ts"))).toHaveLength(1);
+    expect(endpoints.some((endpoint) => endpoint.includes(`ref=${moved}`))).toBe(false);
+  });
+
+  test("the real API reader stops after its configured call budget", async () => {
+    const w = await world({ a: alphaBody, b: betaBody });
+    const g = fakeGh(w.answers);
+    const result = await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], g.gh, { budget: 1 });
+    expect(file0(result)).toMatchObject({ level: "undetermined", code: "gh.budget_spent" });
+    expect(g.calls()).toHaveLength(1);
+    expect(result.symbols.analysis).toMatchObject({ remoteCalls: 1, remoteBudget: 1 });
   });
 
   test("a rate limit is gh.rate_limited, and once hit no further call is made", async () => {

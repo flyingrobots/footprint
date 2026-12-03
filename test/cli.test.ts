@@ -676,6 +676,19 @@ describe("workspace package call-site grouping (#138)", () => {
 });
 
 describe("the CLI speaks the Parley output protocol", () => {
+  test("comment startup emits gh.not_found when gh is absent from PATH", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "comment-without-gh-"));
+    const path = join(dir, "report.md");
+    writeFileSync(path, "# Footprint\n\nA saved report.\n");
+    const tools = join(dir, "bin");
+    mkdirSync(tools);
+    const { status, stderr } = await cli([
+      "comment", "7", "--report", path, "--change", "First report", "--reason", "Review",
+    ], dir, { PATH: tools, FOOTPRINT_GH: "" });
+    expect(status).toBe(2);
+    expect(validateAll(stderr, "stderr").find((line) => line.event === "error")?.code).toBe("gh.not_found");
+  });
+
   test("report provenance uses the pinned head for two-dot and three-dot ranges", async () => {
     const head = Bun.spawnSync(["git", "rev-parse", "signature"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
     const digestBefore = await shared([RANGE]);

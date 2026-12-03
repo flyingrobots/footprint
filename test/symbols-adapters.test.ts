@@ -123,7 +123,7 @@ describe("Git and graft symbol overlap contract", () => {
     // A graft that never answers: the call is killed at the timeout and the file degrades.
     const bin = scratch("slow-");
     const slow = join(bin, "graft");
-    writeFileSync(slow, "#!/bin/sh\nsleep 100000\n");
+    writeFileSync(slow, "#!/bin/sh\n/bin/sleep 100000\n");
     chmodSync(slow, 0o755);
     const slowOutliner = graftOutliner(slow, { timeoutMs: 300 });
     const t = await analysed(dir, [pull(1, heads.a!, ["lib.ts"], main), pull(2, heads.b!, ["lib.ts"], main)], { outliner: slowOutliner }).finally(() => slowOutliner.dispose());
@@ -299,7 +299,7 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     const held = join(bin, "graft");
     // Exits at once, but a background child keeps stdout and stderr open and never exits: a
     // deadline that waited only for the exit would hang here, not pass.
-    writeFileSync(held, "#!/bin/sh\n(sleep 100000) &\necho '{}'\nexit 0\n");
+    writeFileSync(held, "#!/bin/sh\n(/bin/sleep 100000) &\necho '{}'\nexit 0\n");
     chmodSync(held, 0o755);
     const outliner = graftOutliner(held, { timeoutMs: 500 });
     try {
