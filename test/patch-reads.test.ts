@@ -1,8 +1,9 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitPatchReads } from "../src/adapters/git/patch-reads.ts";
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 
 setDefaultTimeout(0);
@@ -57,7 +58,7 @@ test("a missing object or byte cap yields unavailable patch evidence", async () 
   }
 });
 
-test("a shallow boundary is unavailable commit history even when its endpoint objects are present", async () => {
+test("a shallow boundary preserves readable commit ranges and marks only the boundary unavailable", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "footprint-shallow-patch-"));
   const clone = join(scratch, "clone");
   try {
@@ -78,8 +79,49 @@ test("a shallow boundary is unavailable commit history even when its endpoint ob
       cwd: clone,
     });
     expect(fetched.exitCode, fetched.stderr.toString()).toBe(0);
+    expect(await gitReadQueries(clone, { originalHistory: true }).mergeBase(main, newer)).toBeNull();
     expect(await reads.patchId(main, newer)).toMatch(/^[0-9a-f]{40}$/);
-    expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({ code: "git.patch_history_shallow" });
+    expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({
+      entries: [
+        { commit: newer, parent: boundary },
+        { commit: boundary, unavailable: { code: "git.patch_history_shallow" } },
+      ],
+      limited: false,
+    });
+
+    const fixtureGit = (args: readonly string[]) => {
+      const result = Bun.spawnSync(["git", "-c", "user.name=Footprint tests", "-c", "user.email=fixture@example.test", ...args], { cwd: clone });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return result.stdout.toString().trim();
+    };
+    const tree = fixtureGit(["rev-parse", `${newer}^{tree}`]);
+    const root = fixtureGit(["commit-tree", tree, "-m", "An independent root"]);
+    const joined = fixtureGit(["commit-tree", tree, "-p", newer, "-p", root, "-m", "Join both histories"]);
+    expect(await reads.patchId(null, root)).toMatch(/^[0-9a-f]{40}$/);
+    expect(await reads.commitRanges({ base: boundary, head: joined }, 6)).toMatchObject({
+      entries: expect.arrayContaining([{ parent: null, commit: root }]),
+      limited: false,
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("local grafts do not rewrite commit patch ancestry", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "footprint-patch-graft-"));
+  try {
+    const { main, heads } = await importHistory(scratch, { "text": "old\n" }, {
+      changed: { files: { "text": "new\n" } },
+    });
+    const changed = heads.changed;
+    if (changed === undefined) throw new Error("Fixture commit was not created");
+    writeFileSync(join(scratch, ".git", "info", "grafts"), changed + "\n");
+    const revision = Bun.spawnSync(["git", "rev-list", "--parents", `${main}..${changed}`], { cwd: scratch });
+    expect(revision.exitCode, revision.stderr.toString()).toBe(0);
+    expect(revision.stdout.toString().trim()).toBe(changed);
+    expect(await gitPatchReads(scratch, 1024 * 1024).commitRanges({ base: main, head: changed }, 3)).toEqual({
+      entries: [{ commit: changed, parent: main }], limited: false,
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

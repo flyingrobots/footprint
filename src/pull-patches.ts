@@ -50,8 +50,14 @@ async function patchEvidence(reads: PatchGitPort, range: PatchRange, limit: numb
   const complete = await reads.patchId(range.base, range.head);
   if ("code" in history) return { range, commits: history, complete };
   const entries: { commit: string; patch: Awaited<ReturnType<PatchGitPort["patchId"]>> }[] = [];
-  for (const { parent, commit } of history.entries) {
-    entries.push({ commit, patch: parent === range.base && commit === range.head ? complete : await reads.patchId(parent, commit) });
+  for (const entry of history.entries) {
+    if ("unavailable" in entry) {
+      entries.push({ commit: entry.commit, patch: entry.unavailable });
+      continue;
+    }
+    const { commit, parent } = entry;
+    const patch = parent === range.base && commit === range.head ? complete : await reads.patchId(parent, commit);
+    entries.push({ commit, patch });
   }
   return { range, commits: { entries, limited: history.limited }, complete };
 }
