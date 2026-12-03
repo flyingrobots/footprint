@@ -13,6 +13,8 @@ import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parse
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
 import { showObservedHead } from "../src/report-freshness.ts";
+import { compose } from "../src/footprint.ts";
+import { compositionSections } from "../src/render.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -444,6 +446,28 @@ test("a stale evaluation cannot replace a report of the live head", async () => 
   expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
+});
+
+test("the managed publisher accepts a full status opening with evaluation identity", async () => {
+  const w = world([], "github-actions[bot]");
+  const time = "2026-12-02T08:07:06.123Z";
+  const changes = [{ path: "src/example.ts", added: 1, removed: 0, binary: false }];
+  const review = { files: [], breakingChanges: ["removed exported function"] };
+  const opening = compositionSections(
+    compose(changes), changes, "base..head", review,
+    undefined, undefined, undefined, undefined, undefined, undefined, { head: HEAD, evaluatedAt: time },
+  ).opening;
+  // Parley's deferred human rendering places one blank before the report for each previous result.
+  const envelope = "\n".repeat(7) + opening + `\n\n<!-- footprint:publication/1: ${"e".repeat(64)} 10 1 0 -->\n`;
+  writeFileSync(w.report, envelope);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.stderr).toBe("");
+  expect(run.status).toBe(0);
+  const published = w.state().comments[0]?.body;
+  expect(published).toContain("## 💥 Breaking changes");
+  expect(published).toContain("**Also found** · 😱 No test files changed");
+  expect(published).toContain("Test results and target mergeability were unavailable.");
+  expect(published).toContain(`Evaluated head \`${HEAD}\` · \`${time}\``);
 });
 
 test("a delayed managed run cannot replace a later publication generation", async () => {

@@ -161,6 +161,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- **Managed evaluation identity** (flyingrobots/footprint#221). Status reports keep the evaluated
+  head and timestamp in the preamble read by the publisher.
+
 - **A stalled graft no longer holds the run** (flyingrobots/footprint#100). `graft struct review`
   and `graft struct exports` were awaited with no limit, and one review call was seen to take
   969743 ms, failing an unrelated test by timeout. Each now runs under its own 60-second deadline
