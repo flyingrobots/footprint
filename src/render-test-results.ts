@@ -77,7 +77,7 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
     const line = "\n" + limitationLine(limitation);
     if (markdown.length + line.length + omitted.length > budget) {
       truncated = true;
-      break;
+      continue;
     }
     markdown += line;
   }
@@ -89,7 +89,7 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
     const line = (added ? "" : table) + "\n" + testRow(row);
     if (markdown.length + line.length + omitted.length > budget) {
       truncated = true;
-      break;
+      continue;
     }
     markdown += line;
     added = true;

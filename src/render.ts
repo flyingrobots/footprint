@@ -235,10 +235,14 @@ function reportStatuses(
     });
   }
   if (tests?.passedToFailed !== undefined) {
-    const { name, baseCommit, headCommit } = tests.passedToFailed;
+    const { names, baseCommit, headCommit } = tests.passedToFailed;
+    const example = names.map((name) => noMentions(codeSpan(name))).reduce<string | undefined>(
+      (shortest, name) => name.length <= 160 && (shortest === undefined || name.length < shortest.length) ? name : shortest,
+      undefined,
+    );
     observations.push({
       heading: "💔 Breaks tests",
-      explanation: `CI reports that ${codeSpan(name)} passed at the evaluated base ${codeSpan(baseCommit)} and failed at the evaluated head ${codeSpan(headCommit)}. See CI test results for the test context.`,
+      explanation: `CI reports that ${example ?? "at least one test"} passed at the evaluated base ${codeSpan(baseCommit)} and failed at the evaluated head ${codeSpan(headCommit)}. See CI test results for the test context.`,
     });
   }
   const breaking = (review?.breakingDescriptions ?? review?.breakingChanges)?.find((change) => change.trim() !== "");

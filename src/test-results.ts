@@ -23,7 +23,7 @@ interface TestObservation {
 export interface TestStatusEvidence {
   readonly availability: "available" | "partial" | "unavailable" | "pending";
   readonly passedToFailed?: {
-    readonly name: string;
+    readonly names: readonly string[];
     readonly baseCommit: string;
     readonly headCommit: string;
   };
@@ -34,10 +34,10 @@ export function testStatusEvidence(measurement: TestComparisonResult): TestStatu
   if (paired.length === 0) return { availability: "unavailable" };
   const availability = paired.length < measurement.comparisons.length || measurement.limitations.length > 0
     ? "partial" : "available";
-  const failure = paired.find(({ outcome }) => outcome === "passed-to-failed");
+  const failingNames = paired.filter(({ outcome }) => outcome === "passed-to-failed").map(({ name }) => name);
   const { base, head } = measurement.request;
-  return failure && base && head
-    ? { availability, passedToFailed: { name: failure.name, baseCommit: base, headCommit: head } }
+  return failingNames.length > 0 && base && head
+    ? { availability, passedToFailed: { names: failingNames, baseCommit: base, headCommit: head } }
     : { availability };
 }
 

@@ -433,7 +433,7 @@ describe("human status headings (#126)", () => {
     const view = compositionSections(
       composition, changes, "base..head", { files: [], breakingChanges: ["removed exported function"] },
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, { targetMeasured: true },
-      { availability: "available", passedToFailed: { name: "parses the fixture", baseCommit, headCommit } },
+      { availability: "available", passedToFailed: { names: ["parses the fixture"], baseCommit, headCommit } },
     );
     expect(view.opening).toStartWith("# Footprint\n\n## 💔 Breaks tests");
     expect(view.opening).toContain(`CI reports that \`parses the fixture\` passed at the evaluated base \`${baseCommit}\` and failed at the evaluated head \`${headCommit}\`.`);
