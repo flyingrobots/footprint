@@ -56,7 +56,9 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 
 Footprint checks decoded strings in selected before-side JSON and YAML snapshots and their
 existing key paths against the shared credential shapes. For text selected through a YAML alias,
-it checks exact decoded strings also present in the same file at the comparison base. Matched text is withheld in emitted
+it checks exact decoded strings also present in the same file at the comparison base. When an
+alias changes targets, this includes a newly selected final path segment that was a mapping key
+in that base file. Matched text is withheld in emitted
 evidence and receipts. If different keys would get the same placeholder in a mapping, numbered
 placeholders preserve each associated value and any original key using that spelling. The human
 report marks the affected configuration location. The independent credential result and its

@@ -171,7 +171,7 @@ function readYaml(text: string, line: (offset: number) => number, alternate = fa
         if (keySpan !== undefined) references.push(keySpan);
         const anchor = target.srcToken === undefined ? undefined : anchorLines.get(target.srcToken.offset);
         if (anchor !== undefined) references.push({ start: anchor, end: anchor });
-        return convert(target, undefined, references);
+        return { ...convert(target, undefined, references), aliasTarget: node.source };
       }
       if (isScalar(node)) return scalar(node.value, span, node.source?.replaceAll("_", ""));
       if (isSeq(node)) {

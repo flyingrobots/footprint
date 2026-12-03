@@ -12,9 +12,9 @@ import { runCli, type CliHooks } from "../src/adapters/output.ts";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, commentCommand, parseChangelog, rowLine, type PullComment } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
-import { showObservedHead } from "../src/report-freshness.ts";
+import { readEvaluation, showObservedHead } from "../src/report-freshness.ts";
 import { compose } from "../src/footprint.ts";
-import { compositionSections } from "../src/render.ts";
+import { compositionSections, gutCheck } from "../src/render.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { memoryGh } from "./fakes/gh.ts";
@@ -501,6 +501,16 @@ test("a stale evaluation cannot replace a report of the live head", async () => 
   expect(writes(w.state())).toHaveLength(0);
 });
 
+test("leading blank lines do not turn an indented example into report metadata", () => {
+  const evaluatedAt = "2026-12-02T08:07:06.123Z";
+  const identity = "Evaluated head `" + HEAD + "` · `" + evaluatedAt + "`";
+  const preamble = "\r\n \t\r\n".repeat(9);
+  expect(readEvaluation(preamble + identity)).toEqual({ head: HEAD, evaluatedAt });
+  expect(readEvaluation("    " + identity)).toBeUndefined();
+  expect(readEvaluation(preamble + "    " + identity)).toBeUndefined();
+  expect(readEvaluation(preamble + "\t" + identity)).toBeUndefined();
+});
+
 test("the managed publisher accepts a full status opening with evaluation identity", async () => {
   const w = world([], "github-actions[bot]");
   const time = "2026-12-02T08:07:06.123Z";
@@ -521,6 +531,60 @@ test("the managed publisher accepts a full status opening with evaluation identi
   expect(published).toContain("**Also found** · 😱 No test files changed");
   expect(published).toContain("Test results and target mergeability were unavailable.");
   expect(published).toContain(`Evaluated head \`${HEAD}\` · \`${time}\``);
+});
+
+test("a withheld evaluation head retains its timestamp through rendering and managed publishing", async () => {
+  const w = world([], "github-actions[bot]");
+  const evaluatedAt = "2026-12-02T08:07:06.123Z";
+  const files = [{ path: "src/example.ts", added: 1, removed: 0, binary: false }];
+  const composition = compose(files);
+  const placements = { baseCommit: NEXT_HEAD, headCommit: HEAD, files: [] };
+  const sections = compositionSections(
+    composition, files, "base..head", null,
+    undefined, undefined, undefined, undefined, undefined, undefined, { head: HEAD, evaluatedAt },
+  );
+  const emptyMeasure = { status: "available", added: 0, removed: 0, files: [] } as const;
+  const reports = [];
+  for (const match of [false, true]) {
+    let stdout = "";
+    const status = await runCli(["base..head", "--human"], {
+      async footprint({ out }) {
+        out.result({
+          kind: "composition", range: "base..head", composition, gut: gutCheck(composition), review: null,
+          hunkPlacements: { ...placements, outlineBudget: 0, outlinesRun: 0 },
+          markdownPlacements: placements, configPlacements: placements,
+          testDeclarations: { added: [], removed: [], unavailable: [] },
+          containment: {
+            targetRef: "base", targetCommit: NEXT_HEAD, comparedRange: null, status: "no_changes",
+            containedFiles: [], unavailableFiles: [], mergedPullRequests: [],
+            addedLines: { status: "no_additions", matchedPaths: [], unavailablePaths: [], introducingPullRequests: [] },
+          },
+          moves: { ...emptyMeasure, unmeasured: [] }, whitespace: emptyMeasure, files, sections,
+        });
+      },
+      async board() { throw new Error("Unexpected board command"); },
+      async comment() { throw new Error("Unexpected command"); },
+    }, {
+      cwd: w.dir, env: { XDG_STATE_HOME: join(w.dir, "receipts") }, history: null,
+      stdout: { write: (line) => { stdout += line; } },
+      inputs: () => [], resolved: async () => ({ command: "footprint" }),
+      async prepareCredentials(_args, _cwd, detector) {
+        if (match) expect(detector.onAddedLine("Bearer " + HEAD)).toEqual(["http.bearer_token"]);
+      },
+    });
+    expect(status).toBe(0);
+    reports.push(stdout);
+  }
+  const [ordinary, withheld] = reports;
+  expect(readEvaluation(ordinary ?? "")).toEqual({ head: HEAD, evaluatedAt });
+  expect(withheld?.split("\n")).toContain(`Evaluated head unavailable · \`${evaluatedAt}\``);
+  expect(readEvaluation(withheld ?? "")).toEqual({ head: null, evaluatedAt });
+  expect(withheld?.includes(HEAD)).toBe(false);
+  expect(decodeSummary(withheld ?? "")?.subject).toBeNull();
+
+  w.writeReport(withheld + `\n\n<!-- footprint:publication/1: ${"e".repeat(64)} 10 1 0 -->\n`);
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  expect(readEvaluation(w.state().comments[0]?.body ?? "")).toEqual({ head: null, evaluatedAt });
 });
 
 test("a delayed managed run cannot replace a later publication generation", async () => {

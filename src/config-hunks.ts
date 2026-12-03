@@ -60,6 +60,7 @@ interface PositionedEdit {
   readonly path: ConfigPath;
   readonly before: ConfigNode | undefined;
   readonly after: ConfigNode | undefined;
+  readonly retargetedAlias: boolean;
 }
 
 const DEPENDENCY_SECTIONS = new Map<string, ReadonlySet<string>>([
@@ -105,19 +106,21 @@ function snapshot(node: ConfigNode | undefined): ValueSnapshot {
 function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined): readonly PositionedEdit[] {
   const edits: PositionedEdit[] = [];
 
-  function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath): void {
+  function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath, retargeted = false): void {
+    const retargetedAlias = retargeted || (old?.aliasTarget !== undefined && next?.aliasTarget !== undefined &&
+      old.aliasTarget !== next.aliasTarget);
     if (old?.kind === "object" && next?.kind === "object") {
       const keys = new Set([...old.entries.keys(), ...next.entries.keys()]);
       for (const identity of keys) {
         const before = old.entries.get(identity);
         const after = next.entries.get(identity);
         const entry = before ?? after;
-        if (entry !== undefined) compare(before?.node, after?.node, [...path, pathKey(entry.key)]);
+        if (entry !== undefined) compare(before?.node, after?.node, [...path, pathKey(entry.key)], retargetedAlias);
       }
       return;
     }
     if (old?.kind === "array" && next?.kind === "array" && old.items.length === next.items.length) {
-      for (let index = 0; index < old.items.length; index += 1) compare(old.items[index], next.items[index], [...path, index]);
+      for (let index = 0; index < old.items.length; index += 1) compare(old.items[index], next.items[index], [...path, index], retargetedAlias);
       return;
     }
     if (path.length === 0 && (old === undefined || next === undefined)) {
@@ -136,7 +139,7 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
     if (old === undefined && next === undefined) return;
     if (old?.kind === "scalar" && next?.kind === "scalar" && old.value === next.value) return;
     if (old?.kind === "number" && next?.kind === "number" && old.decimal === next.decimal) return;
-    edits.push({ path, before: old, after: next });
+    edits.push({ path, before: old, after: next, retargetedAlias });
   }
 
   compare(before, after, []);
@@ -251,28 +254,32 @@ function directiveTouches(directive: DirectiveEdits | undefined, range: HunkRang
   return directive.paths.some((candidate) => candidate.startsWith(identity) || identity.startsWith(candidate));
 }
 
-function visitConfigStrings(node: ConfigNode, visit: (value: string, viaAlias: boolean) => void): void {
-  if (node.kind === "scalar" && typeof node.value === "string") visit(node.value, node.aliasSpans !== undefined);
+function visitConfigStrings(node: ConfigNode, visit: (value: string, viaAlias: boolean, source: "key" | "value") => void): void {
+  if (node.kind === "scalar" && typeof node.value === "string") visit(node.value, node.aliasSpans !== undefined, "value");
   if (node.kind === "array") node.items.forEach((child) => visitConfigStrings(child, visit));
   if (node.kind === "object") {
     for (const { key, node: child } of node.entries.values()) {
-      if (typeof key === "string") visit(key, child.aliasSpans !== undefined);
+      if (typeof key === "string") visit(key, child.aliasSpans !== undefined, "key");
       visitConfigStrings(child, visit);
     }
   }
 }
 
 function captureHistoricalEdit(
-  edit: PositionedEdit, detector: Pick<CredentialDetector, "onHistoricalConfig">, inBase: (value: string) => boolean,
+  edit: PositionedEdit, detector: Pick<CredentialDetector, "onHistoricalConfig">, inBase: (value: string, source?: "key") => boolean,
 ): boolean {
   let matched = false;
   function capture(value: string) {
     if (detector.onHistoricalConfig(value)) matched = true;
   }
-  // A newly added leaf can still name an existing parent. The path to an added
-  // subtree stops at the first absent key, so its final segment is the new one.
+  // A newly added leaf can still name an existing parent. A retargeted alias
+  // can also select a base key as the final segment of the added path.
   const historicalPath = edit.before === undefined ? edit.path.slice(0, -1) : edit.path;
   for (const part of historicalPath) if (typeof part === "string") capture(part);
+  const finalKey = edit.path.at(-1);
+  if (edit.before === undefined && edit.retargetedAlias && typeof finalKey === "string" && inBase(finalKey, "key")) {
+    capture(finalKey);
+  }
   if (edit.before !== undefined) visitConfigStrings(edit.before, capture);
   // An alias can select historical text on a line whose other content changed.
   // Confirm the decoded string against the pinned base document.
@@ -290,15 +297,19 @@ function parsedHunks(
   credentials?: Pick<CredentialDetector, "onHistoricalConfig">,
   baseDocument?: ConfigNode,
 ): readonly ConfigHunk[] {
-  let baseStrings: Set<string> | undefined;
-  function inBase(value: string): boolean {
+  let baseText: { strings: Set<string>; keys: Set<string> } | undefined;
+  function inBase(value: string, source?: "key"): boolean {
     if (baseDocument === undefined) return false;
-    if (baseStrings === undefined) {
+    if (baseText === undefined) {
       const strings = new Set<string>();
-      visitConfigStrings(baseDocument, (text) => strings.add(text));
-      baseStrings = strings;
+      const keys = new Set<string>();
+      visitConfigStrings(baseDocument, (text, _viaAlias, origin) => {
+        strings.add(text);
+        if (origin === "key") keys.add(text);
+      });
+      baseText = { strings, keys };
     }
-    return baseStrings.has(value);
+    return (source === "key" ? baseText.keys : baseText.strings).has(value);
   }
   return hunks.map((hunk) => ({
     ...hunk,

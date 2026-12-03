@@ -31,6 +31,7 @@ import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
 import type { CredentialEvidence } from "../credential-evidence.ts";
 import type { CredentialDetector } from "../ports/credentials.ts";
+import { readEvaluation, renderEvaluation } from "../report-freshness.ts";
 import { credentialBoundary } from "./credentials.ts";
 import type { PersistedFormats } from "../persisted-formats.ts";
 import type { PullContacts } from "../pull-contacts.ts";
@@ -885,7 +886,11 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         subject: visibleId(human.summary.subject), base: visibleId(human.summary.base),
         target: visibleId(human.summary.target), receipt: visibleId(human.summary.receipt),
       });
-      const report = numberCaptions([opening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.testResults, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const evaluation = boundary.hasMatches() ? readEvaluation(opening) : undefined;
+      const visibleOpening = evaluation?.head != null && visibleId(evaluation.head) === null
+        ? opening.replace(renderEvaluation(evaluation), renderEvaluation({ ...evaluation, head: null }))
+        : opening;
+      const report = numberCaptions([visibleOpening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.testResults, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });

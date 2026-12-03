@@ -429,6 +429,69 @@ describe("historical configuration credentials (#224)", () => {
   });
 });
 
+test("withholds a historical mapping key newly selected by a retargeted alias (#246)", async () => {
+  const dir = mkdtempSync(join(OUTLINE_SCRATCH, "retargeted-alias-key-"));
+  const hiddenKey = "ghp_" + "K".repeat(36);
+  function git(...args: string[]) {
+    const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+    expect(run.exitCode).toBe(0);
+  }
+  git("init", "-q", "-b", "main");
+  const anchorLines = [
+    "first: &first",
+    "  retired: old",
+    "  mode: before",
+    "second: &second",
+    `  "${hiddenKey}": visible value`,
+    "  ordinary: retain it",
+    "  mode: after",
+  ];
+  for (const [alias, message] of [["first", "before alias"], ["second", "retarget alias"]] as const) {
+    writeFileSync(join(dir, "selection.yaml"), [...anchorLines, `selected: *${alias}`, ""].join("\n"));
+    git("add", "selection.yaml");
+    git("commit", "-qm", message);
+  }
+
+  const args = ["HEAD^..HEAD", "--target", "HEAD^", "--no-fetch"];
+  const wire = await cli(args, dir);
+  const human = await cli([...args, "--human"], dir);
+  expect(wire.status).toBe(0);
+  expect(human.status).toBe(0);
+  const output = validateAll(wire.stdout, "stdout");
+  const receipt = receiptOf(output);
+  const bundle = resultsInBundle(receipt, receiptPathOf(output));
+  expect((wire.stdout + wire.stderr).includes(hiddenKey), "wire contains historical key").toBe(false);
+  expect(human.stdout.includes(hiddenKey), "human report contains historical key").toBe(false);
+  expect(JSON.stringify([receipt, bundle]).includes(hiddenKey), "receipt contains historical key").toBe(false);
+
+  const composition = output.find(({ _schema }) => _schema.id === "footprint.composition");
+  const recorded = bundle.find(({ _schema }) => _schema.id === "footprint.composition");
+  const credentials = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+  expect(credentials?.findings).toEqual([]);
+  expect(credentials?.scanned_lines).toBe(1);
+  expect(recorded?.config_placements).toEqual(composition?.config_placements);
+  expect(recorded?.digest).toBe(composition?.digest);
+  const locations = composition?.config_placements as { files: { path: string; hunks: { edits: unknown[] }[] }[] };
+  expect(locations.files).toMatchObject([{
+    path: "selection.yaml",
+    hunks: [{
+      base: { start: 8, count: 1 },
+      head: { start: 8, count: 1 },
+      edits: expect.arrayContaining([
+        { path: ["selected", "credential-withheld"], before: { kind: "absent" },
+          after: { kind: "value", value: "visible value" }, dependency_bump: false },
+        { path: ["selected", "ordinary"], before: { kind: "absent" },
+          after: { kind: "value", value: "retain it" }, dependency_bump: false },
+        { path: ["selected", "mode"], before: { kind: "value", value: "before" },
+          after: { kind: "value", value: "after" }, dependency_bump: false },
+      ]),
+    }],
+  }]);
+  expect(human.stdout).toContain("selection.yaml");
+  expect(human.stdout).toContain("historical credential-shaped text withheld");
+  expect(human.stdout).not.toContain("㊙️ Possible secret");
+});
+
 function captions(markdown: string): Map<string, number[]> {
   const found = new Map<string, number[]>();
   const lines = markdown.split("\n");
