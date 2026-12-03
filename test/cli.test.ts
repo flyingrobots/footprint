@@ -11,7 +11,6 @@ import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
-import { gitHunks } from "../src/adapters/git/hunks.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -1044,7 +1043,6 @@ describe("the CLI speaks the Parley output protocol", () => {
     writeFileSync(join(dir, "src/target.dat"), "\0decode\n");
     writeFileSync(join(dir, "target-note.txt"), "decode appears outside the invocation directory\n");
     const target = commit("add the signature and target-only recovery");
-    expect(await gitHunks(join(dir, "src")).targetCandidatePaths(target, ["decode"])).toContain("target-note.txt");
     git("update-ref", "refs/remotes/origin/main", target);
 
     git("switch", "-q", "candidate");
@@ -1066,6 +1064,10 @@ describe("the CLI speaks the Parley output protocol", () => {
         { file: "target-note.txt", line: 1 },
       ] }],
     });
+    const nested = await cli([`${base}..${candidate}`, "--target", "main", "--no-fetch"], join(dir, "src"));
+    expect(nested.status).toBe(0);
+    expect(validateAll(nested.stdout, "stdout").find((record) => record._schema.id === "footprint.blast_radius")?.target_identifier_matches)
+      .toEqual(blast?.target_identifier_matches);
     const receipts = receiptOf(records);
     const report = receipts.find((record) => record._schema.id === "footprint.blast_radius")?.markdown;
     expect(report).toContain(`https://github.com/example/footprint-fixture/blob/${target}/src/recovery.ts#L2`);
