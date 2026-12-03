@@ -87,9 +87,14 @@ export function matchMovedBlocks(
     return true;
   }
 
-  // The sides are scanned independently. Selecting one block fixes that side's boundary,
-  // so overlapping alignments do not color additional positions on the same side.
-  if (!measure(added, removed, "added") || !measure(removed, added, "removed")) return limitReached;
+  // Compare line text as Git's move detector does. The final LF is a separator,
+  // so a missing EOF LF has no effect. Preserve carriage returns and all other bytes.
+  const lineText = ({ path, lines }: ChangedBlock): ChangedBlock =>
+    ({ path, lines: lines.map((line) => line.endsWith("\n") ? line.slice(0, -1) : line) });
+  const oldBlocks = removed.map(lineText);
+  const newBlocks = added.map(lineText);
+  // The sides are counted independently. An accepted block fixes that side's boundary.
+  if (!measure(newBlocks, oldBlocks, "added") || !measure(oldBlocks, newBlocks, "removed")) return limitReached;
   return [...files.entries()].filter(([, counts]) => counts.added + counts.removed > 0).sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1)
     .map(([path, counts]) => ({ path, added: counts.added, removed: counts.removed, sources: counts.added === 0 ? [] : [...counts.sources].sort() }));
 }
@@ -108,7 +113,7 @@ const MAX_MOVE_LINES = 20_000;
 const MAX_MOVE_FILE_BYTES = 512 * 1024;
 
 function hunkBlocks(path: string, hunks: readonly DiffHunk[], text: string, side: "base" | "head"): readonly ChangedBlock[] | null {
-  // Keep LF and the missing final LF distinct. The adapter preserves each byte.
+  // Split into Git hunk positions without dropping a final unterminated line.
   const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const blocks: ChangedBlock[] = [];
   for (const hunk of hunks) {
