@@ -7,8 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
-- **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
-  the evaluated pull request in the stack and shows any proposed conflict waves separately.
+- **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
+  matched additions, removals and source paths within the existing diff totals.
 
 - **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
@@ -109,6 +109,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
   `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
   before.
+
+- **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
+  the evaluated pull request in the stack and shows any proposed conflict waves separately.
 
 ### Fixed
 

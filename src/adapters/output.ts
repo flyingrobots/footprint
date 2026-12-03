@@ -17,6 +17,7 @@ import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
+import type { MoveEvidence } from "../moved-blocks.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
@@ -35,7 +36,7 @@ import type { CommentOutcome, FootprintResult, OutputPort, Problem, StepDetail }
 const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(import.meta.dir, `../../schemas/${name}.schema.json`), "utf8"));
 
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
-export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.5.0" } as const;
+export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.6.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
 export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
@@ -132,6 +133,7 @@ export function compositionRecord(
   configPlacements: ConfigHunkPlacements,
   testDeclarations: TestDeclarations,
   containment: TargetContainment,
+  moves: MoveEvidence,
 ) {
   const semantic = {
     range, composition, gut_check: gut, structural: structuralOf(review),
@@ -139,6 +141,7 @@ export function compositionRecord(
     markdown_placements: markdownPlacementsPayload(markdownPlacements),
     config_placements: configPlacementsPayload(configPlacements),
     test_declarations: testDeclarations,
+    moved_blocks: moves,
     target_containment: {
       target_ref: containment.targetRef,
       target_commit: containment.targetCommit,
@@ -408,7 +411,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment), COMPOSITION_TYPE, {
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });
