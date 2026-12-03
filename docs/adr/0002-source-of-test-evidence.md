@@ -1,37 +1,30 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # Where Footprint gets test results
 
-Repository CI should choose and run the test command for each revision. Footprint would read
-machine-readable results for the exact base and head commits. CI would run pull request code on an
-isolated runner with scoped permissions and no secrets or writable resources shared with
-privileged jobs. Footprint would report missing or incomparable evidence when it cannot pair
-completed results for the same target and options. The proposal awaits the maintainer's decision
-in [#133](https://github.com/flyingrobots/footprint/issues/133).
+Repository CI owns test execution. Footprint consumes attributable, comparable CI results through a port. The decision is recorded here, and implementation belongs to [#134](https://github.com/flyingrobots/footprint/issues/134). The maintainer selected this option under [#133](https://github.com/flyingrobots/footprint/issues/133).
 
-## Evidence
+## Test evidence
 
-The Echo PR reports 31 passing tests for the focused grant-decoding invocation under the
-`trusted_runtime` feature. It lists nine inherited failures in the wider bounded-read invocation
-suite. These scopes differ, so a comparison needs the test target and feature flags as well as
-the commit ID. [Echo #1193](https://github.com/flyingrobots/echo/pull/1193)
+**Attribute the tested revision.** Record the repository, actual checked-out commit, CI run and job and attempt, and result source. Establish attribution from trusted provider metadata. A report’s self-declared SHA alone is insufficient. A synthetic merge revision is evidence for that revision.
 
-GitHub's Actions guidance explains how running pull request code in privileged workflows can
-expose credentials and repository write access. It recommends least privilege and isolation.
-[GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+**Compare compatible identities and contexts.** Pair the test target, suite or project, parameterized case, relevant options, and matrix dimensions. A display name alone cannot identify a test.
 
-## Options
+**Represent partial evidence.** Distinguish completed test failures from skipped tests, missing or unreadable artifacts, cancellations, setup failures, and absent shards. Preserve valid completed results and state the scope of any missing portion.
 
-- **Repository CI runs the tests and Footprint reads the results.** CI owns the command, runner
-  and isolation. Each result must identify its commit, target, options and completed test
-  outcomes. A missing base result or failed build leaves evidence unavailable for comparison.
-- **Footprint runs a command defined by trusted repository configuration.** Both revisions can
-  use the same command. Footprint must provision isolated runners, load the command from a
-  trusted revision and bound runtime. Repository build scripts, test helpers and dependencies
-  execute inside the runner.
-- **Footprint omits test comparisons.** Reviewers use their CI to distinguish a regression
-  from a failure already present at the base.
+**Retain attempts and retries.** Document which attempt is compared and retain retry outcomes. A failure followed by a pass must remain distinguishable from a consistent failure.
 
-The selected option determines the input to [#134](https://github.com/flyingrobots/footprint/issues/134).
+For 💔, report the observed comparison, for example “CI reports that this test passed at the evaluated base and failed at the evaluated head.” Causal or reproducibility claims need additional evidence.
+
+## Execution and publication
+
+Run pull request code in isolated repository CI with scoped permissions and no secrets or writable resources shared with privileged jobs. The process that publishes Footprint reads the evidence and stays separate from test execution. [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use)
+
+## Alternatives
+
+- **Footprint runs a command from trusted repository configuration.** This can supply paired runs on demand. It makes Footprint responsible for installation, toolchains, isolation, cleanup, limits, and execution failures.
+- **Footprint omits test comparisons.** This keeps the report independent of CI result formats. Reviewers would determine from CI whether failures are shared or changed.
+
+The Echo investigation illustrates why test context is part of attribution. The 31 passing tests came from a focused invocation with the trusted_runtime feature. The nine inherited failures came from a wider invocation. [Echo #1193](https://github.com/flyingrobots/echo/pull/1193)
