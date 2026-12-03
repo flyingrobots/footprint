@@ -26,7 +26,7 @@ function addedHeadLines(
   hunks: readonly DiffHunk[],
   expected: number,
 ): readonly { line: number; text: string }[] | null {
-  const lines = text.split("\n");
+  const lines = text.split(/\r?\n/);
   if (lines.at(-1) === "") lines.pop();
 
   const added: { line: number; text: string }[] = [];

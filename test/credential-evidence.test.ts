@@ -65,3 +65,19 @@ test("incomplete spans retain their scope and never repeat a matching path or ra
   expect(markdown).toContain("2 paths");
   expect(markdown).not.toContain(fixture);
 });
+
+test("passes the same text for LF and CRLF without changing head line numbers", async () => {
+  for (const separator of ["\n", "\r\n"]) {
+    const git: HunkGitPort = {
+      async diffHunks() {
+        return [{ base: { start: 1, count: 0 }, head: { start: 2, count: 1 } }];
+      },
+      async readFile() {
+        return ["ordinary", fixture, ""].join(separator);
+      },
+    };
+    const evidence = await measureCredentialEvidence(git, "base", "head", [change("added.txt")],
+      new Set(), (line) => line === fixture ? "fixture.detector" : null);
+    expect(evidence.findings).toEqual([{ path: "added.txt", line: 2, detector: "fixture.detector" }]);
+  }
+});
