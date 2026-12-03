@@ -204,6 +204,7 @@ The fourth line in the same run, after the blast radius: schema `footprint.overl
 | `linked_issues` | Issues linked by the evaluated and intersecting pull requests. Each entry gives the resolved repository, number, state, source pull requests and any declared `blocked_by` entries. Failed or bounded reads are explicit. |
 | `pull_timeline` | GitHub opening and merge times for intersecting pull requests, the saved evaluation time for open bars, stack parents, and any unavailable dates. |
 | `issue_mentions` | Open issue searches for changed paths and exported names. Each term reports GitHub's candidate count, verified issue matches and any search limitation. Common symbol terms report candidate counts. |
+| `pull_contacts` | GitHub authors and requested reviewers for intersecting PRs, alongside the declared CODEOWNERS of shared files at the pinned base. Missing evidence is shown explicitly. |
 | `overlap.available` | `false` when `gh` could not answer; the section is stated, never omitted |
 | `overlap.summary` | The plain statement, present in both cases: the counts, that there is no overlap, or the limitation |
 | `overlap.code`, `overlap.reason` | Only when `available: false`: the stable code and `gh`'s own message |

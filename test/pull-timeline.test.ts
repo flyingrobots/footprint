@@ -83,10 +83,10 @@ test("a lifetime read deduplicates intersecting work and records missing evidenc
   const ajv = new Ajv2020({ strict: false });
   addFormats(ajv);
   const validate = ajv.compile(OVERLAP_SCHEMA);
-  const record = overlapRecord("base..head", overlap, merged, undefined, undefined, result);
+  const record = overlapRecord("base..head", overlap, merged, undefined, undefined, undefined, result);
   expect(validate({ ...record, t: 1, seq: 1, run: "r", _schema: OVERLAP_TYPE })).toBe(true);
   expect(record.pull_timeline?.evaluated_at).toBe(evaluatedAt);
-  const markdown = numberCaptions(renderOverlap(overlap, 8192, merged, undefined, undefined, result), true);
+  const markdown = numberCaptions(renderOverlap(overlap, 8192, merged, undefined, undefined, undefined, result), true);
   expect(markdown).toContain("```mermaid\ngantt");
   expect(markdown).toContain("Usable dates were unavailable for #7");
   expect(markdown).toContain("| #9 | 2026-12-02T12:10:08.000Z | 2026-12-02T12:10:32.000Z |");
@@ -121,7 +121,7 @@ test("keeps a small measured timeline when other overlap sections are present", 
   const merged: MergedTarget = {
     status: "complete", mergeBase: null, targetCommit: null, targetRef: "main", targetBranch: null, repository: null, pullRequests: [],
   };
-  const report = renderOverlap(overlap, 8192, merged, linked, mentions, timeline);
+  const report = renderOverlap(overlap, 8192, merged, linked, mentions, { ownership: { status: "missing", base: null }, pulls: [] }, timeline);
   expect(report).toContain("after pr2");
   expect(report).toContain("#7 Config");
   expect(report).toContain("#9 Docs");

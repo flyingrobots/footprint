@@ -879,7 +879,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         base: { ref: branch, repo: { full_name: "example/project" } } };
     }
 
-    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean } = {}) {
+    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean; roles?: boolean } = {}) {
       const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
@@ -905,6 +905,26 @@ describe("the CLI speaks the Parley output protocol", () => {
             { out: JSON.stringify([association(options.missingIntegration ? null : repo.squash, 43)]) },
           [endpoint(repo.direct)]: { out: "[]" },
           [endpoint(repo.crowded)]: { out: JSON.stringify([association(repo.crowded, 44, "crowded")]) },
+          ...(options.roles ? {
+            "graphql:41": {
+              err: "gh: reviewer metadata unavailable",
+              code: 1,
+              out: JSON.stringify({
+                errors: [{ path: ["repository", "pullRequest", "reviewRequests"], message: "unavailable" }],
+                data: { repository: { pullRequest: {
+                  bodyHTML: "", author: { login: "historical-author" }, reviewRequests: null, closingIssuesReferences: null,
+                } } },
+              }),
+            },
+            "graphql:43": { out: JSON.stringify({ data: { repository: { pullRequest: {
+              bodyHTML: "", author: null,
+              reviewRequests: {
+                nodes: [{ requestedReviewer: { __typename: "EnterpriseTeam", combinedSlug: "enterprise/core" } }],
+                pageInfo: { hasNextPage: false },
+              },
+              closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+            } } } }) },
+          } : {}),
         },
       }));
       const run = await cli([`${repo.base}..${repo.head}`, "--target", options.target ?? "main", "--no-fetch"], repo.dir, { PATH: tools, FAKE_GH_STATE: state });
@@ -927,6 +947,18 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(markdown).toContain("#43");
       expect(markdown).toContain("#41");
       expect(markdown).not.toContain("#42");
+    });
+
+    test("retains measured pull roles when another metadata field is unavailable", async () => {
+      const { record, markdown } = await measure({ roles: true });
+      expect(record?.pull_contacts).toMatchObject({
+        pull_requests: [
+          { number: 41, relations: ["merged"], author: "historical-author", requested_reviewers: null },
+          { number: 43, relations: ["merged"], author: null, requested_reviewers: [{ kind: "team", name: "enterprise/core" }] },
+        ],
+      });
+      expect(markdown).toContain("`historical-author` | Unavailable");
+      expect(markdown).toContain("Unavailable | `enterprise/core` (team)");
     });
 
     test("states a rate limit and makes no further commit lookups", async () => {

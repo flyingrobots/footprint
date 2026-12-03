@@ -21,6 +21,7 @@ import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
+import type { PullContacts } from "../pull-contacts.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -161,7 +162,24 @@ export function landingRecord(range: string, landing: Landing) {
  * live state of the open pull requests, so — unlike the composition's — it moves when they move,
  * under the same `inv`.
  */
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, timeline?: PullTimeline) {
+function pullContactsPayload(contacts: PullContacts) {
+  const { ownership, pulls } = contacts;
+  return {
+    ownership: { status: ownership.status, base_commit: ownership.base,
+      ...(ownership.source === undefined ? {} : { source: ownership.source }),
+      ...(ownership.reason === undefined ? {} : { reason: ownership.reason }),
+    },
+    pull_requests: pulls.map(({ number, relations, author, requestedReviewers, reviewersTruncated, declaredOwners, unavailable }) => ({
+      number, relations, author: author === null ? null : noMentions(author),
+      requested_reviewers: requestedReviewers?.map(({ kind, name }) => ({ kind, name: noMentions(name) })) ?? null,
+      reviewers_truncated: reviewersTruncated,
+      declared_owners: declaredOwners.map(({ path, owners }) => ({ path, owners: owners.map(noMentions) })),
+      ...(unavailable === undefined ? {} : { unavailable }),
+    })),
+  };
+}
+
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -175,6 +193,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
     ...(merged.reason === undefined ? {} : { reason: { code: merged.reason.code, reason: merged.reason.reason } }),
   };
   const semantic = { range, overlap, merged_since_base: mergedSinceBase,
+    ...(contacts === undefined ? {} : { pull_contacts: pullContactsPayload(contacts) }),
     ...(linked === undefined ? {} : { linked_issues: {
       status: linked.status,
       issues: linked.issues.map(({ repository, number, state, blockedBy, pullRequests, unavailable }) => ({
@@ -404,7 +423,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.timeline), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;

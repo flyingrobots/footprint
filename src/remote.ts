@@ -21,6 +21,7 @@
 import type { Failure } from "./symbols.ts";
 import type { PullDates } from "./pull-timeline.ts";
 import type { IssueSearchPage, IssueSearchPort } from "./open-issue-mentions.ts";
+import type { PullRoleDetails } from "./pull-contacts.ts";
 
 /** At most this many `gh api` calls per run: a compare per pull request and a contents read per end of each shared file. */
 export const REMOTE_BUDGET = 32;
@@ -54,6 +55,7 @@ export interface PullIssueLinks {
   readonly dates?: PullDates;
   readonly closing: readonly IssueReference[];
   readonly truncated?: boolean;
+  readonly roles?: PullRoleDetails;
 }
 
 export interface LinkedIssueDetails {

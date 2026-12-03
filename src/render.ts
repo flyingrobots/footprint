@@ -16,6 +16,7 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import type { PullContacts } from "./pull-contacts.ts";
 import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
@@ -868,24 +869,28 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, timeline?: PullTimeline): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline): string {
   const timelineBudget = Math.floor(budget / 3);
   const timelineText = timeline === undefined ? "" : clamp(
     shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), timelineBudget).text,
     timelineBudget, "the intersecting work timeline", true,
   );
   const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
-  const supplements = [merged, linked, issueMentions].filter((part) => part !== undefined).length;
+  const supplements = [merged, linked, issueMentions, contacts].filter((part) => part !== undefined).length;
   const supplementBudget = Math.floor((budget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
-    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), issueBudget).text,
-    issueBudget, "open issue mentions", true,
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
+    supplementBudget, "open issue mentions", true,
   );
   const linkedBudget = supplementBudget;
   const linkedText = linked === undefined ? "" : clamp(
     shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
+  );
+  const contactText = contacts === undefined ? "" : clamp(
+    shrinkToFit({ pulls: 12, paths: 4 }, ({ pulls, paths }) => renderPullContacts(contacts, pulls, paths), supplementBudget).text,
+    supplementBudget, "pull request roles", true,
   );
   const mergedBudget = supplementBudget;
   const mergedText = merged === undefined ? "" : clamp(
@@ -894,10 +899,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const occupied = [mergedText, issueText, linkedText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const occupied = [mergedText, issueText, linkedText, contactText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, budget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, timelineText, linkedText, issueText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
 }
 
 function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"> {
@@ -922,6 +927,43 @@ function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"
   );
   if (omitted > 0) notes.push("Measured dates for " + omitted + (omitted === 1 ? " more pull request are" : " more pull requests are") + " in the overlap result.");
   return { text: details("See when intersecting work was open", notes.join("\n\n")), sizes: { pulls: chart.length } };
+}
+
+function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit: number): Rendered<"pulls" | "paths"> {
+  const { ownership, pulls } = contacts;
+  const basis = ownership.status === "available" && ownership.source !== undefined
+    ? "Declared owners come from " + codeSpan(ownership.source) + " at " + codeSpan(ownership.base ?? "") + "."
+    : ownership.status === "missing" ? "The pinned comparison base has no CODEOWNERS file."
+      : "Declared owners unavailable. " + evidenceText(ownership.reason?.reason ?? "");
+  let pathSize = 0;
+  const rows = pulls.slice(0, pullLimit).map((pull) => {
+    const name = (value: string) => pipes(codeSpan(noMentions(value)));
+    const author = pull.author === null ? "Unavailable" : name(pull.author);
+    const reviewers = pull.requestedReviewers === null ? "Unavailable" :
+      pull.requestedReviewers.map(({ kind, name: value }) => name(value) + (kind === "team" ? " (team)" : "")).join(", ") || "None returned";
+    const reviewerCell = reviewers + (pull.reviewersTruncated ? " · Partial" : "");
+    const declarations = pull.declaredOwners.slice(0, pathLimit).map(({ path, owners }) =>
+      name(path) + " · " + (owners.length === 0 ? "None declared" : owners.map(name).join(", ")));
+    const remainingPaths = pull.declaredOwners.length - declarations.length;
+    if (remainingPaths > 0) declarations.push(remainingPaths + " more shared paths in the result");
+    const declared = declarations.join("<br>") || "—";
+    pathSize += declared.length;
+    return "| #" + pull.number + " | " + pull.relations.join(", ") + " | " + author + " | " + reviewerCell + " | " + declared + " |";
+  });
+  const omitted = pulls.length - rows.length;
+  const incomplete = pulls.filter(({ unavailable }) => unavailable !== undefined).length;
+  const table = rows.length === 0 ? "" : [
+    "| Pull request | Relation | PR author | Requested reviewers | Declared owners of shared files |",
+    "| --- | --- | --- | --- | --- |", ...rows, "",
+    caption("Table", "Roles for intersecting pull requests.", "GitHub pull request authors and review requests, and CODEOWNERS at the pinned comparison base."),
+  ].join("\n");
+  return {
+    text: details("See pull request roles", [basis, table,
+      incomplete === 0 ? "" : "GitHub role evidence was unavailable for " + incomplete + " pull requests. See the overlap result for details.",
+      omitted === 0 ? "" : omitted + " additional pull requests are in the overlap result.",
+    ].filter(Boolean).join("\n\n")),
+    sizes: { pulls: rows.join("\n").length - pathSize, paths: pathSize },
+  };
 }
 
 function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {

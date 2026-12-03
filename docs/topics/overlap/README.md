@@ -480,6 +480,11 @@ the body HTML rendered by GitHub, then merges references that resolve to the sam
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 
+The pull request roles fold lists PR authors, requested reviewers and declared owners of
+shared files for overlapping, stacked and recently merged pull requests. Authors and review
+requests come from GitHub. Declared owners come from CODEOWNERS at the pinned comparison
+base. Team names are labeled and GitHub mentions are suppressed.
+
 The intersecting work timeline charts each measured pull request from its GitHub opening
 time to its merge time or the saved evaluation time. Lifetimes retain seconds so a
 same-minute merge stays visible. The axis displays minutes in the viewer’s time zone. The chart passes epoch milliseconds to Mermaid. A table gives the displayed merges’ exact UTC endpoints. The Stack order section uses Mermaid's `after` for branch dependencies.
