@@ -129,6 +129,7 @@ const ReviewFile = z.object({
   structuralChanges: z.object({ added: z.number(), removed: z.number(), changed: z.number() }).optional(),
 });
 const ReviewAnswer = z.object({ files: z.array(ReviewFile), breakingChanges: z.array(z.unknown()) });
+const BreakingDetail = z.object({ symbol: z.string().trim().min(1), changeType: z.string().trim().min(1) });
 const Category = z.enum(["structural", "formatting", "test", "docs", "config"]);
 
 /** `graft struct review --json` as a StructuralReview, or why not. Pure, so a captured answer can be tested. */
@@ -153,7 +154,18 @@ export function decodeStructuralReview(answer: string, label: string): Structura
     const sc = f.structuralChanges;
     return [{ path: f.path, category: category.data, ...(sc === undefined ? {} : { added: sc.added, removed: sc.removed, changed: sc.changed }) }];
   });
-  return { files, breakingChanges: parsed.data.breakingChanges.map((b) => (typeof b === "string" ? b : JSON.stringify(b))) };
+  const changes = parsed.data.breakingChanges;
+  const breakingDescriptions = changes.flatMap((change) => {
+    if (typeof change === "string") return change.trim() === "" ? [] : [change.trim()];
+    const detail = BreakingDetail.safeParse(change);
+    if (!detail.success) return [];
+    return [`${detail.data.symbol} (${detail.data.changeType.replaceAll("_", " ")})`];
+  });
+  return {
+    files,
+    breakingChanges: changes.map((change) => typeof change === "string" ? change : JSON.stringify(change)),
+    ...(changes.length === 0 ? {} : { breakingDescriptions }),
+  };
 }
 
 /** The same, null when it cannot be read. */
