@@ -13,6 +13,7 @@
     "range": { "type": "string", "minLength": 1 },
     "packages": { "type": "array", "items": { "$ref": "#/$defs/package" } },
     "unavailable_manifests": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "markdown": { "type": "string" },
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "_schema": {
       "type": "object",

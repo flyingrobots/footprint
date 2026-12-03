@@ -74,7 +74,8 @@ type Run = { stdout: string; stderr: string; status: number; tempDir: string };
 async function cli(args: string[], cwd = REPO, environment: Readonly<Record<string, string>> = {}): Promise<Run> {
   const tempDir = mkdtempSync(join(OUTLINE_SCRATCH, "run-"));
   const env = { ...ISOLATED_GIT_ENV, PATH: BIN, TMPDIR: tempDir, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")), ...environment };
-  const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd, env, stdout: "pipe", stderr: "pipe" });
+  const offline = args[0] === "comment" || args.includes("--no-registry") ? [] : ["--no-registry"];
+  const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args, ...offline], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { stdout, stderr, status, tempDir };
 }
@@ -1809,6 +1810,6 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
-    expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
+    expect(out.filter((o) => o.event === "result" && o._schema.id !== "footprint.dependency_registry").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
   });
 });

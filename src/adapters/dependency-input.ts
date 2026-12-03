@@ -22,7 +22,8 @@ const CargoTables = z.object({
   dependencies: CargoDeps.optional(), "dev-dependencies": CargoDeps.optional(), "build-dependencies": CargoDeps.optional(),
 });
 const CargoManifest = CargoTables.extend({
-  package: z.object({ name: z.string().min(1) }),
+  package: z.object({ name: z.string().min(1) }).optional(),
+  workspace: z.object({ dependencies: CargoDeps.optional() }).optional(),
   target: z.record(z.string(), CargoTables).optional(),
 });
 const PythonManifest = z.object({
@@ -37,6 +38,7 @@ interface Declaration {
   readonly name: string;
   readonly requested: string;
   readonly external: boolean;
+  readonly workspace?: boolean;
 }
 
 interface Manifest {
@@ -45,7 +47,7 @@ interface Manifest {
 }
 
 const LOCKS = {
-  npm: ["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"],
+  npm: ["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml"],
   "crates.io": ["Cargo.lock"],
   PyPI: ["uv.lock"],
 } as const;
@@ -83,17 +85,22 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
   }
   if (registry === "crates.io") {
     const parsed = CargoManifest.safeParse(readToml(text));
-    if (!parsed.success) return null;
+    if (!parsed.success || (parsed.data.package === undefined && parsed.data.workspace === undefined)) return null;
     const tables = [parsed.data, ...Object.values(parsed.data.target ?? {})];
-    const declarations = tables.flatMap((table) => [table.dependencies, table["dev-dependencies"], table["build-dependencies"]]
-      .flatMap((section) => Object.entries(section ?? {}).map(([key, value]) => typeof value === "string"
-        ? { name: key, requested: value, external: false }
+    const declarations = (section: z.infer<typeof CargoDeps>, workspace: boolean) =>
+      Object.entries(section).map(([key, value]): Declaration => typeof value === "string"
+        ? { name: key, requested: value, external: false, ...(workspace ? { workspace } : {}) }
         : {
           name: value.package ?? key,
           requested: value.version ?? (value.workspace ? "workspace" : value.git ?? value.path ?? value.registry ?? ""),
           external: value.git !== undefined || value.path !== undefined || (value.registry !== undefined && value.registry !== "crates-io"),
-        })));
-    return { declarations, owner: parsed.data.package.name };
+          ...(workspace ? { workspace } : {}),
+        });
+    const direct = tables.flatMap((table) => [table.dependencies, table["dev-dependencies"], table["build-dependencies"]]
+      .flatMap((section) => declarations(section ?? {}, false)));
+    const workspace = declarations(parsed.data.workspace?.dependencies ?? {}, true);
+    const owner = parsed.data.package?.name;
+    return { declarations: [...direct, ...workspace], ...(owner === undefined ? {} : { owner }) };
   }
   const parsed = PythonManifest.safeParse(readToml(text));
   if (!parsed.success) return null;
@@ -124,7 +131,7 @@ function locate(
     case "pnpm-lock.yaml":
       return pnpmLock(text, posix.relative(posix.dirname(lockfile), posix.dirname(manifest)) || ".", declaration.name);
     case "Cargo.lock":
-      return owner === undefined ? null : cargoLock(text, owner, declaration.name);
+      return cargoLock(text, declaration.workspace ? undefined : owner, declaration.name);
     case "uv.lock":
       return pypiLock(text, declaration.name);
     default: return null;
@@ -134,7 +141,6 @@ function locate(
 export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): DependencyInputPort {
   return {
     async changedDependencies(changes, base, head, ambiguous) {
-      const changedPaths = new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [path, previousPath]));
       const reads = new Map<string, ReturnType<HunkGitPort["readFile"]>>();
       function read(commit: CommitId, path: string) {
         const key = commit + "\0" + path;
@@ -147,9 +153,7 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
       async function lockAt(commit: CommitId, manifest: string, registry: RegistryName) {
         let dir = posix.dirname(manifest);
         for (let level = 0; level < 8; level += 1) {
-          const names = [...LOCKS[registry]].sort((left, right) =>
-            Number(changedPaths.has(posix.join(dir, right))) - Number(changedPaths.has(posix.join(dir, left))));
-          for (const name of names) {
+          for (const name of LOCKS[registry]) {
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (typeof text === "string") return { path, text };
@@ -160,6 +164,28 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
         }
         return null;
       }
+      async function npmSettings(commit: CommitId, manifest: string): Promise<ReadonlyMap<string, string> | null> {
+        const paths: string[] = [];
+        let dir = posix.dirname(manifest);
+        for (let level = 0; level < 8; level += 1) {
+          paths.push(posix.join(dir, ".npmrc"));
+          if (dir === ".") break;
+          dir = posix.dirname(dir);
+        }
+        const settings = new Map<string, string>();
+        for (const path of paths.reverse()) {
+          const text = await read(commit, path);
+          if (text === null) continue;
+          if (typeof text !== "string") return null;
+          for (const line of text.split("\n")) {
+            const setting = /^\s*(registry|@[\w.-]+:registry|omit-lockfile-registry-resolved)\s*=\s*([^\s;#]+)\s*(?:[;#].*)?$/i.exec(line);
+            if (setting?.[1] === undefined || setting[2] === undefined) continue;
+            settings.set(setting[1].toLowerCase(), setting[2].replace(/^["']|["']$/g, ""));
+          }
+        }
+        return settings;
+      }
+
       const paths = dependencyManifestPaths(changes);
       const unavailableManifests = paths.slice(MAX_MANIFESTS);
       const dependencies: ChangedDependency[] = [];
@@ -181,19 +207,28 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
           unavailableManifests.push(manifest);
           continue;
         }
+        const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, string>();
         const nextLock = await lockAt(head, manifest, registry);
         const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
         const old = new Map(previous.declarations.map((declaration) => [declaration.name, declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
-          const { name, requested, external } = declaration;
+          const { name, requested } = declaration;
+          const scope = name.startsWith("@") ? name.split("/", 1)[0] : undefined;
+          const configured = (scope === undefined ? undefined : settings?.get(scope.toLowerCase() + ":registry")) ?? settings?.get("registry");
+          const omitted = settings?.get("omit-lockfile-registry-resolved") === "true";
+          const external = declaration.external || (configured !== undefined && !/^https:\/\/registry\.npmjs\.org\/?$/.test(configured));
+          const routingUnknown = registry === "npm" && (settings === null || (omitted && configured === undefined));
           if (seen.has(name + "\0" + requested)) continue;
           seen.add(name + "\0" + requested);
           const before = old.get(name);
-          const locked = nextLock === null || external ? null : locate(nextLock.text, nextLock.path, manifest, declaration, next.owner);
+          const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, next.owner);
           const prior = prevLock === null || before === undefined || before.external ? null :
             locate(prevLock.text, prevLock.path, previousPath, before, previous.owner);
-          if (before?.requested === requested && (locked === null || locked.version === prior?.version)) continue;
+          if (before?.requested === requested) {
+            if (locked !== null && prior === null) unavailableManifests.push(manifest);
+            if (locked === null || prior === null || locked.version === prior.version) continue;
+          }
           if (before !== undefined && locked !== null && locked.version === prior?.version) continue;
           dependencies.push({
             name, requested, manifest, registry,
@@ -203,7 +238,7 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
           });
         }
       }
-      return { dependencies, unavailableManifests };
+      return { dependencies, unavailableManifests: [...new Set(unavailableManifests)].sort() };
     },
   };
 }

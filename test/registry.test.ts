@@ -228,3 +228,26 @@ test("an added lockfile alone does not prove an existing direct dependency chang
   expect(result.dependencies).toEqual([]);
   expect(result.unavailableManifests).toEqual(["package.json"]);
 });
+
+test("resolves direct dependency changes declared by a virtual Cargo workspace", async () => {
+  const manifest = '[workspace]\nmembers = ["crates/demo"]\n[workspace.dependencies]\nserde = "1"\n';
+  const lock = (version: string) => [
+    "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["serde"]', "",
+    "[[package]]", 'name = "serde"', 'version = "' + version + '"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+  const map = new Map([
+    ["base:Cargo.toml", manifest], ["head:Cargo.toml", manifest],
+    ["base:Cargo.lock", lock("1.0.0")], ["head:Cargo.lock", lock("1.0.1")],
+  ]);
+  const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };
+  const changes = [{ path: "Cargo.lock", added: 1, removed: 1, binary: false }];
+  const evidence = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(evidence).toEqual({
+    dependencies: [{
+      name: "serde", requested: "1", manifest: "Cargo.toml", registry: "crates.io",
+      lockfile: "Cargo.lock", previousVersion: "1.0.0", locked: { version: "1.0.1" },
+    }],
+    unavailableManifests: [],
+  });
+});

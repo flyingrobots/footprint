@@ -201,7 +201,8 @@ URL and response field. The digest covers the range, package records and unavail
 
 The supported lockfiles are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
 `Cargo.lock`, and `uv.lock`. The report follows a dependency to the public registry only when the
-lock identifies an exact release. The registry and GitHub reads share a 32-request budget.
+lock identifies an exact release. Pinned private npm routing prevents a public lookup.
+An npm shrinkwrap takes precedence over a package lock in the same directory. The registry and GitHub reads share a 32-request budget.
 `--no-registry` preserves the pinned dependency comparison and skips public registry requests.
 
 ### `footprint.overlap` 2.8.0
