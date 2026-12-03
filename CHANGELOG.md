@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Persisted-format signals** (flyingrobots/footprint#172). A separate result reports changed
+  hunks in schema and migration paths and lexical decoder candidates for changed types.
+
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
 

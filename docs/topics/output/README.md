@@ -8,7 +8,7 @@ through `@flyingrobots/parley-emit`. This page is the reference for what a calle
 
 | Stream | Carries |
 | --- | --- |
-| stdout | The bootstrap line, four `result` lines — the composition, the landing plan, the blast radius, then the cross-pull-request overlap — and the `end` line. JSON Lines, always; nothing depends on a TTY. |
+| stdout | The bootstrap line, the result lines in the order described below, and the `end` line. JSON Lines, always; nothing depends on a TTY. |
 | stderr | Structured `error` and `warning` lines, and nothing else. |
 | receipt | `.parley/receipts/<run>.jsonl` under the working directory: the head with `argv` and the resolved interpretation (range, both commit ids, the graft setting), one `receipt.step` per decision, the file listing and the Markdown beside the result, and `end`. A record over 64 KiB is written beside it as `.parley/receipts/<run>/<seq>.json`, with a `parley.sidecar` line in the receipt naming it and carrying its SHA-256; the blast radius crosses that whenever the range moves many symbols, because its call-site lists are complete. Read the bundle, not only the `.jsonl`. |
 
@@ -24,9 +24,9 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-Four result lines, in this order and in the same run: the composition, then the landing plan, then
-the blast radius, then the cross-pull-request overlap. One result type per message, each with its
-own schema and its own version.
+The composition, landing plan, and blast radius come first. Dependency registry evidence and
+persisted-format signals follow when applicable, in that order. Cross-pull-request overlap
+completes the run. Each result type has its own schema and version.
 
 ### `footprint.composition` 1.7.0
 
@@ -206,6 +206,18 @@ The supported lockfiles are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lo
 lock identifies an exact release. Pinned private npm routing prevents a public lookup.
 An npm shrinkwrap takes precedence over a package lock in the same directory. The registry and GitHub reads share a 32-request budget.
 `--no-registry` preserves the pinned dependency comparison and skips public registry requests.
+
+### `footprint.persisted_formats` 1.0.0
+
+The result records one row per measured hunk with an observed signal. Schema and migration path
+matches name the changed path on the applicable side. For lexical candidates, the result names
+the changed type, side, and whole-word locations in decoder or recovery contexts in that pinned
+tree. The scan excludes declaration spans, test files, and fixture or fuzz directories.
+
+The two signals come from [the persisted-format study](../../research/persisted-format-signals.md).
+They indicate where to inspect the change. A claim about persistence or decoder behavior
+requires evidence from the producer or consumer. The result reports scan limitations alongside
+the measured evidence.
 
 ### `footprint.overlap` 2.9.0
 
