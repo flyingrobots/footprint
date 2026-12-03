@@ -108,7 +108,7 @@ export async function readCoChanges(git: CoChangeGit, targetCommit: string | nul
 
 export function renderCoChanges(evidence: CoChanges): string {
   const { window, subjects, subjectsOmitted, targetCommit } = evidence;
-  if (window === null) return "## Often changed together\n\nHistory unavailable. " + codeSpan(evidence.reason?.reason ?? "");
+  if (window === null) return `## Often changed together\n\nHistory unavailable (${codeSpan(evidence.reason?.reason ?? "")}).`;
   const rows = subjects.flatMap(({ path, commits, partners }) => {
     const label = cellText(codeSpan(path));
     return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false }] :
@@ -119,6 +119,7 @@ export function renderCoChanges(evidence: CoChanges): string {
   const skipped = window.skipped;
   const opening = [
     "## Often changed together",
+    "The target history sample shows how often touched paths changed with paths outside this diff.",
     "<details>\n<summary>See the sampled co-changes.</summary>",
     `Target ${codeSpan(targetCommit ?? "")}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
     `Topological window from ${codeSpan(window.firstCommit.slice(0, 12))} through ${codeSpan(window.lastCommit.slice(0, 12))}.`,
@@ -144,5 +145,5 @@ export function renderCoChanges(evidence: CoChanges): string {
   if (displayed === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
   const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
   const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
-  return [opening, bounded.join("\n"), displayed === 0 ? "" : tableCaption, scope, "</details>"].filter(Boolean).join("\n\n");
+  return [opening, bounded.join("\n"), displayed === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
 }
