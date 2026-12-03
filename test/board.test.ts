@@ -100,6 +100,50 @@ test("an empty initial listing is incomplete when the confirmation request fails
   expect(markdown).not.toContain("No open PRs were observed");
 });
 
+test("an empty confirmation retains the initial row without counting it as still listed", async () => {
+  const result = await readIntegrationBoard(
+    { async mergeMany() { throw new Error("A single row has no pairs"); } },
+    { pullRequests: [pull(1, [])], branchSnapshot: [], limit: 8 }, repository, evaluatedAt,
+  );
+  expect(result).toMatchObject({
+    pulls: [{ number: 1, revisions: "unconfirmed" }], ungrouped: [1], pairs: [],
+  });
+  const markdown = renderIntegrationBoard(result);
+  expect(markdown).toContain("The confirmation listing returned 0 open PRs.");
+  expect(markdown).toContain("The board retains 1 PR from the combined listings.");
+  expect(markdown).toMatch(/\[#1\].*\| Initial listing only \|/);
+  expect(markdown).not.toContain("closed");
+});
+
+test("the board identifies initial-only and confirmation-only rows when the counts match", async () => {
+  const shared = pull(2, []);
+  const result = await readIntegrationBoard(
+    { async mergeMany() { throw new Error("Only one PR has confirmed revisions"); } },
+    { pullRequests: [pull(1, []), shared], branchSnapshot: [shared, pull(3, [])], limit: 8 }, repository, evaluatedAt,
+  );
+  const markdown = renderIntegrationBoard(result);
+  expect(markdown).toContain("The confirmation listing returned 2 open PRs.");
+  expect(markdown).toContain("The board retains 3 PRs from the combined listings.");
+  expect(markdown).toMatch(/\[#1\].*\| Initial listing only \|/);
+  expect(markdown).toMatch(/\[#2\].*\| Both listings \|/);
+  expect(markdown).toMatch(/\[#3\].*\| Confirmation listing only \|/);
+  expect(result).toMatchObject({
+    compared: 0, groups: [[2]], ungrouped: [1, 3],
+    pulls: [{ revisions: "unconfirmed" }, { revisions: "confirmed" }, { revisions: "unconfirmed" }],
+  });
+});
+
+test("the initial count stays dated to its listing when confirmation is unavailable", async () => {
+  const result = await readIntegrationBoard(
+    { async mergeMany() { throw new Error("A single row has no pairs"); } },
+    { pullRequests: [pull(1, [])], branchSnapshot: null, limit: 8 }, repository, evaluatedAt,
+  );
+  const markdown = renderIntegrationBoard(result);
+  expect(markdown).toContain("The confirmation listing was unavailable.");
+  expect(markdown).toContain("The initial listing returned 1 open PR.");
+  expect(markdown).toMatch(/\[#1\].*\| Initial listing only \|/);
+});
+
 test("long Git paths stay available in the result without crowding the human board", async () => {
   const paths = Array.from({ length: 5 }, (_, index) => `dir/${"long".repeat(300)}/${index}`);
   const pulls = Array.from({ length: 8 }, (_, index) => pull(index + 1, paths));

@@ -51,11 +51,19 @@ export function renderIntegrationBoard(board: IntegrationBoard): string {
       ? "The confirmation listing was unavailable." : "The open PR listing was unavailable.";
     sections.push(label + " See the machine result for the reason.");
   }
-  if (board.pulls.length === 0) {
-    if (board.listing.unavailable === null) sections.push("No open PRs were observed.");
-    return sections.join("\n\n");
+  const initial = new Set(board.openListings.initial ?? []);
+  const confirmation = board.openListings.confirmation === null ? null : new Set(board.openListings.confirmation);
+  const latest = confirmation ?? (board.openListings.initial === null ? null : initial);
+  if (latest !== null) {
+    const label = confirmation === null ? "The initial listing" : "The confirmation listing";
+    sections.push(`${label} returned ${latest.size} open ${latest.size === 1 ? "PR" : "PRs"}.`);
   }
-  sections.push(`Observed ${board.pulls.length} open PRs and used ${board.compared} of ${board.pairBudget} pair comparison slots.`);
+  if (board.pulls.length === 0) return sections.join("\n\n");
+  if (latest !== null && board.pulls.length > latest.size) {
+    const count = board.pulls.length;
+    sections.push(`The board retains ${count} ${count === 1 ? "PR" : "PRs"} from the combined listings.`);
+  }
+  sections.push(`Pair checks used ${board.compared}/${board.pairBudget} slots.`);
   if (board.listing.incomplete) sections.push("Some revisions or stack links could not be confirmed, or the listing reached its limit.");
   const groupsIntro = board.groups.length === 0 && board.ungrouped.length === 0 ? "" :
     "## Suggested groups\n\nPRs sharing a group had no observed path overlap, a clean Git text-merge check for each pair, and no observed stack dependency on each other. Group numbers give display order. The stack links show observed branch dependencies.";
@@ -63,15 +71,19 @@ export function renderIntegrationBoard(board: IntegrationBoard): string {
   const pairIntro = board.pairs.length === 0 ? "" :
     `## Pair evidence\n\n${unavailable} of ${board.pairs.length} pairs had at least one unknown observation.`;
 
+  const showListing = confirmation === null || board.pulls.some(({ number }) => !initial.has(number) || !confirmation.has(number));
   const pullRows = board.pulls.map(({ number, title, base: baseId, head, revisions, stack }) => {
     const short = (id: string | null) => id === null ? "Unavailable" : codeSpan(id.slice(0, 12));
     const parent = stack?.below[0];
     const stackText = parent === undefined ? (stack?.status === "observed" ? "No open parent observed" : "Unknown") : "Based on " + link(parent);
     const revisionNote = revisions === "confirmed" ? "" : " (unconfirmed)";
+    const listing = confirmation?.has(number) !== true ? "Initial listing only"
+      : initial.has(number) ? "Both listings" : "Confirmation listing only";
+    const listingCell = showListing ? `${listing} | ` : "";
     const characters = [...title];
     const label = characters.length > 96 ? characters.slice(0, 96).join("") + "…" : title;
     const labelCell = cellText(codeSpan(label));
-    return `| ${link(number)} ${labelCell.length <= 192 ? labelCell : "Title in the machine result"} | ${short(baseId)}${revisionNote} | ${short(head)}${revisionNote} | ${stackText} |`;
+    return `| ${link(number)} ${labelCell.length <= 192 ? labelCell : "Title in the machine result"} | ${listingCell}${short(baseId)}${revisionNote} | ${short(head)}${revisionNote} | ${stackText} |`;
   });
   const groups = [
     ...board.groups.map((group, index) => `- Group ${index + 1} · ${group.map(link).join(", ")}`),
@@ -106,10 +118,11 @@ export function renderIntegrationBoard(board: IntegrationBoard): string {
   }
 
   const rowSections = [
-    rowSection("", pullRows, pullRows.length, "open PR rows", (rows) => table(
-      "| PR | Observed base | Observed head | Stack |", "| --- | --- | --- | --- |", rows,
-      "Observed open pull request revisions.",
-      "Base and head commit IDs from two GitHub listings and pinned PR branch relationships.",
+    rowSection("", pullRows, pullRows.length, "PR rows", (rows) => table(
+      `| PR | ${showListing ? "Listing | " : ""}Observed base | Observed head | Stack |`,
+      `| --- | ${showListing ? "--- | " : ""}--- | --- | --- |`, rows,
+      "Observed PR listings and revisions.",
+      "GitHub PR listings and pinned branch relationships.",
     )),
     rowSection(groupsIntro, groups, groups.length, "group rows", (rows) => rows.join("\n")),
     rowSection(pairIntro, pairRows, board.pairs.length, "pair rows", (rows) => table(
