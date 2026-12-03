@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Issues linked by intersecting pull requests** (flyingrobots/footprint#145). Overlap
+  2.6.0 records closing and textual issue references, issue state and declared dependencies.
+
 - **Attributed call-site behaviour readings** (flyingrobots/footprint#140). The human
   report accepts three optional `--impact` fields and credits the posting agent in Sources.
 

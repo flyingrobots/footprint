@@ -14,6 +14,7 @@ import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE
 import type { UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
+import type { LinkedIssues } from "./linked-issues.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import type { TargetContainment } from "./target-containment.ts";
@@ -829,7 +830,12 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues): string {
+  const linkedBudget = Math.floor(budget / 4);
+  const linkedText = linked === undefined ? "" : clamp(
+    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
+    linkedBudget, "issues linked by pull requests", true,
+  );
   const mergedBudget = Math.floor(budget / 3);
   const mergedText = merged === undefined ? "" : clamp(
     shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
@@ -837,9 +843,37 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const remaining = Math.max(0, budget - mergedText.length - (mergedText === "" ? 0 : 2));
+  const remaining = Math.max(0, budget - mergedText.length - (mergedText === "" ? 0 : 2) - linkedText.length - (linkedText === "" ? 0 : 2));
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, linkedText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issues"> {
+  const body: string[] = [];
+  if (linked.status !== "available") {
+    body.push(linked.status === "partial" ? "Some linked issue evidence is unavailable." : "Linked issue evidence is unavailable.");
+    const firstFailure = linked.unavailablePullRequests?.[0];
+    if (firstFailure !== undefined) body.push("Pull request #" + firstFailure.number + " · " + evidenceText(firstFailure.reason.reason));
+    if (linked.limitReached) body.push("The reference limit was reached.");
+  }
+  const rows = linked.issues.slice(0, limit).map((issue) => {
+    const key = issue.repository + "#" + issue.number;
+    const link = "[" + key + "](https://github.com/" + issue.repository + "/issues/" + issue.number + ")";
+    const state = issue.state ?? "Unavailable";
+    const dependencies = issue.blockedBy?.slice(0, 8).map((ref) => pipes(codeSpan(ref))).join(", ");
+    const remaining = Math.max(0, (issue.blockedBy?.length ?? 0) - 8);
+    const blocked = (dependencies || "—") + (remaining === 0 ? "" : " and " + remaining + " more");
+    return "| " + link + " | " + state + " | " + issue.pullRequests.map((n) => "#" + n).join(", ") + " | " + blocked + " |";
+  });
+  if (rows.length > 0) body.push([
+    "| Issue | State | Linked by | Declared dependencies |",
+    "| --- | --- | --- | --- |", ...rows, "",
+    caption("Table", "Issues linked by the evaluated and intersecting pull requests.", "GitHub closing references, rendered pull request links, and issue-dag/2 frontmatter."),
+  ].join("\n"));
+  if (linked.issues.length === 0 && linked.status === "available") body.push("No issue links in the inspected pull requests.");
+  const omitted = linked.issues.length - rows.length;
+  if (omitted > 0) body.push(omitted + " additional issues are in the overlap result.");
+  return { text: details("See linked issues", body.join("\n\n")), sizes: { issues: rows.join("\n").length } };
 }
 
 function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
