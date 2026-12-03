@@ -186,6 +186,11 @@ function layoutPathList(paths: readonly string[]): string {
   return omitted === 0 ? examples : `${examples} and ${omitted} more`;
 }
 
+interface EvaluationIdentity {
+  readonly head: string | null;
+  readonly evaluatedAt: string;
+}
+
 export function compositionSections(
   c: Composition,
   changes: readonly FileChange[],
@@ -197,6 +202,7 @@ export function compositionSections(
   placements?: WherePlacements,
   whitespace?: WhitespaceEvidence,
   moves?: MoveEvidence,
+  identity?: EvaluationIdentity,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -216,8 +222,10 @@ export function compositionSections(
   const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
   const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
     .map((fact) => `- ${fact}`).join("\n");
+  const evaluation = identity === undefined ? "" :
+    `Evaluated head ${identity.head === null ? "unavailable" : codeSpan(identity.head)} · ${codeSpan(identity.evaluatedAt)}`;
   const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
+    `# Footprint\n\n${section("Status and facts", headline, evaluation, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
     budget,
     "the report opening",
     true,
