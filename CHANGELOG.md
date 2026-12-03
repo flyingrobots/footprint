@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
+  shows the difference from a second Git numstat run for each comparable file.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 

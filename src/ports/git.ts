@@ -59,6 +59,14 @@ export interface GitPort {
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
 }
 
+export type NumstatEvidence =
+  | { readonly changes: readonly FileChange[]; readonly ambiguous: ReadonlySet<string> }
+  | { readonly exitCode: number; readonly detail: string };
+
+export interface NumstatGitPort {
+  numstat(range: string, ignoreWhitespace: boolean): Promise<NumstatEvidence>;
+}
+
 /** Git reads needed to pin a range and identify its pull request branch. */
 export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;
 

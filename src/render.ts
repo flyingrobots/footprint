@@ -5,6 +5,7 @@ import type { DiffHunk, HunkPlacements } from "./hunks.ts";
 import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
 import { classify } from "./classify.ts";
+import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
@@ -67,16 +68,31 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
   return { headline, flags };
 }
 
-function table(c: Composition): string {
-  const head = "| Kind | Files | +/- | Share |\n| --- | ---: | ---: | ---: |";
-  const rows = c.byCategory.map(
-    (r) => `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |`,
-  );
-  // Computed like each row's share (flyingrobots/footprint#67): a change with no changed lines
-  // has 0% of nothing, not 100%.
+function table(c: Composition, whitespace?: WhitespaceEvidence): string {
+  const head = "| Kind | Files | +/- | Share |" + (whitespace === undefined ? "" : " Whitespace-only +/- |") +
+    "\n| --- | ---: | ---: | ---: |" + (whitespace === undefined ? "" : " ---: |");
+  const measured = new Map<string, { added: number; removed: number; unavailable: boolean; known: boolean }>();
+  for (const file of whitespace?.files ?? []) {
+    const kind = classify(file.path);
+    const count = measured.get(kind) ?? { added: 0, removed: 0, unavailable: false, known: false };
+    if (file.status === "measured") {
+      count.added += file.added;
+      count.removed += file.removed;
+      count.known = true;
+    }
+    if (file.status === "unavailable") count.unavailable = true;
+    measured.set(kind, count);
+  }
+  const rows = c.byCategory.map((r) => {
+    const count = measured.get(r.category);
+    const cell = count?.known === true ? "+" + count.added + "/-" + count.removed + (count.unavailable ? " (partial)" : "") : "—";
+    return `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |` + (whitespace === undefined ? "" : " " + cell + " |");
+  });
   const totalShare = c.added + c.removed === 0 ? 0 : 100;
   const total = `| **total** | **${c.files}** | **+${c.added}/-${c.removed}** | **${totalShare}%** |`;
-  return [head, ...rows, total].join("\n");
+  const whitespaceTotal = whitespace === undefined ? "" : whitespace.status === "unavailable" ? " — |" :
+    " **+" + whitespace.added + "/-" + whitespace.removed + "**" + (whitespace.status === "partial" ? " (partial)" : "") + " |";
+  return [head, ...rows, total + whitespaceTotal].join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -149,6 +165,7 @@ export function compositionSections(
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
   placements?: WherePlacements,
+  whitespace?: WhitespaceEvidence,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -163,7 +180,7 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace), available).text,
     available,
     "the composition and structural evidence",
     true,
@@ -183,6 +200,7 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
+  whitespace?: WhitespaceEvidence,
 ): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
@@ -213,7 +231,12 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
-  evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
+  const method = "`git diff --numstat` and Footprint’s file classifier." + (whitespace === undefined ? "" :
+    " The whitespace column subtracts a second numstat run with `-w --ignore-blank-lines`.");
+  evidence.push(table(c, whitespace), caption("Table", "Changed lines and files by kind.", method));
+  if (whitespace?.status === "partial") evidence.push("The whitespace comparison is partial. The composition result lists the incomparable paths and reasons.");
+  if (whitespace?.status === "unavailable") evidence.push("The whitespace comparison was unavailable. " + evidenceText(whitespace.reason ?? "See the composition result for the reasons."));
+
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),
