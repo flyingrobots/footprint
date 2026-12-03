@@ -211,7 +211,7 @@ describe("the human report section shape (#124)", () => {
     }
   });
 
-  test("folds have a Markdown body and a guard alert stays outside them", async () => {
+  test("folds have a Markdown body and the Landing guard note stays outside them", async () => {
     const { status, stdout } = await shared([RANGE, "--human"]);
     expect(status).toBe(0);
     const openings = stdout.match(/^<details>$/gm) ?? [];
@@ -219,7 +219,7 @@ describe("the human report section shape (#124)", () => {
     expect(openings.length).toBeGreaterThan(0);
     expect(folds).toHaveLength(openings.length);
     expect(folds.every((fold) => !/^> \[!/m.test(fold[1] ?? ""))).toBe(true);
-    expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0]).toContain("> [!WARNING]");
+    expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0].split("<details>", 1)[0]).toContain("> [!NOTE]");
   });
 
   test("status observations with details are folded", async () => {
