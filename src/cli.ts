@@ -1,12 +1,15 @@
 #!/usr/bin/env bun
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
+import { gitPatchReads } from "./adapters/git/patch-reads.ts";
+import { PATCH_LIMITS, readPullPatchComparisons, unavailablePullPatchComparisons, type PullPatchComparisons } from "./pull-patches.ts";
+import { renderPullPatchComparisons } from "./pull-patch-render.ts";
 import { coChangeGit } from "./adapters/git/cochanges.ts";
 import { readCoChanges, renderCoChanges } from "./cochanges.ts";
 import { dependencyManifestPaths, gitDependencyInputs } from "./adapters/dependency-input.ts";
 import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
-import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
+import { FULL_COMMIT, remoteAllowance, type RemoteAllowance } from "./remote.ts";
 import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { measureCredentialEvidence, renderCredentialEvidence } from "./credential-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
@@ -129,7 +132,13 @@ async function readPinnedComparison(cwd: string, range: string, targetRef: strin
     : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
   const hunkGit = gitHunks(cwd);
   const credentials = await measureCredentialEvidence(hunkGit, hunkRange, diff.changes, diff.ambiguous, detector);
-  return { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials };
+  const headFiles = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
+  const config = "code" in hunkRange || headFiles === null ? null : {
+    base: configDocuments(committedTextFiles(hunkGit, hunkRange.base)),
+    head: configDocuments(headFiles),
+  };
+  const configPlacements = await configHunkPlacements(diff.changes, hunkRange, hunkGit, config, detector);
+  return { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials, headFiles, configPlacements };
 }
 
 let preparedComparison: { cwd: string; range: string; target: string; promise: ReturnType<typeof readPinnedComparison> } | undefined;
@@ -225,7 +234,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${comparison.exitCode}: ${comparison.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
     return;
   }
-  const { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials } = comparison;
+  const { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials, headFiles, configPlacements } = comparison;
   const targetCommit = targetPin.commit;
   const headId = pinnedHead.commit;
   const { changes, ambiguous } = diff;
@@ -253,13 +262,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
   });
-  const headFiles = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
-  const config = "code" in hunkRange || headFiles === null ? null : {
-    base: configDocuments(committedTextFiles(hunkGit, hunkRange.base)),
-    head: configDocuments(headFiles),
-  };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
-  const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const persistedFormats = await measurePersistedFormats(changes, hunkRange, hunkGit, graft, ambiguous).finally(() => {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
@@ -374,7 +377,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses, mergeStatus, draft } = await crossPullRequest(
+  const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus, draft } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
@@ -411,7 +414,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       issueMentions = { status: "unavailable", terms: [], reason: repo };
     } else {
       const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
-      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names, ctx.containsCapturedCredential);
       issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
         ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
         reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
@@ -433,6 +436,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
   out.result({ kind: "credential_evidence", range, evidence: credentials, markdown: credentialMarkdown });
+  const patches = patchComparisons ?? (overlap.available ? undefined : unavailablePullPatchComparisons(
+    baseRef.ok && FULL_COMMIT.test(baseRef.ref) && headId !== null ? { base: baseRef.ref, head: headId } :
+      { code: "git.patch_subject_unavailable", reason: "The evaluated comparison could not be pinned." },
+    { code: overlap.code, reason: overlap.reason },
+  ));
+  const patchMarkdown = patches === undefined ? "" : renderPullPatchComparisons(patches);
+  if (patches !== undefined) out.result({ kind: "patch_comparisons", range, evidence: patches, markdown: patchMarkdown });
   const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
     placements, whitespace, moves, identity, mergeStatus, {
       landing,
@@ -445,7 +455,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
     ...(newUses === undefined ? {} : { newUses }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2),
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
+      (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
       merged, linked, issueMentions, contacts, timeline, newUses) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
@@ -470,7 +481,7 @@ async function crossPullRequest(
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly mergeStatus?: MergeStatusEvidence; readonly draft?: boolean }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly patchComparisons?: PullPatchComparisons; readonly mergeStatus?: MergeStatusEvidence; readonly draft?: boolean }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
@@ -595,6 +606,21 @@ async function crossPullRequest(
     targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
     ...(conflict === undefined ? {} : { conflict }),
   };
+  const borrowObjects = runner.scratchDir === "" ? undefined : join(runner.scratchDir, "objects");
+  const patchGit = gitPatchReads(ctx.cwd, PATCH_LIMITS.bytes, borrowObjects);
+  const patchQueries = gitReadQueries(ctx.cwd, { borrowObjects });
+  const collectPatchComparisons = () => readPullPatchComparisons({
+    ...patchGit,
+    async peerRange({ number, baseTip, head }) {
+      const missing = await runner.ensure({ commit: head, pr: number });
+      if (missing?.result === "unavailable") return { code: missing.code, reason: missing.reason };
+      const base = await patchQueries.mergeBase(baseTip, head);
+      if (typeof base === "string") return { base, head };
+      return base ?? { code: "git.patch_merge_base_unavailable", reason: "Git found no common ancestor for the pinned PR revisions." };
+    },
+  }, pulls, { commit: headRef.commit, ...branch }, baseRef.ok && FULL_COMMIT.test(baseRef.ref) && headRef.commit !== null
+    ? { base: baseRef.ref, head: headRef.commit }
+    : { code: "git.patch_subject_unavailable", reason: "The evaluated comparison could not be pinned." });
   const result = { overlap, mergeStatus, ...(draft === undefined ? {} : { draft }), ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
@@ -614,7 +640,7 @@ async function crossPullRequest(
   if (overlap.truncated) {
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
-  if (self === null && !mergeOpts.explicitTarget) return result;
+  if (self === null && !mergeOpts.explicitTarget) return { ...result, patchComparisons: await collectPatchComparisons() };
   const revertSubject = mine === null || self === null ? mine : { ...mine, pr: self };
   const revertScenarios = await measureReverts(
     runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
@@ -623,7 +649,7 @@ async function crossPullRequest(
   const explicit = statusFromExplicitTarget(revertScenarios);
   const actualConflict = explicit?.conflict ?? mergeStatus.conflict;
   return {
-    ...result, revertScenarios,
+    ...result, revertScenarios, patchComparisons: await collectPatchComparisons(),
     mergeStatus: {
       targetMeasured: mergeStatus.targetMeasured || explicit?.targetMeasured === true,
       ...(actualConflict === undefined ? {} : { conflict: actualConflict }),

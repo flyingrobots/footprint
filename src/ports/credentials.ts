@@ -2,4 +2,5 @@
 export interface CredentialDetector {
   inPath(path: string): boolean;
   onAddedLine(text: string): readonly string[];
+  onHistoricalConfig(text: string): boolean;
 }

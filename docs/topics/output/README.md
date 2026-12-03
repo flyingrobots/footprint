@@ -32,7 +32,7 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 The composition, landing plan, and blast radius come first. Dependency registry evidence,
 configuration names, revert scenarios, and persisted-format signals follow when applicable,
-in that order. Credential evidence follows, and cross-pull-request overlap completes the run. Each result type has its own schema
+in that order. Credential evidence and patch comparisons follow. Cross-pull-request overlap completes the run. Each result type has its own schema
 and version.
 
 ### `footprint.composition` 1.7.0
@@ -53,6 +53,14 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `moved_blocks` | Exact-text matches between removed and added hunk lines. Counts include each position once per side and list possible source paths with matching removals. Binaries, renames and copies are outside this comparison. The result records unavailable paths. |
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
 | `digest` | SHA-256 over the canonical JSON of the evidence fields above, so two runs compare with one string |
+
+Footprint checks decoded strings in selected before-side JSON and YAML snapshots and their
+existing key paths against the shared credential shapes. For text selected through a YAML alias,
+it checks exact decoded strings also present in the same file at the comparison base. Matched text is withheld in emitted
+evidence and receipts. If different keys would get the same placeholder in a mapping, numbered
+placeholders preserve each associated value and any original key using that spelling. The human
+report marks the affected configuration location. The independent credential result and its
+**㊙️ Possible secret** heading still describe added-line matches.
 
 Test declaration detection applies to paths classified as test files. It scans JavaScript and
 TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
@@ -270,6 +278,16 @@ The schema is `schemas/footprint.credential_evidence.schema.json`. `base_commit`
 The human report can place **㊙️ Possible secret** immediately after the higher-priority **🔁 Added lines found on target** observation in the status order. The structured result and its receipt carry only locations and detector names. If an added-line match also occurs in another result, report section, or diagnostic, Footprint replaces the captured value there before writing it. The digest describes the evidence as emitted.
 
 Footprint measures the pinned range before Parley records the invocation, so Parley can withhold a measured value that also occurs in the raw arguments or receipt location. Git still reads the actual revision. In structured evidence, a commit identity withheld for this reason appears as null where the existing schema permits it. Footprint uses Ajv and `ajv-formats` to validate changed records and receipt copies against their shipped schemas. Parley’s built-in subset does not handle the local references, uniqueness rules, or URI and date formats those schemas use. When a record cannot represent the withheld value within its schema, Footprint leaves out the record and emits `credential_evidence.result_withheld` with its result type.
+
+### `footprint.patch_comparisons` 1.0.0
+
+This result reports whitespace-insensitive patch matches with other open PRs. Git’s `patch-id --stable` can match changes that differ in whitespace inside a string. That mode supports a patch match under its normalization rule.
+
+Commit matches list pairs of commit IDs. Git compares each commit against its first parent. Complete patch comparisons cover the evaluated subject range and each peer’s pinned head against its merge base with the observed base tip. A commit match can survive in history after a revert. A complete match can exist when separate commits were regrouped.
+
+The wire result pins each compared range, gives the commit-patch coverage on both sides, and records each unavailable comparison by PR or commit. A skipped or incomplete comparison remains qualified in the human report. The comparison considers at most eight peers, reads at most twelve historical commits per range, and accepts at most 256 KiB per patch. It uses the existing scratch fetch allowance for missing peer heads and honors `--no-fetch`.
+
+See [Git patch ID modes](https://git-scm.com/docs/git-patch-id) for the normalization rule.
 
 ### `footprint.overlap` 2.10.0
 
