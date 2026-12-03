@@ -141,7 +141,12 @@ function buildRevertScenarios(report: RevertScenarios, waveLimit: number, exclud
   const omittedPulls = report.excluded.length - excludedLimit;
   if (omittedPulls > 0) lines.push("", `${omittedPulls} excluded pull requests omitted here. The result record names them.`);
   const suffixStart = lines.join("\n").length;
-  if (report.wavesLimitation !== null) lines.push("", cellText(report.wavesLimitation));
+  if (report.wavesLimitation !== null) {
+    const limitation = cellText(report.wavesLimitation);
+    lines.push("", limitation.length > 400
+      ? "Proposed waves were unavailable. The result record carries the full reason."
+      : limitation);
+  }
   lines.push("", "Source: `git merge-tree --write-tree` in Footprint’s scratch repository.", "", "</details>");
   return { text: lines.join("\n"), sizes: { waves: excludedStart - tableStart, excluded: suffixStart - excludedStart } };
 }
