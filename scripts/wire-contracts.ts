@@ -1,5 +1,5 @@
 import { deepStrictEqual } from "node:assert";
-import { mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,9 +9,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const generator = resolve(root, "tools/wire-contracts");
 const contracts = resolve(root, "src/adapters/wire-contracts");
 const schemas = resolve(root, "schemas");
-const operation = process.argv[2];
-if (operation !== "check" && operation !== "generate") {
-  throw new Error("Expected check or generate");
+const [operation, option, comparison, ...extra] = process.argv.slice(2);
+if ((operation !== "check" && operation !== "generate") || extra.length > 0
+    || (option !== undefined && (operation !== "check" || option !== "--base" || comparison === undefined))) {
+  throw new Error("Expected generate, check, or check --base <commit>");
 }
 
 const manifest = await readFile(join(generator, "Cargo.toml"), "utf8");
@@ -20,6 +21,36 @@ for (const crate of ["wesley-core", "wesley-ir"]) {
   if (!declaration?.includes(`rev = "${pkg.config.wesley}"`)) {
     throw new Error(`${crate} must use the Wesley revision in package.json config.wesley`);
   }
+}
+
+function git(...args: string[]): string {
+  const result = Bun.spawnSync(["git", ...args], { cwd: root });
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+  return result.stdout.toString();
+}
+
+const publishedBase = comparison === undefined
+  ? undefined
+  : git("rev-parse", "--verify", "--end-of-options", `${comparison}^{commit}`).trim();
+const baseline = publishedBase === undefined
+  ? new Set<string>()
+  : new Set(git("ls-tree", "-r", "--name-only", publishedBase, "schemas").trim().split("\n"));
+
+function identity(schema: {
+  $id?: string;
+  title?: string;
+  properties?: { _schema?: { properties?: { id?: { const?: string }; version?: { const?: string } } } };
+}, file: string): string {
+  const fields = schema.properties?._schema?.properties;
+  const version = fields?.version?.const;
+  const id = fields?.id?.const;
+  if (id !== file.replace(/\.schema\.json$/, "") || typeof version !== "string"
+      || !/^\d+\.\d+\.\d+$/.test(version)
+      || schema.title !== `${id} ${version}`
+      || schema.$id !== `https://flyingrobots.dev/footprint/schemas/${id}/${version}`) {
+    throw new Error(`Document identity does not match the wire ID and version in ${file}`);
+  }
+  return `${id}@${version}`;
 }
 
 const temporary = await mkdtemp(join(tmpdir(), "footprint-wire-contracts-"));
@@ -31,8 +62,12 @@ try {
   );
   if (await cargo.exited !== 0) throw new Error("Wesley wire contract generation failed");
 
-  await mkdir(contracts, { recursive: true });
   const generatedFiles = (await readdir(destination)).sort();
+  const generatedTypes = generatedFiles.filter((file) => file.endsWith(".ts"));
+  const checkedIn = (await readdir(contracts)).filter((file) => /^footprint\..+\.generated\.(types|zod)\.ts$/.test(file)).sort();
+  const staleFiles = checkedIn.filter((file) => !generatedTypes.includes(file));
+  deepStrictEqual(staleFiles, [], "Unexpected generated TypeScript files");
+  const updates: { path: string; content: string }[] = [];
   for (const file of generatedFiles) {
     const schema = file.endsWith(".schema.json");
     const generated = await readFile(join(destination, file), "utf8");
@@ -41,30 +76,38 @@ try {
       if (error.code !== "ENOENT") throw error;
       return undefined;
     });
-    // Preserve the exact contents of already published schemas when their AST is unchanged.
-    const same = schema && current !== undefined
-      ? Bun.deepEquals(JSON.parse(current), JSON.parse(generated))
-      : generated === current;
-    if (same) continue;
-    if (operation === "check") throw new Error(`Stale wire contract ${file}`);
-    if (schema && current !== undefined) {
-      const prior: { $id?: string } = JSON.parse(current);
-      const next: { $id?: string } = JSON.parse(generated);
-      if (prior.$id === next.$id) {
-        throw new Error(`A published schema cannot change in place: ${file}`);
+    if (schema) {
+      const next = JSON.parse(generated);
+      const nextIdentity = identity(next, file);
+      const path = `schemas/${file}`;
+      if (publishedBase !== undefined && baseline.has(path)) {
+        const published = JSON.parse(git("show", `${publishedBase}:${path}`));
+        if (identity(published, file) === nextIdentity && !Bun.deepEquals(published, next)) {
+          throw new Error(`A published schema cannot change in place: ${file}`);
+        }
       }
+      if (current !== undefined) {
+        const prior = JSON.parse(current);
+        // Preserve the exact contents of already published schemas when their AST is unchanged.
+        if (Bun.deepEquals(prior, next)) continue;
+        if (identity(prior, file) === nextIdentity) {
+          throw new Error(`A published schema cannot change in place: ${file}`);
+        }
+      }
+    } else if (generated === current) {
+      continue;
     }
-    await writeFile(target, generated);
+    if (operation === "check") throw new Error(`Stale wire contract ${file}`);
+    updates.push({ path: target, content: generated });
   }
-  const checkedIn = (await readdir(contracts)).filter((file) => /^footprint\..+\.generated\.(types|zod)\.ts$/.test(file)).sort();
-  deepStrictEqual(generatedFiles.filter((file) => file.endsWith(".ts")), checkedIn, "Generated TypeScript file set");
+  for (const { path, content } of updates) await writeFile(path, content);
 } finally {
-  const detached = await readdir(destination).catch((error: { code?: string }) => {
+  const generated = await readdir(destination).catch((error: { code?: string }) => {
     if (error.code !== "ENOENT") throw error;
     return undefined;
   });
-  if (detached !== undefined) {
-    for (const file of detached) await rm(join(destination, file));
+  if (generated !== undefined) {
+    for (const file of generated) await rm(join(destination, file));
     await rmdir(destination);
   }
   await rmdir(temporary);
