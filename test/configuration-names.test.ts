@@ -152,3 +152,20 @@ test("requires complete literal arguments rather than prefixes of dynamic names"
     'parser.add_argument("--dynamic-" + suffix)',
   ].join("\n"))).toEqual([]);
 });
+
+test("recognizes reads beside multiline writes and masks regex and JSX text", () => {
+  expect(configurationNames("src/app.tsx", [
+    'const page = <pre title="minimum < maximum">process.env.JSX_ATTR_PROSE</pre>;',
+    "if (valid) /process.env.REGEX_PROSE/.test(text);",
+    "({ assigned: process.env.DESTRUCTURE_WRITE } = from);",
+    "const value = process.env.REAL_JS_READ;",
+  ].join("\n"))).toEqual([{ name: "REAL_JS_READ", kind: "environment", line: 4 }]);
+  expect(configurationNames("settings.py", [
+    "(",
+    '    os.environ["PURE_MULTILINE_WRITE"],',
+    "    already,",
+    ') = ("first", "second")',
+    'del already, os.environ["PURE_SECOND_DELETE"]',
+    'consume(os.environ["REAL_PY_READ"], mode=True)',
+  ].join("\n"))).toEqual([{ name: "REAL_PY_READ", kind: "environment", line: 6 }]);
+});
