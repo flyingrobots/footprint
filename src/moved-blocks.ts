@@ -26,72 +26,72 @@ interface BlockPosition {
 export function matchMovedBlocks(
   removed: readonly ChangedBlock[], added: readonly ChangedBlock[],
 ): readonly MovedBlockFile[] | Failure {
-  const starts = new Map<string, BlockPosition[]>();
-  const characters = new Map<string, number>();
-  for (const block of removed) {
-    for (const [offset, line] of block.lines.entries()) {
-      const locations = starts.get(line) ?? [];
-      if (locations.length === 0) {
-        starts.set(line, locations);
-        characters.set(line, line.replace(/[^A-Za-z0-9]/g, "").length);
-      }
-      locations.push({ block, offset });
-    }
-  }
   const files = new Map<string, { added: number; removed: number; sources: Set<string> }>();
-  const removedLines = new Map<ChangedBlock, Set<number>>();
-  let comparisons = 0;
-  function file(path: string) {
-    const recorded = files.get(path) ?? { added: 0, removed: 0, sources: new Set<string>() };
-    files.set(path, recorded);
-    return recorded;
-  }
-  const exhausted = {
+  const limitReached = {
     code: "move.comparison_budget", reason: "The comparison limit was reached before the moved blocks could be resolved.",
   };
-  for (const destination of added) {
-    const seenAdded = new Set<number>();
-    const sources = new Set<string>();
-    const compared = new Map<ChangedBlock, Map<number, number>>();
-    for (const [offset, line] of destination.lines.entries()) {
-      for (const { block, offset: oldOffset } of starts.get(line) ?? []) {
-        comparisons += 1;
-        if (comparisons > MAX_COMPARISONS) return exhausted;
-        const alignments = compared.get(block) ?? new Map<number, number>();
-        const alignment = offset - oldOffset;
-        if ((alignments.get(alignment) ?? 0) > offset) continue;
-        let length = 0;
-        let alphanumerics = 0;
-        for (;;) {
-          comparisons += 1;
-          if (comparisons > MAX_COMPARISONS) return exhausted;
-          const next = destination.lines[offset + length];
-          if (next === undefined || next !== block.lines[oldOffset + length]) break;
-          alphanumerics += characters.get(next) ?? 0;
-          length += 1;
-        }
-        // A suffix of a run cannot add any positions or qualify with more characters.
-        alignments.set(alignment, offset + length);
-        compared.set(block, alignments);
-        if (alphanumerics < MIN_ALPHANUMERICS) continue;
-        const seenRemoved = removedLines.get(block) ?? new Set<number>();
-        for (let index = 0; index < length; index += 1) {
-          seenAdded.add(offset + index);
-          seenRemoved.add(oldOffset + index);
-        }
-        removedLines.set(block, seenRemoved);
-        sources.add(block.path);
+  let comparisons = 0;
+
+  function file(path: string) {
+    const record = files.get(path) ?? { added: 0, removed: 0, sources: new Set<string>() };
+    files.set(path, record);
+    return record;
+  }
+
+  function measure(observed: readonly ChangedBlock[], opposite: readonly ChangedBlock[], side: "added" | "removed"): boolean {
+    const starts = new Map<string, BlockPosition[]>();
+    for (const block of opposite) {
+      for (const [offset, line] of block.lines.entries()) {
+        const positions = starts.get(line);
+        if (positions === undefined) starts.set(line, [{ block, offset }]);
+        else positions.push({ block, offset });
       }
     }
-    if (seenAdded.size > 0) {
-      const recorded = file(destination.path);
-      recorded.added += seenAdded.size;
-      for (const source of sources) recorded.sources.add(source);
+    for (const block of observed) {
+      const weights = block.lines.map((line) => line.replace(/[^A-Za-z0-9]/g, "").length);
+      let offset = 0;
+      while (offset < block.lines.length) {
+        const line = block.lines[offset];
+        let candidates = line === undefined ? [] : starts.get(line) ?? [];
+        if (candidates.length === 0) {
+          offset += 1;
+          continue;
+        }
+        let length = 1;
+        let weight = weights[offset] ?? 0;
+        while (offset + length < block.lines.length) {
+          const next = block.lines[offset + length];
+          comparisons += candidates.length;
+          if (comparisons > MAX_COMPARISONS) return false;
+          const extended = candidates.filter((candidate) => candidate.block.lines[candidate.offset + length] === next);
+          if (extended.length === 0) break;
+          candidates = extended;
+          weight += weights[offset + length] ?? 0;
+          length += 1;
+        }
+        comparisons += candidates.length;
+        if (comparisons > MAX_COMPARISONS) return false;
+        if (weight < MIN_ALPHANUMERICS) {
+          offset += 1;
+          continue;
+        }
+        file(block.path)[side] += length;
+        for (const { block: candidate } of candidates) {
+          const from = side === "added" ? candidate.path : block.path;
+          const to = side === "added" ? block.path : candidate.path;
+          file(to).sources.add(from);
+        }
+        offset += length;
+      }
     }
+    return true;
   }
-  for (const [block, lines] of removedLines) file(block.path).removed += lines.size;
-  return [...files.entries()].sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1)
-    .map(([path, counts]) => ({ path, added: counts.added, removed: counts.removed, sources: [...counts.sources].sort() }));
+
+  // The sides are scanned independently. Selecting one block fixes that side's boundary,
+  // so overlapping alignments do not color additional positions on the same side.
+  if (!measure(added, removed, "added") || !measure(removed, added, "removed")) return limitReached;
+  return [...files.entries()].filter(([, counts]) => counts.added + counts.removed > 0).sort(([left], [right]) => left < right ? -1 : left === right ? 0 : 1)
+    .map(([path, counts]) => ({ path, added: counts.added, removed: counts.removed, sources: counts.added === 0 ? [] : [...counts.sources].sort() }));
 }
 
 export interface MoveEvidence {
