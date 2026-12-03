@@ -213,7 +213,7 @@ The result records one row per measured hunk with an observed signal. Schema and
 matches name the changed path on the applicable side. For lexical candidates, the result names
 the changed type, side, and whole-word locations in decoder or recovery contexts in that pinned
 tree. The scan excludes declaration spans, test files, fixture or fuzz directories, and Rust
-items with explicit `#[test]` or `#[cfg(test)]` attributes.
+items with explicit `#[test]` or `#[cfg(test)]` attributes and modules with `#![cfg(test)]`.
 
 The two signals come from [the persisted-format study](../../research/persisted-format-signals.md).
 They indicate where to inspect the change. A claim about persistence or decoder behavior

@@ -115,9 +115,9 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
   });
 }
 
-/** Line ranges of Rust items explicitly guarded by a test attribute. */
+/** Line ranges of Rust items or modules explicitly guarded by a test attribute. */
 export function rustTestItemLines(text: string): readonly { readonly start: number; readonly end: number }[] {
-  const marker = /#\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]/g;
+  const marker = /#\s*(!?)\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]/g;
   if (!marker.test(text)) return [];
   const code = codeLines(text, "rust").join("\n");
   marker.lastIndex = 0;
@@ -136,7 +136,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   for (let match = marker.exec(code); match !== null; match = marker.exec(code)) {
     let index = marker.lastIndex;
     let groups = 0;
-    let braces = 0;
+    // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
+    let braces = match[1] === "!" ? 1 : 0;
     for (; index < code.length; index += 1) {
       const token = code[index];
       if (token === "[" || token === "(") { groups += 1; continue; }
