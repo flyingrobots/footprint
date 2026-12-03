@@ -19,7 +19,8 @@ import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { PullContacts } from "./pull-contacts.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
-import type { TargetContainment } from "./target-containment.ts";
+import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
+import type { TargetIdentifierMatches } from "./target-identifiers.ts";
 import type { Failure, SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
@@ -37,10 +38,6 @@ export interface GutCheck {
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-function alreadyOn(target: TargetContainment | undefined): string | undefined {
-  return target?.status === "contained" ? `🔁 Already on ${codeSpan(target.targetRef)}` : undefined;
-}
-
 export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
@@ -153,7 +150,7 @@ export function compositionSections(
   containment?: TargetContainment,
   placements?: WherePlacements,
 ): CompositionSections {
-  const targetBadge = alreadyOn(containment);
+  const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
@@ -440,11 +437,47 @@ export function blastRadius(
   codeowners?: Codeowners,
   testDeclarations?: TestDeclarations,
   contributions?: Contributions,
+  targetIdentifiers?: TargetIdentifierMatches,
 ): string {
   const start = { symbols: limits.symbols, sites: limits.sites, languages: unanalysed.length, tests: 10 };
   return clamp(shrinkToFit(start,
-    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations, contributions),
+    (l) => blastSections(exports, unanalysed, { ...limits, ...l }, impact, codeowners, testDeclarations, contributions, targetIdentifiers),
     budget).text, budget, "the blast-radius section", true);
+}
+
+function renderTargetIdentifiers(result: TargetIdentifierMatches | undefined, limit: number): string {
+  if (result === undefined) return "";
+  const basis = "Pinned target " + codeSpan(result.targetCommit) + ". Matches use whole-word identifier text.";
+  if (result.status === "unavailable") {
+    return details("See target identifier matches", basis + " " + evidenceText(result.reason?.reason ?? "The target scan was unavailable."));
+  }
+  const limitations = result.skippedFiles === 0 ? "" :
+    result.skippedFiles + " target candidate files were skipped or only partly measured. " + evidenceText(result.reason?.reason ?? "");
+  const total = result.symbols.reduce((sum, entry) => sum + entry.matches.length, 0);
+  if (total === 0) {
+    return details("See target identifier matches", [basis, "The scan found no matches in the files it read.", limitations].filter(Boolean).join("\n\n"));
+  }
+  const rows: string[] = [];
+  for (const entry of result.symbols) {
+    for (const site of entry.matches) {
+      if (rows.length >= limit) break;
+      const path = site.file.split("/").map((part) => encodeURIComponent(part).replace(/[()]/g, (char) => char === "(" ? "%28" : "%29")).join("/");
+      const link = result.repository === null ? "—" :
+        "[Open line](https://github.com/" + result.repository + "/blob/" + result.targetCommit + "/" + path + "#L" + site.line + ")";
+      rows.push("| " + pipes(codeSpan(entry.symbol)) + " | " + pipes(codeSpan(site.file + ":" + site.line)) + " | " + link + " |");
+    }
+  }
+  const table = rows.length === 0 ? "" : [
+    "| Symbol | Target file and line | Source |",
+    "| --- | --- | --- |",
+    ...rows,
+    "",
+    caption("Table", "Identifier matches in the pinned target tree.", "Git tree candidate files and Footprint’s whole-word identifier scan at the target commit."),
+  ].join("\n");
+  const omitted = total - rows.length;
+  return details("See target identifier matches", [basis, table, limitations,
+    omitted === 0 ? "" : omitted + " additional measured target matches are in the blast-radius result.",
+  ].filter(Boolean).join("\n\n"));
 }
 
 function codeownersNote(codeowners: Codeowners | undefined): string {
@@ -469,6 +502,7 @@ function blastSections(
   codeowners: Codeowners | undefined,
   testDeclarations: TestDeclarations | undefined,
   contributions: Contributions | undefined,
+  targetIdentifiers: TargetIdentifierMatches | undefined,
 ): Rendered<"symbols" | "sites" | "languages" | "tests"> {
   const out: string[] = [];
   const languages = languageCoverage(unanalysed, limits.languages);
@@ -480,7 +514,8 @@ function blastSections(
   const newName = testDeclarations?.added.some(({ path, name }) => !removedNames.has(`${path}\0${name}`)) ?? false;
   const title = exportCount > 0 || newName ? "What it adds" : "Changed test declarations";
   const additions = exportAdditions === "" && tests === "" ? "" : section(title, exportAdditions, tests);
-  const sizes = { symbols: 0, sites: 0, languages: languages.detail.length, tests: tests.length };
+  const target = renderTargetIdentifiers(targetIdentifiers, limits.sites);
+  const sizes = { symbols: 0, sites: target.length, languages: languages.detail.length, tests: tests.length };
   if (!exports.available) {
     out.push(
       `Export-surface diff unavailable (\`${exports.reason.code}\`): ${evidenceText(exports.reason.detail)}.`,
@@ -494,6 +529,7 @@ function blastSections(
         languages.summary,
         codeownersNote(codeowners),
         details("See the unavailable evidence and language coverage", out.join("\n")),
+        target,
         "The report cannot establish which exports changed."), additions].filter(Boolean).join("\n\n"),
       sizes,
     };
@@ -559,7 +595,7 @@ function blastSections(
       `Call sites by system (${total} across ${groups.length} system${groups.length === 1 ? "" : "s"}, ` +
       `${scan.filesScanned} scanned file${scan.filesScanned === 1 ? "" : "s"}) are listed below`;
     const block = details(summary, [body, attribution].filter(Boolean).join("\n\n"));
-    sizes.sites = block.length;
+    sizes.sites += block.length;
     out.push(block, "");
   }
 
@@ -585,7 +621,7 @@ function blastSections(
   out.push(details("See the scan method and language coverage", method.join("\n\n")));
   const text = section("Blast radius", opening,
     scan.available ? "" : "Call sites not listed. See the scan details for the reason.",
-    languages.summary, codeownersNote(codeowners), out.join("\n"),
+    languages.summary, codeownersNote(codeowners), out.join("\n"), target,
     "The export comparison lists structural evidence for the evaluated range.");
   return { text: [text, additions].filter((part) => part !== "").join("\n\n"), sizes };
 }

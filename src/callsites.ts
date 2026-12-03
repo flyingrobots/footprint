@@ -40,7 +40,7 @@ export const WORD_CHARACTER = "[\\p{L}\\p{N}_]";
 const DECODER = new TextDecoder();
 
 /** How much of a file is read to decide it is binary. GNU grep decides on its first buffer too. */
-const BINARY_SNIFF_BYTES = 8192;
+export const BINARY_SNIFF_BYTES = 8192;
 
 export type ScanUnavailableCode = "scan.not_run" | "scan.ls_files_failed";
 

@@ -207,7 +207,7 @@ describe("the blast-radius section of the Markdown comment", () => {
 describe("the unanalysed-languages field on the blast-radius result", () => {
   const HASKELL = unsupportedLanguages(["src/Main.hs", "src/app.ts"]);
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json 1.4.0, with or without unanalysed languages", () => {
+  test("the record validates against schemas/footprint.blast_radius.schema.json 1.5.0, with or without unanalysed languages", () => {
     for (const unanalysed of [[], HASKELL]) {
       const line = enveloped(exportsRecord("HEAD~1..HEAD", parseExportSurfaceText(RENAME), unanalysed));
       expect(validate(line), ajv.errorsText(validate.errors)).toBe(true);
