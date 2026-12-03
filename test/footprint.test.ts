@@ -418,7 +418,7 @@ describe("human status headings (#126)", () => {
     const composition = compose(changes);
     const opening = (status: "available" | "partial" | "unavailable") => compositionSections(
       composition, changes, "base...head", null, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, { targetMeasured: true }, status,
+      undefined, undefined, undefined, undefined, { targetMeasured: true }, { availability: status },
     ).opening;
     expect(opening("available")).toContain("See CI test results for the measured comparison.");
     expect(opening("partial")).toContain("CI test results cover only part of the comparison.");

@@ -27,7 +27,7 @@ import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
-import type { TestComparisonAvailability } from "./test-results.ts";
+import type { TestStatusEvidence } from "./test-results.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
 import type { Failure, SymbolLevel } from "./symbols.ts";
@@ -212,6 +212,7 @@ interface StatusObservation {
 function reportStatuses(
   composition: Composition, review: StructuralReview | null | undefined,
   target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
+  tests: TestStatusEvidence | undefined,
 ): readonly StatusObservation[] {
   const observations: StatusObservation[] = [];
   if (hasTargetAdditions(target)) {
@@ -231,6 +232,13 @@ function reportStatuses(
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
+    });
+  }
+  if (tests?.passedToFailed !== undefined) {
+    const { name, baseCommit, headCommit } = tests.passedToFailed;
+    observations.push({
+      heading: "💔 Breaks tests",
+      explanation: `CI reports that ${codeSpan(name)} passed at the evaluated base ${codeSpan(baseCommit)} and failed at the evaluated head ${codeSpan(headCommit)}. See CI test results for the test context.`,
     });
   }
   const breaking = (review?.breakingDescriptions ?? review?.breakingChanges)?.find((change) => change.trim() !== "");
@@ -282,9 +290,9 @@ export function compositionSections(
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
   merge?: MergeStatusEvidence,
-  testComparison?: TestComparisonAvailability | "pending",
+  testComparison?: TestStatusEvidence,
 ): CompositionSections {
-  const [first, ...also] = reportStatuses(c, review, containment, merge);
+  const [first, ...also] = reportStatuses(c, review, containment, merge, testComparison);
   const title = first?.heading ?? "🦶 Treads lightly";
   const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
@@ -296,7 +304,7 @@ export function compositionSections(
   };
   const limitations = testComparison === undefined
     ? merge?.targetMeasured === true ? "Test results were unavailable." : "Test results and target mergeability were unavailable."
-    : [testNote[testComparison], merge?.targetMeasured === true ? "" : "Target mergeability was unavailable."]
+    : [testNote[testComparison.availability], merge?.targetMeasured === true ? "" : "Target mergeability was unavailable."]
       .filter(Boolean).join(" ");
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`

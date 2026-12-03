@@ -2068,6 +2068,8 @@ describe("attributable CI test results", () => {
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("CI test results");
     expect(human.stdout).toContain("Passed at base, failed at head");
+    expect(human.stdout).toContain("💔 Breaks tests");
+    expect(human.stdout).toContain(`CI reports that \`renders\` passed at the evaluated base \`${base}\` and failed at the evaluated head \`${head}\`.`);
     expect(human.stdout).toContain("https://github.com/example/project/runs/93");
   });
 

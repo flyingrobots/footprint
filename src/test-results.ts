@@ -20,12 +20,25 @@ interface TestObservation {
   readonly selected?: TestOutcome;
 }
 
-export type TestComparisonAvailability = "available" | "partial" | "unavailable";
+export interface TestStatusEvidence {
+  readonly availability: "available" | "partial" | "unavailable" | "pending";
+  readonly passedToFailed?: {
+    readonly name: string;
+    readonly baseCommit: string;
+    readonly headCommit: string;
+  };
+}
 
-export function testComparisonAvailability(measurement: TestComparisonResult): TestComparisonAvailability {
-  const paired = measurement.comparisons.filter(({ outcome }) => outcome !== "unpaired").length;
-  if (paired === 0) return "unavailable";
-  return paired < measurement.comparisons.length || measurement.limitations.length > 0 ? "partial" : "available";
+export function testStatusEvidence(measurement: TestComparisonResult): TestStatusEvidence {
+  const paired = measurement.comparisons.filter(({ outcome }) => outcome !== "unpaired");
+  if (paired.length === 0) return { availability: "unavailable" };
+  const availability = paired.length < measurement.comparisons.length || measurement.limitations.length > 0
+    ? "partial" : "available";
+  const failure = paired.find(({ outcome }) => outcome === "passed-to-failed");
+  const { base, head } = measurement.request;
+  return failure && base && head
+    ? { availability, passedToFailed: { name: failure.name, baseCommit: base, headCommit: head } }
+    : { availability };
 }
 
 export type ComparisonOutcome =
