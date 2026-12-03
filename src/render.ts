@@ -558,7 +558,8 @@ function changedFileRows(
     }
     if (configFile?.status === "parsed") {
       for (const hunk of configFile.hunks) {
-        const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path)).join("<br>") : "Outside changed configuration keys";
+        const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path) +
+          (edit.historicalCredential === true ? " (historical credential-shaped text withheld)" : "")).join("<br>") : "Outside changed configuration keys";
         rows.push(hunkRow(hunk, where));
       }
     }

@@ -550,6 +550,7 @@ export interface CommandContext {
   /** `--dry-run`: report what would be written, write nothing. */
   readonly dryRun: boolean;
   readonly credentials: CredentialDetector;
+  readonly containsCapturedCredential: (text: string) => boolean;
   readonly redactTestEvidence: (range: string, evidence: TestComparisonResult) => (text: string) => string;
 }
 
@@ -810,6 +811,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     cwd: run.cwd,
     dryRun: run.dryRun,
     credentials: boundary.detector,
+    containsCapturedCredential: boundary.containsCapturedCredential,
     redactTestEvidence: (range, evidence) => boundary.distinctRedactor(JSON.stringify([range, evidence])),
   });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {

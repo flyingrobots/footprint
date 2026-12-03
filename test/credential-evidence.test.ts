@@ -13,6 +13,7 @@ const fixture = "synthetic-match-120";
 const detect: CredentialDetector = {
   inPath: (text) => text.includes(fixture),
   onAddedLine: (text) => text.includes(fixture) ? ["fixture.detector"] : [],
+  onHistoricalConfig: () => false,
 };
 const range = { base: "base", head: "head" };
 const change = (path: string, fields: Partial<FileChange> = {}): FileChange =>
