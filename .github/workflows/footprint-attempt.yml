@@ -263,7 +263,13 @@ jobs:
           fi
 
           if [ "$PHASE" = 0 ]; then
-            base=$(gh pr view "$PR_NUMBER" --json baseRefOid --jq .baseRefOid)
+            snapshot=$(gh pr view "$PR_NUMBER" --json headRefOid,baseRefOid --jq '[.headRefOid, .baseRefOid] | @tsv')
+            IFS=$'\t' read -r observed base <<< "$snapshot"
+            sha='^([0-9a-f]{40}|[0-9a-f]{64})$'
+            if [[ ! $observed =~ $sha || ! $base =~ $sha ]]; then
+              echo 'GitHub did not report both pinned commits for the refresh.' >&2
+              exit 1
+            fi
             printf 'observed-head=%s\nobserved-base=%s\n' "$observed" "$base" >> "$GITHUB_OUTPUT"
           else
             printf 'Footprint evaluated %s. GitHub reported %s after the refresh.\n' \
