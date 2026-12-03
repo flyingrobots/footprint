@@ -54,6 +54,7 @@ export interface MergeRunner {
   /** Make a pull request's head commit local, fetching it if allowed; null when it is local. */
   ensure(side: Side): Promise<MergeResult | null>;
   merge(a: Side, b: Side): Promise<MergeResult>;
+  mergeMany(pairs: readonly { readonly a: Side; readonly b: Side }[]): Promise<readonly MergeResult[]>;
   integrate(a: Side, b: Side): Promise<Side | MergeFailure>;
   revert(current: Side, integrated: Side, target: Side): Promise<MergeTreeResult>;
   analysis(): MergeAnalysis;
@@ -459,9 +460,14 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     return unavailable("git.merge_tree_failed", r.code === "failed" ? message : `git merge-tree ${pair} exited ${r.code}: ${message}`);
   };
 
-  return {
+  const runner: MergeRunner = {
     ensure,
     scratchDir,
+    async mergeMany(pairs) {
+      const results: MergeResult[] = [];
+      for (const { a, b } of pairs) results.push(await runner.merge(a, b));
+      return results;
+    },
     merge(a, b) {
       const key = [a.commit, b.commit].sort().join("\0");
       let p = merges.get(key);
@@ -515,4 +521,5 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     },
     analysis: () => ({ fetch: opts.fetch, mergesRun, mergeBudget, mergeTimeoutMs, fetched, fetchBudget, fetchTimeoutMs }),
   };
+  return runner;
 }

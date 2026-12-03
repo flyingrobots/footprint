@@ -184,6 +184,22 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     expect(r.exitCode).not.toBe(0);
   });
 
+  test("same-base comparisons use one merge-tree process and retain ordered results", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-mt-batch-"));
+    const executable = join(bin, "git");
+    const calls = join(bin, "merge-calls");
+    const real = Bun.which("git")!;
+    writeFileSync(executable, `#!/bin/sh\nfor arg in "$@"; do [ "$arg" = merge-tree ] && printf 'merge-tree\\n' >> "${calls}"; done\nexec "${real}" "$@"\n`);
+    chmodSync(executable, 0o755);
+    const runner = mergeRunner({ repo: clone, fetch: true, cacheDir: cache(), git: executable });
+    const results = await runner.mergeMany([
+      { a: pr(1), b: pr(2) }, { a: pr(3), b: pr(4) }, { a: pr(5), b: pr(6) },
+    ]);
+    expect(results).toEqual([{ result: "conflicted", paths: ["f.txt"] }, { result: "clean" }, { result: "clean" }]);
+    expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["merge-tree"]);
+    expect(runner.analysis().mergesRun).toBe(3);
+  });
+
   test("two heads that change the same line conflict, with the path named", async () => {
     expect(await run().merge(pr(1), pr(2))).toEqual({ result: "conflicted", paths: ["f.txt"] });
   });
