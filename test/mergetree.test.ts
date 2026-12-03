@@ -61,6 +61,48 @@ const pr = (n: number): Side => ({ commit: head[n]!, pr: n });
 const cache = () => mkdtempSync(join(tmpdir(), "footprint-mt-cache-"));
 const run = (fetch = true) => mergeRunner({ repo: clone, fetch, cacheDir: cache() });
 
+test("reverts the integrated subject while preserving unrelated target and wave work", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-target-"));
+  git(repository, "init", "-qb", "main");
+  function commit(message: string): string {
+    git(repository, "add", "-A");
+    git(repository, "commit", "-qm", message);
+    return git(repository, "rev-parse", "HEAD");
+  }
+  writeFileSync(join(repository, "subject.txt"), "before\n");
+  writeFileSync(join(repository, "elsewhere.txt"), "original\n");
+  const base = commit("base");
+  git(repository, "switch", "-qc", "subject");
+  writeFileSync(join(repository, "subject.txt"), "before\nadded\n");
+  const subject = commit("subject additions");
+  git(repository, "switch", "-q", "main");
+  writeFileSync(join(repository, "elsewhere.txt"), "target\n");
+  const target = commit("unrelated target update");
+  git(repository, "switch", "-qc", "peer");
+  writeFileSync(join(repository, "elsewhere.txt"), "later wave\n");
+  const peer = commit("later target update");
+  git(repository, "switch", "-qc", "dependent", subject);
+  writeFileSync(join(repository, "subject.txt"), "before\nchanged by peer\n");
+  const dependent = commit("peer modifies the added line");
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
+  const integrated = await runner.integrate({ commit: target }, { commit: subject });
+  if (!("commit" in integrated)) throw Error("The pinned target and subject should integrate");
+  const afterPeer = await runner.integrate(integrated, { commit: peer });
+  if (!("commit" in afterPeer)) throw Error("The disjoint peer should integrate");
+  const reverted = await runner.revert(afterPeer, integrated, { commit: target });
+  expect(reverted.result).toBe("clean");
+  if (reverted.result !== "clean") throw Error("Expected a clean revert tree");
+  expect(git(runner.scratchDir, "show", reverted.tree + ":subject.txt")).toBe("before");
+  expect(git(runner.scratchDir, "show", reverted.tree + ":elsewhere.txt")).toBe("later wave");
+  const afterDependent = await runner.integrate(afterPeer, { commit: dependent });
+  if (!("commit" in afterDependent)) throw Error("The dependent peer should integrate");
+  expect(await runner.revert(afterDependent, integrated, { commit: target })).toEqual({
+    result: "conflicted", paths: ["subject.txt"],
+  });
+  expect(git(repository, "merge-base", subject, target)).toBe(base);
+  expect(git(repository, "rev-parse", "HEAD")).toBe(dependent);
+});
+
 describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)", () => {
   test("the fixture's clone lacks the pull request heads, as a plain clone does", () => {
     const r = Bun.spawnSync(["git", "cat-file", "-e", `${head[1]}^{commit}`], { cwd: clone, env: ENV });
