@@ -46,7 +46,10 @@ function scratch() {
   Bun.spawnSync(["mkdir", bin]);
   symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(bin, "gh"));
   const state = join(dir, "gh-state.json");
-  writeFileSync(state, JSON.stringify({ login: "me", head: "0123456789abcdef0123456789abcdef01234567", pr: 4242, comments: [], calls: [] }));
+  const resolved = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: ROOT });
+  if (!resolved.success) throw new Error("The posting fixture must have a Git head.");
+  const head = resolved.stdout.toString().trim();
+  writeFileSync(state, JSON.stringify({ login: "me", head, pr: 4242, comments: [], calls: [] }));
   const ghState = () => JSON.parse(readFileSync(state, "utf8")) as { comments: { body: string }[]; calls: { args: string[] }[] };
   return { dir, bin, state, ghState };
 }
