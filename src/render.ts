@@ -869,12 +869,14 @@ function cell(signature: string | undefined): string {
  * composition section above stays exactly what it was.
  */
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, timeline?: PullTimeline): string {
-  const supplements = [merged, linked, issueMentions, timeline].filter((part) => part !== undefined).length;
-  const supplementBudget = Math.floor(budget / Math.max(3, supplements * 2));
+  const timelineBudget = Math.floor(budget / 3);
   const timelineText = timeline === undefined ? "" : clamp(
-    shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), supplementBudget).text,
-    supplementBudget, "the intersecting work timeline", true,
+    shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), timelineBudget).text,
+    timelineBudget, "the intersecting work timeline", true,
   );
+  const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
+  const supplements = [merged, linked, issueMentions].filter((part) => part !== undefined).length;
+  const supplementBudget = Math.floor((budget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
     shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), issueBudget).text,
