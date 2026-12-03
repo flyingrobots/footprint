@@ -2065,6 +2065,60 @@ describe("the CLI speaks the Parley output protocol", () => {
   });
 
 
+  test("shallow PR history keeps measured patch matches beside unavailable boundary rows", async () => {
+    const source = mkdtempSync(join(OUTLINE_SCRATCH, "shallow-patch-source-"));
+    const dir = join(mkdtempSync(join(OUTLINE_SCRATCH, "shallow-patch-repo-")), "checkout");
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "shallow-patch-tools-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const { main, heads } = await importHistory(source, { "example.ts": "old\n" }, {
+      first: { files: { "example.ts": "new\n" } },
+      sideRoot: { files: { "side.ts": "old\n" } },
+      sideTip: { from: "sideRoot", files: { "side.ts": "new\n" } },
+      subject: { from: "first", merges: ["sideTip"], files: { "joined.ts": "new\n" } },
+      peer: { files: { "example.ts": "new\n" } },
+    });
+    const command = (cwd: string, ...argv: string[]) => {
+      const result = Bun.spawnSync([join(BIN, "git"), ...argv], { cwd, env: ISOLATED_GIT_ENV });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+    };
+    command(source, "clone", "--quiet", "--depth=3", "--branch=subject", `file://${source}`, dir);
+    command(dir, "fetch", "--quiet", "--depth=2", "origin", "peer:refs/heads/peer");
+    const listed = (number: number, branch: string, head: string) => ({
+      number, title: branch, headRefName: branch, headRefOid: head,
+      baseRefName: "main", baseRefOid: main, isDraft: false, isCrossRepository: false,
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      repository: { nameWithOwner: "example/footprint", url: "https://github.com/example/footprint" },
+      pulls: [listed(1, "subject", heads.subject!), listed(2, "peer", heads.peer!)],
+      calls: [], files: { 1: ["example.ts", "joined.ts", "side.ts"], 2: ["example.ts"] },
+    }));
+    const env = { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: "/missing-graft" };
+    const args = [`${main}...${heads.subject}`, "--no-fetch"];
+    const wire = await cli(args, dir, env);
+    expect(wire.status, wire.stderr).toBe(0);
+    expect(validateAll(wire.stdout, "stdout").find((line) => line._schema.id === "footprint.patch_comparisons")).toMatchObject({
+      comparisons: [{
+        pull_request: 2,
+        commits: {
+          status: "partial",
+          pairs: [{ subject: heads.first, peer: heads.peer }],
+          subject: { unavailable: expect.arrayContaining([{
+            commit: heads.sideRoot,
+            reason: { code: "git.patch_history_shallow", reason: expect.any(String) },
+          }]) },
+        },
+        complete: { status: "different" },
+      }],
+    });
+    const human = await cli([...args, "--human"], dir, env);
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("matching commit patches");
+    expect(human.stdout).toContain("git.patch_history_shallow");
+  });
+
   test("the CLI reports historical matches and complete PR matches separately", async () => {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "patch-comparisons-"));
     const tools = mkdtempSync(join(OUTLINE_SCRATCH, "patch-tools-"));
