@@ -1,8 +1,9 @@
 import { posix } from "node:path";
 import { z } from "zod";
+import picomatch from "picomatch";
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
-import type { CommitId, HunkGitPort } from "../ports/git.ts";
+import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
 import { cargoLock, npmLock, pnpmLock, pypiLock, pythonName, readToml } from "./dependency-locks.ts";
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
@@ -23,7 +24,9 @@ const CargoTables = z.object({
 });
 const CargoManifest = CargoTables.extend({
   package: z.object({ name: z.string().min(1) }).optional(),
-  workspace: z.object({ dependencies: CargoDeps.optional() }).optional(),
+  workspace: z.object({
+    dependencies: CargoDeps.optional(), members: Strings.optional(), exclude: Strings.optional(),
+  }).optional(),
   target: z.record(z.string(), CargoTables).optional(),
 });
 const PythonManifest = z.object({
@@ -38,12 +41,15 @@ interface Declaration {
   readonly name: string;
   readonly requested: string;
   readonly external: boolean;
-  readonly workspace?: boolean;
+  readonly workspaceKey?: string;
+  readonly inheritedKey?: string;
 }
 
 interface Manifest {
   readonly declarations: readonly Declaration[];
   readonly owner?: string;
+  readonly members?: readonly string[];
+  readonly exclude?: readonly string[];
 }
 
 const LOCKS = {
@@ -89,18 +95,24 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
     const tables = [parsed.data, ...Object.values(parsed.data.target ?? {})];
     const declarations = (section: z.infer<typeof CargoDeps>, workspace: boolean) =>
       Object.entries(section).map(([key, value]): Declaration => typeof value === "string"
-        ? { name: key, requested: value, external: false, ...(workspace ? { workspace } : {}) }
+        ? { name: key, requested: value, external: false, ...(workspace ? { workspaceKey: key } : {}) }
         : {
           name: value.package ?? key,
           requested: value.version ?? (value.workspace ? "workspace" : value.git ?? value.path ?? value.registry ?? ""),
           external: value.git !== undefined || value.path !== undefined || (value.registry !== undefined && value.registry !== "crates-io"),
-          ...(workspace ? { workspace } : {}),
+          ...(workspace ? { workspaceKey: key } : {}),
+          ...(value.workspace === true && !workspace ? { inheritedKey: key } : {}),
         });
     const direct = tables.flatMap((table) => [table.dependencies, table["dev-dependencies"], table["build-dependencies"]]
       .flatMap((section) => declarations(section ?? {}, false)));
     const workspace = declarations(parsed.data.workspace?.dependencies ?? {}, true);
     const owner = parsed.data.package?.name;
-    return { declarations: [...direct, ...workspace], ...(owner === undefined ? {} : { owner }) };
+    return {
+      declarations: [...direct, ...workspace],
+      ...(owner === undefined ? {} : { owner }),
+      members: parsed.data.workspace?.members ?? [],
+      exclude: parsed.data.workspace?.exclude ?? [],
+    };
   }
   const parsed = PythonManifest.safeParse(readToml(text));
   if (!parsed.success) return null;
@@ -122,7 +134,7 @@ export function dependencyManifestPaths(changes: readonly FileChange[]): readonl
 }
 
 function locate(
-  text: string, lockfile: string, manifest: string, declaration: Declaration, owner?: string,
+  text: string, lockfile: string, manifest: string, declaration: Declaration, owners: readonly string[],
 ): LockedDependency | null {
   switch (posix.basename(lockfile)) {
     case "package-lock.json":
@@ -130,15 +142,31 @@ function locate(
       return npmLock(text, posix.relative(posix.dirname(lockfile), posix.dirname(manifest)) || ".", declaration.name);
     case "pnpm-lock.yaml":
       return pnpmLock(text, posix.relative(posix.dirname(lockfile), posix.dirname(manifest)) || ".", declaration.name);
-    case "Cargo.lock":
-      return cargoLock(text, declaration.workspace ? undefined : owner, declaration.name);
+    case "Cargo.lock": {
+      const locked = cargoLock(text, owners, declaration.name);
+      if (locked === null || declaration.workspaceKey === undefined) return locked;
+      const constraint = declaration.requested.split(",").map((part) => {
+        const trimmed = part.trim();
+        return /^\d+(?:\.\d+(?:\.\d+(?:-[\w.-]+)?)?)?$/.test(trimmed) ? "^" + trimmed : trimmed;
+      }).join(" ");
+      return constraint !== "" && Bun.semver.satisfies(locked.version, constraint) ? locked : null;
+    }
     case "uv.lock":
       return pypiLock(text, declaration.name);
     default: return null;
   }
 }
 
-export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): DependencyInputPort {
+function unquote(value: string): string {
+  if (value.length > 1 && (value[0] === '"' || value[0] === "'") && value[0] === value.at(-1)) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+export function gitDependencyInputs(
+  git: Pick<HunkGitPort, "readFile"> & Partial<Pick<TargetIdentifierGitPort, "targetCandidatePaths">>,
+): DependencyInputPort {
   return {
     async changedDependencies(changes, base, head, ambiguous) {
       const reads = new Map<string, ReturnType<HunkGitPort["readFile"]>>();
@@ -178,12 +206,55 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
           if (text === null) continue;
           if (typeof text !== "string") return null;
           for (const line of text.split("\n")) {
-            const setting = /^\s*(registry|@[\w.-]+:registry|omit-lockfile-registry-resolved)\s*=\s*([^\s;#]+)\s*(?:[;#].*)?$/i.exec(line);
-            if (setting?.[1] === undefined || setting[2] === undefined) continue;
-            settings.set(setting[1].toLowerCase(), setting[2].replace(/^["']|["']$/g, ""));
+            const content = line.trim();
+            if (content === "" || /^[;#]/.test(content)) continue;
+            const setting = /^([^=]+)=(.*)$/.exec(content);
+            const key = unquote(setting?.[1]?.trim() ?? content).toLowerCase();
+            if (!/^(registry|@[\w.-]+:registry|omit-lockfile-registry-resolved)$/.test(key)) {
+              if (/registry/i.test(key) && !/^(?:\/\/|[^:]+-registry$)/.test(key)) return null;
+              continue;
+            }
+            const value = setting?.[2]?.trim().match(/^(?:"[^"]*"|'[^']*'|[^\s;#]+)(?=\s*(?:[;#]|$))/)?.[0];
+            if (value === undefined) return null;
+            settings.set(key, unquote(value));
           }
         }
         return settings;
+      }
+
+      async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
+        const patterns = manifest.members ?? [];
+        const directory = posix.dirname(path);
+        const excluded = picomatch([...(manifest.exclude ?? [])]);
+        const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+        const members = new Set(exact.map((member) => posix.normalize(member)));
+        if (exact.length !== patterns.length) {
+          const candidates = await git.targetCandidatePaths?.(commit, ["workspace"]);
+          if (!Array.isArray(candidates)) return [];
+          const included = picomatch([...patterns]);
+          for (const candidate of candidates) {
+            if (posix.basename(candidate) !== "Cargo.toml") continue;
+            const relative = posix.relative(directory, posix.dirname(candidate));
+            if (relative !== "" && !relative.startsWith("..") && included(relative)) members.add(relative);
+          }
+        }
+        const eligible = [...members].filter((member) => member !== "." && !member.startsWith("..") &&
+          !posix.isAbsolute(member) && !excluded(member));
+        if (eligible.length > MAX_MANIFESTS) return [];
+        const results = await Promise.all(eligible.map(async (member) => {
+          const text = await read(commit, posix.join(directory, member, "Cargo.toml"));
+          return typeof text === "string" ? readManifest("crates.io", text) : null;
+        }));
+        if (results.includes(null)) return [];
+        return [manifest, ...results.filter((member) => member !== null)];
+      }
+
+      function owners(manifest: Manifest, declaration: Declaration, members: readonly Manifest[]): readonly string[] {
+        const key = declaration.workspaceKey;
+        if (key === undefined) return manifest.owner === undefined ? [] : [manifest.owner];
+        return members.flatMap((member) =>
+          member.owner !== undefined && member.declarations.some((entry) => entry.inheritedKey === key)
+            ? [member.owner] : []);
       }
 
       const paths = dependencyManifestPaths(changes);
@@ -210,6 +281,10 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, string>();
         const nextLock = await lockAt(head, manifest, registry);
         const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
+        const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
+          ? await workspaceMembers(head, manifest, next) : [];
+        const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
+          ? await workspaceMembers(base, previousPath, previous) : [];
         const old = new Map(previous.declarations.map((declaration) => [declaration.name, declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
@@ -222,9 +297,9 @@ export function gitDependencyInputs(git: Pick<HunkGitPort, "readFile">): Depende
           if (seen.has(name + "\0" + requested)) continue;
           seen.add(name + "\0" + requested);
           const before = old.get(name);
-          const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, next.owner);
+          const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, owners(next, declaration, nextMembers));
           const prior = prevLock === null || before === undefined || before.external ? null :
-            locate(prevLock.text, prevLock.path, previousPath, before, previous.owner);
+            locate(prevLock.text, prevLock.path, previousPath, before, owners(previous, before, prevMembers));
           if (before?.requested === requested) {
             if (locked !== null && prior === null) unavailableManifests.push(manifest);
             if (locked === null || prior === null || locked.version === prior.version) continue;

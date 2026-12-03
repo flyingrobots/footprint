@@ -71,7 +71,7 @@ test("the Cargo lock reader uses the owner's exact direct dependency", () => {
     'checksum = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"', "",
     "[[package]]", 'name = "example"', 'version = "2.0.0"', 'source = "registry+https://github.com/rust-lang/crates.io-index"',
   ].join("\n");
-  expect(cargoLock(lock, "demo", "example")).toMatchObject({
+  expect(cargoLock(lock, ["demo"], "example")).toMatchObject({
     version: "1.2.3", integrity: "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
   });
 });
@@ -236,8 +236,10 @@ test("resolves direct dependency changes declared by a virtual Cargo workspace",
     "[[package]]", 'name = "serde"', 'version = "' + version + '"',
     'source = "registry+https://github.com/rust-lang/crates.io-index"',
   ].join("\n");
+  const member = '[package]\nname = "demo"\n[dependencies]\nserde = { workspace = true }\n';
   const map = new Map([
     ["base:Cargo.toml", manifest], ["head:Cargo.toml", manifest],
+    ["base:crates/demo/Cargo.toml", member], ["head:crates/demo/Cargo.toml", member],
     ["base:Cargo.lock", lock("1.0.0")], ["head:Cargo.lock", lock("1.0.1")],
   ]);
   const reader = { async readFile(commit: string, path: string) { return map.get(commit + ":" + path) ?? null; } };

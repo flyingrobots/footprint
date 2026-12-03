@@ -90,11 +90,11 @@ export function pnpmLock(text: string, importer: string, name: string): LockedDe
 
 const cratesSources = new Set(["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"]);
 
-export function cargoLock(text: string, owner: string | undefined, name: string): LockedDependency | null {
+export function cargoLock(text: string, owners: readonly string[], name: string): LockedDependency | null {
   const parsed = CargoLock.safeParse(readToml(text));
   if (!parsed.success) return null;
   const packages = parsed.data.package;
-  const importers = packages.filter((entry) => entry.source === undefined && (owner === undefined || entry.name === owner));
+  const importers = packages.filter((entry) => entry.source === undefined && owners.includes(entry.name));
   const declarations = [...new Set(importers.flatMap((entry) => entry.dependencies ?? [])
     .filter((dep) => dep.split(" ", 1)[0] === name))];
   const declaration = declarations.length === 1 ? declarations[0] : undefined;
