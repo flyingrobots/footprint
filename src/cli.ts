@@ -39,7 +39,7 @@ import { gitIdentity } from "./adapters/git/identity.ts";
 import { isFailure, listOpenPullRequests, pinHead, pullContext, pullSource, pullSourceFor, rangeBranch, type PinnedHead } from "./pulls.ts";
 import { ghCli, resolveGh } from "./adapters/gh.ts";
 import { githubTestEvidence, type TestCheckSelection } from "./adapters/gh-remote.ts";
-import { compareTestResults, unavailableTestResults, type TestComparisonResult } from "./test-results.ts";
+import { compareTestResults, testComparisonAvailability, unavailableTestResults, type TestComparisonResult } from "./test-results.ts";
 import { renderTestResults } from "./render-test-results.ts";
 import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
@@ -282,7 +282,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
   const identity = { head: headId, evaluatedAt };
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
-    placements, whitespace, moves, identity);
+    placements, whitespace, moves, identity, undefined, testSelection === null ? undefined : "pending");
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -365,10 +365,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
-  if (testSelection !== null) {
-    const evidence = await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
-      baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
-    out.result({ kind: "test_results", range, evidence, markdown: renderTestResults(evidence, testBudget) });
+  const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
+    baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
+  if (testEvidence !== undefined) {
+    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget) });
   }
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
@@ -430,9 +430,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   if (persistedFormats !== undefined) {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
-  const finalComposition = mergeStatus === undefined ? undefined
+  const testAvailability = testEvidence === undefined ? undefined : testComparisonAvailability(testEvidence);
+  const finalComposition = mergeStatus === undefined && testAvailability === undefined ? undefined
     : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
-      placements, whitespace, moves, identity, mergeStatus);
+      placements, whitespace, moves, identity, mergeStatus, testAvailability);
   out.result({ kind: "overlap", range, overlap, merged,
     ...(finalComposition === undefined ? {} : { finalComposition }),
     ...(linked === undefined ? {} : { linked }),

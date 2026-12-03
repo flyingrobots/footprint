@@ -20,6 +20,14 @@ interface TestObservation {
   readonly selected?: TestOutcome;
 }
 
+export type TestComparisonAvailability = "available" | "partial" | "unavailable";
+
+export function testComparisonAvailability(measurement: TestComparisonResult): TestComparisonAvailability {
+  const paired = measurement.comparisons.filter(({ outcome }) => outcome !== "unpaired").length;
+  if (paired === 0) return "unavailable";
+  return paired < measurement.comparisons.length || measurement.limitations.length > 0 ? "partial" : "available";
+}
+
 export type ComparisonOutcome =
   | "passed-to-failed"
   | "failed-to-passed"

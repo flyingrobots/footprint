@@ -27,6 +27,7 @@ import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
+import type { TestComparisonAvailability } from "./test-results.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
 import type { Failure, SymbolLevel } from "./symbols.ts";
@@ -281,13 +282,22 @@ export function compositionSections(
   moves?: MoveEvidence,
   identity?: EvaluationIdentity,
   merge?: MergeStatusEvidence,
+  testComparison?: TestComparisonAvailability | "pending",
 ): CompositionSections {
   const [first, ...also] = reportStatuses(c, review, containment, merge);
   const title = first?.heading ?? "🦶 Treads lightly";
   const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
-  const limitations = merge?.targetMeasured === true ? "Test results were unavailable."
-    : "Test results and target mergeability were unavailable.";
+  const testNote = {
+    pending: "The selected CI evidence is evaluated later in this run.",
+    available: "See CI test results for the measured comparison.",
+    partial: "CI test results cover only part of the comparison.",
+    unavailable: "Comparable CI test results were unavailable.",
+  };
+  const limitations = testComparison === undefined
+    ? merge?.targetMeasured === true ? "Test results were unavailable." : "Test results and target mergeability were unavailable."
+    : [testNote[testComparison], merge?.targetMeasured === true ? "" : "Target mergeability was unavailable."]
+      .filter(Boolean).join(" ");
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}`;
