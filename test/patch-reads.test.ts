@@ -84,3 +84,23 @@ test("a shallow boundary is unavailable commit history even when its endpoint ob
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test("blank context lines hash the same with either repository diff setting", async () => {
+  const scratch = mkdtempSync(join(tmpdir(), "footprint-patch-blank-context-"));
+  try {
+    const { main, heads } = await importHistory(scratch, { "a": "old\n\nnext\n", "b": "previous\n" }, {
+      changed: { files: { "a": "new\n\nnext\n", "b": "updated\n" } },
+    });
+    const changed = heads.changed;
+    if (changed === undefined) throw new Error("Fixture commit was not created");
+    const git = (value: string) => Bun.spawnSync(["git", "config", "--local", "diff.suppressBlankEmpty", value], { cwd: scratch });
+    const reads = gitPatchReads(scratch, 1024 * 1024);
+    expect(git("false").exitCode).toBe(0);
+    const expected = await reads.patchId(main, changed);
+    expect(expected).toMatch(/^[0-9a-f]{40}$/);
+    expect(git("true").exitCode).toBe(0);
+    expect(await reads.patchId(main, changed)).toBe(expected);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
