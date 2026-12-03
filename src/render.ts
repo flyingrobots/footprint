@@ -203,6 +203,16 @@ export interface MergeStatusEvidence {
   };
 }
 
+export interface ReportBadgeEvidence {
+  readonly landing?: Landing;
+  readonly exportAdditions?: readonly ExportedSymbol[];
+  readonly draft?: boolean;
+}
+
+export function renderReportBadges(_composition: Composition, _evidence: ReportBadgeEvidence): string {
+  return "";
+}
+
 interface StatusObservation {
   readonly heading: string;
   readonly explanation: string;

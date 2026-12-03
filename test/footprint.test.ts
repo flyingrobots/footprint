@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/classify.ts";
 import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
-import { blastRadius, compositionSections, gutCheck, render, renderLanding } from "../src/render.ts";
+import { blastRadius, compositionSections, gutCheck, render, renderLanding, renderReportBadges } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
 import { structuralSummary } from "../src/graft.ts";
 import { parseStructuralReview } from "../src/adapters/graft.ts";
@@ -420,6 +420,47 @@ describe("human status headings (#126)", () => {
     const opening = report.split("## Evidence")[0];
     expect(opening).toContain("Test results and target mergeability were unavailable");
     expect(opening).not.toContain("**Also found**");
+  });
+});
+
+describe("measured report badges", () => {
+  const composition = (...paths: readonly string[]) => compose(paths.map((path) => ({ path, added: 1, removed: 0, binary: false })));
+
+  test("shows the docs badge only for a nonempty all-docs composition", () => {
+    expect(renderReportBadges(composition("README.md"), {})).toBe("📚 Docs only");
+    expect(renderReportBadges(composition("README.md", "src/example.ts"), {})).toBe("");
+    expect(renderReportBadges(composition(), {})).toBe("");
+  });
+
+  test("uses the existing computed generated share at 50 percent", () => {
+    expect(renderReportBadges(composition("dist/bundle.js", "src/example.ts"), {})).toBe("🤖 Mostly generated");
+    expect(renderReportBadges(composition("dist/bundle.js", "src/example.ts", "src/other.ts"), {})).toBe("");
+  });
+
+  test("states that visibility is unverified for the measured export addition", () => {
+    const exportAdditions = [{ symbol: "run", file: "src/run.ts" }];
+    expect(renderReportBadges(composition("src/run.ts"), { exportAdditions })).toBe("✨ Export additions (visibility unverified)");
+  });
+
+  test("uses Landing's migration finding", () => {
+    const paths = ["migrations/017.sql"];
+    expect(renderReportBadges(composition(...paths), { landing: landingPlan(paths, []) })).toBe("🗄️ Migration");
+  });
+
+  test("states a version path match through Landing", () => {
+    const paths = ["CHANGELOG.md", "src/example.ts"];
+    expect(renderReportBadges(composition(...paths), { landing: landingPlan(paths, []) })).toBe("🚢 Version file matched");
+  });
+
+  test("uses GitHub's positive draft observation", () => {
+    expect(renderReportBadges(composition("src/example.ts"), { draft: true })).toBe("🐣 Draft");
+    expect(renderReportBadges(composition("src/example.ts"), { draft: false })).toBe("");
+  });
+
+  test("puts independently observed badges on a single line", () => {
+    const paths = ["CHANGELOG.md", "migrations/017.sql"];
+    const line = renderReportBadges(composition(...paths), { landing: landingPlan(paths, []), draft: true });
+    expect(line).toBe("🗄️ Migration · 🚢 Version file matched · 🐣 Draft");
   });
 });
 
