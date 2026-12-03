@@ -1332,7 +1332,7 @@ function overlapCallout(o: OverlapAvailable, limit: number): string {
     ...examples,
     ...(omitted > 0 ? [`> - ${omitted} more intersecting pull requests in the overlap result.`] : []),
     ">",
-    "> If these changes need an order, a GitHub stack can put the later pull request on the earlier branch. Auto-merge for the later pull request waits for both to meet their merge requirements.",
+    "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
   ].join("\n");
 }
 
