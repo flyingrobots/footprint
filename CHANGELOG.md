@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Often changed together** (flyingrobots/footprint#161). The independent
+  `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
+  a bounded target-history sample.
+
 - **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
   applicable composition, export, Landing and draft observations.
 

@@ -3,6 +3,7 @@
 // into its footprint.* wire shape, computes its digest over the semantic content (spec §7.1), and
 // serves --human from the Markdown each result carries. It also defines the tool (its commands,
 // effects and the schemas it emits) and runs it, so the command handlers never see parley's Run.
+import { COCHANGE_LIMITS, type CoChanges } from "../cochanges.ts";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -66,6 +67,8 @@ export const PERSISTED_FORMATS_TYPE = { id: "footprint.persisted_formats", versi
 export const CREDENTIAL_EVIDENCE_SCHEMA = schema("footprint.credential_evidence");
 export const CREDENTIAL_EVIDENCE_TYPE = { id: "footprint.credential_evidence", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
+export const COCHANGE_SCHEMA = schema("footprint.cochanges");
+export const COCHANGE_TYPE = { id: "footprint.cochanges", version: "1.0.0" } as const;
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -185,9 +188,8 @@ export function landingRecord(range: string, landing: Landing) {
 }
 
 /**
- * The overlap result, the last of the run's four, after the blast radius. Its digest covers the
- * live state of the open pull requests, so — unlike the composition's — it moves when they move,
- * under the same `inv`.
+ * The overlap digest includes the observed open pull requests. It can change under the same
+ * invocation when those pull requests move.
  */
 function pullContactsPayload(contacts: PullContacts) {
   const { ownership, pulls } = contacts;
@@ -433,6 +435,33 @@ export function configurationRecord(range: string, evidence: ConfigurationEviden
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+export function coChangeRecord(range: string, evidence: CoChanges) {
+  const { status, targetCommit, window, subjects, subjectsOmitted, reason } = evidence;
+  const semantic = {
+    range, status, target_commit: targetCommit, reason,
+    method: {
+      order: "reachable_topological", merge_commits_excluded: true, rename_following: false,
+      generated_paths_excluded: true, broad_commit_rule: "distinct_paths_before_filtering",
+      max_commits: COCHANGE_LIMITS.history, max_git_call_ms: COCHANGE_LIMITS.timeoutMs, max_output_bytes: COCHANGE_LIMITS.bytes, max_paths_per_commit: COCHANGE_LIMITS.pathsPerCommit,
+      max_subjects: COCHANGE_LIMITS.subjects, max_partners_per_subject: COCHANGE_LIMITS.partnersPerSubject,
+      minimum_shared: COCHANGE_LIMITS.minimumShared, minimum_share_numerator: COCHANGE_LIMITS.minimumShareNumerator,
+      minimum_share_denominator: COCHANGE_LIMITS.minimumShareDenominator,
+    },
+    window: window === null ? null : {
+      first_commit: window.firstCommit, last_commit: window.lastCommit,
+      examined_commits: window.examinedCommits, eligible_commits: window.eligibleCommits,
+      history_capped: window.historyCapped,
+      skipped: { merges: window.skipped.merges, broad: window.skipped.broad, no_eligible_paths: window.skipped.noEligiblePaths,
+        unreadable_paths: window.skipped.unreadablePaths },
+    },
+    subjects: subjects.map(({ path, commits, partners, partnersOmitted }) => ({
+      path, commits, partners, partners_omitted: partnersOmitted,
+    })),
+    subjects_omitted: subjectsOmitted,
+  };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 function persistedFormatsRecord(range: string, evidence: PersistedFormats) {
   const semantic = {
     range, base_commit: evidence.base, head_commit: evidence.head,
@@ -522,6 +551,7 @@ interface Human {
   configuration: string;
   reverts: string;
   persistedFormats: string;
+  cochanges: string;
   credentials?: string;
   comment: CommentOutcome | null;
   summary?: ReportSummary;
@@ -629,6 +659,10 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
           human.credentials = r.markdown;
           emit(credentialEvidenceRecord(r.range, r.evidence), CREDENTIAL_EVIDENCE_TYPE, { markdown: r.markdown });
           return;
+        case "cochanges":
+          human.cochanges = r.markdown;
+          emit(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
         case "comment":
           human.comment = r.outcome;
           emit(commentRecord(r.outcome), COMMENT_TYPE);
@@ -664,7 +698,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks & MainOptions): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", comment: null };
   const boundary = credentialBoundary();
   const writerFlags = new Set(["--human", "--humanize", "--dry-run", "--schema", "--help", "-h"]);
   const dash = argv.indexOf("--");
@@ -703,7 +737,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         // partial clone is a stated limitation for merges and the symbol level).
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "temporary Git directories for isolated merge batches (removed when each session closes)", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         secrets: secretNames,
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }, { ...PERSISTED_FORMATS_TYPE, schema: PERSISTED_FORMATS_SCHEMA }, { ...CREDENTIAL_EVIDENCE_TYPE, schema: CREDENTIAL_EVIDENCE_SCHEMA }, { ...COCHANGE_TYPE, schema: COCHANGE_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -716,7 +750,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
     },
     retention: { count: 50 },
-    // The final overlap result supplies the subject merge evidence for the opening.
+    // Overlap supplies the subject merge evidence for the opening.
     // Render at end so a withheld structured result cannot also suppress usable human evidence.
     human: (line) => {
       if (line.event === "result") return human.comment === null ? "" : noMentions(commentProse(human.comment));
@@ -728,7 +762,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         subject: visibleId(human.summary.subject), base: visibleId(human.summary.base),
         target: visibleId(human.summary.target), receipt: visibleId(human.summary.receipt),
       });
-      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.credentials, human.registry, human.configuration, human.persistedFormats, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+      const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.credentials, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
