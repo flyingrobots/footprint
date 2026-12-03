@@ -111,9 +111,9 @@ export function renderCoChanges(evidence: CoChanges): string {
   if (window === null) return `## Often changed together\n\nHistory unavailable (${codeSpan(evidence.reason?.reason ?? "")}).`;
   const rows = subjects.flatMap(({ path, commits, partners }) => {
     const label = cellText(codeSpan(path));
-    return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false }] :
+    return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false, path }] :
       partners.map(({ path: partner, commits: shared }) => ({
-        text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true,
+        text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true, path,
       }));
   });
   const skipped = window.skipped;
@@ -133,17 +133,18 @@ export function renderCoChanges(evidence: CoChanges): string {
   const tableCaption = caption("Table", "Co-change evidence by touched path.",
     "`git log --topo-order --name-only --no-renames`, with an eligible-commit denominator for each touched path.");
   let chars = opening.length + bounded[0]!.length + tableCaption.length + 256;
-  let displayed = 0;
+  const shownSubjects = new Set<string>();
   let displayedPairs = 0;
-  for (const { text, paired } of rows) {
+  for (const { text, paired, path } of rows) {
     if (chars + 1 + text.length > COCHANGE_MARKDOWN_BUDGET) break;
-    displayed++;
+    shownSubjects.add(path);
     if (paired) displayedPairs++;
     chars += 1 + text.length;
     bounded.push(text);
   }
-  if (displayed === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
+  if (shownSubjects.size === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
   const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
-  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
-  return [opening, bounded.join("\n"), displayed === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
+  const hiddenSubjects = subjects.length - shownSubjects.size;
+  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${hiddenSubjects} measured path ${hiddenSubjects === 1 ? "row" : "rows"} omitted here. ${measured - displayedPairs} qualifying pairs omitted here.`;
+  return [opening, bounded.join("\n"), shownSubjects.size === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
 }
