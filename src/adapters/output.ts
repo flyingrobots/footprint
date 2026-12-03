@@ -445,7 +445,7 @@ export function coChangeRecord(range: string, evidence: CoChanges) {
     window: window === null ? null : {
       first_commit: window.firstCommit, last_commit: window.lastCommit,
       examined_commits: window.examinedCommits, eligible_commits: window.eligibleCommits,
-      older_commits_omitted: window.olderCommitsOmitted,
+      history_capped: window.historyCapped,
       skipped: { merges: window.skipped.merges, broad: window.skipped.broad, no_eligible_paths: window.skipped.noEligiblePaths,
         unreadable_paths: window.skipped.unreadablePaths },
     },

@@ -1789,7 +1789,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1950,7 +1950,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const record = lines.find((line) => line.event === "result" && line._schema.id === "footprint.cochanges");
     expect(record).toMatchObject({
       status: "available", target_commit: target,
-      window: { first_commit: target, older_commits_omitted: false },
+      window: { first_commit: target, history_capped: false },
     });
     const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.cochanges");
     expect(receipt?.markdown).toContain("## Often changed together");

@@ -48,7 +48,7 @@ export function coChangeGit(cwd: string): CoChangeGit {
       if (depth.out.trim() !== "false") return invalid();
       let bytes = 0;
       const history = await runBounded([
-        "git", "log", "--topo-order", "--diff-merges=off", "--no-renames", "--no-relative", "--no-ext-diff",
+        "git", "log", "--root", "--topo-order", "--diff-merges=off", "--no-renames", "--no-relative", "--no-ext-diff",
         "--no-textconv", "--ignore-submodules=none", "--no-notes", "--no-show-signature", "--name-only", "-z",
         "--format=tformat:%x00%H%x00%P%x00", `--max-count=${limit}`, target, "--",
       ], cwd, timeoutMs, "read target co-change history", env, {

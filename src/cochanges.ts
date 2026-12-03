@@ -15,7 +15,7 @@ interface SampleWindow {
   readonly lastCommit: string;
   readonly examinedCommits: number;
   readonly eligibleCommits: number;
-  readonly olderCommitsOmitted: boolean;
+  readonly historyCapped: boolean;
   readonly skipped: { readonly merges: number; readonly broad: number; readonly noEligiblePaths: number; readonly unreadablePaths: number };
 }
 
@@ -100,7 +100,7 @@ export async function readCoChanges(git: CoChangeGit, targetCommit: string | nul
     },
     window: {
       firstCommit: first.commit, lastCommit: last.commit, examinedCommits: window.length, eligibleCommits,
-      olderCommitsOmitted: sample.length > window.length, skipped,
+      historyCapped: sample.length > window.length, skipped,
     },
   };
 }
@@ -119,9 +119,9 @@ export function renderCoChanges(evidence: CoChanges): string {
   const opening = [
     "## Often changed together",
     "<details>\n<summary>See the sampled co-changes.</summary>",
-    `Target ${codeSpan(targetCommit ?? "")}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.olderCommitsOmitted ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
+    `Target ${codeSpan(targetCommit ?? "")}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
     `Topological window from ${codeSpan(window.firstCommit.slice(0, 12))} through ${codeSpan(window.lastCommit.slice(0, 12))}.`,
-    `Skipped ${skipped.merges} merges, ${skipped.broad} broad commits, ${skipped.noEligiblePaths} commits with no eligible paths and ${skipped.unreadablePaths} with unreadable paths.`,
+    `Skipped history · ${skipped.merges} merge, ${skipped.broad} broad, ${skipped.noEligiblePaths} with no eligible paths, ${skipped.unreadablePaths} with unreadable paths.`,
     `Denominators count eligible commits that changed the subject path. Partners changed with it at least ${COCHANGE_LIMITS.minimumShared} times and in at least half of those commits.`,
   ].join("\n\n");
   const bounded = [
@@ -139,7 +139,7 @@ export function renderCoChanges(evidence: CoChanges): string {
     bounded.push(text);
   }
   if (displayed === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
-  const measured = rows.length + subjects.reduce((sum, subject) => sum + subject.partnersOmitted, 0);
-  const scope = `Measured ${subjects.length} touched paths. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
+  const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
+  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${measured - displayedPairs} qualifying pairs omitted here.`;
   return [opening, bounded.join("\n"), scope, "</details>"].join("\n\n");
 }

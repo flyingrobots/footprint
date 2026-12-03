@@ -64,13 +64,13 @@
       "anyOf": [
         {
           "type": "object",
-          "required": ["first_commit", "last_commit", "examined_commits", "eligible_commits", "older_commits_omitted", "skipped"],
+          "required": ["first_commit", "last_commit", "examined_commits", "eligible_commits", "history_capped", "skipped"],
           "properties": {
             "first_commit": {"$ref": "#/$defs/commit"},
             "last_commit": {"$ref": "#/$defs/commit"},
             "examined_commits": {"$ref": "#/$defs/positive"},
             "eligible_commits": {"$ref": "#/$defs/count"},
-            "older_commits_omitted": {"type": "boolean"},
+            "history_capped": {"type": "boolean"},
             "skipped": {
               "type": "object",
               "required": ["merges", "broad", "no_eligible_paths", "unreadable_paths"],

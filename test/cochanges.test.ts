@@ -2,8 +2,9 @@ import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCoChanges } from "../src/cochanges.ts";
+import { readCoChanges, renderCoChanges } from "../src/cochanges.ts";
 import { coChangeGit } from "../src/adapters/git/cochanges.ts";
+import { ISOLATED_GIT_ENV } from "./history.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 
 setDefaultTimeout(0);
@@ -29,7 +30,7 @@ test("counts per subject in the actual target window, excluding touched and gene
     status: "available", targetCommit: repo.heads.landed,
     window: {
       firstCommit: repo.heads.landed, lastCommit: repo.main, examinedCommits: 8, eligibleCommits: 4,
-      olderCommitsOmitted: false, skipped: { merges: 1, broad: 1, noEligiblePaths: 2, unreadablePaths: 0 },
+      historyCapped: false, skipped: { merges: 1, broad: 1, noEligiblePaths: 2, unreadablePaths: 0 },
     },
     subjects: [
       { path: "input.ts", commits: 3, partners: [{ path: "paired.ts", commits: 2 }] },
@@ -46,7 +47,7 @@ test("a capped window does not count its extra commit and a subject with zero ma
   const result = await readCoChanges({ sample: async () => commits }, "a".repeat(40), ["input.ts", "missing.ts"]);
   expect(result).toMatchObject({
     status: "available",
-    window: { examinedCommits: 256, lastCommit: commits[255]!.commit, olderCommitsOmitted: true },
+    window: { examinedCommits: 256, lastCommit: commits[255]!.commit, historyCapped: true },
     subjects: [
       { path: "input.ts", commits: 1, partners: [] },
       { path: "missing.ts", commits: 0, partners: [] },
@@ -79,6 +80,7 @@ test("distinguishes undecodable historical paths from commits with no eligible p
     window: { examinedCommits: 2, eligibleCommits: 0, skipped: { noEligiblePaths: 1, unreadablePaths: 1 } },
     subjects: [{ path: "input.ts", commits: 0, partners: [] }],
   });
+  expect(renderCoChanges(result)).toContain("0 qualifying pairs omitted here.");
 });
 
 test("the bounded reader preserves unusual path bytes and refuses incomplete history", async () => {
@@ -91,4 +93,14 @@ test("the bounded reader preserves unusual path bytes and refuses incomplete his
     { commit: repo.main, merge: false, paths: [] },
   ]);
   expect(await git.sample(repo.heads.first!, 2, 1, 5_000)).toMatchObject({ code: "git.cochange_byte_limit" });
+});
+
+
+test("the root changes belong to the sample even if log.showRoot is disabled", async () => {
+  const repo = await importHistory(mkdtempSync(join(scratch, "root-")), { "root.ts": "first" }, {});
+  const configured = Bun.spawnSync(["git", "config", "log.showRoot", "false"], { cwd: repo.dir, env: ISOLATED_GIT_ENV });
+  expect(configured.exitCode).toBe(0);
+  expect(await coChangeGit(repo.dir).sample(repo.main, 2, 10_000, 5_000)).toEqual([
+    { commit: repo.main, merge: false, paths: ["root.ts"] },
+  ]);
 });
