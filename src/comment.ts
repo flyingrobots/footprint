@@ -212,7 +212,6 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   if (gh === null) throw new Refused("gh.not_found", "gh is not installed or not on PATH; the comment cannot be read or written without it", "install gh and run gh auth login");
   const number = Number(pr);
   const login = answered(await gh.login(), gh);
-  const head = answered(await gh.headCommit(number), gh);
   const comments = answered(await gh.comments(number), gh);
 
   const target = findTarget(comments, login);
@@ -241,11 +240,17 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
 
   const evaluation = readEvaluation(report);
   const previous = target.kind === "none" ? undefined : readEvaluation(target.comment.body);
+  if (previous !== undefined && evaluation === undefined) {
+    throw new Refused("comment.evaluation_unidentified",
+      "The existing Footprint records its evaluation time, but the incoming report has no readable evaluation identity.",
+      "Render a report from the current pull request head with this version of Footprint.");
+  }
   if (evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt) {
     throw new Refused("comment.evaluation_superseded",
       "A newer Footprint evaluation is already on this pull request.",
       "Render a new report from the current pull request head.");
   }
+  const head = answered(await gh.headCommit(number), gh);
   const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
   if (reportForPosting !== report) {
     out.warning({

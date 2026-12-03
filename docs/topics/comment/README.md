@@ -58,6 +58,17 @@ fresh runner reads the previous baseline from GitHub. An existing comment withou
 summary yields “Previous report baseline unavailable.” The first post yields “First report.”
 Use `--change` to supply the Change cell directly.
 
+### Evaluation time and posting time
+
+The report opening preserves the evaluated head and the UTC time captured by the
+report generator. The Changelog timestamp records the later publication operation.
+When GitHub’s live head differs, the posted report shows both commits in a notice
+beside the existing evaluation identity.
+
+Before writing, the publisher checks the current comment’s evaluation identity.
+If the current comment records a newer evaluation, this invocation leaves it in
+place. Once the current comment carries provenance, replacements must carry it too.
+
 ### Readback
 
 After a successful write, Footprint fetches the saved comment by ID. It compares the length and
