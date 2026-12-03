@@ -28,6 +28,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Added credential evidence** (flyingrobots/footprint#120). `footprint.credential_evidence` 1.0.0 reports named detector matches with redacted locations and scan coverage. The human report can surface **㊙️ Possible secret**.
 - **Historical configuration values** (flyingrobots/footprint#224). Withhold supported credential shapes from selected before-side JSON and YAML evidence and historical text selected through a YAML alias. Preserve hunk locations and ordinary values.
 - **Retargeted YAML aliases** (flyingrobots/footprint#246). Withhold newly selected credential-shaped keys that already appear as mapping keys in the pinned base document.
+- **Rebound YAML anchors** (flyingrobots/footprint#258). Apply historical-key withholding when an unchanged alias resolves to a different anchor location in the document.
 
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.

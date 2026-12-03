@@ -107,8 +107,9 @@ function keyEdits(before: ConfigNode | undefined, after: ConfigNode | undefined)
   const edits: PositionedEdit[] = [];
 
   function compare(old: ConfigNode | undefined, next: ConfigNode | undefined, path: ConfigPath, retargeted = false): void {
+    const bindingChanged = old?.aliasOrigin !== undefined && next?.aliasOrigin !== undefined && old.aliasOrigin !== next.aliasOrigin;
     const retargetedAlias = retargeted || (old?.aliasTarget !== undefined && next?.aliasTarget !== undefined &&
-      old.aliasTarget !== next.aliasTarget);
+      (old.aliasTarget !== next.aliasTarget || bindingChanged));
     if (old?.kind === "object" && next?.kind === "object") {
       const keys = new Set([...old.entries.keys(), ...next.entries.keys()]);
       for (const identity of keys) {
