@@ -1,6 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { TestContext, TestJobAttempt, TestOutcome, TestPort, TestRequest, TestSide } from "../src/ports/tests.ts";
 import { compareTestResults } from "../src/test-results.ts";
+
+// No deadline on any test, as enforced by test/no-deadline.test.ts.
+setDefaultTimeout(0);
 
 const request: TestRequest = { repository: "owner/repo", base: "a".repeat(40), head: "b".repeat(40) };
 const linux: TestContext = {
