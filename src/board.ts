@@ -1,3 +1,5 @@
+import { parseArgs } from "./args.ts";
+import type { GhRepository } from "./ports/gh.ts";
 import { mergeUnavailable, notRun, type MergeResult } from "./merge.ts";
 import { sharedFiles } from "./overlap.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
@@ -8,6 +10,20 @@ import { edgeKey, type Failure } from "./symbols.ts";
 
 export const BOARD_PULL_LIMIT = 24;
 export const BOARD_PAIR_BUDGET = 36;
+
+type BoardOptions = { readonly pairBudget: number; readonly fetch: boolean } | Failure;
+
+export function boardOptions(argv: readonly string[]): BoardOptions {
+  const parsed = parseArgs(argv, ["--pair-budget"], ["--no-fetch"]);
+  if (!parsed.ok) return { code: "usage.board_arguments", reason: parsed.problem };
+  if (parsed.positionals.length > 0) return { code: "usage.board_arguments", reason: "The board command takes no positional arguments." };
+  const supplied = parsed.flags["--pair-budget"];
+  const pairBudget = supplied === undefined ? BOARD_PAIR_BUDGET : Number(supplied);
+  if (supplied !== undefined && (!/^\d+$/.test(supplied) || !Number.isSafeInteger(pairBudget) || pairBudget > BOARD_PAIR_BUDGET)) {
+    return { code: "usage.board_budget", reason: `--pair-budget must be an integer from 0 through ${BOARD_PAIR_BUDGET}.` };
+  }
+  return { pairBudget, fetch: parsed.flags["--no-fetch"] === undefined };
+}
 
 export interface BoardPull {
   readonly number: number;
@@ -26,7 +42,7 @@ export interface BoardPair {
 }
 
 export interface IntegrationBoard {
-  readonly repository: string | null;
+  readonly repository: GhRepository | null;
   readonly evaluatedAt: string;
   readonly listing: { readonly limit: number; readonly incomplete: boolean; readonly unavailable: Failure | null };
   readonly pulls: readonly BoardPull[];
@@ -84,7 +100,7 @@ function waveGroups(pulls: readonly BoardPull[], pairs: readonly BoardPair[]): P
 }
 
 export async function readIntegrationBoard(
-  merges: BoardMerges, pulls: PullsResult, repository: string | null, evaluatedAt: string,
+  merges: BoardMerges, pulls: PullsResult, repository: GhRepository | null, evaluatedAt: string,
   pairBudget: number = BOARD_PAIR_BUDGET,
 ): Promise<IntegrationBoard> {
   if ("code" in pulls) {

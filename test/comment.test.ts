@@ -113,6 +113,7 @@ async function comment(w: ReturnType<typeof world>, args: string[], opts: { gh?:
     ["comment", ...args],
     {
       async footprint() { throw new Error("The comment fixture entered the wrong command"); },
+      async board() { throw new Error("The comment fixture entered the board command"); },
       comment: (ctx, resolvedArgs) => commentCommand(ctx, resolvedArgs, {
         files: memoryFiles({ [w.report]: w.reportText }),
         clock: fixedClock(Date.now()),

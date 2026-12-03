@@ -7,6 +7,7 @@ setDefaultTimeout(0);
 
 const evaluatedAt = "2026-12-03T20:00:00.000Z";
 const target = "a".repeat(40);
+const repository = { nameWithOwner: "example/project", url: "https://github.com/example/project" };
 
 function pull(number: number, files: readonly string[], baseBranch = "main") {
   const headCommit = number.toString(16).repeat(40);
@@ -31,10 +32,10 @@ test("one bounded snapshot shows a stack, a conflict, an independent pair and un
     pullRequests: [independent, moved, parent, child],
     branchSnapshot: [parent, child, independent, { ...moved, headCommit: "f".repeat(40) }],
     limit: 8,
-  }, "example/project", evaluatedAt, 2
+  }, repository, evaluatedAt, 2
   );
   expect(result).toMatchObject({
-    repository: "example/project", evaluatedAt, compared: 2, pairBudget: 2,
+    repository, evaluatedAt, compared: 2, pairBudget: 2,
     pulls: [
       { number: 1, base: target, head: parent.headCommit, revisions: "confirmed" },
       { number: 2, stack: { below: [1] } },
@@ -61,7 +62,7 @@ test("skipped comparisons do not make disjoint files an independence observation
   const pulls = [pull(1, ["left"]), pull(2, ["right"])];
   const result = await readIntegrationBoard({
     async mergeMany() { throw new Error("A skipped pair must not query Git"); },
-  }, { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, "example/project", evaluatedAt, 0
+  }, { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, repository, evaluatedAt, 0
   );
   expect(result).toMatchObject({
     compared: 0, groups: [[1], [2]],

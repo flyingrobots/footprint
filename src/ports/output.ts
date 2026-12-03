@@ -1,6 +1,7 @@
 // What a run reports. The logic hands over domain values; the adapter (flyingrobots/footprint#109)
 // is the only code that imports @flyingrobots/parley-emit, and it encodes each value into its
 // footprint.* wire shape and renders --human. The output must stay byte-identical across that move.
+import type { IntegrationBoard } from "../board.ts";
 import type { SkippedFiles } from "../callsites.ts";
 import type { DependencyRegistryResult } from "./dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
@@ -58,6 +59,7 @@ export type FootprintResult =
   | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
   | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
   | { readonly kind: "persisted_formats"; readonly range: string; readonly evidence: PersistedFormats; readonly markdown: string }
+  | { readonly kind: "integration_board"; readonly board: IntegrationBoard; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */
