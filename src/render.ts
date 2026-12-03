@@ -17,7 +17,9 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import type { MoveEvidence } from "./moved-blocks.ts";
 import type { PullContacts } from "./pull-contacts.ts";
+import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
@@ -68,7 +70,7 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
   return { headline, flags };
 }
 
-function table(c: Composition, whitespace?: WhitespaceEvidence): string {
+function table(c: Composition, whitespace?: WhitespaceEvidence, moves?: MoveEvidence): string {
   const head = "| Kind | Files | +/- | Share |" + (whitespace === undefined ? "" : " Whitespace-only +/- |") +
     "\n| --- | ---: | ---: | ---: |" + (whitespace === undefined ? "" : " ---: |");
   const measured = new Map<string, { added: number; removed: number; unavailable: boolean; known: boolean }>();
@@ -92,7 +94,10 @@ function table(c: Composition, whitespace?: WhitespaceEvidence): string {
   const total = `| **total** | **${c.files}** | **+${c.added}/-${c.removed}** | **${totalShare}%** |`;
   const whitespaceTotal = whitespace === undefined ? "" : whitespace.status === "unavailable" ? " — |" :
     " **+" + whitespace.added + "/-" + whitespace.removed + "**" + (whitespace.status === "partial" ? " (partial)" : "") + " |";
-  return [head, ...rows, total + whitespaceTotal].join("\n");
+  const movedRow = moves === undefined || moves.added + moves.removed === 0 ? "" :
+    "| Matched moved blocks" + (moves.status === "partial" ? " in measured paths" : "") + " (within total) | " +
+    moves.files.length + " | +" + moves.added + "/-" + moves.removed + " | — |" + (whitespace === undefined ? "" : " — |");
+  return [head, ...rows, total + whitespaceTotal, movedRow].filter(Boolean).join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -166,6 +171,7 @@ export function compositionSections(
   containment?: TargetContainment,
   placements?: WherePlacements,
   whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -180,7 +186,7 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace), available).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,
     available,
     "the composition and structural evidence",
     true,
@@ -201,6 +207,7 @@ function compositionEvidence(
   review: StructuralReview | null | undefined,
   formattingLimit: number,
   whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
 ): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
@@ -231,12 +238,23 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
+  const moveSource = moves !== undefined && moves.added + moves.removed > 0
+    ? " The moved-block subset matches exact text in Git’s zero-context hunks." : "";
   const method = "`git diff --numstat` and Footprint’s file classifier." + (whitespace === undefined ? "" :
     " The whitespace column subtracts a second numstat run with `-w --ignore-blank-lines`.");
-  evidence.push(table(c, whitespace), caption("Table", "Changed lines and files by kind.", method));
+  evidence.push(table(c, whitespace, moves), caption("Table", "Changed lines and files by kind.", method + moveSource));
   if (whitespace?.status === "partial") evidence.push("The whitespace comparison is partial. The composition result lists the incomparable paths and reasons.");
   if (whitespace?.status === "unavailable") evidence.push("The whitespace comparison was unavailable. " + evidenceText(whitespace.reason ?? "See the composition result for the reasons."));
 
+  if (moves !== undefined && moves.added > 0) {
+    const sourcePaths = [...new Set(moves.files.flatMap(({ sources }) => sources))].sort();
+    const shown = sourcePaths.filter((path) => path.length <= 100).slice(0, 3);
+    const sources = shown.length === 0 ? "" : " from " + shown.map(codeSpan).join(", ");
+    const more = sourcePaths.length > shown.length ? " The composition result lists the remaining sources." : "";
+    evidence.push(moves.added + " of " + c.added + " added lines match moved blocks" + sources + "." + more);
+  }
+  if (moves?.status === "partial") evidence.push("Moved-block evidence is partial. See the composition result for unmeasured paths.");
+  if (moves?.status === "unavailable") evidence.push("Moved-block evidence is unavailable. " + evidenceText(moves.reason?.reason ?? ""));
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),
@@ -891,14 +909,21 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline): string {
+  const timelineBudget = Math.floor(budget / 3);
+  const timelineText = timeline === undefined ? "" : clamp(
+    shrinkToFit({ pulls: 12 }, ({ pulls }) => renderTimeline(timeline, pulls), timelineBudget).text,
+    timelineBudget, "the intersecting work timeline", true,
+  );
+  const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
   const supplements = [merged, linked, issueMentions, contacts].filter((part) => part !== undefined).length;
-  const supplementBudget = Math.floor(budget / Math.max(3, supplements * 2));
-  const linkedBudget = supplementBudget;
+  const supplementBudget = Math.floor((budget - timelineSize) / Math.max(3, supplements * 2));
+  const issueBudget = supplementBudget;
   const issueText = issueMentions === undefined ? "" : clamp(
     shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
     supplementBudget, "open issue mentions", true,
   );
+  const linkedBudget = supplementBudget;
   const linkedText = linked === undefined ? "" : clamp(
     shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
@@ -914,10 +939,34 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const occupied = [mergedText, linkedText, issueText, contactText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const occupied = [mergedText, issueText, linkedText, contactText, timelineText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, budget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"> {
+  const chart = pullTimelineChart(timeline, limit);
+  const omitted = timeline.pulls.length - Math.min(timeline.pulls.length, limit);
+  const notes: string[] = [];
+  if (chart !== "") notes.push(
+    "```mermaid\n" + chart + "\n```",
+    "The axis uses your browser time. Open bars end at the saved evaluation time. Stack order markers indicate branch dependencies. Very short merged spans may appear as a merge marker.",
+    caption("Figure", "When intersecting pull requests were open.", "GitHub pull request opening and merge times, verified stack branches, and the saved evaluation time."),
+  );
+  const merged = timeline.pulls.slice(0, limit).flatMap(({ number, openedAt, mergedAt }) =>
+    mergedAt === null ? [] : ["| #" + number + " | " + openedAt + " | " + mergedAt + " |"]);
+  if (merged.length > 0) notes.push([
+    "| Pull request | Opened (UTC) | Merged (UTC) |",
+    "| --- | --- | --- |", ...merged, "",
+    caption("Table", "Exact timestamps for displayed merges.", "GitHub pull request opening and merge times."),
+  ].join("\n"));
+  if (timeline.unavailable.length > 0) notes.push(
+    "Usable dates were unavailable for " + timeline.unavailable.slice(0, 5).map(({ number }) => "#" + number).join(", ") +
+    (timeline.unavailable.length > 5 ? " and " + (timeline.unavailable.length - 5) + " more" : "") + ". See the overlap result for the reasons.",
+  );
+  if (omitted > 0) notes.push("Measured dates for " + omitted + (omitted === 1 ? " more pull request are" : " more pull requests are") + " in the overlap result.");
+  return { text: details("See when intersecting work was open", notes.join("\n\n")), sizes: { pulls: chart.length } };
 }
 
 function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit: number): Rendered<"pulls" | "paths"> {

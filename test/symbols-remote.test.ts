@@ -333,7 +333,7 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(status).toBe(0);
     const lines = `${stdout}${stderr}`.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });
     const result = lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as unknown as Record<string, unknown> & { _schema: { version: string }; overlap: ReturnType<typeof computeOverlap> };
-    expect(result._schema.version).toBe("2.8.0");
+    expect(result._schema.version).toBe("2.9.0");
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as Record<string, unknown>;
     const validate = new Ajv2020({ strict: false, allErrors: true }).compile(schema);
     expect(validate(result)).toBe(true);
@@ -341,9 +341,9 @@ describe("symbol level through the GitHub API, end to end", () => {
     expect(result.overlap.symbolAnalysis.remoteCalls).toBe(3);
   });
 
-  test("the schema accepts github and every code the remote reader can produce, and the current version, 2.8.0, is declared", () => {
+  test("the schema accepts github and every code the remote reader can produce, and the current version, 2.9.0, is declared", () => {
     const schema = JSON.parse(readFileSync(join(ROOT, "schemas/footprint.overlap.schema.json"), "utf8")) as { $defs: { fileLevel: { properties: { code: { enum: string[] }; github: unknown } } }; properties: { _schema: { properties: { version: { const: string } } } } };
-    expect(schema.properties._schema.properties.version.const).toBe("2.8.0");
+    expect(schema.properties._schema.properties.version.const).toBe("2.9.0");
     expect(schema.$defs.fileLevel.properties.github).toBeDefined();
     // The remote reader is its rules (src/remote.ts) and its gh calls (src/adapters/gh-remote.ts, flyingrobots/footprint#107).
     const source = ["src/remote.ts", "src/adapters/gh-remote.ts"].map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n");

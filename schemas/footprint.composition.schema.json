@@ -4,7 +4,7 @@
   "title": "footprint.composition 1.7.0",
   "description": "The result of a footprint run: what the change touches, by file kind, with the gut check, structural summary, source, Markdown and configuration hunk placements, test declarations, and target containment evidence. Composition totals are computed from git diff --numstat.",
   "type": "object",
-  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "markdown_placements", "config_placements", "test_declarations", "whitespace", "target_containment", "digest", "_schema"],
+  "required": ["event", "t", "seq", "run", "range", "composition", "gut_check", "structural", "hunk_placements", "markdown_placements", "config_placements", "test_declarations", "moved_blocks", "whitespace", "target_containment", "digest", "_schema"],
   "properties": {
     "event": { "const": "result" },
     "t": { "type": "integer", "minimum": 0 },
@@ -111,6 +111,40 @@
         }
       }
     },
+    "moved_blocks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "added", "removed", "files", "unmeasured"],
+      "properties": {
+        "status": { "enum": ["available", "partial", "unavailable"] },
+        "added": { "type": "integer", "minimum": 0 },
+        "removed": { "type": "integer", "minimum": 0 },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "added", "removed", "sources"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "added": { "type": "integer", "minimum": 0 },
+              "removed": { "type": "integer", "minimum": 0 },
+              "sources": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        },
+        "unmeasured": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "reason"],
+          "properties": {
+            "code": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
     "whitespace": {
       "type": "object",
       "additionalProperties": false,
@@ -172,7 +206,7 @@
         "merged_pull_requests": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "uniqueItems": true }
       }
     },
-    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements, markdown_placements, config_placements, test_declarations, whitespace and target_containment (spec §7.1)" },
+    "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$", "description": "SHA-256 over the canonical JSON of range, composition, gut_check, structural, hunk_placements, markdown_placements, config_placements, test_declarations, moved_blocks, whitespace and target_containment (spec §7.1)" },
     "_schema": {
       "type": "object",
       "required": ["id", "version"],

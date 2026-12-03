@@ -17,11 +17,13 @@ import type { MarkdownHunkPlacements } from "../markdown-hunks.ts";
 import type { HunkPlacements } from "../hunks.ts";
 import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
+import type { MoveEvidence } from "../moved-blocks.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { PullContacts } from "../pull-contacts.ts";
+import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -41,7 +43,7 @@ export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as con
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.8.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.9.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -132,6 +134,7 @@ export function compositionRecord(
   configPlacements: ConfigHunkPlacements,
   testDeclarations: TestDeclarations,
   containment: TargetContainment,
+  moves: MoveEvidence,
   whitespace: WhitespaceEvidence,
 ) {
   const semantic = {
@@ -140,6 +143,7 @@ export function compositionRecord(
     markdown_placements: markdownPlacementsPayload(markdownPlacements),
     config_placements: configPlacementsPayload(configPlacements),
     test_declarations: testDeclarations,
+    moved_blocks: moves,
     whitespace,
     target_containment: {
       target_ref: containment.targetRef,
@@ -181,7 +185,7 @@ function pullContactsPayload(contacts: PullContacts) {
   };
 }
 
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -207,6 +211,15 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
     } }),
     ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
+    ...(timeline === undefined ? {} : { pull_timeline: {
+      evaluated_at: timeline.evaluatedAt,
+      ...(timeline.subject === undefined ? {} : { subject: timeline.subject }),
+      pull_requests: timeline.pulls.map(({ number, title, group, openedAt, mergedAt, parent }) => ({
+        number, title, group, opened_at: openedAt, merged_at: mergedAt,
+        ...(parent === undefined ? {} : { parent }),
+      })),
+      unavailable: timeline.unavailable,
+    } }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -401,7 +414,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
       switch (r.kind) {
         case "composition":
           human.composition = r.sections;
-          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.whitespace), COMPOSITION_TYPE, {
+          run.result(compositionRecord(r.range, r.composition, r.gut, r.review, r.hunkPlacements, r.markdownPlacements, r.configPlacements, r.testDeclarations, r.containment, r.moves, r.whitespace), COMPOSITION_TYPE, {
             files: r.files.map(({ previousPath: _before, ...file }) => file),
             markdown: numberCaptions([r.sections.opening, r.sections.evidence, r.sections.changedFiles].join("\n\n")),
           });
@@ -416,7 +429,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;
