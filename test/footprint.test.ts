@@ -337,11 +337,15 @@ describe("human status headings (#126)", () => {
     }));
     const composition = compose(changes);
     const paths = changes.map(({ path }) => path);
-    const view = compositionSections(composition, changes, "base...head", null, 920, gutCheck(composition), {
-      targetRef: "main", targetCommit: target, comparedRange: { base, head },
-      status: "contained", containedFiles: paths, unavailableFiles: [], mergedPullRequests: [],
-      addedLines: { status: "matched", matchedPaths: paths, unavailablePaths: [], introducingPullRequests: [] },
-    }, undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" });
+    const view = compositionSections(
+      composition, changes, "base...head", null, 920, gutCheck(composition),
+      {
+        targetRef: "main", targetCommit: target, comparedRange: { base, head },
+        status: "contained", containedFiles: paths, unavailableFiles: [], mergedPullRequests: [],
+        addedLines: { status: "matched", matchedPaths: paths, unavailablePaths: [], introducingPullRequests: [] },
+      },
+      undefined, undefined, undefined, { head, evaluatedAt: "2026-12-03T00:00:00Z" },
+    );
     expect(view.opening).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
     expect(view.opening).toContain("This checks added lines only.");
     expect(view.opening).toContain(target);
