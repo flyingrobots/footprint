@@ -510,7 +510,7 @@ test("the managed publisher accepts a full status opening with evaluation identi
   ).opening;
   // Parley's deferred human rendering places one blank before the report for each previous result.
   const envelope = "\n".repeat(7) + opening + `\n\n<!-- footprint:publication/1: ${"e".repeat(64)} 10 1 0 -->\n`;
-  writeFileSync(w.report, envelope);
+  w.writeReport(envelope);
   const run = await comment(w, [...run1, "--report", w.report]);
   expect(run.stderr).toBe("");
   expect(run.status).toBe(0);
