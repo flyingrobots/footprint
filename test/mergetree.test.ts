@@ -127,6 +127,22 @@ test("reverts an added file and names peers skipped by the merge budget", async 
   expect(renderRevertScenarios(report)).toContain("#74");
 });
 
+test("revert scenarios exclude the evaluated subject from the proposed later waves", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-self-"));
+  git(repository, "init", "-qb", "main");
+  git(repository, "commit", "-q", "--allow-empty", "-m", "base");
+  const target = { commit: git(repository, "rev-parse", "HEAD") };
+  writeFileSync(join(repository, "added.txt"), "new file\n");
+  git(repository, "add", "added.txt");
+  git(repository, "commit", "-qm", "add");
+  const subject = { commit: git(repository, "rev-parse", "HEAD"), pr: 19 };
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
+  const waves = [{ wave: 1, pullRequests: [19] }];
+  const report = await measureReverts(runner, target, subject, waves, () => subject, [], null);
+  expect(report.checkpoints).toEqual([{ wave: 0, pullRequests: [], result: { result: "clean" } }]);
+  expect(runner.analysis().mergesRun).toBe(2);
+});
+
 test("a wave that edits a deleted file leaves its revert checkpoint unavailable", async () => {
   const repository = mkdtempSync(join(tmpdir(), "footprint-revert-delete-"));
   git(repository, "init", "-qb", "main");
