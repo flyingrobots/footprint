@@ -101,6 +101,23 @@ jobs:
         with:
           name: footprint-report-${{ github.run_attempt }}
           path: ${{ runner.temp }}/footprint-report
+      - name: Set the Actions publisher identity
+        id: identity
+        run: |
+          # The job's installation token cannot query GET /user.
+          shim="$RUNNER_TEMP/footprint-actions-bin"
+          mkdir -p "$shim"
+          printf 'FOOTPRINT_REAL_GH=%s\n' "$(command -v gh)" >> "$GITHUB_ENV"
+          cat > "$shim/gh" <<'SH'
+          #!/usr/bin/env bash
+          if [[ $# == 4 && $1 == api && $2 == user && $3 == --jq && $4 == .login ]]; then
+            printf '%s\n' 'github-actions[bot]'
+            exit 0
+          fi
+          exec "$FOOTPRINT_REAL_GH" "$@"
+          SH
+          chmod +x "$shim/gh"
+          printf '%s\n' "$shim" >> "$GITHUB_PATH"
       - name: Publish the saved report
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -123,5 +140,13 @@ jobs:
             synchronize) reason='New commits pushed' ;;
             *) reason='GitHub Actions evaluation' ;;
           esac
+          status=0
+          diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
           bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
-            --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA"
+            --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics" || status=$?
+          cat "$diagnostics" >&2
+          if [ "$status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.other_author")' "$diagnostics" > /dev/null; then
+            echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          exit "$status"
