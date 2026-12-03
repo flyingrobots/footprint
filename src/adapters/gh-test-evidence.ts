@@ -26,7 +26,7 @@ const job = z.object({
   job: names,
   attempt: z.int().positive(),
   context,
-  result: z.unknown(),
+  result: z.unknown().optional(),
 });
 const jobResult = z.union([
   z.object({ state: z.literal("results"), cases }),
