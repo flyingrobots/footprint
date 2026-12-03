@@ -2322,6 +2322,36 @@ describe("the CLI speaks the Parley output protocol", () => {
     });
   });
 
+  test("the documented qualified board ref selects a per-range comparison", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "board-base-ref-"));
+    const branches = {
+      board: { files: { "note.txt": "base\n" } },
+      work: { from: "board", files: { "note.txt": "changed\n" } },
+    };
+    await importHistory(dir, { "note.txt": "main\n" }, branches, { checkout: "work" });
+    const base = "refs/heads/board";
+    const env = { FOOTPRINT_GRAFT: "/missing-graft" };
+    const boardArgs = ["board", "--no-fetch"];
+    const compareArgs = [base, "--no-fetch"];
+    const board = await cli(boardArgs, dir, env);
+    const comparison = await cli(compareArgs, dir, env);
+    expect(board.status, board.stderr).toBe(0);
+    expect(comparison.status, comparison.stderr).toBe(0);
+    const boardResults = validateAll(board.stdout, "stdout").filter((record) => record.event === "result");
+    expect(boardResults.map((record) => record._schema.id)).toEqual(["footprint.integration_board"]);
+    const comparisonResults = validateAll(comparison.stdout, "stdout").filter((record) => record.event === "result");
+    expect(comparisonResults.map((record) => record._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
+    expect(comparisonResults[0]).toMatchObject({ range: `${base}...HEAD`, composition: { files: 1, added: 1, removed: 1 } });
+    const boardHuman = await cli([...boardArgs, "--human"], dir, env);
+    const comparisonHuman = await cli([...compareArgs, "--human"], dir, env);
+    expect(boardHuman.status, boardHuman.stderr).toBe(0);
+    expect(comparisonHuman.status, comparisonHuman.stderr).toBe(0);
+    expect(boardHuman.stdout.trimStart()).toStartWith("# Footprint integration board\n");
+    expect(comparisonHuman.stdout.trimStart()).toStartWith("# Footprint\n");
+    const reference = readFileSync(join(ROOT, "docs/topics/output/README.md"), "utf8");
+    expect(reference.includes(`footprint ${base} --human`), "The output reference should show the qualified board ref").toBe(true);
+  });
+
   test("the landing result follows the composition result in the same run", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);

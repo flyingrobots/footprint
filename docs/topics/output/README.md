@@ -386,6 +386,8 @@ below the threshold.
 
 Run `footprint board --human` from a clone with GitHub CLI access to the repository. The board links each observed open PR and identifies the evaluated base and head, the evaluation time, and which comparisons were skipped. It publishes no GitHub content.
 
+To compare a local branch named `board` with `HEAD`, run `footprint refs/heads/board --human`. The qualified ref selects the per-range report.
+
 Each listing requests up to 24 open PRs. File and merge checks use matching base and head observations across the two listings. The board uses at most 36 pair slots in PR-number order. Use `--pair-budget <n>` to select a lower limit, including zero, or `--no-fetch` to restrict Git's merge checks to objects already available in the clone or Footprint scratch repository.
 
 Rows use the same file-overlap and Git text-merge operations as the per-PR report. Stack links use reported branch metadata with a pinned child base equal to its parent's head. A group shares only observed non-overlapping paths and clean text-merge checks. Group numbers give display order, with verified stack links shown separately. An unavailable pair cannot place two PRs into the same group.
