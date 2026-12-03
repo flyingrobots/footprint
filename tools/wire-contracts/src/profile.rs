@@ -5,7 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use wesley_core::SemanticProfile;
+use wesley_core::{SchemaDirectiveApplication, SemanticProfile};
 use wesley_ir::{SemanticProfileId, TypeKind, WesleyIR};
 
 pub const PROFILE: &str = "footprint.wire-contracts/v1";
@@ -186,6 +186,20 @@ impl SemanticProfile for Profile {
 
     fn normalize(&self, ir: &WesleyIR) -> Result<Self::Model, Invalid> {
         normalize(ir).map_err(Invalid)
+    }
+
+    fn normalize_schema(
+        &self,
+        ir: &WesleyIR,
+        schema_directives: &[SchemaDirectiveApplication],
+    ) -> Result<Self::Model, Invalid> {
+        if let Some(application) = schema_directives.first() {
+            return Err(Invalid(format!(
+                "schema: unsupported annotation @{}",
+                application.name()
+            )));
+        }
+        self.normalize(ir)
     }
 }
 
@@ -456,6 +470,18 @@ mod tests {
             ),
         );
         rejects(&source, "unsupported annotation @unsupported")
+    }
+
+    #[test]
+    fn rejects_an_unsupported_schema_application() -> Result<(), Box<dyn std::error::Error>> {
+        for declaration in [
+            "schema @wesley_ignored { query: Composition }",
+            "extend schema @wesley_ignored",
+        ] {
+            let source = format!("{declaration}\n{SOURCE}");
+            rejects(&source, "schema: unsupported annotation @wesley_ignored")?;
+        }
+        Ok(())
     }
 
     #[test]

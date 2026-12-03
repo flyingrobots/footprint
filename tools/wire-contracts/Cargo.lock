@@ -278,7 +278,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wesley-core 0.4.0-alpha.2",
- "wesley-ir 0.4.0-alpha.2 (git+https://github.com/flyingrobots/wesley?rev=dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2)",
+ "wesley-ir 0.4.0-alpha.2 (git+https://github.com/flyingrobots/wesley?rev=0eaa76e23c72cdbbdfad6b8e2884f90274c43d15)",
  "wesley-json-schema",
  "wesley-typescript-syntax",
  "wesley-zod",
@@ -1536,7 +1536,7 @@ dependencies = [
 [[package]]
 name = "wesley-core"
 version = "0.4.0-alpha.2"
-source = "git+https://github.com/flyingrobots/wesley?rev=dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2#dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2"
+source = "git+https://github.com/flyingrobots/wesley?rev=0eaa76e23c72cdbbdfad6b8e2884f90274c43d15#0eaa76e23c72cdbbdfad6b8e2884f90274c43d15"
 dependencies = [
  "apollo-parser",
  "hex",
@@ -1545,7 +1545,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "thiserror 1.0.69",
- "wesley-ir 0.4.0-alpha.2 (git+https://github.com/flyingrobots/wesley?rev=dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2)",
+ "wesley-ir 0.4.0-alpha.2 (git+https://github.com/flyingrobots/wesley?rev=0eaa76e23c72cdbbdfad6b8e2884f90274c43d15)",
  "yaml-rust2 0.13.2",
 ]
 
@@ -1563,7 +1563,7 @@ dependencies = [
 [[package]]
 name = "wesley-ir"
 version = "0.4.0-alpha.2"
-source = "git+https://github.com/flyingrobots/wesley?rev=dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2#dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2"
+source = "git+https://github.com/flyingrobots/wesley?rev=0eaa76e23c72cdbbdfad6b8e2884f90274c43d15#0eaa76e23c72cdbbdfad6b8e2884f90274c43d15"
 dependencies = [
  "indexmap",
  "serde",

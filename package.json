@@ -20,7 +20,7 @@
     "bun": ">=1.4"
   },
   "config": {
-    "wesley": "dcd0d0480de6f1ecbda39a0d021f5c4f6d56e7d2"
+    "wesley": "0eaa76e23c72cdbbdfad6b8e2884f90274c43d15"
   },
   "scripts": {
     "test": "bun test",
