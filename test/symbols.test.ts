@@ -440,6 +440,30 @@ describe("symbol-level overlap through the CLI", () => {
     });
   });
 
+  withGraft("an ambiguous exact head keeps the candidate hit without assigning a wave subject", async () => {
+    const { dir, heads, main } = await fixture({ a: { lib: renameAlpha }, b: { readme: true } });
+    const patch = [
+      "diff --git a/README.md b/README.md", "--- a/README.md", "+++ b/README.md",
+      "@@ -1,0 +2 @@",
+      "+alpha()",
+    ].join("\n");
+    const bin = await fakeGh(dir, main, [
+      { number: 1, head: heads.a!, branch: "a", files: ["lib.ts"] },
+      { number: 2, head: heads.b!, branch: "b", files: ["README.md"], patch },
+      { number: 3, head: heads.a!, branch: "duplicate", files: ["lib.ts"] },
+    ]);
+    const env = { ...process.env, PATH: bin, XDG_STATE_HOME: scratch("state-") };
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), `${main}..${heads.a!}`, "--no-fetch"], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+    const [stdout, , status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    expect(status).toBe(0);
+    const result = stdout.trim().split("\n").map((line) => JSON.parse(line)).find((line) =>
+      line.event === "result" && line._schema.id === "footprint.overlap");
+    expect(result?.new_uses).toMatchObject({
+      wave_subject: null, scanned: [2], hits: [{ number: 2, file: "README.md", line: 2, symbol: "alpha" }],
+      unavailable: [],
+    });
+  });
+
 });
 
 // Review follow-ups on the symbol level (flyingrobots/footprint#56). Each case is a way the
