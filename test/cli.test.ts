@@ -2040,6 +2040,10 @@ describe("attributable CI test results", () => {
       comparisons: [{ name: "renders", outcome: "passed-to-failed", base: [{ job: "unit-92" }], head: [{ job: "unit-93" }] }],
       limitations: [],
     });
+    const sidecar = receiptOf(lines).find((line) => line._schema.id === "footprint.test_results")?.markdown;
+    expect(sidecar).toContain("_Table 1. Observed CI test comparisons._");
+    expect(sidecar).not.toContain("Table 0000");
+    expect(sidecar).not.toContain("\u001f");
     const human = await cli([...args, "--human"], clone, env);
     expect(human.status).toBe(0);
     expect(human.stdout).toContain("CI test results");
