@@ -21,7 +21,7 @@ the working directory.
 ## `footprint comment`
 
 ```text
-footprint comment <pr> --report <file> --change <text> --reason <text> [--remarks <text>]
+footprint comment <pr> --report <file> --reason <text> [--change <text>] [--remarks <text>]
 ```
 
 `comment` must be the first argument that is not a flag. Every flag takes a value; an unknown flag
@@ -43,6 +43,20 @@ done.
 When the current user has more than one marked (or, in case 3, more than one unmarked) Footprint
 comment, the most recent is written and the others are named in a `comment.duplicates` warning.
 They are never deleted.
+
+### Comparing reports
+
+The rendered report carries a compact, versioned summary in a hidden `footprint:summary/1`
+marker. It stores the evaluated head, comparison base and target, composition counts, and
+available export and open-work counts. An unavailable figure is saved as `null`. The optional
+Parley run ID identifies the receipt without publishing a local path. The marker counts
+toward the same report and comment limits as the visible Markdown.
+
+When `--change` is omitted, the publisher compares the saved summary with the one in the
+previous comment. It reports measured differences and changes to known comparison commits. A
+fresh runner reads the previous baseline from GitHub. An existing comment without a compatible
+summary yields “Previous report baseline unavailable.” The first post yields “First report.”
+Use `--change` to supply the Change cell directly.
 
 ### Readback
 
