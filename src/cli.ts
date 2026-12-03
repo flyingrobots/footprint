@@ -237,23 +237,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
-  const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
-  // The opening needs subject merge evidence before the report can select its first status.
-  const fetchHeads = parsed.flags["--no-fetch"] === undefined;
-  const allowance = remoteAllowance();
-  const gh = ghFor(ctx.cwd, allowance);
-  const departingNames = graftSurface.available
-    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses, mergeStatus } = await crossPullRequest(
-    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
-    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
-  );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements), changes);
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, {
-    source: hunkPlacements,
-    markdown: markdownPlacements,
-    config: configPlacements,
-  }, whitespace, moves, { head: headId, evaluatedAt }, mergeStatus);
+  const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
+  const identity = { head: headId, evaluatedAt };
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
+    placements, whitespace, moves, identity);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -270,6 +258,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
 
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
+  const graftSurface = await exportSurface(graft, ctx.cwd, pinned);
   const surface = await attachCallSites(graftSurface, ctx.cwd, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
@@ -296,7 +285,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
+  // The final heading may add tested commits, paths and an Also found line.
+  const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
+  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -329,6 +320,16 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contributions === undefined ? {} : { contributions }),
     ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
+  // Collect remote and merge evidence after the local results have been emitted.
+  const fetchHeads = parsed.flags["--no-fetch"] === undefined;
+  const allowance = remoteAllowance();
+  const gh = ghFor(ctx.cwd, allowance);
+  const departingNames = graftSurface.available
+    ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
+  const { overlap, revertScenarios, newUses, mergeStatus } = await crossPullRequest(
+    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
+    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
+  );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
@@ -383,7 +384,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   if (persistedFormats !== undefined) {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
+  const finalComposition = mergeStatus === undefined ? undefined
+    : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
+      placements, whitespace, moves, identity, mergeStatus);
   out.result({ kind: "overlap", range, overlap, merged,
+    ...(finalComposition === undefined ? {} : { finalComposition }),
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
@@ -417,11 +422,25 @@ async function crossPullRequest(
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
-  async function withoutWaves(overlap: Overlap): Promise<{ overlap: Overlap; revertScenarios?: RevertScenarios }> {
+  function statusFromExplicitTarget(scenarios: RevertScenarios): MergeStatusEvidence | undefined {
+    const merge = scenarios.subjectMerge;
+    if (merge === undefined || merge.result === "unavailable" || revertTarget === null || mine === null) return undefined;
+    return {
+      targetMeasured: true,
+      ...(merge.result === "conflicted" ? {
+        conflict: { left: revertTarget.commit, right: mine.commit, paths: merge.paths },
+      } : {}),
+    };
+  }
+
+  async function withoutWaves(overlap: Overlap): Promise<{
+    overlap: Overlap; revertScenarios?: RevertScenarios; mergeStatus?: MergeStatusEvidence;
+  }> {
     if (!mergeOpts.explicitTarget || overlap.available) return { overlap };
     const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch });
     const revertScenarios = await measureReverts(runner, revertTarget, mine, [], (number) => pullSide({ number }), [], overlap.reason);
-    return { overlap, revertScenarios };
+    const mergeStatus = statusFromExplicitTarget(revertScenarios);
+    return { overlap, revertScenarios, ...(mergeStatus === undefined ? {} : { mergeStatus }) };
   }
   // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
   if (gh === null) {
@@ -549,7 +568,15 @@ async function crossPullRequest(
     runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
     overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
   );
-  return { ...result, revertScenarios };
+  const explicit = statusFromExplicitTarget(revertScenarios);
+  const actualConflict = explicit?.conflict ?? mergeStatus.conflict;
+  return {
+    ...result, revertScenarios,
+    mergeStatus: {
+      targetMeasured: mergeStatus.targetMeasured || explicit?.targetMeasured === true,
+      ...(actualConflict === undefined ? {} : { conflict: actualConflict }),
+    },
+  };
 }
 
 /**

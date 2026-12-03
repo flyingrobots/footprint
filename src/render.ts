@@ -221,9 +221,8 @@ function reportStatuses(
   }
   if (merge?.conflict !== undefined) {
     const { left, right, paths } = merge.conflict;
-    const mentioned = paths.slice(0, 3).map(codeSpan).join(", ");
     const pathScope = paths.length === 0 ? "Git reported no individual path."
-      : `Paths include ${mentioned}${paths.length > 3 ? ` and ${paths.length - 3} more` : ""}.`;
+      : `Reported paths include ${layoutPathList(paths)}.`;
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
@@ -246,6 +245,23 @@ function reportStatuses(
     });
   }
   return observations;
+}
+
+function boundedOpening(core: string, notes: readonly string[], identity: string, budget: number): string {
+  const optional = notes.filter(Boolean).map(noMentions);
+  const complete = [core, ...optional].join("\n\n");
+  if (complete.length <= budget) return complete;
+  const notice = "Some opening details were omitted to fit the report.";
+  if (core.length > budget) {
+    return clamp([identity, "The status and its scope were omitted to fit the report."].filter(Boolean).join("\n\n"),
+      budget, "the opening", true);
+  }
+  const kept = [core];
+  for (const note of optional) {
+    if ([...kept, note, notice].join("\n\n").length <= budget) kept.push(note);
+  }
+  if ([...kept, notice].join("\n\n").length <= budget) kept.push(notice);
+  return kept.join("\n\n");
 }
 
 export function compositionSections(
@@ -290,12 +306,14 @@ export function compositionSections(
     : details("See what supports the other statuses", also.map(({ heading, explanation }) => `**${heading}**\n\n${explanation}`).join("\n\n"));
   const notes = [warning, otherEvidence, flags === "" ? "" : details("See the composition observations", flags),
     renderTargetContainment(containment), "The sections below show the evidence for this range."];
-  const complete = `# Footprint\n\n${section(title, scope, otherStatuses, limitations, headline, evaluation, ...notes)}`;
+  const targetLimit = containment?.addedLines.status === "unavailable"
+    ? `Added-line comparison was unavailable for ${containment.addedLines.unavailablePaths.length} changed paths.`
+    : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
+      ? "No added lines to compare."
+      : "";
+  const openingCore = noMentions(`# Footprint\n\n${section(title, scope, otherStatuses, limitations, targetLimit, headline, evaluation)}`);
   const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
-  const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
-    ? [identityOpening, clamp([limitations, headline, ...notes].filter(Boolean).join("\n\n"),
-      budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
-    : clamp(complete, budget, "the report opening", true);
+  const opening = boundedOpening(openingCore, notes, identityOpening, budget);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
     shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,

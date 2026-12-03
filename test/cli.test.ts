@@ -1332,7 +1332,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { dir, target } = fixture ??= targetHistory();
       const { status, stdout } = await cli(["main...mixed-change", "--target", "main", "--human", "--no-fetch"], dir);
       expect(status).toBe(0);
-      expect(stdout).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n\n");
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n\n");
       const opening = stdout.split("## Intersecting work")[0];
       expect(opening).toContain(target);
       expect(opening).toContain("This checks added lines only");
@@ -1351,7 +1351,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { dir } = fixture ??= targetHistory();
       const { status, stdout } = await cli(["main...inline-tests", "--target", "main", "--no-fetch", "--human"], dir);
       expect(status).toBe(0);
-      expect(stdout).toStartWith("# Footprint\n\n## 😱 No test files changed\n\n");
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 😱 No test files changed\n\n");
       expect(stdout.split("## Intersecting work")[0]).toContain("zero changed test-classified files");
     });
 
@@ -1370,7 +1370,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         PATH: tools, FAKE_GH_STATE: state,
       });
       expect(status).toBe(0);
-      expect(stdout).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
       const opening = stdout.split("## Intersecting work")[0];
       expect(opening).toContain(partial);
       expect(opening).toContain(head);
@@ -1381,7 +1381,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { dir, comparisonBase, partial, head } = fixture ??= targetHistory();
       const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
       expect(status).toBe(0);
-      expect(stdout).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
       const opening = stdout.split("## Intersecting work")[0];
       expect(opening).toContain(partial);
       expect(opening).toContain(head);
