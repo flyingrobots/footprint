@@ -19,7 +19,7 @@ test("compares only PRs whose revisions are confirmed and identifies every skipp
   const overBudget = listed(4, "f".repeat(40));
   const newPeer = listed(5, "0".repeat(40));
   const attempted: number[] = [];
-  const observed = await readPullPatchComparisons({
+  const reads: Parameters<typeof readPullPatchComparisons>[0] = {
     async peerRange({ number, head }) {
       attempted.push(number);
       return { base, head };
@@ -28,11 +28,15 @@ test("compares only PRs whose revisions are confirmed and identifies every skipp
       return { entries: [{ parent: base, commit: head }], limited: false };
     },
     async patchId() { return "stable-id"; },
-  }, {
+  };
+  const pulls = {
     pullRequests: [overBudget, author, advancedTarget, confirmed],
     branchSnapshot: [author, confirmed, { ...advancedTarget, baseCommit: newBase }, overBudget, newPeer],
     limit: 5,
-  }, { commit: subject, branch: null }, { base, head: subject }, { peers: 1, commits: 2, bytes: 128 });
+  };
+  const observed = await readPullPatchComparisons(
+    reads, pulls, { commit: subject, branch: null }, { base, head: subject }, { peers: 1, commits: 2, bytes: 128 },
+  );
   expect(attempted).toEqual([2]);
   expect(observed).toMatchObject({
     listingTruncated: true,

@@ -28,7 +28,7 @@ function commitRanges(text: string): readonly CommitPatchRange[] | Failure {
 
 export function gitPatchReads(cwd: string, maxPatchBytes: number): PatchGitPort {
   const { GIT_DIFF_OPTS: _options, ...git } = process.env;
-  const env = { ...git, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
+  const env = { ...git, GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" };
 
   return {
     async patchId(base, head) {
@@ -40,7 +40,9 @@ export function gitPatchReads(cwd: string, maxPatchBytes: number): PatchGitPort 
         : ["diff", ...PATCH_FLAGS, base, head, "--"];
       const chunks: Uint8Array<ArrayBuffer>[] = [];
       let bytes = 0;
-      const diff = await runBounded(["git", ...args], cwd, TIMEOUT_MS, "read exact Git patch", env, {
+      const diff = await runBounded([
+        "git", `--attr-source=${base ?? head}`, "-c", "core.attributesFile=/dev/null", ...args,
+      ], cwd, TIMEOUT_MS, "read exact Git patch", env, {
         decode(chunk?: Uint8Array) {
           if (chunk === undefined || bytes > maxPatchBytes) return "";
           bytes += chunk.byteLength;
