@@ -1,6 +1,7 @@
 // The CLI against a real git history: every stream of a real run validates line by line. The
 // history is the fixed fixture of test/history.ts (flyingrobots/footprint#70), so what these tests
 // cover does not depend on this repository's last commit; one smoke test still runs here.
+import { readEvaluation } from "../src/report-freshness.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -1956,6 +1957,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const human = await shared([...args, "--human"]);
     expect(human.stdout).toContain("## Often changed together");
     expect(human.stdout).toContain("See the sampled co-changes.");
+    expect(readEvaluation(human.stdout)?.head).toMatch(/^[0-9a-f]{40}$/);
   });
 
   test("--human carries the overlap section, including the stated limitation", async () => {

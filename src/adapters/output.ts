@@ -521,7 +521,6 @@ interface Human {
   reverts: string;
   persistedFormats: string;
   cochanges: string;
-  cochangesFollow: boolean;
   comment: CommentOutcome | null;
   summary?: ReportSummary;
 }
@@ -570,7 +569,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           run.result(exportsRecord(r.range, r.exports, r.unanalysed, r.codeowners, r.contributions, r.targetIdentifiers), BLAST_RADIUS_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "overlap":
-          human.cochangesFollow = r.cochangesFollow === true;
+          if (r.cochangeMarkdown !== undefined) human.cochanges = r.cochangeMarkdown;
           if (r.finalComposition !== undefined) human.composition = r.finalComposition;
           human.overlap = r.markdown;
           if (human.summary !== undefined) {
@@ -601,7 +600,6 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           run.result(persistedFormatsRecord(r.range, r.evidence), PERSISTED_FORMATS_TYPE, { markdown: r.markdown });
           return;
         case "cochanges":
-          human.cochanges = r.markdown;
           run.result(coChangeRecord(r.range, r.evidence), COCHANGE_TYPE, { markdown: r.markdown });
           return;
         case "comment":
@@ -636,7 +634,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", cochangesFollow: false, comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", persistedFormats: "", cochanges: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -668,13 +666,13 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       },
     },
     retention: { count: 50 },
-    // Overlap supplies subject merge evidence. Co-changes, when present, is the final result.
+    // Overlap supplies the subject merge evidence and completes the human report.
     // Empty renderings leave separators. Null would use Parley's default prose.
     human: (line) => {
       if (line.event !== "result") return null;
       const id = (line._schema as { id?: string } | undefined)?.id;
       if (id === COMMENT_TYPE.id) return noMentions(human.comment === null ? "" : commentProse(human.comment));
-      if (id !== (human.cochangesFollow ? COCHANGE_TYPE.id : OVERLAP_TYPE.id)) return "";
+      if (id !== OVERLAP_TYPE.id) return "";
       const { opening, evidence, changedFiles } = human.composition;
       const summary = human.summary === undefined ? "" : encodeSummary(human.summary);
       const report = numberCaptions([opening, human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);

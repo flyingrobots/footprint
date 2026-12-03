@@ -398,7 +398,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
       placements, whitespace, moves, identity, mergeStatus);
   out.result({ kind: "overlap", range, overlap, merged,
-    ...(cochanges === undefined ? {} : { cochangesFollow: true as const }),
+    ...(cochanges === undefined ? {} : { cochangeMarkdown }),
     ...(finalComposition === undefined ? {} : { finalComposition }),
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
