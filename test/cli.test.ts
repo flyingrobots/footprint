@@ -213,6 +213,35 @@ describe("added credential evidence (#120)", () => {
     expect(human.stdout).toContain("Skipped 1 binary file.");
   });
 
+  test("keeps captured values from the GitHub issue search transport", async () => {
+    const dir = fixture(false);
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "issue-credential-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync([join(BIN, "git"), ...args], { cwd: dir, env: ISOLATED_GIT_ENV });
+      expect(result.exitCode).toBe(0);
+      return result.stdout.toString().trim();
+    };
+    writeFileSync(join(dir, repeated + ".txt"), "ordinary text\n");
+    git("add", "--", repeated + ".txt");
+    git("commit", "-qm", "synthetic issue search term");
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head: git("rev-parse", "HEAD"), pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+    }));
+    const result = await cli(["main..candidate", "--no-fetch", "--human"], dir, { PATH: tools, FAKE_GH_STATE: state });
+    expect(result.status).toBe(0);
+    const { calls } = JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] };
+    const issueCalls = calls.filter(({ args }) => args.includes("search/issues"));
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes("CHANGELOG.md")))).toBe(true);
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes(repeated)))).toBe(false);
+    expect(result.stdout).toContain("Some terms were withheld from GitHub issue search.");
+    expect(result.stdout.includes(repeated)).toBe(false);
+  });
+
   test("an already present added-line match takes priority over possible secret", async () => {
     const result = await cli(["main..candidate", "--target", "candidate", "--no-fetch", "--human"], fixture(false));
     expect(result.status).toBe(0);
