@@ -73,9 +73,11 @@ the observed head in place. Once the current comment carries provenance, replace
 must carry it too.
 
 The managed Actions publisher holds one queue for each pull request through both
-publication and its bounded refresh. It uses the current workflow run and attempt
-to order evaluations. The refreshed report keeps the same comment, and a
-superseded evaluation can leave a Changelog row without replacing newer evidence.
+publication and its bounded refresh. Across runs, the newer workflow run takes
+precedence. Within a run, an evaluation of a later observed snapshot takes
+precedence over a retry of the original event. Within each phase, the newer
+attempt takes precedence. A refresh updates the same comment. A superseded
+evaluation can leave a Changelog row while preserving newer evidence.
 Separate manual clients using the same GitHub account need a shared queue for
 publication ordering across hosts.
 

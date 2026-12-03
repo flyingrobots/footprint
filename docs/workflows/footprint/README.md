@@ -58,9 +58,10 @@ retry retrieves the artifact named by the evaluation job.
 
 ## Upgrade a workflow installed before managed freshness
 
-GitHub reruns keep the commit and workflow from the original event. A legacy
-publisher may therefore write an older evaluation of the same head after a managed
-publisher has already posted. Give the managed publisher a new workflow file and
+GitHub reruns use the original event ref and commit. A reusable workflow
+pinned to a commit also keeps that version when rerun. A legacy publisher may
+therefore write an older evaluation of the same head after a managed publisher
+has already posted. Give the managed publisher a new workflow file and
 disable the legacy workflow by ID in the repository where it ran. For Footprint
 itself, the legacy file is `.github/workflows/footprint.yml`. Drain any queued or
 running legacy jobs before starting managed publication. For an installation that

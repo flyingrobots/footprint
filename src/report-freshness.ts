@@ -60,6 +60,7 @@ export function readPublication(body: string): Publication | "unreadable" | unde
 
 export function comparePublications(candidate: Publication, current: Publication): number {
   if (candidate.run !== current.run) return candidate.run - current.run;
-  if (candidate.attempt !== current.attempt) return candidate.attempt - current.attempt;
-  return candidate.phase - current.phase;
+  // A rerun of the initial phase still uses the pull request event's original commits.
+  if (candidate.phase !== current.phase) return candidate.phase - current.phase;
+  return candidate.attempt - current.attempt;
 }

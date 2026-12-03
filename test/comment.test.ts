@@ -469,6 +469,38 @@ test("a delayed managed run cannot replace a later publication generation", asyn
 });
 
 
+test("rerunning the original base cannot replace a refresh of the same head", async () => {
+  const issuer = "e".repeat(64);
+  const originalBase = "a".repeat(40);
+  const observedBase = "b".repeat(40);
+  const saved = (base: string, time: string, attempt: number, phase: number) => [
+    "# Footprint",
+    "",
+    "## Status and facts",
+    "",
+    `**1 file, +1/-0** · \`${base}...${HEAD}\``,
+    "",
+    `Evaluated head \`${HEAD}\` · \`${time}\``,
+    "",
+    `<!-- footprint:publication/1: ${issuer} 10 ${attempt} ${phase} -->`,
+  ].join("\n");
+  const existing: Comment = {
+    id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + saved(observedBase, "2026-12-02T08:08:06.123Z", 1, 1),
+  };
+  const w = world([existing]);
+  writeFileSync(w.report, saved(originalBase, "2026-12-02T08:09:06.123Z", 2, 0));
+  const rerun = await comment(w, [...run1, "--report", w.report]);
+  expect(rerun.status).not.toBe(0);
+  expect(validateAll(rerun.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+
+  writeFileSync(w.report, saved(observedBase, "2026-12-02T08:10:06.123Z", 2, 1));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  expect(w.state().comments[0]?.body).toContain("10 2 1 -->");
+});
+
 test("reusing a saved report replaces a prior movement notice", () => {
   const evaluation = { head: HEAD, evaluatedAt: "2026-12-02T08:07:06.123Z" };
   const third = "c".repeat(40);
