@@ -11,6 +11,7 @@ import addFormats from "ajv-formats";
 import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
+import { decodeSummary } from "../src/adapters/report-summary.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -1731,6 +1732,10 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("# Footprint");
     expect(r.stdout).toContain("## Landing");
+    const summary = decodeSummary(r.stdout);
+    expect(summary?.subject).toMatch(/^[a-f0-9]{40}$/);
+    expect(summary?.base).toMatch(/^[a-f0-9]{40}$/);
+    expect(summary?.receipt).toMatch(/^[0-9A-Z]{26}$/);
     expect(r.stdout).toContain("### After merge");
     expect(r.stdout.indexOf("## Where it changed")).toBeLessThan(r.stdout.indexOf("## Landing"));
     expect(r.stdout.indexOf("## Landing")).toBeLessThan(r.stdout.indexOf("### After merge"));
