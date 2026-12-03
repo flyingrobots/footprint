@@ -44,7 +44,7 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `test_declarations` | Literal names found on changed lines of supported test files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
 | `whitespace` | Per-file and total differences between raw and whitespace-filtered numstat. Git compares the same range with `-w --ignore-blank-lines`. Binary files are inapplicable. Path changes, increased counts, and command failures leave the affected comparison unavailable. |
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
-| `digest` | SHA-256 over the canonical JSON of the nine fields above, so two runs compare with one string |
+| `digest` | SHA-256 over the canonical JSON of the evidence fields above, so two runs compare with one string |
 
 Test declaration detection applies to paths classified as test files. It scans JavaScript and
 TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
