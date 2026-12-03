@@ -18,7 +18,7 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `Source changed, no tests changed` | a `source` row exists and a `test` row does not |
 | `% generated or vendored` | `generated` is at least half the changed lines, so most of the diff needs skimming rather than reading |
 | `🔁 Added lines found on target` | the patch adds at least one line and the ordered added lines match at the pinned target commit |
-| `Documentation only` | exactly one category, and it is `docs` |
+| `Documentation only` | all changed files classify as `docs`, with no detected source extensions in documentation directories |
 
 The human opening warns when the diff touches a source-language extension under `doc/` or
 `docs/`, or a tracked path under `build/` or `out/`. It shows examples and keeps the counts from

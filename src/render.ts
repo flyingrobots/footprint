@@ -45,7 +45,7 @@ const DOCS_ONLY_OBSERVATION = "Documentation only. No executable surface touched
  * The one line a reviewer reads. Flags are observations, never verdicts: a large change is not
  * automatically a risky one, and this must not become a gate people game.
  */
-export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false): GutCheck {
+export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = false, changes: readonly FileChange[] = []): GutCheck {
   const lines = c.added + c.removed;
   const headline = `${c.files} file${c.files === 1 ? "" : "s"}, +${c.added}/-${c.removed}`;
   const flags: string[] = [];
@@ -67,7 +67,8 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
       } hand-written lines; skim the rest.`,
     );
   }
-  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs") {
+  if (c.byCategory.length === 1 && c.byCategory[0]?.category === "docs" &&
+    !changes.some(({ path, previousPath }) => docsSource(path) || (previousPath !== undefined && docsSource(previousPath)))) {
     flags.push(DOCS_ONLY_OBSERVATION);
   }
   if (dependencyBump) flags.push("⬆️ Dependency bump");
@@ -172,6 +173,10 @@ const SOURCE_FILE_EXTENSIONS = new Set([
   ".vue", ".zig", ".zsh",
 ]);
 
+function docsSource(path: string): boolean {
+  return /(?:^|\/)docs?\//.test(path) && SOURCE_FILE_EXTENSIONS.has(extensionOf(path));
+}
+
 function layoutPathList(paths: readonly string[]): string {
   const shown = paths.filter((path) => path.length <= 160).slice(0, 4);
   const omitted = paths.length - shown.length;
@@ -186,7 +191,7 @@ export function compositionSections(
   range: string,
   review?: StructuralReview | null,
   budget: number = COMPOSITION_BUDGET,
-  gut: GutCheck = gutCheck(c),
+  gut: GutCheck = gutCheck(c, undefined, false, changes),
   containment?: TargetContainment,
   placements?: WherePlacements,
   whitespace?: WhitespaceEvidence,
@@ -197,7 +202,7 @@ export function compositionSections(
     ? `No changes in ${codeSpan(range)}.`
     : `**${gut.headline}** · ${codeSpan(range)}${targetBadge === undefined ? "" : ` · ${targetBadge}`}`;
   const layoutPaths = [...new Set(changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))].sort();
-  const sourcePaths = layoutPaths.filter((path) => /(?:^|\/)docs?\//.test(path) && SOURCE_FILE_EXTENSIONS.has(extensionOf(path)));
+  const sourcePaths = layoutPaths.filter(docsSource);
   const buildPaths = layoutPaths.filter((path) => /(?:^|\/)(?:build|out)\//.test(path));
   const layoutNotes = [
     ...(sourcePaths.length === 0 ? [] : [
