@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Simulated revert checkpoints** (flyingrobots/footprint#170). The independent
+  `footprint.revert_scenarios` result reports a textual revert on the pinned target and after
+  proposed waves, including conflicted paths and unmeasured scenarios.
+
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
 

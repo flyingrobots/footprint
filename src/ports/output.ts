@@ -21,6 +21,7 @@ import type { UnsupportedLanguage } from "../languages.ts";
 import type { MoveEvidence } from "../moved-blocks.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import type { CompositionSections, GutCheck } from "../render.ts";
@@ -48,6 +49,7 @@ export type FootprintResult =
   | { readonly kind: "landing"; readonly range: string; readonly landing: Landing; readonly markdown: string }
   | { readonly kind: "blast_radius"; readonly range: string; readonly exports: Exports; readonly unanalysed: readonly UnsupportedLanguage[]; readonly codeowners?: Codeowners; readonly contributions?: Contributions; readonly targetIdentifiers?: TargetIdentifierMatches; readonly markdown: string }
   | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly linked?: LinkedIssues; readonly issueMentions?: IssueMentionSearch; readonly contacts?: PullContacts; readonly timeline?: PullTimeline; readonly markdown: string }
+  | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */

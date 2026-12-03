@@ -193,6 +193,19 @@ nothing in its mitigation cell is exactly the padded row flyingrobots/footprint#
 symbol with no call site at all is in no system and so in no table; it is stated under them
 instead, because leaving it out would read as a symbol that was never looked up.
 
+### `footprint.revert_scenarios` 1.0.0
+
+When Footprint identifies the open subject pull request or receives `--target`, this result
+records the pinned target and subject commits, the target-alone checkpoint, and one checkpoint
+per proposed wave. Each checkpoint carries its wave's pull request numbers and the result of a
+text merge. Conflicts include paths. A failed or bounded forward integration identifies
+excluded pull requests and leaves dependent checkpoints unavailable.
+
+Footprint subtracts the simulated subject integration from the target and from each cumulative
+wave. The scratch merge uses the integrated subject as its explicit ancestor and the pinned
+pre-integration target as the inverse side. If open pull request evidence is unavailable, an
+explicit target still permits the baseline simulation. The fallback records why waves are missing.
+
 ### `footprint.overlap` 2.9.0
 
 The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.9.0
