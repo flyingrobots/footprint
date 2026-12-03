@@ -86,6 +86,20 @@ test("a shallow boundary preserves readable commit ranges and marks only the bou
       ],
       limited: false,
     });
+
+    const fixtureGit = (args: readonly string[]) => {
+      const result = Bun.spawnSync(["git", "-c", "user.name=Footprint tests", "-c", "user.email=fixture@example.test", ...args], { cwd: clone });
+      expect(result.exitCode, result.stderr.toString()).toBe(0);
+      return result.stdout.toString().trim();
+    };
+    const tree = fixtureGit(["rev-parse", `${newer}^{tree}`]);
+    const root = fixtureGit(["commit-tree", tree, "-m", "An independent root"]);
+    const joined = fixtureGit(["commit-tree", tree, "-p", newer, "-p", root, "-m", "Join both histories"]);
+    expect(await reads.patchId(null, root)).toMatch(/^[0-9a-f]{40}$/);
+    expect(await reads.commitRanges({ base: boundary, head: joined }, 6)).toMatchObject({
+      entries: expect.arrayContaining([{ parent: null, commit: root }]),
+      limited: false,
+    });
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

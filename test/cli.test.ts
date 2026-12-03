@@ -2085,6 +2085,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     };
     command(source, "clone", "--quiet", "--depth=3", "--branch=subject", `file://${source}`, dir);
     command(dir, "fetch", "--quiet", "--depth=2", "origin", "peer:refs/heads/peer");
+    command(dir, "replace", "--graft", heads.peer!, heads.sideTip!);
     const listed = (number: number, branch: string, head: string) => ({
       number, title: branch, headRefName: branch, headRefOid: head,
       baseRefName: "main", baseRefOid: main, isDraft: false, isCrossRepository: false,
