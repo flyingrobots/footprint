@@ -503,4 +503,12 @@ same-minute merge stays visible. The axis displays minutes in the viewer’s tim
 The ordering markers leave the measured lifetime bars in place and use a separate marker for the evaluated pull request. The report accounts for
 unavailable dates and measured pull requests omitted for space.
 
-The JSON Lines result is `footprint.overlap` 2.9.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-290).
+Footprint also scans added lines from open PR patches for names of exports this change removes
+or re-signs. Each whole-word match names the PR and head-side path and line. Those are lexical
+mentions, which can appear in code, comments or strings. When the final listing confirms the evaluated PR’s head,
+a match separates its wave from the peer’s even when their changed paths are disjoint.
+The scan requests up to eight patches and accepts up to 256 KiB per patch. The report names
+listed PRs for which evidence was unavailable or incomplete. A listing limit can leave other
+PRs outside the scan.
+
+The JSON Lines result is `footprint.overlap` 2.10.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with neither shared paths nor added-line export name matches involving the evaluated PR labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-2100).

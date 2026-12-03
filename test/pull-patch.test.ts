@@ -41,3 +41,41 @@ test("quoted paths retain embedded and multibyte Git path characters", () => {
   ].join("\n");
   expect(addedPatchLines(patch)).toEqual([{ file: "naïve\tname.ts", line: 1, text: "oldName()" }]);
 });
+
+test("keeps exact added-line coordinates over varied hunk shapes", () => {
+  let seed = 77;
+  function roll(limit: number): number {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % limit;
+  }
+  for (let sample = 0; sample < 160; sample += 1) {
+    const before = 1 + roll(80);
+    const after = 1 + roll(96);
+    const groups = 3 + roll(11);
+    const body: string[] = [];
+    const added: { file: string; line: number; text: string }[] = [];
+    let previous = 0;
+    let next = 0;
+    for (let index = 0; index < groups; index += 1) {
+      const deletions = roll(3);
+      const insertions = roll(5);
+      for (let n = 0; n < deletions; n += 1) body.push("-oldName() removed");
+      previous += deletions;
+      for (let n = 0; n < insertions; n += 1) {
+        const text = index % 2 === 0 ? "oldName() added" : "+++ a literal in source";
+        body.push("+" + text);
+        added.push({ file: "file.ts", line: after + next, text });
+        next += 1;
+      }
+      body.push(" oldName() in context");
+      previous += 1;
+      next += 1;
+    }
+    const patch = [
+      "diff --git a/file.ts b/file.ts", "--- a/file.ts", "+++ b/file.ts",
+      `@@ -${before},${previous} +${after},${next} @@ oldName() in heading`, ...body,
+    ];
+    expect(addedPatchLines(patch.join("\n"))).toEqual(added);
+    expect(addedPatchLines(patch.slice(0, -1).join("\n"))).toMatchObject({ code: "gh.pull_patch_unreadable" });
+  }
+});

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.9.0",
-  "title": "footprint.overlap 2.9.0",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.10.0",
+  "title": "footprint.overlap 2.10.0",
   "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one, and merged pull requests sharing paths on the target. Open overlap comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
   "type": "object",
   "required": [
@@ -528,6 +528,107 @@
         }
       }
     },
+    "new_uses": {
+      "type": "object",
+      "required": [
+        "request_limit",
+        "requests_attempted",
+        "max_patch_bytes",
+        "listing_truncated",
+        "wave_subject",
+        "scanned",
+        "hits",
+        "unavailable"
+      ],
+      "properties": {
+        "request_limit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requests_attempted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_patch_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "listing_truncated": {
+          "type": "boolean"
+        },
+        "wave_subject": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "The evaluated open PR whose live head matched the report head when the patch reads finished."
+        },
+        "scanned": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "file",
+              "line",
+              "symbol"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "file": {
+                "type": "string",
+                "minLength": 1
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "symbol": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "code",
+              "reason"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false,
+      "description": "Whole-word matches on added lines of open pull requests for names the evaluated change removes or re-signs. Limitations identify affected pull requests."
+    },
     "pull_timeline": {
       "type": "object",
       "additionalProperties": false,
@@ -880,7 +981,7 @@
           "const": "footprint.overlap"
         },
         "version": {
-          "const": "2.9.0"
+          "const": "2.10.0"
         }
       }
     }

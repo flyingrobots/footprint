@@ -26,6 +26,7 @@ import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
 import type { ConfigurationEvidence } from "../configuration-evidence.ts";
 import type { PullContacts } from "../pull-contacts.ts";
+import type { NewUses } from "../new-uses.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
@@ -46,7 +47,7 @@ export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as con
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.9.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.10.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
 export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
 export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
@@ -194,7 +195,7 @@ function pullContactsPayload(contacts: PullContacts) {
   };
 }
 
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -220,6 +221,16 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
     } }),
     ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
+    ...(newUses === undefined ? {} : { new_uses: {
+      request_limit: newUses.requestLimit,
+      requests_attempted: newUses.requestsAttempted,
+      max_patch_bytes: newUses.maxPatchBytes,
+      listing_truncated: newUses.listingTruncated,
+      wave_subject: newUses.waveSubject,
+      scanned: newUses.scanned,
+      hits: newUses.hits,
+      unavailable: newUses.unavailable,
+    } }),
     ...(timeline === undefined ? {} : { pull_timeline: {
       evaluated_at: timeline.evaluatedAt,
       ...(timeline.subject === undefined ? {} : { subject: timeline.subject }),
@@ -473,7 +484,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "dependency_registry":
           human.registry = r.markdown;

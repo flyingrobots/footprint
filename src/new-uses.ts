@@ -13,6 +13,8 @@ interface NameHit {
 export interface NewUses {
   readonly requestLimit: number;
   readonly requestsAttempted: number;
+  readonly listingTruncated: boolean;
+  readonly waveSubject: number | null;
   readonly maxPatchBytes: number;
   readonly scanned: readonly number[];
   readonly hits: readonly NameHit[];
@@ -26,7 +28,7 @@ const MAX_HITS = 1024;
 
 export async function readNewUses(
   gh: Pick<GhPort, "addedLines" | "openPullRequests">,
-  pulls: readonly PullRequest[], listingLimit: number, subject: number | null,
+  pulls: readonly PullRequest[], listingLimit: number, subject: { readonly number: number; readonly head: string | null } | null,
   names: readonly string[], requestLimit: number = MAX_PATCH_REQUESTS,
 ): Promise<NewUses | undefined> {
   if (names.length === 0) return undefined;
@@ -38,7 +40,7 @@ export async function readNewUses(
   function skip(number: number, code: string, reason: string): void {
     unavailable.push({ number, code, reason });
   }
-  for (const peer of pulls.filter(({ number }) => number !== subject).sort((a, b) => a.number - b.number)) {
+  for (const peer of pulls.filter(({ number }) => number !== subject?.number).sort((a, b) => a.number - b.number)) {
     if (!supported) {
       skip(peer.number, "gh.pull_patch_symbol_budget", "The evaluated export names exceed the scan's pattern limits.");
       continue;
@@ -82,7 +84,10 @@ export async function readNewUses(
     else scanned.push(peer.number);
   }
   return {
-    requestLimit, requestsAttempted, maxPatchBytes: MAX_PATCH_BYTES, scanned, hits,
+    requestLimit, requestsAttempted, listingTruncated: pulls.length >= listingLimit,
+    waveSubject: subject !== null && subject.head !== null && current.get(subject.number)?.headCommit === subject.head
+      ? subject.number : null,
+    maxPatchBytes: MAX_PATCH_BYTES, scanned, hits,
     unavailable: unavailable.sort((a, b) => a.number - b.number),
   };
 }
