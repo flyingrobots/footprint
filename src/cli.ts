@@ -331,7 +331,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus } = await crossPullRequest(
+  const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus, draft } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
@@ -396,11 +396,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   ));
   const patchMarkdown = patches === undefined ? "" : renderPullPatchComparisons(patches);
   if (patches !== undefined) out.result({ kind: "patch_comparisons", range, evidence: patches, markdown: patchMarkdown });
-  const finalComposition = mergeStatus === undefined ? undefined
-    : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
-      placements, whitespace, moves, identity, mergeStatus);
-  out.result({ kind: "overlap", range, overlap, merged,
-    ...(finalComposition === undefined ? {} : { finalComposition }),
+  const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
+    placements, whitespace, moves, identity, mergeStatus, {
+      landing,
+      ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
+      ...(draft === undefined ? {} : { draft }),
+    });
+  out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
@@ -431,7 +433,7 @@ async function crossPullRequest(
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly patchComparisons?: PullPatchComparisons; readonly mergeStatus?: MergeStatusEvidence }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly patchComparisons?: PullPatchComparisons; readonly mergeStatus?: MergeStatusEvidence; readonly draft?: boolean }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
@@ -468,7 +470,7 @@ async function crossPullRequest(
   }
   const source = await pullSource(gh, git);
   const branch = await rangeBranch(headRef.symbolic, source, git);
-  const { self, stack } = pullContext(pulls, { commit: headRef.commit, ...branch });
+  const { self, stack, draft } = pullContext(pulls, { commit: headRef.commit, ...branch });
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol
@@ -571,7 +573,7 @@ async function crossPullRequest(
   }, pulls, { commit: headRef.commit, ...branch }, baseRef.ok && FULL_COMMIT.test(baseRef.ref) && headRef.commit !== null
     ? { base: baseRef.ref, head: headRef.commit }
     : { code: "git.patch_subject_unavailable", reason: "The evaluated comparison could not be pinned." });
-  const result = { overlap, mergeStatus, ...(newUses === undefined ? {} : { newUses }) };
+  const result = { overlap, mergeStatus, ...(draft === undefined ? {} : { draft }), ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,

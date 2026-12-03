@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Measured report badges** (flyingrobots/footprint#127). One human-only line identifies the
+  applicable composition, export, Landing and draft observations.
+
 - **Open PR patch comparisons** (flyingrobots/footprint#162). The separate
   `footprint.patch_comparisons` result reports whitespace-insensitive stable patch matches
   for historical commit pairs and complete PR patches, with pinned inputs and comparison limits.
