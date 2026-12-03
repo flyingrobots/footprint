@@ -16,6 +16,7 @@ import { z } from "zod";
 import type { ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
+import type { TestPort } from "../ports/tests.ts";
 import { classifyFailure } from "./gh.ts";
 import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
 import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
@@ -184,4 +185,23 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
  */
 export function ghRemote(gh: string, cwd: string, opts: { budget?: number; timeoutMs?: number; allowance?: RemoteAllowance } = {}): Remote {
   return boundedRemote(ghApi(gh, cwd, opts.timeoutMs ?? REMOTE_TIMEOUT_MS), { ...(opts.budget === undefined ? {} : { budget: opts.budget }), ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }) });
+}
+
+export function githubTestEvidence(
+  _gh: string, _cwd: string, _selection: TestCheckSelection, _allowance: RemoteAllowance,
+): TestPort {
+  return {
+    async read() {
+      return {
+        base: { state: "unavailable", reason: "no-provider" },
+        head: { state: "unavailable", reason: "no-provider" },
+      };
+    },
+  };
+}
+
+export interface TestCheckSelection {
+  readonly app: number;
+  readonly base?: number;
+  readonly head?: number;
 }
