@@ -551,6 +551,53 @@ test("withholds a historical key after an unchanged alias resolves to a differen
   expect(human.stdout).not.toContain("㊙️ Possible secret");
 });
 
+test("withholds a key when a different anchor reuses the same sequence index (#258)", async () => {
+  const dir = mkdtempSync(join(OUTLINE_SCRATCH, "reused-anchor-index-"));
+  const hiddenKey = "ghp_" + "S".repeat(36);
+  function git(...args: string[]) {
+    const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+    expect(run.exitCode).toBe(0);
+  }
+  git("init", "-q", "-b", "main");
+  const first = "  - &pick\n    retired: old\n";
+  const second = `  - &other\n    "${hiddenKey}": retain\n    ordinary: visible\n`;
+  const before = "definitions:\n  - placeholder\n" + first + second + "choice: *pick\n";
+  const after = "definitions:\n" + first.replace("&pick", "&other") + second.replace("&other", "&pick") +
+    "  - *pick\nchoice: *pick\n";
+  for (const content of [before, after]) {
+    writeFileSync(join(dir, "settings.yaml"), content);
+    git("add", "settings.yaml");
+    git("commit", "-qm", "synthetic sequence fixture");
+  }
+
+  const args = ["HEAD^..HEAD", "--target", "HEAD^", "--no-fetch"];
+  const wire = await cli(args, dir);
+  const human = await cli([...args, "--human"], dir);
+  expect(wire.status).toBe(0);
+  expect(human.status).toBe(0);
+  const lines = validateAll(wire.stdout, "stdout");
+  const receipt = receiptOf(lines);
+  const bundle = resultsInBundle(receipt, receiptPathOf(lines));
+  expect((wire.stdout + wire.stderr).includes(hiddenKey), "wire contains historical sequence key").toBe(false);
+  expect(human.stdout.includes(hiddenKey), "human report contains historical sequence key").toBe(false);
+  expect(JSON.stringify([receipt, bundle]).includes(hiddenKey), "receipt contains historical sequence key").toBe(false);
+  const composition = lines.find(({ _schema }) => _schema.id === "footprint.composition");
+  const recorded = bundle.find(({ _schema }) => _schema.id === "footprint.composition");
+  const credentials = lines.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+  expect(recorded?.digest).toBe(composition?.digest);
+  expect(credentials?.findings).toEqual([]);
+  const locations = composition?.config_placements as { files: { hunks: { edits: unknown[] }[] }[] };
+  const edits = locations.files.flatMap(({ hunks }) => hunks.flatMap(({ edits }) => edits));
+  expect(edits).toContainEqual({
+    path: ["choice", "credential-withheld"], before: { kind: "absent" },
+    after: { kind: "value", value: "retain" }, dependency_bump: false,
+  });
+  expect(edits).toContainEqual({
+    path: ["choice", "ordinary"], before: { kind: "absent" },
+    after: { kind: "value", value: "visible" }, dependency_bump: false,
+  });
+});
+
 function captions(markdown: string): Map<string, number[]> {
   const found = new Map<string, number[]>();
   const lines = markdown.split("\n");
