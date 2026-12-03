@@ -7,9 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
-- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
-  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
-  with test and non-test counts and scan availability.
+- **Layout warnings** (flyingrobots/footprint#69). The human report opening identifies source
+  extensions under documentation directories and tracked paths under `build/` or `out/`.
 
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
@@ -17,6 +16,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Registry evidence for changed dependencies** (flyingrobots/footprint#168). The independent
   `footprint.dependency_registry` result cites the registry's release fields and reports
   unavailable facts within the shared remote-read budget.
+
+- **Simulated revert checkpoints** (flyingrobots/footprint#170). The independent
+  `footprint.revert_scenarios` result reports a textual revert on the pinned target and after
+  proposed waves, including conflicted paths and unmeasured scenarios.
 
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
@@ -27,6 +30,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Intersecting work timeline** (flyingrobots/footprint#148). The human report charts
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.
+
+- **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
+  Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
+  with test and non-test counts and scan availability.
 
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.

@@ -18,7 +18,12 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `Source changed, no tests changed` | a `source` row exists and a `test` row does not |
 | `% generated or vendored` | `generated` is at least half the changed lines, so most of the diff needs skimming rather than reading |
 | `🔁 Added lines found on target` | the patch adds at least one line and the ordered added lines match at the pinned target commit |
-| `Documentation only` | exactly one category, and it is `docs` |
+| `Documentation only` | all changed files classify as `docs`, with no detected source extensions in documentation directories |
+
+The human opening warns when the diff touches a source-language extension under `doc/` or
+`docs/`, or a tracked path under `build/` or `out/`. It shows examples and keeps the counts from
+the existing classification rules. For source-looking paths under a documentation directory,
+the warning takes the place of the documentation-only observation in Markdown.
 
 Flags are observations, not verdicts. A large change is not automatically risky.
 
@@ -92,11 +97,10 @@ Vendored code and generated files are `generated` (flyingrobots/footprint#68): a
 `out/`, `target/`, `node_modules/` or `vendor/` path component; any file ending `.lock`, plus
 `package-lock.json`, `npm-shrinkwrap.json`, `packages.lock.json`, `bun.lockb`, `pnpm-lock.yaml`,
 `go.sum`, `Package.resolved` and `gradle.lockfile`; and the names `*.generated.*`, `*.pb.go`,
-`*_pb2.py`, `*_pb2_grpc.py` and `*.g.dart`, as well as minified files and source maps. The directory rules and the
-minified and source-map rules come before the test rules, so `test/fixtures/node_modules/...` and
-`test/fixtures/x.min.js` are `generated`; the lockfile and name rules come after them, so
-`test/fixtures/Gemfile.lock` is `test`, and so is a real lockfile under a test directory such as
-`tests/e2e/package-lock.json`. Any `vendor/` path component is `generated`, hand-written code in a
+`*_pb2.py`, `*_pb2_grpc.py` and `*.g.dart`, as well as minified files and source maps. The directory
+rules come first, so `test/fixtures/node_modules/...` stays `generated`. The test rules then take
+precedence over generated filenames and CI conventions, including fixture workflows and
+container files. Any `vendor/` path component is `generated`, hand-written code in a
 directory named `vendor` included. Not every lockfile is covered:
 `.terraform.lock.hcl` is `source`, and Julia's `Manifest.toml` and `conda-lock.yml` are `config`.
 

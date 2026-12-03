@@ -18,19 +18,17 @@ const RULES: ReadonlyArray<readonly [Category, RegExp]> = [
   ["generated", /(^|\/)(dist|build|out|target|node_modules)\//],
   // Vendored dependencies: checked in, but written by someone else (flyingrobots/footprint#68).
   ["generated", /(^|\/)vendor\//],
-  ["generated", /\.(min\.js|min\.css|map)$/],
-  ["ci", /(^|\/)\.github\//],
-  ["ci", /(^|\/)(Dockerfile|compose\.ya?ml|docker-compose\.ya?ml|\.dockerignore)$/],
   ["test", /(^|\/)(tests?|__tests__|fixtures?|testdata)\//],
   // `spec/` holds RSpec-style test code, and also a specification-first repository's prose
   // (flyingrobots/footprint#42): a documentation extension there falls through to the docs rules.
   ["test", new RegExp(String.raw`(^|/)spec/(?!.*\.(?:${PROSE_EXTENSIONS})$)`, "i")],
   ["test", /\.(test|spec)\.[cm]?[jt]sx?$/],
   ["test", /_test\.(go|py|rs)$/],
-  // Lockfiles and generated-source names are name rules, so they come after the test rules: a test
-  // fixture classifies as `test` before a name rule sees it (AGENTS.md; flyingrobots/footprint#68).
-  // Above the test rules stay the generated directories (`dist/`, `node_modules/`, `vendor/`), minified
-  // files and source maps, and the `ci` rules, so `test/fixtures/x.min.js` is still `generated`.
+  // Sample workflows, containers, minified assets and maps inside test paths serve the test suite.
+  // Generated and vendored directory rules still have priority over those paths.
+  ["generated", /\.(min\.js|min\.css|map)$/],
+  ["ci", /(^|\/)\.github\//],
+  ["ci", /(^|\/)(Dockerfile|compose\.ya?ml|docker-compose\.ya?ml|\.dockerignore)$/],
   // Most ecosystems name their lockfile `*.lock` (Cargo, yarn, bun, Gemfile, poetry, uv, Pipfile,
   // composer, flake, mix, pubspec, Podfile); the rest by whole file name. Before the JSON and YAML
   // config rules, which would otherwise claim the .json and .yaml ones.

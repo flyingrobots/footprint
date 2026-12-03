@@ -26,6 +26,9 @@ import { stripGitRepositoryLocation } from "./git-environment.ts";
 import type { MergeAnalysis, MergeResult, MergeUnavailableCode, Side } from "./merge.ts";
 export type { MergeAnalysis, MergeResult, MergeUnavailableCode, Side } from "./merge.ts";
 
+type MergeFailure = Exclude<MergeResult, { readonly result: "clean" }>;
+type MergeTreeResult = MergeFailure | { readonly result: "clean"; readonly tree: string };
+
 export interface MergeOptions {
   readonly repo: string;
   /** Fetch a missing pull request head read-only; false is `--no-fetch`. */
@@ -51,6 +54,8 @@ export interface MergeRunner {
   /** Make a pull request's head commit local, fetching it if allowed; null when it is local. */
   ensure(side: Side): Promise<MergeResult | null>;
   merge(a: Side, b: Side): Promise<MergeResult>;
+  integrate(a: Side, b: Side): Promise<Side | MergeFailure>;
+  revert(current: Side, integrated: Side, target: Side): Promise<MergeTreeResult>;
   analysis(): MergeAnalysis;
   /** Delete the scratch repository's refs of pull requests not in `open`. */
   prune(open: readonly number[]): Promise<{ readonly pruned: readonly number[] }>;
@@ -151,7 +156,7 @@ export function isPartialClone(repo: string, env: Record<string, string | undefi
  * The merge side for a pull request gh listed, or why there is none: no head commit, or a head that
  * changed between gh's two listings, whose first commit may not be what the pull request now is.
  */
-export function pullSide(p: { readonly number: number; readonly headCommit?: string; readonly headMoved?: boolean }): Side | MergeResult {
+export function pullSide(p: { readonly number: number; readonly headCommit?: string; readonly headMoved?: boolean }): Side | MergeFailure {
   if (p.headCommit === undefined) return unavailable("git.head_missing", `gh did not report the head commit of #${p.number}`);
   if (p.headMoved === true) return unavailable("git.head_moved", `the head commit of #${p.number} changed, or could not be read again, while gh listed the pull requests, so it is not merged at a head the listing may not describe`);
   return { commit: p.headCommit, pr: p.number };
@@ -205,7 +210,8 @@ async function spawn(cmd: readonly string[], cwd: string, timeoutMs: number, env
   return { code: r.kind === "timeout" ? "timeout" : "failed", out: "", err: r.reason };
 }
 
-const unavailable = (code: MergeUnavailableCode, reason: string): MergeResult => ({ result: "unavailable", code, reason });
+const unavailable = (code: MergeUnavailableCode, reason: string): Extract<MergeResult, { result: "unavailable" }> =>
+  ({ result: "unavailable", code, reason });
 const short = (commit: string) => commit.slice(0, 12);
 
 export function mergeRunner(opts: MergeOptions): MergeRunner {
@@ -221,7 +227,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   /** Fetches that finished; `attempted` is what the budget counts. */
   let fetched = 0;
   let attempted = 0;
-  let unsupported: MergeResult | null = null;
+  let unsupported: MergeFailure | null = null;
   /** Set by a fetch that timed out or could not reach the remote: the rest are not attempted. */
   let fetchDown: string | null = null;
   const merges = new Map<string, Promise<MergeResult>>();
@@ -312,9 +318,10 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   };
 
   /** Set when the scratch repository is removed during this run: later calls say so, not "git could not start". */
-  let gone: MergeResult | null = null;
+  let gone: MergeFailure | null = null;
+  const simulated = new Set<string>();
   const inScratch = (args: readonly string[], timeoutMs: number, withEnv = iso) => spawn([git, ...args], scratchDir, timeoutMs, withEnv);
-  const stillThere = (): MergeResult | null => {
+  const stillThere = (): MergeFailure | null => {
     if (gone !== null) return gone;
     if (existsSync(scratchDir)) return null;
     gone = unavailable("merge.scratch_failed", `the scratch repository ${scratchDir} was removed during this run, by this run after a missing object or by another; the next run makes it again`);
@@ -341,6 +348,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
   const ensureOnce = async (side: Side): Promise<MergeResult | null> => {
     const broken = (await prepare()) ?? stillThere();
     if (broken !== null) return broken;
+    if (simulated.has(side.commit)) return null;
     const here = await present(side);
     if (here === true) return null;
     if (here !== false) return here;
@@ -395,7 +403,7 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
    * run rebuilds it.
    */
   const MISSING = /missing|bad object|unable to read|could not read/i;
-  const dropScratch = (what: string, message: string): MergeResult => {
+  const dropScratch = (what: string, message: string): MergeFailure => {
     let removed = false;
     if (owned()) {
       try { rmSync(scratchDir, { recursive: true }); removed = true; } catch { /* reported below */ }
@@ -404,10 +412,10 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     return unavailable("git.merge_tree_failed", `${what}: ${message}; ${removed ? "the scratch repository was removed and is rebuilt on the next run" : `the scratch repository ${scratchDir} was not removed; remove it by hand to rebuild it`}`);
   };
 
-  const mergeOnce = async (a: Side, b: Side): Promise<MergeResult> => {
-    for (const side of [a, b]) {
+  const mergeOnce = async (a: Side, b: Side, explicitBase?: Side): Promise<MergeTreeResult> => {
+    for (const side of explicitBase === undefined ? [a, b] : [a, b, explicitBase]) {
       const missing = await ensure(side);
-      if (missing !== null) return missing;
+      if (missing !== null && missing.result !== "clean") return missing;
     }
     if (unsupported !== null) return unsupported;
     const missingScratch = stillThere();
@@ -415,7 +423,9 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     if (mergesRun >= mergeBudget) return unavailable("merge.budget_spent", `this run's ${mergeBudget} merges are spent`);
     const pair = `${short(a.commit)} ${short(b.commit)}`;
     // The repository's committed attributes, read from the merge base: neither side's, and never a checkout.
-    const mb = await inScratch(["merge-base", a.commit, b.commit], mergeTimeoutMs);
+    const mb = explicitBase === undefined
+      ? await inScratch(["merge-base", a.commit, b.commit], mergeTimeoutMs)
+      : { code: 0, out: explicitBase.commit, err: "" };
     if (mb.code === "timeout") return unavailable("git.timeout", `git merge-base ${pair} did not answer within ${mergeTimeoutMs} ms and was stopped`);
     const base = mb.code === 0 ? mb.out.trim() : "";
     // Exit 1 with no output and no message is git saying there is no common commit. Anything else
@@ -428,9 +438,13 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
       return unavailable("git.merge_tree_failed", `git merge-base ${pair} ${mb.code === "failed" ? "failed" : `exited ${mb.code}`}: ${said || "(no message)"}`);
     }
     mergesRun += 1;
-    const r = await inScratch([`--attr-source=${base}`, ...PINNED, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", a.commit, b.commit], mergeTimeoutMs);
+    const baseArgument = explicitBase === undefined ? [] : [`--merge-base=${explicitBase.commit}`];
+    const r = await inScratch([
+      `--attr-source=${base}`, ...PINNED, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+      ...baseArgument, a.commit, b.commit,
+    ], mergeTimeoutMs);
     if (r.code === "timeout") return unavailable("git.timeout", `git merge-tree ${pair} did not answer within ${mergeTimeoutMs} ms and was stopped`);
-    if (r.code === 0) return { result: "clean" };
+    if (r.code === 0) return { result: "clean", tree: (r.out.split("\0", 1)[0] ?? "").trim() };
     if (r.code === 1) {
       // -z: the merged tree's id, then each conflicted path once per conflicted stage.
       const paths = [...new Set(r.out.split("\0").slice(1).filter((p) => p !== ""))].sort();
@@ -451,8 +465,41 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     merge(a, b) {
       const key = [a.commit, b.commit].sort().join("\0");
       let p = merges.get(key);
-      if (p === undefined) merges.set(key, (p = mergeOnce(a, b)));
+      if (p === undefined) {
+        p = mergeOnce(a, b).then((result) => result.result === "clean" ? { result: "clean" } : result);
+        merges.set(key, p);
+      }
       return p;
+    },
+    async integrate(a, b) {
+      const merged = await mergeOnce(a, b);
+      if (merged.result !== "clean") return merged;
+      if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(merged.tree)) {
+        return unavailable("git.merge_tree_failed", "git merge-tree did not return a valid integration tree");
+      }
+      const identity = {
+        ...iso,
+        GIT_AUTHOR_NAME: "Footprint",
+        GIT_AUTHOR_EMAIL: "footprint@example.invalid",
+        GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z",
+        GIT_COMMITTER_NAME: "Footprint",
+        GIT_COMMITTER_EMAIL: "footprint@example.invalid",
+        GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
+      };
+      const parents = a.commit === b.commit ? ["-p", a.commit] : ["-p", a.commit, "-p", b.commit];
+      const committed = await inScratch([
+        "commit-tree", "--no-gpg-sign", merged.tree, ...parents, "-m", "Footprint simulated integration",
+      ], mergeTimeoutMs, identity);
+      const commit = committed.out.trim();
+      if (committed.code === 0 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) {
+        simulated.add(commit);
+        return { commit };
+      }
+      if (committed.code === "timeout") return unavailable("git.timeout", "git commit-tree did not finish the simulated integration");
+      return unavailable("git.merge_tree_failed", "git commit-tree did not return a valid simulated integration");
+    },
+    revert(current, integrated, target) {
+      return mergeOnce(current, target, integrated);
     },
     async prune(open) {
       if (scratchDir === "" || !owned()) return { pruned: [] };
