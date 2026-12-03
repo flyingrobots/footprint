@@ -16,6 +16,7 @@
 // Refs of pull requests no longer open are pruned there. Every call is bounded: a budget of merges
 // and of fetches per run, and a timeout on each.
 
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -113,6 +114,11 @@ export function defaultCacheDir(env: Record<string, string | undefined> = proces
   const xdg = env.XDG_CACHE_HOME;
   return join(xdg !== undefined && isAbsolute(xdg) ? xdg : join(homedir(), ".cache"), "footprint");
 }
+
+const ScratchRef = z.tuple([
+  z.string().regex(/^refs\/footprint\/pull\/(?:0|[1-9]\d*)$/),
+  z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+]);
 
 const short = (commit: string) => commit.slice(0, 12);
 
@@ -408,10 +414,11 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
       const refs = await inScratch(["for-each-ref", "--format=%(refname) %(objectname)", "refs/footprint/pull/"], fetchTimeoutMs);
       if (refs.code !== 0) return { pruned: [], reason: refs.err.trim() || "Git could not list the scratch refs." };
       const gone = refs.out.split("\n").flatMap((row) => {
-        const ref = /^(refs\/footprint\/pull\/(\d+)) ([a-f0-9]{40}|[a-f0-9]{64})$/.exec(row);
-        const n = Number(ref?.[2] ?? NaN);
-        return ref !== null && Number.isSafeInteger(n) && String(n) === ref[2] && !keep.has(n)
-          ? [{ number: n, name: ref[1], oid: ref[3] }] : [];
+        const ref = ScratchRef.safeParse(row.split(" "));
+        if (!ref.success) return [];
+        const [name, oid] = ref.data;
+        const n = Number(name.slice("refs/footprint/pull/".length));
+        return Number.isSafeInteger(n) && !keep.has(n) ? [{ number: n, name, oid }] : [];
       }).sort((x, y) => x.number - y.number);
       if (gone.length === 0) return { pruned: [] };
       // An expected OID guards against a concurrent fetch. Report deletion only after Git

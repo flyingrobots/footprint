@@ -326,7 +326,7 @@ all**, so a scan that did not run can never be read as one that found nothing:
 | `reason.code` | When |
 | --- | --- |
 | `scan.not_run` | The surface was parsed without a scan attached; no tree was read |
-| `scan.ls_files_failed` | `git ls-files -z` exited non-zero, so there was no file list to scan |
+| `scan.ls_files_failed` | `git ls-files -z` did not return a readable list of tracked paths |
 
 The second also emits a `callsites.scan_failed` warning on stderr, and the run still exits 0. With
 no symbol to look up, nothing is read at all: the scan reports `files_scanned: 0` honestly rather

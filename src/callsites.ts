@@ -163,7 +163,7 @@ export async function scanCallSites(
   if (files === null) {
     return unavailableScan(
       "scan.ls_files_failed",
-      `git ls-files -z exited non-zero in ${repo}, so footprint has no file list to scan and will not guess at one`,
+      `git ls-files -z did not return a readable file list in ${repo}, so the call-site scan is unavailable`,
     );
   }
 
