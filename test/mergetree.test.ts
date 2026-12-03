@@ -319,6 +319,23 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     }
   });
 
+  test("a ref moved between listing and pruning aborts the transaction", async () => {
+    const bin = mkdtempSync(join(tmpdir(), "footprint-prune-race-"));
+    const executable = join(bin, "git");
+    const real = Bun.which("git")!;
+    const base = git(clone, "rev-parse", "main");
+    writeFileSync(executable, `#!/bin/sh\nif [ "$1 $2" = 'update-ref --stdin' ]; then "${real}" update-ref refs/footprint/pull/2 ${head[1]}; fi\nexec "${real}" "$@"\n`);
+    chmodSync(executable, 0o755);
+    const r = mergeRunner({ repo: clone, fetch: true, cacheDir: cache(), git: executable });
+    expect(await r.ensure(pr(1))).toBeNull();
+    git(r.scratchDir, "update-ref", "refs/footprint/pull/2", base);
+    git(r.scratchDir, "update-ref", "refs/footprint/pull/3", base);
+
+    expect(await r.prune([1])).toEqual({ pruned: [], reason: expect.stringContaining("refs/footprint/pull/2") });
+    expect(git(r.scratchDir, "rev-parse", "refs/footprint/pull/2")).toBe(head[1]!);
+    expect(git(r.scratchDir, "rev-parse", "refs/footprint/pull/3")).toBe(base);
+  });
+
   test("with --no-fetch a missing head is unavailable, with the command to run", async () => {
     const bare = mkdtempSync(join(tmpdir(), "footprint-mt-nofetch-"));
     git(bare, "clone", "-q", `file://${origin}`, ".");

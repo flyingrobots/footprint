@@ -217,6 +217,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
+- **Git reads behind typed adapters** (flyingrobots/footprint#104). Symbol overlap batches
+  local commit checks and reads the needed blob contents together for each comparison file.
+  Scratch pruning uses one ref transaction. Composition keeps both native numstat passes
+  and their existing attributes and rename handling.
+
 - **Overlap merges share a Git process per merge base** (flyingrobots/footprint#105). Fetching and
   merging sit behind separate ports. The pinned `@git-stunts/plumbing` release candidate runs
   the ordinary pairs in isolated sessions on Git 2.43 or later. Revert checkpoint simulations

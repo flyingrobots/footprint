@@ -59,6 +59,15 @@ export interface GitPort {
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
 }
 
+export type GitReadPort = Pick<GitPort, "mergeBase" | "trackedFiles">;
+
+export interface SymbolGitPort extends Pick<GitPort, "mergeBase" | "changedLines"> {
+  /** Presence of each pinned commit, with a distinct failure for an unreadable batch. */
+  commits(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, boolean> | Failure>;
+  blobId(commit: CommitId, path: string): Promise<CommitId | null>;
+  blobs(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, string | Failure> | Failure>;
+}
+
 export type NumstatEvidence =
   | { readonly changes: readonly FileChange[]; readonly ambiguous: ReadonlySet<string> }
   | { readonly exitCode: number; readonly detail: string };

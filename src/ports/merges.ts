@@ -16,7 +16,7 @@ export interface MergesPort {
   /** How the merges were bounded this run. The fetch port reports its own; the logic joins them. */
   analysis(): MergeCounts;
   /** Delete the scratch repository's refs of pull requests not in `open`. */
-  prune(open: readonly number[]): Promise<{ readonly pruned: readonly number[] }>;
+  prune(open: readonly number[]): Promise<{ readonly pruned: readonly number[]; readonly reason?: string }>;
   /** The scratch repository merges run in, for the step that names it ("" when the clone could not be read). */
   readonly scratchDir: string;
 }

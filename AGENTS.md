@@ -14,9 +14,10 @@ No build step; `bun run typecheck` runs `tsc` over `src/`, `test/` and `scripts/
 
 ## The rule that matters
 
-**Never report a figure that was not computed.** Every number in the output derives from
-`git diff --numstat`. A footprint that estimates is worse than no footprint, because it is
-believed. There is a test asserting the category rows sum to the reported total; do not delete it.
+**Never report a figure that was not computed.** Composition file and line counts derive from
+`git diff --numstat`. The whitespace-filtered counts use a second pass with `-w --ignore-blank-lines`.
+Other figures identify the method that computed them. A test verifies that the category rows sum to
+the reported total.
 
 **Evidence, not authority.** footprint is informational. It is not a gate, and it never says
 whether a change may merge: it lays out what the change touches and what else is moving, and the

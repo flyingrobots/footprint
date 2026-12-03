@@ -352,7 +352,9 @@ repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
 - **The fetch keeps the user's configuration**, since a credential helper may be needed, and a
   fetch cannot change a merge result.
 - **Pruning.** Each run deletes `refs/footprint/pull/<n>` for every pull request `gh` no longer
-  lists as open. It skips this when the list is truncated, so a pull request past the limit is
+  lists as open. Git deletes the stale refs in one transaction, requiring the object IDs it
+  just listed so a concurrently changed ref is preserved. It skips pruning with a truncated
+  list, so a pull request past the limit is
   never pruned. GitHub keeps `refs/pull/<n>/head` after a pull request closes, so the open list is
   the test, not the remote.
 

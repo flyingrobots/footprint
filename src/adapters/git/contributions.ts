@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { runBounded } from "../../bounded.ts";
+import type { runBounded } from "../bounded.ts";
 import type { CommitId, ContributionGitPort, GitContributor } from "../../ports/index.ts";
 import type { Failure } from "../../symbols.ts";
 

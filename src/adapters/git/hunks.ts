@@ -1,6 +1,6 @@
 import { Buffer, isUtf8 } from "node:buffer";
 import { z } from "zod";
-import { runBounded } from "../../bounded.ts";
+import { runBounded } from "../bounded.ts";
 import { BINARY_SNIFF_BYTES, isBinary } from "../../callsites.ts";
 import { parseNumstat, type FileChange } from "../../footprint.ts";
 import type { DiffHunk } from "../../hunks.ts";

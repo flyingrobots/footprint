@@ -405,14 +405,21 @@ export function mergeRunner(opts: MergeOptions): MergeRunner {
     async prune(open) {
       if (scratchDir === "" || !owned()) return { pruned: [] };
       const keep = new Set(open);
-      const refs = await inScratch(["for-each-ref", "--format=%(refname)", "refs/footprint/pull/"], fetchTimeoutMs);
-      if (refs.code !== 0) return { pruned: [] };
-      const gone = refs.out.split("\n").flatMap((ref) => {
-        const n = Number(/^refs\/footprint\/pull\/(\d+)$/.exec(ref)?.[1] ?? NaN);
-        return Number.isInteger(n) && !keep.has(n) ? [n] : [];
-      }).sort((x, y) => x - y);
-      for (const n of gone) await inScratch(["update-ref", "-d", `refs/footprint/pull/${n}`], fetchTimeoutMs);
-      return { pruned: gone };
+      const refs = await inScratch(["for-each-ref", "--format=%(refname) %(objectname)", "refs/footprint/pull/"], fetchTimeoutMs);
+      if (refs.code !== 0) return { pruned: [], reason: refs.err.trim() || "Git could not list the scratch refs." };
+      const gone = refs.out.split("\n").flatMap((row) => {
+        const ref = /^(refs\/footprint\/pull\/(\d+)) ([a-f0-9]{40}|[a-f0-9]{64})$/.exec(row);
+        const n = Number(ref?.[2] ?? NaN);
+        return ref !== null && Number.isSafeInteger(n) && String(n) === ref[2] && !keep.has(n)
+          ? [{ number: n, name: ref[1], oid: ref[3] }] : [];
+      }).sort((x, y) => x.number - y.number);
+      if (gone.length === 0) return { pruned: [] };
+      // An expected OID keeps a concurrent fetch from being removed. Git either applies the
+      // transaction or leaves every ref in place, so a failed prune never reports a deletion.
+      const stdin = ["start", ...gone.map(({ name, oid }) => `delete ${name} ${oid}`), "prepare", "commit", ""].join("\n");
+      const result = await spawnGit([git, "update-ref", "--stdin"], scratchDir, fetchTimeoutMs, iso, stdin);
+      return result.code === 0 ? { pruned: gone.map(({ number }) => number) }
+        : { pruned: [], reason: result.err.trim() || "Git could not delete the stale scratch refs." };
     },
     analysis: () => ({ mergesRun, mergeBudget, mergeTimeoutMs, ...fetcher.analysis() }),
   };

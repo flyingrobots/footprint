@@ -4,6 +4,7 @@
 // and contents answers a real repository would, built from real git objects in a fixture
 // repository whose pull-request heads are then made absent, as a fork's are in CI. The outliner is
 // the stand-in one (each `export function NAME` through the next `}`), so they hold without graft.
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,7 +133,7 @@ function pr(number: number, head: string, base: string | undefined, extra: Parti
 async function run(w: World, prs: PullRequest[], ghPath: string, opts: { budget?: number; timeoutMs?: number; remote?: boolean } = {}) {
   const fileLevel = computeOverlap([], prs);
   const remote = opts.remote === false ? null : ghRemote(ghPath, w.dir, { ...(opts.budget === undefined ? {} : { budget: opts.budget }), ...(opts.timeoutMs === undefined ? {} : { timeoutMs: opts.timeoutMs }) });
-  const symbols = await analyseSymbols({ repo: w.dir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: standIn, remote });
+  const symbols = await analyseSymbols({ git: gitReadQueries(w.dir), prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: standIn, remote });
   return { overlap: computeOverlap([], prs, { symbols }), symbols };
 }
 
@@ -283,7 +284,7 @@ describe("symbol level through the GitHub API (flyingrobots/footprint#55)", () =
     const big = fakeGh({ ...w.answers, [contentsPath(w.heads.a!, "lib.ts")]: { out: `${alphaBody(LIB)}// ${"x".repeat(1024 * 1024)}\n` } });
     const prs = [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)];
     const fileLevel = computeOverlap([], prs);
-    const symbols = await analyseSymbols({ repo: w.dir, prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: counting, remote: ghRemote(big.gh, w.dir) });
+    const symbols = await analyseSymbols({ git: gitReadQueries(w.dir), prs, conflicts: fileLevel.conflicts, overlapping: [], range: null, outliner: counting, remote: ghRemote(big.gh, w.dir) });
     expect(computeOverlap([], prs, { symbols }).conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "gh.content_too_large" });
     expect(outlinedBig).toBe(0);
   });

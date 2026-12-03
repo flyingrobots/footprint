@@ -23,7 +23,7 @@
 //
 // Matching is pure (`matchLines`), so most of the suite needs neither git nor a filesystem.
 
-import { $ } from "bun";
+import type { GitReadPort } from "./ports/git.ts";
 import { join } from "node:path";
 
 export interface CallSite {
@@ -144,13 +144,6 @@ function lineOf(starts: readonly number[], offset: number): number {
   return lo + 1;
 }
 
-/** The tracked files, from git and nothing else, or null when git could not list them. */
-export async function trackedFiles(repo: string): Promise<readonly string[] | null> {
-  const ls = await $`git -C ${repo} ls-files -z`.quiet().nothrow();
-  if (ls.exitCode !== 0) return null;
-  return ls.text().split("\0").filter((f) => f !== "");
-}
-
 /**
  * Scan the tracked files of the working tree at `repo` for every symbol named.
  *
@@ -159,14 +152,14 @@ export async function trackedFiles(repo: string): Promise<readonly string[] | nu
  * git call and the scan honestly reports zero files scanned.
  */
 export async function scanCallSites(
-  repo: string, symbols: readonly string[], knownPaths?: readonly string[] | null,
+  repo: string, symbols: readonly string[], git: Pick<GitReadPort, "trackedFiles">, knownPaths?: readonly string[] | null,
 ): Promise<CallSiteScan> {
   const wanted = [...new Set(symbols)].filter((s) => s !== "");
   if (wanted.length === 0) {
     return { available: true, sites: new Map(), filesScanned: 0, skipped: { binary: 0, unreadable: 0 } };
   }
 
-  const files = knownPaths === undefined ? await trackedFiles(repo) : knownPaths;
+  const files = knownPaths === undefined ? await git.trackedFiles() : knownPaths;
   if (files === null) {
     return unavailableScan(
       "scan.ls_files_failed",

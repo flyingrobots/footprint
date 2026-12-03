@@ -31,9 +31,9 @@
 // flyingrobots/footprint#106): one-shot graft calls, each under a timeout, and only as many as the
 // outline budget here allows.
 
-import { $ } from "bun";
 import { codeSpan } from "./cell.ts";
 import { extensionOf, parsableByGraft } from "./languages.ts";
+import type { SymbolGitPort } from "./ports/git.ts";
 import type { ConflictEdge, PullRequest, SharedWith } from "./overlap.ts";
 import { MAX_CONTENT_BYTES, type Remote, type RemoteCompare } from "./remote.ts";
 
@@ -120,8 +120,8 @@ export function edgeKey(a: number, b: number): string {
   return a < b ? `${a}-${b}` : `${b}-${a}`;
 }
 
-function isFailure(x: unknown): x is Failure {
-  return typeof x === "object" && x !== null && typeof (x as Failure).code === "string" && !Array.isArray(x);
+function isFailure(x: Failure | object | string): x is Failure {
+  return typeof x === "object" && "code" in x && typeof x.code === "string";
 }
 
 /** The changed lines of one side of a diff, and which of them are whitespace only. */
@@ -223,7 +223,7 @@ export function undeterminedLevel(files: readonly string[], code: string, reason
 type Side = { readonly ok: true; readonly base: string; readonly head: string; readonly label: string; readonly compare?: RemoteCompare } | ({ readonly ok: false } & Failure);
 
 export interface AnalyseInput {
-  readonly repo: string;
+  readonly git: SymbolGitPort;
   readonly prs: readonly PullRequest[];
   /** The file-level edges, from `computeOverlap` without symbols. */
   readonly conflicts: readonly ConflictEdge[];
@@ -240,12 +240,6 @@ export interface AnalyseInput {
    */
   readonly remote?: Remote | null;
   /**
-   * An object directory to read as well as the clone's: the scratch repository's, where the merge
-   * runner fetched the heads the clone lacks (ADR 0001). Read through
-   * GIT_ALTERNATE_OBJECT_DIRECTORIES, so the clone itself is never written.
-   */
-  readonly borrowObjects?: string;
-  /**
    * The clone is a partial clone: no blob is read from it, since a git older than 2.45 ignores
    * GIT_NO_LAZY_FETCH and would fetch the blob into the clone. Every file is undetermined.
    */
@@ -254,17 +248,6 @@ export interface AnalyseInput {
 
 const PARTIAL = { ok: false as const, code: "git.partial_clone" as const, reason: "the clone is a partial clone, and reading a blob it lacks would fetch it into the clone; a fresh full clone, made without --filter, makes the symbol level available" };
 
-/** Object directories lent to a repository for the length of one analyseSymbols call. */
-const borrowed = new Map<string, string>();
-
-async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text: string; err: string }> {
-  const lent = borrowed.get(repo);
-  // GIT_NO_LAZY_FETCH: in a partial clone a read must not fetch the object it lacks into the clone;
-  // the file is then undetermined with git's message.
-  const r = await $`git -C ${repo} ${args}`.quiet().nothrow().env({ ...process.env, GIT_NO_LAZY_FETCH: "1", ...(lent === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: lent }) });
-  return { ok: r.exitCode === 0, text: r.text(), err: r.stderr.toString().trim() };
-}
-
 /**
  * The symbol level of every file-level edge and every overlap with this change. Bounded: only the
  * shared files of pairs that share a file are analysed, outlines are cached by blob and path, and past the
@@ -272,16 +255,6 @@ async function git(repo: string, ...args: string[]): Promise<{ ok: boolean; text
  * analysed first, since they are what the report is about, then the edges in number order.
  */
 export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
-  if (input.borrowObjects === undefined) return analyse(input);
-  borrowed.set(input.repo, input.borrowObjects);
-  try {
-    return await analyse(input);
-  } finally {
-    borrowed.delete(input.repo);
-  }
-}
-
-async function analyse(input: AnalyseInput): Promise<Symbols> {
   const budget = input.outlineBudget ?? OUTLINE_BUDGET;
   const remote = input.remote ?? null;
   const timeoutMs = input.outliner?.timeoutMs ?? OUTLINE_TIMEOUT_MS;
@@ -290,12 +263,24 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
   const sides = new Map<string, Promise<Side>>();
   const touched = new Map<string, Promise<SideResult>>();
   const byNumber = new Map(input.prs.map((p) => [p.number, p]));
+  let presence: ReturnType<SymbolGitPort["commits"]> | undefined;
+  const commits = (): ReturnType<SymbolGitPort["commits"]> => {
+    const relevant = new Set([
+      ...input.overlapping.filter(({ sharedFiles }) => sharedFiles.some(parsableByGraft)).map(({ number }) => number),
+      ...input.conflicts.filter(({ sharedFiles }) => sharedFiles.some(parsableByGraft)).flatMap(({ a, b }) => [a, b]),
+    ]);
+    return presence ??= input.git.commits([...relevant].flatMap((number) => {
+      const pr = byNumber.get(number);
+      return pr?.headCommit === undefined || pr.headMoved === true ? []
+        : pr.baseCommit === undefined ? [pr.headCommit] : [pr.headCommit, pr.baseCommit];
+    }));
+  };
 
   const prSide = (n: number): Promise<Side> => {
     const key = `#${n}`;
     let s = sides.get(key);
     if (s === undefined) {
-      s = input.partialClone === true ? Promise.resolve(PARTIAL) : resolvePullSide(input.repo, byNumber.get(n), remote);
+      s = input.partialClone === true ? Promise.resolve(PARTIAL) : resolvePullSide(input.git, byNumber.get(n), remote, commits);
       sides.set(key, s);
     }
     return s;
@@ -323,23 +308,19 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
     return p;
   };
 
-  const outlineAt = async (rev: string, path: string, viaRemote = false): Promise<readonly Span[] | Failure> => {
-    if (viaRemote) return outlineRemote(rev, path);
-    const blob = await git(input.repo, "rev-parse", "--verify", "--quiet", `${rev}:${path}`);
-    if (!blob.ok) return { code: "git.show_failed", reason: `${codeSpan(path)} does not exist at ${rev.slice(0, 12)}` };
-    const id = blob.text.trim();
-    // Keyed by blob *and* path: graft picks the grammar (and may refuse) by the path, so one blob at
-    // two paths can have two outlines (flyingrobots/footprint#56).
+  const outlineLocal = async (
+    id: string | null, rev: string, path: string, blobs: Awaited<ReturnType<SymbolGitPort["blobs"]>>,
+  ): Promise<readonly Span[] | Failure> => {
+    if (id === null) return { code: "git.show_failed", reason: `${codeSpan(path)} does not exist at ${rev.slice(0, 12)}` };
+    // Graft can choose different grammars for two paths with the same content.
     const key = `${id}\0${path}`;
     let p = outlines.get(key);
     if (p === undefined) {
       if (outlinesRun >= budget) return { code: "budget.spent", reason: `the run's budget of ${budget} graft outline call${budget === 1 ? "" : "s"} was spent before this file was reached` };
       outlinesRun += 1;
-      p = (async () => {
-        const shown = await git(input.repo, "cat-file", "blob", id);
-        if (!shown.ok) return { code: "git.show_failed", reason: `git cat-file blob ${id} failed: ${shown.err}` };
-        return input.outliner!(shown.text, path);
-      })();
+      const text = "code" in blobs ? blobs : blobs.get(id);
+      p = typeof text === "string" ? input.outliner!(text, path)
+        : Promise.resolve(text ?? { code: "git.show_failed", reason: `Git did not return blob ${id}.` });
       outlines.set(key, p);
     }
     return p;
@@ -357,13 +338,9 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
   };
 
   const touchedBy = async (side: Side & { ok: true }, path: string): Promise<SideResult> => {
-    // Raw content, root-relative and literal (flyingrobots/footprint#56): textconv would hand the
-    // diff a different text than `cat-file blob` hands graft, and a plain pathspec is relative to
-    // the working directory and treats `[`, `*` and `?` as a glob.
     if (side.compare !== undefined) return touchedRemote(side, path);
-    const diff = await git(input.repo, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-relative", "--no-renames", side.base, side.head, "--", `:(top,literal)${path}`);
-    if (!diff.ok) return { ok: false, code: "git.diff_failed", reason: `git diff ${side.base.slice(0, 12)} ${side.head.slice(0, 12)} -- ${codeSpan(path)} failed: ${diff.err.split("\n")[0] || "(no message)"}` };
-    return attributeLines(side, path, changedLines(diff.text));
+    const diff = await input.git.changedLines(side.base, side.head, path);
+    return "code" in diff ? { ok: false, ...diff } : attributeLines(side, path, diff);
   };
 
   /** A side read over the API: its patch is the compare's, for exactly merge base..head. */
@@ -385,11 +362,15 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
     // Old lines from the merge base's outline, new lines from the head's; a side with no lines on
     // one end does not need (or spend budget on) that end's outline.
     const ends: Array<[string, readonly number[], readonly number[]]> = [[side.base, lines.old, lines.blank.old], [side.head, lines.new, lines.blank.new]];
+    const needed = ends.filter(([, changed]) => changed.length > 0);
+    const ids = viaRemote ? [] : await Promise.all(needed.map(([rev]) => input.git.blobId(rev, path)));
+    const uncached = [...new Set(ids.flatMap((id) => id === null || outlines.has(`${id}\0${path}`) ? [] : [id]))];
+    const toRead = uncached.slice(0, Math.max(0, budget - outlinesRun));
+    const blobs = toRead.length === 0 ? new Map<string, string | Failure>() : await input.git.blobs(toRead);
     const names = new Set<string>();
     let outside = 0;
-    for (const [rev, ls, blank] of ends) {
-      if (ls.length === 0) continue;
-      const spans = await outlineAt(rev, path, viaRemote);
+    for (const [i, [rev, ls, blank]] of needed.entries()) {
+      const spans = viaRemote ? await outlineRemote(rev, path) : await outlineLocal(ids[i] ?? null, rev, path, blobs);
       if (isFailure(spans)) return { ok: false, ...spans };
       const t = attribute(ls, spans, blank);
       t.symbols.forEach((s) => names.add(s));
@@ -443,7 +424,7 @@ async function analyse(input: AnalyseInput): Promise<Symbols> {
  * the head, which would make the merge base the head itself and the diff empty
  * (flyingrobots/footprint#56).
  */
-async function resolvePullSide(repo: string, p: PullRequest | undefined, remote: Remote | null): Promise<Side> {
+async function resolvePullSide(git: SymbolGitPort, p: PullRequest | undefined, remote: Remote | null, commits: () => ReturnType<SymbolGitPort["commits"]>): Promise<Side> {
   if (p === undefined || p.headCommit === undefined) {
     return { ok: false, code: "gh.head_unknown", reason: `gh did not report the head commit of ${p === undefined ? "the pull request" : `#${p.number}`}` };
   }
@@ -462,17 +443,18 @@ async function resolvePullSide(repo: string, p: PullRequest | undefined, remote:
     if ("code" in c) return { ok: false, code: c.code, reason: `${c.reason}; locally: ${local.reason}` };
     return { ok: true, base: c.mergeBase, head, label: `#${p.number}`, compare: c };
   };
-  if (!(await git(repo, "cat-file", "-e", `${head}^{commit}`)).ok) {
+  const present = await commits();
+  if ("code" in present) return { ok: false, ...present };
+  if (present.get(head) !== true) {
     return viaGitHub({ code: "git.head_missing", reason: `the head commit ${head.slice(0, 12)} of #${p.number} is not in the local repository; git fetch <the repository gh lists> pull/${p.number}/head makes it available` });
   }
   if (base === undefined) {
     return { ok: false, code: "gh.base_unknown", reason: `gh did not report the base commit (baseRefOid) of #${p.number}, and a local branch tip is not a substitute for it` };
   }
-  if (!(await git(repo, "cat-file", "-e", `${base}^{commit}`)).ok) {
+  if (present.get(base) !== true) {
     return viaGitHub({ code: "git.base_missing", reason: `the base commit ${base.slice(0, 12)} of #${p.number}${p.baseBranch === undefined ? "" : ` (${p.baseBranch})`} is not in the local repository; git fetch origin makes it available` });
   }
-  const mb = await git(repo, "merge-base", base, head);
-  const sha = mb.text.trim();
-  if (mb.ok && sha !== "") return { ok: true, base: sha, head, label: `#${p.number}` };
+  const sha = await git.mergeBase(base, head);
+  if (sha !== null) return { ok: true, base: sha, head, label: `#${p.number}` };
   return { ok: false, code: "git.merge_base", reason: `git merge-base ${base.slice(0, 12)} ${head.slice(0, 12)} found no common commit for #${p.number}` };
 }

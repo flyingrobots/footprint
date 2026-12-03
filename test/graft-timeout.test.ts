@@ -1,6 +1,7 @@
 // A graft call that never answers is stopped at a deadline, and the section says why
 // (flyingrobots/footprint#100). The stand-in graft is a shell script: one sleeps, one exits at once
 // while a background grandchild keeps its stdout open, which is what defeats a wait on exit alone.
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -34,7 +35,7 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
     });
 
     test(`struct exports: a graft that ${how} is stopped, and the section is unavailable with the reason`, async () => {
-      const e = await exportSurface(graftCli(graft, repo, { timeoutMs: 300 }), repo, "HEAD~1...HEAD");
+      const e = await exportSurface(graftCli(graft, repo, { timeoutMs: 300 }), gitReadQueries(repo), "HEAD~1...HEAD");
       expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("did not answer within 300 ms") } });
     });
   }
@@ -48,7 +49,7 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
     const r = await structuralReview(graftCli(crashes, repo, { timeoutMs: CRASH_DEADLINE_MS }), "HEAD~1", "HEAD");
     expect(r).toMatchObject({ failed: expect.stringContaining("was killed by SIGSEGV") });
     expect(JSON.stringify(r)).not.toContain("did not answer");
-    const e = await exportSurface(graftCli(crashes, repo, { timeoutMs: CRASH_DEADLINE_MS }), repo, "HEAD~1...HEAD");
+    const e = await exportSurface(graftCli(crashes, repo, { timeoutMs: CRASH_DEADLINE_MS }), gitReadQueries(repo), "HEAD~1...HEAD");
     expect(e).toMatchObject({ available: false, reason: { code: "graft.exports_failed", detail: expect.stringContaining("SIGSEGV") } });
   });
 
@@ -57,7 +58,7 @@ describe("graft calls run under a deadline (flyingrobots/footprint#100)", () => 
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
   for (const [call, run] of [
     ["struct review", (g: string) => structuralReview(graftCli(g, repo, { timeoutMs: 300 }), "HEAD~1", "HEAD")],
-    ["struct exports", (g: string) => exportSurface(graftCli(g, repo, { timeoutMs: 300 }), repo, "HEAD~1...HEAD")],
+    ["struct exports", (g: string) => exportSurface(graftCli(g, repo, { timeoutMs: 300 }), gitReadQueries(repo), "HEAD~1...HEAD")],
   ] as const) {
     test(`${call}: past the deadline the grandchild holding the pipe is stopped too`, async () => {
       const dir = mkdtempSync(join(tmpdir(), "footprint-graft-pid-"));
