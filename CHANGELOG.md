@@ -17,6 +17,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   the first supported observation, lists the remainder in priority order, and states the scope
   of the added-line comparison and unavailable evidence.
 
+- **Added credential evidence** (flyingrobots/footprint#120). `footprint.credential_evidence` 1.0.0 reports named detector matches with redacted locations and scan coverage. The human report can surface **㊙️ Possible secret**.
+
 - **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
   persists with each comment and supports factual Changelog differences across runners.
 

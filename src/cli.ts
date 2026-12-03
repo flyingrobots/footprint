@@ -8,6 +8,7 @@ import { dependencyRegistry } from "./adapters/registry.ts";
 import { readDependencyRegistry } from "./dependency-registry.ts";
 import { remoteAllowance, type RemoteAllowance } from "./remote.ts";
 import { readConfigurationEvidence } from "./configuration-evidence.ts";
+import { measureCredentialEvidence, renderCredentialEvidence } from "./credential-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readNewUses, type NewUses } from "./new-uses.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
@@ -19,6 +20,7 @@ import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
+import type { CredentialDetector } from "./ports/credentials.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
@@ -106,6 +108,50 @@ async function detectDefaultBase(): Promise<string | null> {
 }
 
 const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--target <ref>] [--no-fetch] [--no-registry]";
+const parseFootprintArgs = (args: readonly string[]) => parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
+
+async function readPinnedComparison(cwd: string, range: string, targetRef: string, detector: CredentialDetector) {
+  const ends = rangeEnds(range);
+  const git = gitIdentity(cwd);
+  const targetPin = await pinTarget(git, targetRef);
+  const baseId = targetRef === ends.base ? targetPin.commit : await pinComparisonRef(git, ends.base);
+  const pinnedHead = await pinHead(git, ends.head);
+  const headId = pinnedHead.commit;
+  const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
+  const numstat = gitNumstat(cwd);
+  const diff = await numstat.numstat(pinned, false);
+  if ("exitCode" in diff) return diff;
+
+  const readGit = gitReadQueries(cwd);
+  const baseRef = await rangeBase(readGit, pinned);
+  const hunkRange = baseRef.ok && baseId !== null && headId !== null
+    ? { base: baseRef.ref, head: headId }
+    : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
+  const hunkGit = gitHunks(cwd);
+  const credentials = await measureCredentialEvidence(hunkGit, hunkRange, diff.changes, diff.ambiguous, detector);
+  return { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials };
+}
+
+let preparedComparison: { cwd: string; range: string; target: string; promise: ReturnType<typeof readPinnedComparison> } | undefined;
+
+function pinnedComparison(cwd: string, range: string, target: string, detector: CredentialDetector) {
+  if (preparedComparison?.cwd === cwd && preparedComparison.range === range && preparedComparison.target === target) {
+    return preparedComparison.promise;
+  }
+  const promise = readPinnedComparison(cwd, range, target, detector);
+  preparedComparison = { cwd, range, target, promise };
+  return promise;
+}
+
+/** Seal the same comparison the handler uses before Parley writes invocation metadata. */
+async function prepareCredentials(args: readonly string[], cwd: string, detector: CredentialDetector): Promise<void> {
+  const parsed = parseFootprintArgs(args);
+  if (!parsed.ok || parsed.positionals.length > 1 || parsed.flags["--target"] === "") return;
+  const spec = parsed.positionals[0] ?? await defaultBase();
+  if (spec === null) return;
+  const range = spec.includes("..") ? spec : `${spec}...HEAD`;
+  await pinnedComparison(cwd, range, parsed.flags["--target"] ?? rangeEnds(range).base, detector);
+}
 
 async function board(ctx: CommandContext, args: string[]): Promise<void> {
   const options = boardOptions(args);
@@ -138,7 +184,7 @@ async function board(ctx: CommandContext, args: string[]): Promise<void> {
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
   const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
-  const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch", "--no-registry"]);
+  const parsed = parseFootprintArgs(args);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
     return;
@@ -181,7 +227,6 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   }
   // Three dots: compare against the merge base, so unrelated default-branch commits are excluded.
   const range = spec.includes("..") ? spec : `${spec}...HEAD`;
-  out.step(`compare ${range}`, given === undefined ? `no base was given; ${spec} is the first of origin/main, origin/master, main, master that exists` : given.includes("..") ? "the range was given on the command line" : "the base was given on the command line; three dots compare against the merge base");
 
   // Both ends pinned to commit ids before anything is read (flyingrobots/footprint#56): the run
   // takes minutes of gh calls, and a branch that advances meanwhile must not be read once for the
@@ -189,14 +234,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // written, is what the report shows. A range git cannot resolve stays as written, so the diff
   // below fails with git's own message.
   const ends = rangeEnds(range);
-  const git = gitIdentity(ctx.cwd);
   const targetRef = parsed.flags["--target"] ?? ends.base;
-  const targetPin = await pinTarget(git, targetRef);
-  const targetCommit = targetPin.commit;
-  const baseId = targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
-  const pinnedHead = await pinHead(git, ends.head);
-  const headId = pinnedHead.commit;
-  const pinned = baseId !== null && headId !== null ? `${baseId}${ends.threeDot ? "..." : ".."}${headId}` : range;
+  const comparison = await pinnedComparison(ctx.cwd, range, targetRef, ctx.credentials);
 
   // Config settings known to change numstat's counts are pinned to git's defaults, against the
   // user's and the repository's config alike (flyingrobots/footprint#66): -M (diff.renames),
@@ -210,20 +249,21 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // and the clone's .git/info/attributes, still apply, and with them diff.<driver>.binary for a
   // driver they name; so does core.useReplaceRefs. -z gives each path verbatim, a rename under its
   // new path.
-  const readGit = gitReadQueries(ctx.cwd);
-  const numstat = gitNumstat(ctx.cwd);
-  const diff = await numstat.numstat(pinned, false);
-  if ("exitCode" in diff) {
-    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${diff.exitCode}: ${diff.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
+  if ("exitCode" in comparison) {
+    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${comparison.exitCode}: ${comparison.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
     return;
   }
+  const { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials } = comparison;
+  const targetCommit = targetPin.commit;
+  const headId = pinnedHead.commit;
   const { changes, ambiguous } = diff;
   const whitespaceDiff = await numstat.numstat(pinned, true);
   const whitespace = "exitCode" in whitespaceDiff
     ? compareWhitespace(changes, null, ambiguous, "Git could not read numstat with whitespace and blank lines ignored.")
     : compareWhitespace(changes, whitespaceDiff.changes, new Set([...ambiguous, ...whitespaceDiff.ambiguous]));
   const head = headId ?? ends.head;
-  const baseRef = await rangeBase(readGit, pinned);
+  const credentialMarkdown = renderCredentialEvidence(credentials);
+  out.step(`compare ${range}`, given === undefined ? `no base was given; ${spec} is the first of origin/main, origin/master, main, master that exists` : given.includes("..") ? "the range was given on the command line" : "the base was given on the command line; three dots compare against the merge base");
 
   // graft runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#106).
   const graftAt = await resolveGraft(SYSTEM.environment.get("FOOTPRINT_GRAFT"));
@@ -237,10 +277,6 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   }
 
   const composition = compose(changes);
-  const hunkRange = baseRef.ok && baseId !== null && headId !== null
-    ? { base: baseRef.ref, head: headId }
-    : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
-  const hunkGit = gitHunks(ctx.cwd);
   const hunkPlacements = await sourceHunkPlacements(changes, hunkRange, hunkGit, graft).finally(() => {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
@@ -273,7 +309,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
   const identity = { head: headId, evaluatedAt };
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
-    placements, whitespace, moves, identity);
+    placements, whitespace, moves, identity, undefined, undefined, credentials.findings.length);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -319,7 +355,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
   // The final heading may add tested commits, paths and an Also found line.
   const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
-  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
+  const otherEvidenceSize = registryBudget + configurationBudget + persistedMarkdown.length + credentialMarkdown.length;
+  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - otherEvidenceSize - REPORT_SUMMARY_BUDGET - 4);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -416,12 +453,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   if (persistedFormats !== undefined) {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
+  out.result({ kind: "credential_evidence", range, evidence: credentials, markdown: credentialMarkdown });
   const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
     placements, whitespace, moves, identity, mergeStatus, {
       landing,
       ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
       ...(draft === undefined ? {} : { draft }),
-    });
+    }, credentials.findings.length);
   out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
@@ -641,8 +679,12 @@ async function resolved(args: string[], command: string): Promise<Record<string,
   const targetRef = flags["--target"] ?? ends?.base ?? null;
   const targetCommit = targetRef === null || targetRef === "" ? null : (await pinTarget(git, targetRef)).commit;
   const baseCommit = ends === null ? null : targetRef === ends.base ? targetCommit : await pinComparisonRef(git, ends.base);
+  const prepared = preparedComparison?.range === range && preparedComparison?.target === targetRef
+    ? await preparedComparison.promise : undefined;
+  const headCommit = prepared === undefined || "exitCode" in prepared
+    ? await git.resolve(ends?.head ?? "HEAD") : prepared.pinnedHead.commit;
   return {
-    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: await git.resolve(ends?.head ?? "HEAD"), graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
+    command: "footprint", base: given, default_base: given === null ? spec : null, range, base_commit: baseCommit, target_ref: targetRef, target_commit: targetCommit, head_commit: headCommit, graft: SYSTEM.environment.get("FOOTPRINT_GRAFT") ?? null,
     // Only when given, so a run without them resolves exactly as it did before they existed.
     ...(flags["--max-chars"] === undefined ? {} : { max_chars: flags["--max-chars"] }),
     ...(flags["--impact"] === undefined ? {} : { impact: flags["--impact"] }),
@@ -669,5 +711,5 @@ function ghFor(cwd: string, allowance?: RemoteAllowance): GhPort | null {
 const status = await runCli(process.argv.slice(2), {
   footprint, board,
   comment: (ctx, args) => commentCommand(ctx, args, { ...SYSTEM, gh: ghFor(ctx.cwd), retiredPublicationIssuer }),
-}, { resolved, inputs });
+}, { resolved, inputs, prepareCredentials });
 process.exit(status);
