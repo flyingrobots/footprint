@@ -240,6 +240,10 @@ latest attempt leaves the comparison unpaired. A pass at base and failure at hea
 what CI observed for those commits. The structured result retains rows beyond the Markdown
 display budget.
 
+When an added-line credential finding also occurs in CI metadata, the report uses distinct labels
+for withheld text within that evaluation. A withheld checkout or expected commit ID is represented
+by null in the structured result. The remaining attributable evidence stays available.
+
 ### `footprint.dependency_registry` 1.0.0
 
 Emitted when the pinned manifest comparison identifies changed direct dependencies or unreadable manifests.

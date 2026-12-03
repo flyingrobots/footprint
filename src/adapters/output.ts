@@ -521,6 +521,7 @@ export interface CommandContext {
   /** `--dry-run`: report what would be written, write nothing. */
   readonly dryRun: boolean;
   readonly credentials: CredentialDetector;
+  readonly redactTestEvidence: (evidence: TestComparisonResult) => (text: string) => string;
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
@@ -566,11 +567,14 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
       remedy: "Use the credential evidence result for the measured findings.",
     });
   }
-  const emit: Run["result"] = (record, schemaRef, extra) => {
+  const emit = (
+    record: Parameters<Run["result"]>[0], schemaRef: Parameters<Run["result"]>[1], extra?: Parameters<Run["result"]>[2],
+    redact = boundary.redactText,
+  ) => {
     if (!boundary.hasMatches()) return run.result(record, schemaRef, extra);
     if (boundary.project(schemaRef).changed) return withheld(schemaRef.id);
-    const projected = boundary.project(record, true);
-    const projectedExtra = boundary.project(extra);
+    const projected = boundary.project(record, true, redact);
+    const projectedExtra = boundary.project(extra, false, redact);
     if (!projected.changed && !projectedExtra.changed) return run.result(record, schemaRef, extra);
     const redacted = projected.value as typeof record;
     const { event, digest, ...semantic } = redacted;
@@ -661,7 +665,8 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
           return;
         case "test_results":
           human.testResults = r.markdown;
-          emit(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: numberCaptions(r.markdown) });
+          emit(testResultsRecord(r.range, r.evidence), TEST_RESULTS_TYPE, { markdown: numberCaptions(r.markdown) },
+            boundary.distinctRedactor(JSON.stringify(r.evidence)));
           return;
         case "comment":
           human.comment = r.outcome;
@@ -766,7 +771,13 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
-  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun, credentials: boundary.detector });
+  const context = (run: Run): CommandContext => ({
+    out: parleyOutput(run, human, boundary, validate),
+    cwd: run.cwd,
+    dryRun: run.dryRun,
+    credentials: boundary.detector,
+    redactTestEvidence: (evidence) => boundary.distinctRedactor(JSON.stringify(evidence)),
+  });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {
     const ctx = context(run);
     if (preparationFailed) {

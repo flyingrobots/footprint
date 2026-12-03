@@ -2,7 +2,7 @@ import { findSecretShape, SECRET_PATTERNS } from "@flyingrobots/secret-shapes";
 import type { CredentialDetector } from "../ports/credentials.ts";
 
 const patterns = SECRET_PATTERNS.map(({ name, regex }) => ({ name, matches: new RegExp(regex, "g") }));
-const COMMIT_FIELDS = new Set(["base_commit", "head_commit", "target_commit", "merge_base", "integration_commit", "base", "head"]);
+const COMMIT_FIELDS = new Set(["base_commit", "head_commit", "target_commit", "merge_base", "integration_commit", "base", "head", "checked_out_commit", "expected_commit"]);
 const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Capture values for one invocation. Only detector names cross into domain evidence. */
@@ -37,10 +37,24 @@ export function credentialBoundary() {
     return text;
   }
 
-  function project(value: unknown, nullCommitIds = false): { value: unknown; changed: boolean } {
+  /** A test report needs unique labels when multiple redacted cases share a display name. */
+  function distinctRedactor(scope: string): (text: string) => string {
+    const values = [...captured].filter((value) => scope.includes(value)).sort((a, b) => b.length - a.length);
+    if (values.length === 0) return (text) => text;
+    let prefix = "credential-withheld-";
+    let suffix = 0;
+    while (scope.includes(prefix) || values.some((value) => prefix.includes(value))) {
+      prefix = `hidden-${++suffix}-`;
+    }
+    const labels = new Map(values.map((value, index) => [value, prefix + (index + 1)]));
+    const matches = new RegExp(values.map((value) => RegExp.escape(value)).join("|"), "g");
+    return (text) => text.replace(matches, (value) => labels.get(value) ?? value);
+  }
+
+  function project(value: unknown, nullCommitIds = false, redact = redactText): { value: unknown; changed: boolean } {
     let changed = false;
     const replace = (text: string) => {
-      const cleaned = redactText(text);
+      const cleaned = redact(text);
       changed ||= cleaned !== text;
       return cleaned;
     };
@@ -64,5 +78,5 @@ export function credentialBoundary() {
     return Object.fromEntries(values.map((value, index) => [`FOOTPRINT_MATCHED_CREDENTIAL_${index}`, value]));
   }
 
-  return { detector, project, redactText, invocationSecrets, hasMatches: () => captured.size > 0 };
+  return { detector, project, redactText, distinctRedactor, invocationSecrets, hasMatches: () => captured.size > 0 };
 }

@@ -405,8 +405,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
     baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
+  const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(testEvidence);
   if (testEvidence !== undefined) {
-    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget) });
+    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
   }
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
@@ -469,7 +470,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
   out.result({ kind: "credential_evidence", range, evidence: credentials, markdown: credentialMarkdown });
-  const testStatus = testEvidence === undefined ? undefined : testStatusEvidence(testEvidence);
+  const testStatus = testEvidence === undefined ? undefined : testStatusEvidence(testEvidence, redactTests);
   const finalComposition = compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
     placements, whitespace, moves, identity, mergeStatus, {
       landing,

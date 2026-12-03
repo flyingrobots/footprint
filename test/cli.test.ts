@@ -2223,17 +2223,14 @@ describe("attributable CI test results", () => {
     expect(evidence).toMatchObject({
       base_commit: null, head_commit: head,
       sources: { base: { state: "observed", checked_out_commit: null }, head: { state: "observed", checked_out_commit: head } },
-      comparisons: [
-        { name: expect.any(String), outcome: "passed-to-failed" },
-        { name: expect.any(String), outcome: "failed-to-passed" },
-        { name: caseNames[2], outcome: "unchanged" },
-      ],
     });
-    const comparisons = evidence?.comparisons as readonly { name: string }[];
+    const comparisons = evidence?.comparisons as readonly { name: string; outcome: string }[];
     const labels = comparisons.map(({ name }) => name);
+    expect(comparisons.map(({ outcome }) => outcome)).toEqual(["passed-to-failed", "failed-to-passed", "unchanged"]);
     expect(new Set(labels).size).toBe(3);
     expect(labels[0]).not.toBe(caseNames[0]!);
     expect(labels[1]).not.toBe(caseNames[1]!);
+    expect(labels[2]).toBe(caseNames[2]!);
     const receipt = receiptOf(lines).find((line) => line._schema.id === "footprint.test_results");
     expect(receipt?.comparisons).toEqual(comparisons);
     const human = await cli([...args, "--human"], clone, env);

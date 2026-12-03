@@ -29,15 +29,25 @@ export interface TestStatusEvidence {
   };
 }
 
-export function testStatusEvidence(measurement: TestComparisonResult): TestStatusEvidence {
+export function visibleCheckout(commit: string, redact: (text: string) => string): string | null {
+  return redact(commit) === commit ? commit : null;
+}
+
+export function testStatusEvidence(
+  measurement: TestComparisonResult, redact: (text: string) => string = (text) => text,
+): TestStatusEvidence {
   const paired = measurement.comparisons.filter(({ outcome }) => outcome !== "unpaired");
   if (paired.length === 0) return { availability: "unavailable" };
   const availability = paired.length < measurement.comparisons.length || measurement.limitations.length > 0
     ? "partial" : "available";
-  const failingNames = paired.filter(({ outcome }) => outcome === "passed-to-failed").map(({ name }) => name);
+  const failingNames = paired.filter(({ outcome }) => outcome === "passed-to-failed").map(({ name }) => redact(name));
   const { base, head } = measurement.request;
   return failingNames.length > 0 && base && head
-    ? { availability, passedToFailed: { names: failingNames, baseCommit: base, headCommit: head } }
+    ? { availability, passedToFailed: {
+      names: failingNames,
+      baseCommit: visibleCheckout(base, redact) ?? "Checkout ID withheld",
+      headCommit: visibleCheckout(head, redact) ?? "Checkout ID withheld",
+    } }
     : { availability };
 }
 

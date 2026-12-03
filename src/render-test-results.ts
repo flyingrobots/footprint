@@ -1,7 +1,7 @@
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption } from "./report-sources.ts";
 import type { TestSide } from "./ports/tests.ts";
-import type { ComparisonOutcome, TestComparison, TestComparisonResult, TestLimitation } from "./test-results.ts";
+import { visibleCheckout, type ComparisonOutcome, type TestComparison, type TestComparisonResult, type TestLimitation } from "./test-results.ts";
 
 const comparisonLabel: Record<ComparisonOutcome, string> = {
   "passed-to-failed": "Passed at base, failed at head",
@@ -31,19 +31,23 @@ const issueLabel: Record<TestLimitation["reason"], string> = {
   "ambiguous-job-attempt": "more than one job reported the same attempt and test context",
 };
 
-function sourceLine(side: string, evidence: TestSide): string {
+function sourceLine(side: string, evidence: TestSide, redact: (text: string) => string): string {
   if (evidence.state === "unavailable") return `- **${side}** · ${issueLabel[evidence.reason]}`;
   const { checkedOutCommit, run, source } = evidence.revision;
-  return `- **${side}** · ${codeSpan(checkedOutCommit.slice(0, 12))} · [CI result](${source}) · run ${codeSpan(run)}`;
+  return `- **${side}** · ${checkoutLabel(checkedOutCommit, redact)} · [CI result](${source}) · run ${codeSpan(run)}`;
 }
 
-function limitationLine(limitation: TestLimitation): string {
+function checkoutLabel(commit: string, redact: (text: string) => string): string {
+  return codeSpan(visibleCheckout(commit, redact)?.slice(0, 12) ?? "Checkout ID withheld");
+}
+
+function limitationLine(limitation: TestLimitation, redact: (text: string) => string): string {
   const { side, reason } = limitation;
   const scope = "context" in limitation
     ? ` · ${codeSpan(limitation.context.target)} / ${codeSpan(limitation.context.suite)} / ${codeSpan(limitation.context.shard)} · attempt ${limitation.attempt}`
     : "";
   const revision = "expectedCommit" in limitation
-    ? ` · evaluated ${codeSpan(limitation.expectedCommit.slice(0, 12))}`
+    ? ` · evaluated ${checkoutLabel(limitation.expectedCommit, redact)}`
     : "";
   const count = "count" in limitation ? ` · ${limitation.count} ${limitation.count === 1 ? "job" : "jobs"}` : "";
   return `- **${side}** · ${issueLabel[reason]}${scope}${revision}${count}`;
@@ -62,11 +66,13 @@ function testRow(row: TestComparison): string {
   return `| ${cellText(codeSpan(test))} | ${cellText(codeSpan(context))} | ${runsText(row.base)} | ${runsText(row.head)} | ${comparisonLabel[row.outcome]} |`;
 }
 
-export function renderTestResults(result: TestComparisonResult, budget: number): string {
-  const header = noMentions([
+export function renderTestResults(
+  result: TestComparisonResult, budget: number, redact: (text: string) => string = (text) => text,
+): string {
+  const header = noMentions(redact([
     "### CI test results",
-    [sourceLine("Base", result.evidence.base), sourceLine("Head", result.evidence.head)].join("\n"),
-  ].join("\n\n"));
+    [sourceLine("Base", result.evidence.base, redact), sourceLine("Head", result.evidence.head, redact)].join("\n"),
+  ].join("\n\n")));
   const omitted = "\n\nAdditional CI test evidence is available in the Footprint result.";
   if (header.length + omitted.length > budget) return "### CI test results\n\nSee the Footprint result for the scoped CI evidence.";
 
@@ -75,7 +81,7 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
   for (const limitation of result.limitations) {
     const evidence = result.evidence[limitation.side];
     if (evidence.state === "unavailable" && evidence.reason === limitation.reason) continue;
-    const line = noMentions("\n" + limitationLine(limitation));
+    const line = noMentions(redact("\n" + limitationLine(limitation, redact)));
     if (markdown.length + line.length + omitted.length > budget) {
       truncated = true;
       continue;
@@ -91,7 +97,7 @@ export function renderTestResults(result: TestComparisonResult, budget: number):
   );
   let added = false;
   for (const row of rows) {
-    const line = (added ? "" : table) + "\n" + testRow(row);
+    const line = (added ? "" : table) + "\n" + noMentions(redact(testRow(row)));
     if (markdown.length + line.length + tableSource.length + omitted.length > budget) {
       truncated = true;
       continue;
