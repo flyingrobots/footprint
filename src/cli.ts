@@ -270,7 +270,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     changes.flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]),
     ambiguous.size > 0,
   );
-  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges);
+  const cochangeMarkdown = cochanges === undefined ? "" : renderCoChanges(cochanges, ctx.containsCapturedCredential);
   const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const dependencyInputs = "code" in hunkRange
     ? { dependencies: [], unavailableManifests: dependencyManifestPaths(changes) }

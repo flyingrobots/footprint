@@ -106,7 +106,9 @@ export async function readCoChanges(git: CoChangeGit, targetCommit: string | nul
   };
 }
 
-export function renderCoChanges(evidence: CoChanges): string {
+export function renderCoChanges(
+  evidence: CoChanges, withhold: (revision: string) => boolean = () => false,
+): string {
   const { window, subjects, subjectsOmitted, targetCommit } = evidence;
   if (window === null) return `## Often changed together\n\nHistory unavailable (${codeSpan(evidence.reason?.reason ?? "")}).`;
   const rows = subjects.flatMap(({ path, commits, partners }) => {
@@ -116,13 +118,15 @@ export function renderCoChanges(evidence: CoChanges): string {
         text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true,
       }));
   });
+  const revisionLabel = (revision: string, abbreviated = false): string =>
+    withhold(revision) ? "withheld" : codeSpan(abbreviated ? revision.slice(0, 12) : revision);
   const skipped = window.skipped;
   const opening = [
     "## Often changed together",
     "The target history sample shows how often touched paths changed with paths outside this diff.",
     "<details>\n<summary>See the sampled co-changes.</summary>",
-    `Target ${codeSpan(targetCommit ?? "")}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
-    `Topological window from ${codeSpan(window.firstCommit.slice(0, 12))} through ${codeSpan(window.lastCommit.slice(0, 12))}.`,
+    `Target ${targetCommit === null ? "unavailable" : revisionLabel(targetCommit)}. Examined ${window.examinedCommits} commits, ${window.eligibleCommits} eligible. ${window.historyCapped ? "The history window reached its commit limit." : "The window reached the end of reachable history."}`,
+    `Topological window from ${revisionLabel(window.firstCommit, true)} through ${revisionLabel(window.lastCommit, true)}.`,
     `Skipped history · ${skipped.merges} merge, ${skipped.broad} broad, ${skipped.noEligiblePaths} with no eligible paths, ${skipped.unreadablePaths} with unreadable paths.`,
     `Denominators count eligible commits that changed the subject path. Partners changed with it at least ${COCHANGE_LIMITS.minimumShared} times and in at least half of those commits.`,
   ].join("\n\n");
