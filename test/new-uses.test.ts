@@ -1,4 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { computeOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
 import { readNewUses } from "../src/new-uses.ts";
 import { memoryGh } from "./fakes/gh.ts";
 
@@ -25,4 +27,23 @@ test("reports lexical added-line hits and names unconfirmed or over-budget peers
   expect(result?.unavailable.map(({ number, code }) => [number, code])).toEqual([
     [8, "gh.pull_patch_basis_changed"], [9, "gh.pull_patch_request_budget"],
   ]);
+});
+
+test("an added-line name match separates otherwise disjoint pull requests", () => {
+  const prs = [
+    { number: 7, title: "Remove export", isDraft: false, files: ["export.ts"] },
+    { number: 9, title: "Mention export", isDraft: false, files: ["consumer.ts"] },
+  ];
+  const newUses = {
+    requestLimit: 8, requestsAttempted: 1, maxPatchBytes: 262144, scanned: [9],
+    hits: [{ number: 9, file: "consumer.ts", line: 12, symbol: "oldName" }],
+    unavailable: [{ number: 10, code: "gh.pull_patch_request_budget", reason: "Request limit reached." }],
+  };
+  const overlap = computeOverlap(["export.ts"], prs, { self: 7, newUses });
+  expect(overlap.conflicts).toEqual([]);
+  expect(overlap.waves.map(({ pullRequests }) => pullRequests)).toEqual([[7], [9]]);
+  const report = renderOverlap(overlap, 16000, undefined, undefined, undefined, undefined, undefined, newUses);
+  expect(report).toContain("consumer.ts:12");
+  expect(report).toContain("#10");
+  expect(report).toContain("whole-word");
 });
