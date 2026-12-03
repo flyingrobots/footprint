@@ -14,6 +14,17 @@ import { unsupportedLanguages } from "../src/languages.ts";
 setDefaultTimeout(0);
 
 describe("classify", () => {
+  test("explicit test fixtures take priority over minified, map, workflow and container names", () => {
+    const fixtures = [
+      "test/fixtures/x.min.js", "test/fixtures/x.min.css", "test/fixtures/x.map",
+      "test/fixtures/Dockerfile", "test/fixtures/docker-compose.yml", "test/fixtures/.github/workflows/x.yml",
+    ];
+    expect(fixtures.map(classify)).toEqual(fixtures.map(() => "test"));
+    expect(["src/x.min.js", "src/x.map", "Dockerfile", "docker-compose.yml", ".github/workflows/x.yml"].map(classify))
+      .toEqual(["generated", "generated", "ci", "ci", "ci"]);
+    expect(["test/fixtures/dist/x.min.js", "tests/vendor/.github/workflows/x.yml"].map(classify))
+      .toEqual(["generated", "generated"]);
+  });
   test("orders rules so a test fixture is a test, not a source file", () => {
     expect(classify("test/fixtures/sample.ts")).toBe("test");
     expect(classify("src/footprint.ts")).toBe("source");
