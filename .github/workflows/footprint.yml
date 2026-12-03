@@ -1,0 +1,127 @@
+name: Pull request Footprint
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_call:
+    inputs:
+      tool-ref:
+        description: Trusted version of flyingrobots/footprint to run
+        required: true
+        type: string
+
+concurrency:
+  group: footprint-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the evaluated history
+        id: history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: history
+      - name: Check out the trusted Footprint source
+        id: tool
+        uses: actions/checkout@v4
+        with:
+          repository: flyingrobots/footprint
+          ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: footprint-tool
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install trusted dependencies
+        working-directory: footprint-tool
+        run: bun install --frozen-lockfile
+      - name: Evaluate the pinned pull request
+        working-directory: history
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: footprint-ci
+          GIT_AUTHOR_EMAIL: footprint-ci@example.invalid
+          GIT_COMMITTER_NAME: footprint-ci
+          GIT_COMMITTER_EMAIL: footprint-ci@example.invalid
+        run: |
+          git rev-parse --verify "$BASE_SHA^{commit}" > /dev/null
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" "$BASE_SHA...$HEAD_SHA" \
+            --no-registry --max-chars 57344 --human > "$RUNNER_TEMP/footprint-report.md"
+          test -s "$RUNNER_TEMP/footprint-report.md"
+      - name: Explain fork publication
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: echo 'Footprint evaluated this fork pull request. Comment publication requires a same-repository pull request.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: footprint-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/footprint-report.md
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: evaluate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the trusted Footprint source
+        id: tool
+        uses: actions/checkout@v4
+        with:
+          repository: flyingrobots/footprint
+          ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: footprint-tool
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install trusted dependencies
+        working-directory: footprint-tool
+        run: bun install --frozen-lockfile
+      - name: Read the saved report
+        uses: actions/download-artifact@v4
+        with:
+          name: footprint-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/footprint-report
+      - name: Publish the saved report
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          REPORT_PATH: ${{ runner.temp }}/footprint-report/footprint-report.md
+        run: |
+          observed=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
+          if [ "$observed" != "$HEAD_SHA" ]; then
+            printf 'Footprint evaluated %s. GitHub now reports %s. The head update has its own workflow run.\n' \
+              "$HEAD_SHA" "$observed" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          case "$EVENT_ACTION" in
+            opened) reason='Pull request opened' ;;
+            reopened) reason='Pull request reopened' ;;
+            synchronize) reason='New commits pushed' ;;
+            *) reason='GitHub Actions evaluation' ;;
+          esac
+          bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
+            --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA"
