@@ -42,7 +42,7 @@ const schema = (name: string): Record<string, unknown> => JSON.parse(readFileSyn
 export const COMPOSITION_SCHEMA = schema("footprint.composition");
 export const COMPOSITION_TYPE = { id: "footprint.composition", version: "1.7.0" } as const;
 export const LANDING_SCHEMA = schema("footprint.landing");
-export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as const;
+export const LANDING_TYPE = { id: "footprint.landing", version: "1.1.0" } as const;
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.5.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");

@@ -119,18 +119,25 @@ predict the answer.
 
 ## The before-merge items
 
-Three rules, each over the changed-file list, each reported with the paths that matched:
+Each rule reports the matching paths in the changed-file list.
 
 | Kind | When | What it says |
 | --- | --- | --- |
 | `migration` | a changed file matched a `migration` guard pattern | names each migration and the ordering constraint: a migration and the code that depends on it land in one order or the other, and whichever merges first runs first |
 | `generated` | a changed file classifies as `generated` | names them, as something produced by a tool rather than written |
 | `regenerate` | a dependency manifest changed and no lockfile that goes with it is in the same change | names the manifest and which lockfile may need regenerating |
+| `contract` | a changed path matches a documented contract convention | names the files to inspect for compatibility |
 
 The `regenerate` pairs are `package.json` with a JavaScript lockfile, `Cargo.toml` with
 `Cargo.lock`, `pyproject.toml` or `requirements.in` with a Python lockfile, and `go.mod` with
 `go.sum`. footprint does not read the manifest, so it cannot know whether the dependency set moved;
 it reports only that the manifest changed and its lockfile did not.
+
+The contract rule matches JSON files under a `schemas/` directory at any depth,
+`*.schema.json`, `openapi.json`, `openapi.yaml`, `openapi.yml`, `*.proto`, `*.graphql`, and
+`.env.example`. Test and generated paths are excluded, including fixture schemas and lockfiles
+under `schemas/`. For renames, the rule uses the destination path. The finding identifies a
+location for inspection. Publication and compatibility each require separate evidence.
 
 ## What this does not do
 

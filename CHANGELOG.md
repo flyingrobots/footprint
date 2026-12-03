@@ -24,6 +24,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
   matched additions, removals and source paths within the existing diff totals.
 
+- **Contract paths in landing evidence** (flyingrobots/footprint#89). Landing 1.1.0 names
+  changed paths that match documented schema, protocol, OpenAPI or environment conventions.
+
 - **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
   reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
 

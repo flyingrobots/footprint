@@ -442,6 +442,7 @@ function compositionFiles(
 }
 
 const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
+  contract: "Contract paths",
   migration: "Migration.",
   generated: "Generated files.",
   regenerate: "May need regenerating.",

@@ -66,7 +66,17 @@ const REGENERATE_RULES: ReadonlyArray<readonly [RegExp, RegExp, string]> = [
   [/(^|\/)go\.mod$/, /(^|\/)go\.sum$/, "`go.sum`"],
 ];
 
-export type BeforeMergeKind = "migration" | "generated" | "regenerate";
+const CONTRACT_NAMES = new Set(["openapi.json", "openapi.yaml", "openapi.yml", ".env.example"]);
+const CONTRACT_SUFFIXES = [".schema.json", ".proto", ".graphql"];
+
+function contractPath(path: string): boolean {
+  const directories = path.toLowerCase().split("/");
+  const file = directories.pop() ?? "";
+  return CONTRACT_NAMES.has(file) || CONTRACT_SUFFIXES.some((suffix) => file.endsWith(suffix)) ||
+    (directories.includes("schemas") && file.endsWith(".json"));
+}
+
+export type BeforeMergeKind = "migration" | "generated" | "regenerate" | "contract";
 export interface BeforeMergeItem {
   readonly kind: BeforeMergeKind;
   readonly paths: readonly string[];
@@ -246,6 +256,18 @@ function beforeMerge(paths: readonly string[]): BeforeMerge {
       kind: "regenerate",
       paths: stale,
       says: `${list(stale)} changed and no lockfile is in this change; ${wants.join(" and ")} may need regenerating.`,
+    });
+  }
+
+  const contracts = paths.filter((path) => {
+    const kind = classify(path);
+    return kind !== "test" && kind !== "generated" && contractPath(path);
+  });
+  if (contracts.length > 0) {
+    items.push({
+      kind: "contract",
+      paths: contracts,
+      says: `${list(contracts)} match documented contract path patterns. Review the affected contracts to check compatibility.`,
     });
   }
 
