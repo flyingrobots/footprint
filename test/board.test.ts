@@ -8,12 +8,12 @@ setDefaultTimeout(0);
 const evaluatedAt = "2026-12-03T20:00:00.000Z";
 const target = "a".repeat(40);
 
-function pull(number: number, files: readonly string[], baseBranch = "main"): PullRequest {
+function pull(number: number, files: readonly string[], baseBranch = "main") {
   const headCommit = number.toString(16).repeat(40);
   return {
     number, title: "Pull " + number, files, isDraft: false, headCommit,
     baseCommit: target, headBranch: "topic-" + number, baseBranch, crossRepository: false,
-  };
+  } satisfies PullRequest;
 }
 
 test("one bounded snapshot shows a stack, a conflict, an independent pair and unknown comparisons", async () => {
@@ -31,7 +31,8 @@ test("one bounded snapshot shows a stack, a conflict, an independent pair and un
     pullRequests: [independent, moved, parent, child],
     branchSnapshot: [parent, child, independent, { ...moved, headCommit: "f".repeat(40) }],
     limit: 8,
-  }, "example/project", evaluatedAt, 2);
+  }, "example/project", evaluatedAt, 2
+  );
   expect(result).toMatchObject({
     repository: "example/project", evaluatedAt, compared: 2, pairBudget: 2,
     pulls: [
@@ -60,7 +61,8 @@ test("skipped comparisons do not make disjoint files an independence observation
   const pulls = [pull(1, ["left"]), pull(2, ["right"])];
   const result = await readIntegrationBoard({
     async mergeMany() { throw new Error("A skipped pair must not query Git"); },
-  }, { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, "example/project", evaluatedAt, 0);
+  }, { pullRequests: pulls, branchSnapshot: pulls, limit: 8 }, "example/project", evaluatedAt, 0
+  );
   expect(result).toMatchObject({
     compared: 0, groups: [[1], [2]],
     pairs: [{ left: 1, right: 2, paths: { code: "board.pair_budget" }, merge: { result: "unavailable" } }],
