@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { defaultCacheDir, fetchConfigEnv, fetchSourceFor, isPartialClone, mergeRunner, ownedScratch, pullSide, redactUrl, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
-import { measureReverts, renderRevertScenarios } from "../src/revert-scenarios.ts";
+import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "../src/revert-scenarios.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -163,6 +163,19 @@ test("a wave that edits a deleted file leaves its revert checkpoint unavailable"
   const report = await measureReverts(runner, target, subject, waves, () => peer, [], null);
   expect(report.checkpoints.map(({ result }) => result.result)).toEqual(["clean", "unavailable"]);
   expect(report.excluded).toEqual([{ number: 75, reason: "#75: The forward integration conflicts in conflict.txt." }]);
+});
+
+test("a long upstream diagnostic keeps the missing-wave qualifier within the report budget", () => {
+  const report: RevertScenarios = {
+    target: null, subject: null, excluded: [],
+    checkpoints: [{ wave: 0, pullRequests: [], result: { result: "clean" } }],
+    wavesLimitation: "GitHub could not list the proposed waves. ".repeat(3000),
+  };
+  const markdown = renderRevertScenarios(report);
+  expect(markdown.length).toBeLessThanOrEqual(REVERT_MARKDOWN_BUDGET);
+  expect(markdown).toContain("Proposed waves were unavailable");
+  expect(markdown).toContain("| Target alone |");
+  expect(markdown).toContain("</details>");
 });
 
 describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)", () => {
