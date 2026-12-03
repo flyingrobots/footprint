@@ -276,7 +276,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       unavailable: timeline.unavailable,
     } }),
   };
-  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies Omit<WirePayload<OverlapWire>, "overlap"> & { overlap: Overlap };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<OverlapWire>;
 }
 
 function revertScenariosRecord(range: string, scenarios: RevertScenarios) {

@@ -5,7 +5,7 @@
 import type { Exports } from "../../src/exports.ts";
 import type { StructuralReview } from "../../src/graft.ts";
 import type { CommitId, GraftPort } from "../../src/ports/index.ts";
-import { OUTLINE_TIMEOUT_MS, type Failure, type Span } from "../../src/symbols.ts";
+import { OUTLINE_TIMEOUT_MS, type Failure, type Span, type SymbolFailure } from "../../src/symbols.ts";
 
 export interface GraftAnswers {
   readonly location?: string;
@@ -15,7 +15,7 @@ export interface GraftAnswers {
   /** Keyed `"<base>..<head>"`. */
   readonly exports?: Readonly<Record<string, Exports>>;
   /** Keyed by path, then by content. */
-  readonly outlines?: Readonly<Record<string, Readonly<Record<string, readonly Span[] | Failure>>>>;
+  readonly outlines?: Readonly<Record<string, Readonly<Record<string, readonly Span[] | SymbolFailure>>>>;
 }
 
 export function memoryGraft(answers: GraftAnswers = {}): GraftPort {

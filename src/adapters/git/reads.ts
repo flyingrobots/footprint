@@ -24,9 +24,9 @@ const ChangedLineEvidence = z.object({
 const utf8 = new TextDecoder();
 
 /** Git's sizes are byte counts. A Latin-1 view keeps framing offsets independent of UTF-8. */
-function decodeBlobs(ids: readonly string[], output: string): ReadonlyMap<string, string | Failure> | Failure {
-  const invalid = { code: "git.show_failed", reason: "Git returned an invalid blob batch." };
-  const answers = new Map<string, string | Failure>();
+function decodeBlobs(ids: readonly string[], output: string): ReadonlyMap<string, string | Failure<"git.show_failed">> | Failure<"git.show_failed"> {
+  const invalid = { code: "git.show_failed" as const, reason: "Git returned an invalid blob batch." };
+  const answers = new Map<string, string | Failure<"git.show_failed">>();
   let start = 0;
   for (const id of ids) {
     const end = output.indexOf("\n", start);
@@ -101,7 +101,7 @@ function framedPatch(patch: string): string | null {
 }
 
 /** Exit 1 with quiet, empty output is Git's absence response for these lookup commands. */
-function oidRead(result: Bounded, code: string, operation: string): string | null | Failure {
+function oidRead<Code extends string>(result: Bounded, code: Code, operation: string): string | null | Failure<Code> {
   if (!result.ok) return { code, reason: result.reason };
   const value = result.out.trim();
   const oid = ObjectId.safeParse(value);

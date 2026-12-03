@@ -31,6 +31,7 @@
 // flyingrobots/footprint#106): one-shot graft calls, each under a timeout, and only as many as the
 // outline budget here allows.
 
+import type { Shape_fileLevel } from "./adapters/wire-contracts/footprint.overlap.generated.types.ts";
 import { codeSpan } from "./cell.ts";
 import { extensionOf, parsableByGraft } from "./languages.ts";
 import type { SymbolGitPort } from "./ports/git.ts";
@@ -50,13 +51,16 @@ export interface Touched {
   readonly outside: number;
 }
 
-export interface Failure {
-  readonly code: string;
+export interface Failure<Code extends string = string> {
+  readonly code: Code;
   readonly reason: string;
 }
 
+export type SymbolFailureCode = NonNullable<Shape_fileLevel["code"]>;
+export type SymbolFailure = Failure<SymbolFailureCode>;
+
 /** `remote` is true when the side was read over the GitHub API rather than from local git. */
-export type SideResult = ({ readonly ok: true; readonly touched: Touched; readonly remote?: boolean }) | ({ readonly ok: false } & Failure);
+export type SideResult = ({ readonly ok: true; readonly touched: Touched; readonly remote?: boolean }) | ({ readonly ok: false } & SymbolFailure);
 
 /** One shared file at the symbol level. `a` and `b` are the edge's two sides, in its order. */
 export interface FileSymbols {
@@ -68,7 +72,7 @@ export interface FileSymbols {
   readonly shared?: readonly string[];
   /** The sides read over the GitHub API (flyingrobots/footprint#55), because their commits are not in the local clone; absent when every side was read from local git. */
   readonly github?: readonly ("a" | "b")[];
-  readonly code?: string;
+  readonly code?: SymbolFailureCode;
   readonly reason?: string;
 }
 
@@ -109,7 +113,7 @@ export interface Span {
  * deadline each call runs under; one that does not state it runs under OUTLINE_TIMEOUT_MS, the
  * graft adapter's default.
  */
-export type Outliner = ((content: string, path: string) => Promise<readonly Span[] | Failure>) & { readonly timeoutMs?: number };
+export type Outliner = ((content: string, path: string) => Promise<readonly Span[] | SymbolFailure>) & { readonly timeoutMs?: number };
 
 /** At most this many graft outline calls per run. Each is a process; graft is slow on big files. */
 export const OUTLINE_BUDGET = 24;
@@ -120,9 +124,10 @@ export function edgeKey(a: number, b: number): string {
   return a < b ? `${a}-${b}` : `${b}-${a}`;
 }
 
-function isFailure(x: Failure | object | string): x is Failure {
-  return typeof x === "object" && "code" in x && typeof x.code === "string";
+function isFailure<Success, Code extends string>(value: Success | Failure<Code>): value is Failure<Code> {
+  return typeof value === "object" && value !== null && "code" in value && typeof value.code === "string";
 }
+
 
 /** The changed lines of one side of a diff, and which of them are whitespace only. */
 export interface ChangedLines {
@@ -215,12 +220,12 @@ export function edgeLevel(files: readonly FileSymbols[]): SymbolLevel {
 }
 
 /** Every shared file undetermined for one reason: what an edge carries when no analysis ran. */
-export function undeterminedLevel(files: readonly string[], code: string, reason: string): SymbolLevel {
+export function undeterminedLevel(files: readonly string[], code: SymbolFailureCode, reason: string): SymbolLevel {
   return { level: "undetermined", files: files.map((path) => ({ path, level: "undetermined", code, reason })) };
 }
 
 /** One side of a comparison: a revision range, or why it has none. */
-type Side = { readonly ok: true; readonly base: string; readonly head: string; readonly label: string; readonly compare?: RemoteCompare } | ({ readonly ok: false } & Failure);
+type Side = { readonly ok: true; readonly base: string; readonly head: string; readonly label: string; readonly compare?: RemoteCompare } | ({ readonly ok: false } & SymbolFailure);
 
 export interface AnalyseInput {
   readonly git: SymbolGitPort;
@@ -230,7 +235,7 @@ export interface AnalyseInput {
   /** The file-level overlaps with this change. */
   readonly overlapping: readonly SharedWith[];
   /** This change's own range: its merge base and head, or why it has none. Null when there is no such comparison. */
-  readonly range: { readonly base: string; readonly head: string } | Failure | null;
+  readonly range: { readonly base: string; readonly head: string } | Failure<"git.merge_base"> | null;
   /** Null when graft could not be resolved. */
   readonly outliner: Outliner | null;
   readonly outlineBudget?: number;
@@ -259,7 +264,7 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
   const remote = input.remote ?? null;
   const timeoutMs = input.outliner?.timeoutMs ?? OUTLINE_TIMEOUT_MS;
   let outlinesRun = 0;
-  const outlines = new Map<string, Promise<readonly Span[] | Failure>>();
+  const outlines = new Map<string, Promise<readonly Span[] | SymbolFailure>>();
   const sides = new Map<string, Promise<Side>>();
   const touched = new Map<string, Promise<SideResult>>();
   const byNumber = new Map(input.prs.map((p) => [p.number, p]));
@@ -291,7 +296,7 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
     : isFailure(input.range) ? { ok: false, ...input.range } : { ok: true, base: input.range.base, head: input.range.head, label: "this change" };
 
   /** The outline of a file at a commit the clone lacks, read over the API by commit id; cached by commit and path. */
-  const outlineRemote = (rev: string, path: string): Promise<readonly Span[] | Failure> => {
+  const outlineRemote = (rev: string, path: string): Promise<readonly Span[] | SymbolFailure> => {
     const key = `gh\0${rev}\0${path}`;
     let p = outlines.get(key);
     if (p === undefined) {
@@ -309,8 +314,8 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
   };
 
   const outlineLocal = async (
-    id: string | null | Failure, rev: string, path: string, blobs: Awaited<ReturnType<SymbolGitPort["blobs"]>>,
-  ): Promise<readonly Span[] | Failure> => {
+    id: string | null | SymbolFailure, rev: string, path: string, blobs: Awaited<ReturnType<SymbolGitPort["blobs"]>>,
+  ): Promise<readonly Span[] | SymbolFailure> => {
     if (id === null) return { code: "git.show_failed", reason: `${codeSpan(path)} does not exist at ${rev.slice(0, 12)}` };
     if (typeof id !== "string") return id;
     // Graft can choose different grammars for two paths with the same content.
@@ -367,7 +372,7 @@ export async function analyseSymbols(input: AnalyseInput): Promise<Symbols> {
     const ids = viaRemote ? [] : await Promise.all(needed.map(([rev]) => input.git.blobId(rev, path)));
     const uncached = [...new Set(ids.flatMap((id) => typeof id !== "string" || outlines.has(`${id}\0${path}`) ? [] : [id]))];
     const toRead = uncached.slice(0, Math.max(0, budget - outlinesRun));
-    const blobs = toRead.length === 0 ? new Map<string, string | Failure>() : await input.git.blobs(toRead);
+    const blobs = toRead.length === 0 ? new Map<string, string | Failure<"git.show_failed">>() : await input.git.blobs(toRead);
     const names = new Set<string>();
     let outside = 0;
     for (const [i, [rev, ls, blank]] of needed.entries()) {
@@ -438,7 +443,7 @@ async function resolvePullSide(git: SymbolGitPort, p: PullRequest | undefined, r
   // flyingrobots/footprint#80) is read over the GitHub API when there is a way to. The API answer
   // is pinned to the same commit ids, so the rule is the same: no exact comparison, no level
   // (flyingrobots/footprint#55).
-  const viaGitHub = async (local: Failure): Promise<Side> => {
+  const viaGitHub = async (local: SymbolFailure): Promise<Side> => {
     if (remote === null || base === undefined) return { ok: false, ...local };
     const c = await remote.compare(base, head);
     if ("code" in c) return { ok: false, code: c.code, reason: `${c.reason}; locally: ${local.reason}` };

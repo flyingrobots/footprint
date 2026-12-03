@@ -81,7 +81,7 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
       expect(await read.blobId(base, unusual)).toBe(before);
       expect(await read.blobId(head, unusual)).toBe(after);
       expect(await read.blobId(head, "missing")).toBeNull();
-      expect(await read.blobs([before, missing, after])).toEqual(new Map<string, string | Failure>([
+      expect(await read.blobs([before, missing, after])).toEqual(new Map<string, string | Failure<"git.show_failed">>([
         [before, original], [missing, { code: "git.show_failed", reason: `git cat-file blob ${missing} failed: the object is missing` }], [after, revised],
       ]));
       expect(await read.changedLines(base, head, unusual)).toEqual(lines);

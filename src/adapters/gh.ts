@@ -100,7 +100,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
   });
   const rateLimit = () => remote.rateLimit();
-  const noteFailure = (failure: Failure): Failure => {
+  const noteFailure = <T extends Failure>(failure: T): T => {
     remote.recordRateLimit(failure);
     return failure;
   };

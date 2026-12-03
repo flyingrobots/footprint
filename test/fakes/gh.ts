@@ -12,7 +12,7 @@ import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
 import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
 import type { AddedPullLine } from "../../src/ports/gh.ts";
 import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type LinkedIssueDetails, type PullIssueLinks, type RemoteCompare } from "../../src/remote.ts";
-import type { Failure } from "../../src/symbols.ts";
+import type { Failure, SymbolFailure } from "../../src/symbols.ts";
 
 export interface GhWorld {
   readonly location?: string;
@@ -28,9 +28,9 @@ export interface GhWorld {
   readonly addedLines?: Readonly<Record<number, readonly AddedPullLine[] | Failure>>;
   readonly repository?: GhRepository | Failure;
   /** Keyed `"<base>...<head>"`. */
-  readonly compares?: Readonly<Record<string, RemoteCompare | Failure>>;
+  readonly compares?: Readonly<Record<string, RemoteCompare | SymbolFailure>>;
   /** Keyed `"<sha>:<path>"`. */
-  readonly contents?: Readonly<Record<string, string | Failure>>;
+  readonly contents?: Readonly<Record<string, string | SymbolFailure>>;
   readonly commitPulls?: Readonly<Record<string, readonly CommitPullRequest[] | Failure>>;
   readonly pullIssueLinks?: Readonly<Record<number, PullIssueLinks | Failure>>;
   readonly linkedIssues?: Readonly<Record<string, LinkedIssueDetails | null | Failure>>;
@@ -47,7 +47,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
   let nextId: number | undefined;
   let listed = 0;
   const login = world.login ?? "me";
-  const notFound = (what: string): Failure => ({ code: "gh.remote_failed", reason: `gh api for ${what} failed: gh: Not Found (HTTP 404)` });
+  const notFound = (what: string): Failure<"gh.remote_failed"> => ({ code: "gh.remote_failed", reason: `gh api for ${what} failed: gh: Not Found (HTTP 404)` });
 
   const remote = boundedRemote({
     timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,

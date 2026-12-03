@@ -173,7 +173,7 @@ describe("the stated limitation", () => {
 
 // classifyFailure is pure over the text gh wrote: no gh is run here either.
 describe("why gh could not answer", () => {
-  const cases: Array<[string, string]> = [
+  const cases: Array<[string, ReturnType<typeof classifyFailure>["code"]]> = [
     ["gh auth login", "gh.unauthenticated"],
     ["You are not logged in to any GitHub hosts", "gh.unauthenticated"],
     ["HTTP 401: Bad credentials", "gh.unauthenticated"],

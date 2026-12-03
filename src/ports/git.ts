@@ -41,11 +41,11 @@ export interface GitPort {
   /** Whether a revision names a commit at all, without resolving it to one. */
   exists(revision: string): Promise<boolean>;
   /** The best common ancestor, null for unrelated history, or a failure to read it. */
-  mergeBase(a: CommitId, b: CommitId): Promise<CommitId | null | Failure>;
+  mergeBase(a: CommitId, b: CommitId): Promise<CommitId | null | Failure<"git.merge_base">>;
   /** Per-file added and removed lines from `base` to `head`, renames followed. */
   changedFiles(base: CommitId, head: CommitId): Promise<readonly FileChange[] | Failure>;
   /** The lines one file's change touches, on each side. */
-  changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure>;
+  changedLines(base: CommitId, head: CommitId, path: string): Promise<ChangedLines | Failure<"git.diff_failed">>;
   /** The zero-context hunks of one file change, with ranges on both sides. */
   diffHunks(base: CommitId, head: CommitId, change: FileChange): Promise<readonly DiffHunk[] | Failure>;
   /** A committed file, optionally refused before content is read when it exceeds maxBytes. */
@@ -63,10 +63,10 @@ export type GitReadPort = Pick<GitPort, "mergeBase" | "trackedFiles">;
 
 export interface SymbolGitPort extends Pick<GitPort, "mergeBase" | "changedLines"> {
   /** Presence of each pinned commit, with a distinct failure for an unreadable batch. */
-  commits(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, boolean> | Failure>;
+  commits(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, boolean> | Failure<"git.show_failed">>;
   /** The object ID at an exact commit and path, or null when Git reports it absent. */
-  blobId(commit: CommitId, path: string): Promise<CommitId | null | Failure>;
-  blobs(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, string | Failure> | Failure>;
+  blobId(commit: CommitId, path: string): Promise<CommitId | null | Failure<"git.show_failed">>;
+  blobs(ids: readonly CommitId[]): Promise<ReadonlyMap<CommitId, string | Failure<"git.show_failed">> | Failure<"git.show_failed">>;
 }
 
 export type NumstatEvidence =
