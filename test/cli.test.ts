@@ -151,11 +151,12 @@ describe("added credential evidence (#120)", () => {
   ] as const;
   const repeated = "ghs_" + "n".repeat(36);
 
-  function fixture(includeBinary = true): string {
+  function fixture(includeBinary = true, branch = "candidate", collideWithBase = false): string {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "credential-evidence-"));
     const git = (...args: string[]) => {
       const result = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
       expect(result.exitCode).toBe(0);
+      return result.stdout.toString().trim();
     };
     git("init", "-q", "-b", "main");
     const text = join(dir, "old.txt");
@@ -166,12 +167,14 @@ describe("added credential evidence (#120)", () => {
     writeFileSync(join(dir, "settings.json"), '{"ordinary":"before"}\n');
     git("add", ".");
     git("commit", "-qm", "fixture base");
-    git("checkout", "-qb", "candidate");
+    const base = git("rev-parse", "HEAD");
+    git("checkout", "-qb", branch);
     git("mv", "old.txt", "renamed.txt");
     writeFileSync(join(dir, "renamed.txt"), [kept, ...samples.map(([, sample]) => sample),
       "ghr_", "s".repeat(36), "a".repeat(40), ...filler, ""].join("\n"));
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ ordinary: repeated, [repeated]: "visible" }) + "\n");
     if (includeBinary) writeFileSync(join(dir, "blob.bin"), "\0" + repeated + "\n");
+    if (collideWithBase) writeFileSync(join(dir, "bearer.txt"), `Bearer ${base}\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic credential shape controls");
     return dir;
@@ -212,6 +215,29 @@ describe("added credential evidence (#120)", () => {
     expect(result.status).toBe(0);
     expect(result.stdout.trimStart()).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n");
     expect(result.stdout).toMatch(/^\*\*Also found\*\*.*㊙️ Possible secret/m);
+  });
+
+  test("a measured value repeated in a revision is withheld from the receipt head", async () => {
+    const dir = fixture(false, repeated);
+    const wire = await cli([`main..${repeated}`, "--no-fetch"], dir);
+    expect(wire.status).toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const head = receiptOf(output).find(({ event }) => event === "receipt.head");
+    const findings = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(findings?.findings).toHaveLength(11);
+    expect(head?.resolved).toMatchObject({ head_commit: findings?.head_commit });
+    expect(JSON.stringify(head).includes(repeated)).toBe(false);
+  });
+
+  test("withholding a measured value cannot corrupt a typed commit field", async () => {
+    const dir = fixture(false, "candidate", true);
+    const result = await cli(["main..candidate", "--no-fetch"], dir);
+    expect(result.status).toBe(0);
+    const wire = validateAll(result.stdout, "stdout");
+    const evidence = wire.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(evidence?.base_commit).toBeNull();
+    expect(evidence?.findings).toContainEqual({ path: "bearer.txt", line: 1, detector: "http.bearer_token" });
+    expect(receiptOf(wire).find(({ event }) => event === "receipt.head")?.resolved).toMatchObject({ base_commit: "credential-withheld" });
   });
 });
 
