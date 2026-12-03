@@ -395,6 +395,20 @@ describe("human status headings (#126)", () => {
     expect(view.opening).toContain("`short.txt` and 1 more path");
   });
 
+  test("compares conflict path lengths after notification suppression", () => {
+    const right = "b".repeat(40);
+    const plain = `${"dir/".repeat(70)}short.txt`;
+    const changes = [{ path: plain, added: 1, removed: 1, binary: false }];
+    const composition = compose(changes);
+    const view = compositionSections(composition, changes, "base...head", null, 640, gutCheck(composition),
+      undefined, undefined, undefined, undefined, { head: right, evaluatedAt: "2026-12-03T00:00:00Z" }, {
+        targetMeasured: true,
+        conflict: { left: "a".repeat(40), right, paths: [`dir/${"@".repeat(200)}.txt`, plain] },
+      });
+    expect(view.opening).toContain("🥊 Conflicts");
+    expect(view.opening).toContain(`\`${plain}\` and 1 more path`);
+  });
+
   test("the fallback puts unavailable evidence beside the heading", () => {
     const changes = [{ path: "test/parser.test.ts", added: 1, removed: 0, binary: false }];
     const report = render(compose(changes), changes, "base...head");
