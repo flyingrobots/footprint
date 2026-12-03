@@ -17,6 +17,7 @@ import type { ByteReader } from "../bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
 import { classifyFailure } from "./gh.ts";
+import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
 import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
 import { ISSUE_SEARCH_PAGE_SIZE } from "../open-issue-mentions.ts";
 
@@ -148,6 +149,19 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
     async commitPullRequests(commit) {
       const out = await read(["api", `repos/{owner}/{repo}/commits/${commit}/pulls?per_page=100`], `pull requests associated with ${commit.slice(0, 12)}`, 8 * MAX_CONTENT_BYTES);
       return typeof out === "string" ? decodeCommitPulls(out) : out;
+    },
+    async pullIssueLinks(number) {
+      const out = await read([
+        "api", "graphql", "-f", "query=" + LINKED_PULL_QUERY, "-F", "owner={owner}", "-F", "name={repo}",
+        "-F", "number=" + number,
+      ], "links on pull request #" + number, MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodePullIssueLinks(out) : out;
+    },
+    async linkedIssue(repository, number) {
+      const path = linkedIssuePath(repository, number);
+      if (typeof path !== "string") return path;
+      const out = await read(["api", path], "issue " + repository + "#" + number, MAX_CONTENT_BYTES);
+      return typeof out === "string" ? decodeLinkedIssue(out) : out;
     },
     async searchOpenIssues(repository, term) {
       const query = openIssueQuery(repository, term);

@@ -68,7 +68,7 @@ test("reports paths beyond the query limit without sending additional searches",
   expect(result.terms.at(-1)).toMatchObject({
     name: paths.at(-1), status: "unavailable", reason: { code: "gh.issue_search_budget_spent" },
   });
-  const markdown = renderOverlap(unavailableOverlap("fixture", "No PR listing in this fixture."), 65_536, undefined, result);
+  const markdown = renderOverlap(unavailableOverlap("fixture", "No PR listing in this fixture."), 65_536, undefined, undefined, result);
   expect(markdown).toContain("did not return every candidate");
   expect(markdown).toContain("per-report query limit");
 });

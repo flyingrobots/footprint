@@ -19,6 +19,7 @@ import type { Landing } from "../landing.ts";
 import type { UnsupportedLanguage } from "../languages.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -158,7 +159,7 @@ export function landingRecord(range: string, landing: Landing) {
  * live state of the open pull requests, so — unlike the composition's — it moves when they move,
  * under the same `inv`.
  */
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, issueMentions?: IssueMentionSearch) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -172,6 +173,16 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
     ...(merged.reason === undefined ? {} : { reason: { code: merged.reason.code, reason: merged.reason.reason } }),
   };
   const semantic = { range, overlap, merged_since_base: mergedSinceBase,
+    ...(linked === undefined ? {} : { linked_issues: {
+      status: linked.status,
+      issues: linked.issues.map(({ repository, number, state, blockedBy, pullRequests, unavailable }) => ({
+        repository, number, state, pull_requests: pullRequests,
+        ...(blockedBy === undefined ? {} : { blocked_by: blockedBy }),
+        ...(unavailable === undefined ? {} : { unavailable }),
+      })),
+      ...(linked.unavailablePullRequests === undefined ? {} : { unavailable_pull_requests: linked.unavailablePullRequests }),
+      ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
+    } }),
     ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
@@ -378,7 +389,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.issueMentions), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;

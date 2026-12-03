@@ -10,7 +10,7 @@
 import type { PullComment } from "../../src/comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
 import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
-import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type RemoteCompare } from "../../src/remote.ts";
+import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type LinkedIssueDetails, type PullIssueLinks, type RemoteCompare } from "../../src/remote.ts";
 import type { Failure } from "../../src/symbols.ts";
 
 export interface GhWorld {
@@ -30,6 +30,8 @@ export interface GhWorld {
   /** Keyed `"<sha>:<path>"`. */
   readonly contents?: Readonly<Record<string, string | Failure>>;
   readonly commitPulls?: Readonly<Record<string, readonly CommitPullRequest[] | Failure>>;
+  readonly pullIssueLinks?: Readonly<Record<number, PullIssueLinks | Failure>>;
+  readonly linkedIssues?: Readonly<Record<string, LinkedIssueDetails | null | Failure>>;
   readonly remoteBudget?: number;
   readonly remoteTimeoutMs?: number;
 }
@@ -49,6 +51,14 @@ export function memoryGh(world: GhWorld = {}): GhPort {
     timeoutMs: world.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
     async commitPullRequests(sha) {
       return world.commitPulls?.[sha] ?? notFound(`pull requests associated with ${sha.slice(0, 12)}`);
+    },
+    async pullIssueLinks(number) {
+      return world.pullIssueLinks?.[number] ?? notFound("linked issues on pull request #" + number);
+    },
+    async linkedIssue(repository, number) {
+      const key = repository + "#" + number;
+      const issue = world.linkedIssues?.[key];
+      return issue === undefined ? notFound("issue " + key) : issue;
     },
     async compare(base, head) {
       return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
