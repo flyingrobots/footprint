@@ -13,7 +13,7 @@ import { gitReadQueries } from "./adapters/git/reads.ts";
 import { compose } from "./footprint.ts";
 import { compareWhitespace } from "./whitespace.ts";
 import { gitNumstat } from "./adapters/git/numstat.ts";
-import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap } from "./render.ts";
+import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderDependencyRegistry, renderLanding, renderOverlap, type MergeStatusEvidence } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
@@ -240,11 +240,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
   const gut = gutCheck(composition, undefined, hasDependencyBump(configPlacements), changes);
-  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment, {
-    source: hunkPlacements,
-    markdown: markdownPlacements,
-    config: configPlacements,
-  }, whitespace, moves, { head: headId, evaluatedAt });
+  const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
+  const identity = { head: headId, evaluatedAt };
+  const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
+    placements, whitespace, moves, identity);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -288,7 +287,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The report is posted as one GitHub comment, which holds at most REPORT_LIMIT characters
   // (flyingrobots/footprint#51): the blast radius gets what composition and landing left.
   const compositionLength = sections.opening.length + sections.evidence.length + sections.changedFiles.length;
-  const blastLimit = blastBudget(compositionLength, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
+  // The final heading may add tested commits, paths and an Also found line.
+  const compositionReserve = Math.min(COMPOSITION_BUDGET, compositionLength + 1024);
+  const blastLimit = blastBudget(compositionReserve, landingMarkdown.length, maxChars - SOURCES_FRAME_BUDGET - registryBudget - configurationBudget - persistedMarkdown.length - REPORT_SUMMARY_BUDGET - 2);
   const sites = surface.available ? surfaceCallSiteRows(surface.surface) : [];
   const codeowners = await readCodeowners(hunkGit, baseId, sites.map((row) => row.site.file));
   const contributionBase = sites.length === 0 || baseId === null || headId === null
@@ -303,7 +304,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
         code: "git.contribution_base_unavailable", reason: "Git could not pin the merge base for contribution history.",
       } };
   }
-  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment, composition.added)
+  const targetIdentifiers = targetCommit !== null && hasTargetAdditions(containment)
     ? await readTargetIdentifiers(hunkGit, git, { ...targetPin, commit: targetCommit }, graftSurface)
     : undefined;
   const blastMarkdown = blastRadius(surface, unanalysed, blastLimit, BLAST_LIMITS, impact, codeowners, testDeclarations, contributions, targetIdentifiers);
@@ -321,13 +322,13 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contributions === undefined ? {} : { contributions }),
     ...(targetIdentifiers === undefined ? {} : { targetIdentifiers }), markdown: blastMarkdown });
 
-  // Cross-pull-request overlap follows the blast radius and applicable additional results.
+  // Collect remote and merge evidence after the local results have been emitted.
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
-  const { overlap, revertScenarios, newUses } = await crossPullRequest(
+  const { overlap, revertScenarios, newUses, mergeStatus } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
@@ -385,7 +386,11 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   if (persistedFormats !== undefined) {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
   }
+  const finalComposition = mergeStatus === undefined ? undefined
+    : compositionSections(composition, changes, range, review, compositionReserve, gut, containment,
+      placements, whitespace, moves, identity, mergeStatus);
   out.result({ kind: "overlap", range, overlap, merged,
+    ...(finalComposition === undefined ? {} : { finalComposition }),
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
@@ -415,15 +420,29 @@ async function crossPullRequest(
     readonly explicitTarget: boolean;
     readonly fetch: boolean;
   },
-): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses }> {
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios; readonly newUses?: NewUses; readonly mergeStatus?: MergeStatusEvidence }> {
   const out = ctx.out;
   const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
-  async function withoutWaves(overlap: Overlap): Promise<{ overlap: Overlap; revertScenarios?: RevertScenarios }> {
+  function statusFromExplicitTarget(scenarios: RevertScenarios): MergeStatusEvidence | undefined {
+    const merge = scenarios.subjectMerge;
+    if (merge === undefined || merge.result === "unavailable" || revertTarget === null || mine === null) return undefined;
+    return {
+      targetMeasured: true,
+      ...(merge.result === "conflicted" ? {
+        conflict: { left: revertTarget.commit, right: mine.commit, paths: merge.paths },
+      } : {}),
+    };
+  }
+
+  async function withoutWaves(overlap: Overlap): Promise<{
+    overlap: Overlap; revertScenarios?: RevertScenarios; mergeStatus?: MergeStatusEvidence;
+  }> {
     if (!mergeOpts.explicitTarget || overlap.available) return { overlap };
     const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch });
     const revertScenarios = await measureReverts(runner, revertTarget, mine, [], (number) => pullSide({ number }), [], overlap.reason);
-    return { overlap, revertScenarios };
+    const mergeStatus = statusFromExplicitTarget(revertScenarios);
+    return { overlap, revertScenarios, ...(mergeStatus === undefined ? {} : { mergeStatus }) };
   }
   // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
   if (gh === null) {
@@ -510,7 +529,23 @@ async function crossPullRequest(
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
   const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
-  const result = { overlap, ...(newUses === undefined ? {} : { newUses }) };
+  // Consider only comparisons involving the evaluated head. Edges between other PRs
+  // can affect proposed waves, but do not describe this change's own merge result.
+  let conflict: MergeStatusEvidence["conflict"];
+  for (const request of [baseWork, ...overlappingWork.map(([, work]) => work)]) {
+    if (typeof request !== "number") continue;
+    const pair = pairs[request];
+    const observation = answers[request];
+    if (pair !== undefined && observation?.result === "conflicted") {
+      conflict = { left: pair.a.commit, right: pair.b.commit, paths: observation.paths };
+      break;
+    }
+  }
+  const mergeStatus: MergeStatusEvidence = {
+    targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
+    ...(conflict === undefined ? {} : { conflict }),
+  };
+  const result = { overlap, mergeStatus, ...(newUses === undefined ? {} : { newUses }) };
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
@@ -535,7 +570,15 @@ async function crossPullRequest(
     runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
     overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
   );
-  return { ...result, revertScenarios };
+  const explicit = statusFromExplicitTarget(revertScenarios);
+  const actualConflict = explicit?.conflict ?? mergeStatus.conflict;
+  return {
+    ...result, revertScenarios,
+    mergeStatus: {
+      targetMeasured: mergeStatus.targetMeasured || explicit?.targetMeasured === true,
+      ...(actualConflict === undefined ? {} : { conflict: actualConflict }),
+    },
+  };
 }
 
 /**

@@ -20,6 +20,7 @@ export interface StructuralFile {
 export interface StructuralReview {
   readonly files: readonly StructuralFile[];
   readonly breakingChanges: readonly string[];
+  readonly breakingDescriptions?: readonly string[];
   readonly semverImpact?: string;
 }
 

@@ -160,8 +160,9 @@ describe("the human report section shape (#124)", () => {
     expect(stdout.match(/^# .+$/gm)).toEqual(["# Footprint"]);
     expect(stdout).not.toMatch(/^#{5,} /m);
     const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
-    expect(sections.map((section) => section[1])).toEqual([
-      "Status and facts", "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
+    expect(sections[0]?.[1]).toMatch(/^(🔁|🥊|💥|🐘|😱|🦶) /u);
+    expect(sections.slice(1).map((section) => section[1])).toEqual([
+      "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
@@ -221,12 +222,12 @@ describe("the human report section shape (#124)", () => {
     expect(stdout.match(/^## Landing\n[\s\S]*$/m)?.[0].split("<details>", 1)[0]).toContain("> [!NOTE]");
   });
 
-  test("status observations with details are folded", async () => {
+  test("the test-file classification scope is stated without the legacy wording", async () => {
     const { status, stdout } = await shared([RANGE, "--human"]);
     expect(status).toBe(0);
-    const section = stdout.match(/^## Status and facts\n([\s\S]*?)(?=^## )/m)?.[1];
-    const fold = section?.match(/<details>[\s\S]*?<\/details>/)?.[0];
-    expect(fold).toContain("Source changed, no tests changed");
+    const section = stdout.match(/^# Footprint\n\n## [^\n]+\n([\s\S]*?)(?=^## )/m)?.[1];
+    expect(section).toContain("test-classified files");
+    expect(section).not.toContain("Source changed, no tests changed");
   });
 
   test("the changed paths use a numbered table inside the fold", async () => {
@@ -1206,6 +1207,17 @@ describe("the CLI speaks the Parley output protocol", () => {
       commitFiles("implement candidate", header + headA, header + headB);
       const head = git("rev-parse", "HEAD");
 
+      git("switch", "-qc", "mixed-change", comparisonBase);
+      commitFiles("add text and remove an old line", headA, header + headB);
+
+      git("switch", "-qc", "deletion-only", comparisonBase);
+      commitFiles("remove an old line", "", header);
+
+      git("switch", "-qc", "inline-tests", comparisonBase);
+      writeFileSync(join(dir, "inline.ts"), 'import { test } from "bun:test";\ntest("inline case", () => {});\n');
+      git("add", "--", "inline.ts");
+      git("commit", "-qm", "add an inline test to a source file");
+
       git("switch", "-qc", "landed", comparisonBase);
       commitFiles("implement with extra lines", header + "target note\nfirst\nrepeat\nanother note\nrepeat\n", header + headB);
       git("switch", "-q", "main");
@@ -1231,6 +1243,7 @@ describe("the CLI speaks the Parley output protocol", () => {
 
       git("switch", "-qc", "partial", comparisonBase);
       commitFiles("the second path has different indentation", header + headA, header + " keep indentation\n");
+      const partial = git("rev-parse", "HEAD");
 
       git("switch", "-qc", "reordered", comparisonBase);
       commitFiles("the first path lost one repeat", header + "repeat\nfirst\nrepeat\n", header + headB);
@@ -1263,7 +1276,7 @@ describe("the CLI speaks the Parley output protocol", () => {
 
       // Compare committed content even when a third version is checked out or modified locally.
       writeFileSync(join(dir, "b.txt"), "working tree only\n");
-      return { dir, comparisonBase, head, target };
+      return { dir, comparisonBase, head, target, partial };
     }
 
     async function fromRange(range: string, target?: string) {
@@ -1313,6 +1326,76 @@ describe("the CLI speaks the Parley output protocol", () => {
       const { result, markdown } = await fromRange("main...candidate");
       expect(markdown).toContain("🔁 Added lines found on target");
       expect(JSON.stringify(result?.gut_check)).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("shows only the measured added lines when the target retains a requested deletion", async () => {
+      const { dir, target } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...mixed-change", "--target", "main", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🔁 Added lines found on target\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(target);
+      expect(opening).toContain("This checks added lines only");
+      expect(opening).not.toContain("Merged into");
+    });
+
+    test("shows that there are no added lines to compare for a deletion-only diff", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...deletion-only", "--target", "main", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toContain("No added lines to compare");
+      expect(stdout).not.toContain("🔁 Added lines found on target");
+    });
+
+    test("reports no test-classified files for a source file that adds an inline test", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["main...inline-tests", "--target", "main", "--no-fetch", "--human"], dir);
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 😱 No test files changed\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain("zero changed test-classified files");
+    });
+
+    test("opens with a recorded text conflict and identifies the tested heads and path", async () => {
+      const { dir, partial, head } = fixture ??= targetHistory();
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "status-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head, pr: 100, comments: [], calls: [], pulls: [],
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      }));
+      const { status, stdout } = await cli(["partial...candidate", "--target", "partial", "--no-fetch", "--human"], dir, {
+        PATH: tools, FAKE_GH_STATE: state,
+      });
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(partial);
+      expect(opening).toContain(head);
+      expect(opening).toContain("`b.txt`");
+    });
+
+    test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
+      const { dir, comparisonBase, partial, head } = fixture ??= targetHistory();
+      const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      const opening = stdout.split("## Intersecting work")[0];
+      expect(opening).toContain(partial);
+      expect(opening).toContain(head);
+      expect(opening).toContain("`b.txt`");
+      expect(opening).not.toContain("target mergeability were unavailable");
+    });
+
+    test("names an unavailable path without promoting the partial match to a status", async () => {
+      const { dir } = fixture ??= targetHistory();
+      const { status, stdout } = await cli(["raw-distinct-target...raw-distinct-head", "--human", "--no-fetch"], dir);
+      expect(status).toBe(0);
+      expect(stdout).toContain("Unavailable added-line comparison paths");
+      expect(stdout).toContain("x\uFFFD.txt");
+      expect(stdout).not.toContain("🔁 Added lines found on target");
     });
 
     test("recognizes an empty tracked file deletion also present on the target", async () => {
