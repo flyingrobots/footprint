@@ -459,9 +459,7 @@ async function crossPullRequest(
   }
   const source = await pullSource(gh, git);
   const branch = await rangeBranch(headRef.symbolic, source, git);
-  const { self, stack } = pullContext(pulls, { commit: headRef.commit, ...branch });
-  const draft = headRef.commit === null ? undefined
-    : pulls.branchSnapshot?.find(({ number, headCommit }) => number === self && headCommit === headRef.commit)?.isDraft;
+  const { self, stack, draft } = pullContext(pulls, { commit: headRef.commit, ...branch });
   const fileLevel = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit });
   // git merge-tree on every edge (flyingrobots/footprint#80), in footprint's scratch repository
   // (docs/adr/0001). The heads it needs are fetched there first unless --no-fetch, and the symbol

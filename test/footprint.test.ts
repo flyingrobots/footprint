@@ -6,6 +6,7 @@ import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
 import { blastRadius, compositionSections, gutCheck, render, renderLanding, renderReportBadges } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
+import { pullContext, type ListedPullRequest } from "../src/pulls.ts";
 import { structuralSummary } from "../src/graft.ts";
 import { parseStructuralReview } from "../src/adapters/graft.ts";
 import { unsupportedLanguages } from "../src/languages.ts";
@@ -450,6 +451,24 @@ describe("measured report badges", () => {
   test("states a version path match through Landing", () => {
     const paths = ["CHANGELOG.md", "src/example.ts"];
     expect(renderReportBadges(composition(...paths), { landing: landingPlan(paths, []) })).toBe("🚢 Version file matched");
+  });
+
+  test("names a matched version path in Landing for a docs-only change", () => {
+    const paths = ["CHANGELOG.md"];
+    const landing = landingPlan(paths, []);
+    expect(renderReportBadges(composition(...paths), { landing })).toContain("🚢 Version file matched");
+    expect(renderLanding(landing)).toContain("Version file matched: `CHANGELOG.md`");
+  });
+
+  test("withholds a draft observation when two open pull requests match the evaluated range", () => {
+    const headCommit = "b".repeat(40);
+    const draft: ListedPullRequest = { headCommit, headBranch: "branch", number: 1, title: "Draft", isDraft: true, crossRepository: false };
+    const ready = { ...draft, number: 2, title: "Ready", isDraft: false };
+    const rows = [draft, ready];
+    const pulls = { pullRequests: rows.map((row) => ({ ...row, files: [] })), branchSnapshot: rows, limit: 100 };
+    const head = { commit: headCommit, branch: "branch" };
+    expect(pullContext(pulls, head).draft).toBeUndefined();
+    expect(pullContext({ ...pulls, branchSnapshot: [draft], pullRequests: [pulls.pullRequests[0]!] }, head).draft).toBe(true);
   });
 
   test("uses GitHub's positive draft observation", () => {
