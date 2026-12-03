@@ -42,7 +42,8 @@ describe("no alert is rendered inside <details> (flyingrobots/footprint#82)", ()
     const markdown = renderOverlap(overlap);
     expect(alertsAndDepth(markdown)).toEqual([{ line: "> [!IMPORTANT]", insideDetails: false }]);
     expect(markdown.split("<details>", 1)[0]).toContain("#7 · `src/a.ts` · Symbol overlap undetermined.");
-    expect(markdown).toContain("Auto-merge for the later pull request waits for both to meet their merge requirements.");
+    expect(markdown).toContain("For branches in the same repository");
+    expect(markdown).toContain("it and every pull request below it must meet the merge requirements");
   });
 
   test("every alert in a report is outside every collapsed block, and there is at least one", () => {
