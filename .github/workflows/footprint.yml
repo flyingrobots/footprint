@@ -10,9 +10,12 @@ on:
         required: true
         type: string
 
+permissions: {}
+
 concurrency:
   group: footprint-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   evaluate:
@@ -142,13 +145,43 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           REPORT_PATH: ${{ runner.temp }}/footprint-report/footprint-report.md
+        shell: bash
         run: |
-          observed=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
-          if [ "$observed" != "$HEAD_SHA" ]; then
-            printf 'Footprint evaluated %s. GitHub now reports %s. The head update has its own workflow run.\n' \
-              "$HEAD_SHA" "$observed" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
+          live_observation="$RUNNER_TEMP/footprint-comment-observed-head"
+
+          publish_report() {
+            bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" "$@" 2> "$diagnostics"
+          }
+
+          record_superseded() {
+            local observed="$1"
+            local current_report="$RUNNER_TEMP/footprint-current-report.md"
+            local row_status=0
+            local run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            gh api "repos/{owner}/{repo}/issues/$PR_NUMBER/comments" --paginate --slurp |
+              jq -j '
+                [.[][] | select(.user.login == "github-actions[bot]" and
+                  (.body | startswith("<!-- footprint:report -->")))]
+                | sort_by(.created_at, .id) | last | .body // ""
+                | split("\n<details><summary>Changelog</summary>")
+                | if length > 1 then .[:-1] | join("\n<details><summary>Changelog</summary>") else .[0] end
+                | sub("^<!-- footprint:report -->\r?\n"; "")
+              ' > "$current_report"
+            if [ ! -s "$current_report" ]; then
+              printf '# Footprint\n\nThe evaluation of %s finished after the PR advanced to %s.\n\n[Saved evaluation artifact](%s)\n' \
+                "$HEAD_SHA" "$observed" "$run_url" > "$current_report"
+            fi
+
+            publish_report --report "$current_report" --change 'Superseded evaluation' \
+              --reason "$reason" --remarks "Evaluated $HEAD_SHA. [Saved evaluation artifact]($run_url)" || row_status=$?
+            cat "$diagnostics" >&2
+            if [ "$row_status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.other_author")' "$diagnostics" > /dev/null; then
+              echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            return "$row_status"
+          }
 
           case "$EVENT_ACTION" in
             opened) reason='Pull request opened' ;;
@@ -156,17 +189,21 @@ jobs:
             synchronize) reason='New commits pushed' ;;
             *) reason='GitHub Actions evaluation' ;;
           esac
-          status=0
-          diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
-          live_observation="$RUNNER_TEMP/footprint-comment-observed-head"
-          FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_OBSERVED_HEAD_PATH="$live_observation" bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
-            --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics" || status=$?
-          cat "$diagnostics" >&2
-          if [ -s "$live_observation" ]; then
-            printf 'Footprint evaluated %s. GitHub reported %s before publication. The head update has its own workflow run.\n' \
-              "$HEAD_SHA" "$(cat "$live_observation")" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+
+          observed=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
+          if [ "$observed" != "$HEAD_SHA" ]; then
+            record_superseded "$observed"
+            exit
           fi
+
+          status=0
+          FOOTPRINT_EXPECTED_HEAD="$HEAD_SHA" FOOTPRINT_OBSERVED_HEAD_PATH="$live_observation" \
+            publish_report --report "$REPORT_PATH" --reason "$reason" --remarks "Evaluated $HEAD_SHA" || status=$?
+          if [ -s "$live_observation" ]; then
+            record_superseded "$(cat "$live_observation")"
+            exit
+          fi
+          cat "$diagnostics" >&2
           if [ "$status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.other_author")' "$diagnostics" > /dev/null; then
             echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
             exit 0

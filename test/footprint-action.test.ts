@@ -1,7 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER } from "../src/comment.ts";
 import { parse } from "yaml";
 
 setDefaultTimeout(0);
@@ -72,4 +73,44 @@ test("the publisher blocks a head observed to move between checks", () => {
   const stable = Bun.spawnSync(args, { env: { ...env, FIXTURE_HEAD: evaluated } });
   expect(stable.exitCode).toBe(0);
   expect(stable.stdout.toString().trim()).toBe(evaluated);
+});
+
+test("a superseded evaluation appends to the saved comment and keeps its report", () => {
+  const workflow = parse(readFileSync(file, "utf8"));
+  const publish = workflow.jobs.publish.steps.at(-1);
+  const root = resolve(import.meta.dir, "..");
+  const workspace = mkdtempSync(join(tmpdir(), "footprint-action-superseded-"));
+  symlinkSync(root, join(workspace, "footprint-tool"));
+  const state = join(workspace, "gh.json");
+  const report = join(workspace, "report.md");
+  const evaluated = "a".repeat(40);
+  const head = "b".repeat(40);
+  const visible = "# Footprint\n\nThe saved current report.";
+  const existing = {
+    id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
+    body: [MARKER, visible, "", CHANGELOG_OPEN, "", ...CHANGELOG_HEADER,
+      "| 2026-12-02T10:08:06Z | bbbbbbb | First report | Current evaluate | |", "", "</details>"].join("\n"),
+  };
+  writeFileSync(state, JSON.stringify({ login: existing.login, pr: 7, head, comments: [existing], calls: [] }));
+  writeFileSync(report, "# Footprint\n\nThe superseded report artifact.");
+  const completed = Bun.spawnSync(["/bin/bash", "-eo", "pipefail", "-c", publish.run], {
+    cwd: workspace,
+    env: {
+      ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
+      XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
+      GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2",
+      GITHUB_STEP_SUMMARY: join(workspace, "summary"), RUNNER_TEMP: workspace,
+      REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: evaluated,
+    },
+  });
+  expect(completed.exitCode, completed.stderr.toString()).toBe(0);
+  const result = JSON.parse(readFileSync(state, "utf8"));
+  expect(result.comments).toHaveLength(1);
+  expect(result.comments[0].id).toBe(existing.id);
+  const body: string = result.comments[0].body;
+  expect(body).toContain(visible);
+  expect(body).not.toContain("The superseded report artifact.");
+  expect(body).toContain("First report | Current evaluate");
+  expect(body).toContain("Superseded evaluation | New commits pushed | Evaluated " + evaluated);
+  expect(body).toContain("https://github.com/o/r/actions/runs/2");
 });

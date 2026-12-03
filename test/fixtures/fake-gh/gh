@@ -82,7 +82,11 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
 } else if (args[0] === "api" && endpoint === "user") {
   out(state.login);
 } else if (args[0] === "api" && endpoint === `repos/{owner}/{repo}/issues/${state.pr}/comments` && method === "GET") {
-  for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+  if (args.includes("--slurp")) {
+    out([state.comments.map((c) => ({ id: c.id, user: { login: c.login }, body: c.body, created_at: c.created_at }))]);
+  } else {
+    for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+  }
 } else if (args[0] === "api" && endpoint?.startsWith("repos/{owner}/{repo}/issues/comments/") && method === "GET") {
   const id = Number(endpoint.split("/").at(-1));
   const comment = state.comments.find((c) => c.id === id);

@@ -3,7 +3,8 @@
 The Footprint workflow runs when a pull request opens, reopens, or receives new commits,
 including while it is a draft. It evaluates the base and head commits from the event in
 a full-history checkout. A separate job checks the live head during publication and keeps
-one publication workflow active per pull request.
+one publication workflow active per pull request. The GitHub queue holds up to 100
+pending runs in that group.
 
 Pull requests from forks get a report artifact and a job summary. The publishing job
 runs for same-repository pull requests with the repository's Actions token.
@@ -48,6 +49,7 @@ Credentials for either checkout are removed before running the tool. The publish
 job uses GitHub’s Actions installation token. The job supplies the bot login for
 Footprint’s current-user discovery call and sends all repository reads and writes
 through GitHub CLI with the original job token. If the command’s live read observes
-a head different from the artifact, the job leaves the comment untouched and records
-both heads in the job summary. A publisher-only retry retrieves the artifact named
-by the evaluation job.
+a head different from the artifact, the publisher writes a superseded-evaluation
+Changelog row with the evaluated SHA and a link to the saved artifact. It preserves
+the displayed report. A publisher-only retry retrieves the artifact named by the
+evaluation job.
