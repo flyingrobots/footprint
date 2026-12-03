@@ -2,6 +2,7 @@
 // footprint speaks the Parley output protocol (flyingrobots/parley, spec v0.2): JSON Lines on
 // stdout and stderr, a receipt per run, `--human` for the Markdown comment.
 import { readWorkspaces } from "./adapters/workspaces.ts";
+import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
 import { compose, parseNumstat } from "./footprint.ts";
 import { blastRadius, compositionSections, gutCheck, renderLanding, renderOverlap } from "./render.ts";
@@ -90,6 +91,7 @@ const USAGE = "footprint [<range>] [--max-chars <n>] [--impact <file.jsonl>] [--
 
 async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const out = ctx.out;
+  const evaluatedAt = new Date(SYSTEM.clock.now()).toISOString();
   const parsed = parseArgs(args, ["--max-chars", "--impact", "--target"], ["--no-fetch"]);
   if (!parsed.ok || parsed.positionals.length > 1) {
     out.error({ code: "args.invalid", problem: parsed.ok ? `expected at most one range, got ${JSON.stringify(parsed.positionals)}` : parsed.problem, remedy: `usage: ${USAGE}` });
@@ -306,6 +308,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
   if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
   const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
+  const timeline = gh === null ? undefined : await readPullTimeline((number) => gh.remote.pullIssueLinks(number), overlap, merged, evaluatedAt);
   const contactInputs = intersectingPulls(overlap, merged);
   const contacts = gh === null || contactInputs.length === 0 ? undefined : await readPullContacts({
     async pullRoles(number) {
@@ -331,8 +334,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
+    ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts) });
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts, timeline) });
 }
 
 /**
