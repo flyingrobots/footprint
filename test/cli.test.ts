@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { canonical, SCHEMAS } from "@flyingrobots/parley-emit";
-import { historyClone, ISOLATED_GIT_ENV } from "./history.ts";
+import { cloneHistoryTo, historyClone, ISOLATED_GIT_ENV } from "./history.ts";
 import { numberCaptions } from "../src/render.ts";
 import { decodeSummary } from "../src/adapters/report-summary.ts";
 
@@ -2502,7 +2502,7 @@ describe("attributable CI test results", () => {
     for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
     symlinkSync(process.execPath, join(tools, "bun"));
     symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
-    const clone = historyClone();
+    const clone = cloneHistoryTo(join(tools, "repo"));
     const pin = (ref: string) => {
       const git = Bun.spawnSync([join(BIN, "git"), "rev-parse", ref], { cwd: clone, env: ISOLATED_GIT_ENV });
       expect(git.exitCode).toBe(0);
@@ -2580,6 +2580,12 @@ describe("attributable CI test results", () => {
     expect(ciSection).toBeDefined();
     expect(human.stdout.includes(base.slice(0, 12))).toBe(false);
     expect(String(receipt?.markdown).includes(base.slice(0, 12))).toBe(false);
+    const sharedHead = Bun.spawnSync([join(BIN, "git"), "rev-parse", "HEAD", "docs^{commit}"], {
+      cwd: REPO, env: ISOLATED_GIT_ENV,
+    });
+    expect(sharedHead.exitCode).toBe(0);
+    const docs = pin("docs^{commit}");
+    expect(sharedHead.stdout.toString().trim().split("\n")).toEqual([docs, docs]);
   });
 
   test("keeps an explicitly requested comparison visible when GitHub is unavailable", async () => {
