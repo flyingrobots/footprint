@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
+  the evaluated pull request in the stack and shows any proposed conflict waves separately.
+
 - **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
   Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
 

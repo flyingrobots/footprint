@@ -195,6 +195,12 @@ export function conflictGraph(prs: readonly PullRequest[], symbols?: Symbols, me
   return edges;
 }
 
+export function separatesWaves(level: SymbolLevel | undefined, merge: MergeResult | undefined): boolean {
+  if (merge?.result === "conflicted") return true;
+  if (merge?.result === "clean") return false;
+  return level?.level !== "symbol-disjoint";
+}
+
 /**
  * Partition the open pull requests into waves: greedy first-fit, so a pull request goes into the
  * first wave none of whose members it conflicts with. Wave N+1 lands after wave N. This is a
@@ -208,10 +214,8 @@ export function mergeWaves(prs: readonly PullRequest[], symbols?: Symbols, merge
   // the symbol level decides as before: apart unless the edge is symbol-disjoint.
   const apart = (x: PullRequest & { files: readonly string[] }, y: PullRequest & { files: readonly string[] }): boolean => {
     if (sharedFiles(x.files, y.files).length === 0) return false;
-    const merge = merges?.edges.get(edgeKey(x.number, y.number));
-    if (merge?.result === "conflicted") return true;
-    if (merge?.result === "clean") return false;
-    return symbols?.edges.get(edgeKey(x.number, y.number))?.level !== "symbol-disjoint";
+    const key = edgeKey(x.number, y.number);
+    return separatesWaves(symbols?.edges.get(key), merges?.edges.get(key));
   };
   for (const pr of placeable(prs)) {
     const fits = groups.find((g) => g.every((other) => !apart(other, pr)));

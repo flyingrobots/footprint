@@ -480,4 +480,9 @@ the body HTML rendered by GitHub, then merges references that resolve to the sam
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 
+When the branch listing verifies a stack, the report includes a Git graph of its branch
+links and highlights the evaluated pull request. Pull request numbers label the branches.
+A separate figure can show proposed conflict-wave groups when a stack graph is present.
+The wave groups carry no required order. A listing with no verified order leaves out the graph.
+
 The JSON Lines result is `footprint.overlap` 2.7.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-270).
