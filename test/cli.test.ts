@@ -36,6 +36,7 @@ byPair.set("footprint.composition@1.7.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.1.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.7.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.10.0", ajv.compile(OVERLAP));
+byPair.set("footprint.patch_comparisons@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.patch_comparisons.schema.json"), "utf8"))));
 byPair.set("footprint.integration_board@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.integration_board.schema.json"), "utf8"))));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
@@ -44,7 +45,7 @@ byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileS
 byPair.set("footprint.cochanges@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.cochanges.schema.json"), "utf8"))));
 byPair.set("footprint.credential_evidence@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.credential_evidence.schema.json"), "utf8"))));
 
-const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.overlap"];
+const STANDARD_RESULTS = ["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.credential_evidence", "footprint.patch_comparisons", "footprint.overlap"];
 const CHANGED_RANGE_RESULTS = [...STANDARD_RESULTS, "footprint.cochanges"];
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -2065,6 +2066,63 @@ describe("the CLI speaks the Parley output protocol", () => {
   });
 
 
+  test("the CLI reports historical matches and complete PR matches separately", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "patch-comparisons-"));
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "patch-tools-"));
+    for (const executable of ["git", "node"]) {
+      const found = Bun.which(executable);
+      if (found !== null) symlinkSync(found, join(tools, executable));
+    }
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const { main, heads } = await importHistory(dir, { "example.ts": 'value = "old"\n' }, {
+      first: { files: { "example.ts": 'value = "a b"\n' } },
+      subject: { from: "first", files: { "extra.ts": "true\n" } },
+      unspaced: { files: { "example.ts": 'value = "ab"\n' } },
+      reverted: { from: "unspaced", files: { "example.ts": 'value = "old"\n' } },
+      regrouped: { files: { "example.ts": 'value = "a b"\n', "extra.ts": "true\n" } },
+    });
+    const { first, subject, unspaced, reverted, regrouped } = heads;
+    if (first === undefined || subject === undefined || unspaced === undefined || reverted === undefined || regrouped === undefined) {
+      throw new Error("Fixture commits were not created");
+    }
+    const listed = (number: number, branch: string, head: string) => ({
+      number, title: branch, headRefName: branch, headRefOid: head,
+      baseRefName: "main", baseRefOid: main, isDraft: false, isCrossRepository: false,
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      repository: { nameWithOwner: "example/footprint", url: "https://github.com/example/footprint" },
+      pulls: [listed(1, "subject", subject), listed(2, "reverted", reverted), listed(3, "regrouped", regrouped)],
+      calls: [], files: { 1: ["example.ts", "extra.ts"], 2: [], 3: ["example.ts", "extra.ts"] },
+    }));
+    const range = main + "..." + subject;
+    const args = [range, "--no-fetch"];
+    const env = { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: "/missing-graft" };
+    const wire = await cli(args, dir, env);
+    expect(wire.status, wire.stderr).toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const result = output.find((line) => line._schema.id === "footprint.patch_comparisons");
+    expect(result).toMatchObject({
+      mode: "stable", subject: { base_commit: main, head_commit: subject },
+      comparisons: [
+        { pull_request: 2, commits: { status: "complete", pairs: [{ subject: first, peer: unspaced }] }, complete: { status: "empty" } },
+        { pull_request: 3, commits: { status: "complete", pairs: [] }, complete: { status: "matched" } },
+      ],
+    });
+    const history = output.find((line) => line._schema.id === "footprint.cochanges");
+    expect(history).toMatchObject({ status: "available", target_commit: main });
+    const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
+    expect(receipt.find((line) => line._schema.id === "footprint.patch_comparisons")?.markdown).toContain("#3 matching complete PR patches");
+    expect(receipt.find((line) => line._schema.id === "footprint.cochanges")?.markdown).toContain("## Often changed together");
+    const human = await cli([...args, "--human"], dir, env);
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("</details>\n\nGit stable patch IDs give whitespace-insensitive patch matches.");
+    expect(human.stdout).toContain("#2 matching commit patches");
+    expect(human.stdout).toContain("#3 matching complete PR patches");
+    expect(human.stdout).toContain("## Often changed together");
+  });
+
   test("board emits one validated snapshot from pinned heads and identifies skipped pairs", async () => {
     const dir = mkdtempSync(join(OUTLINE_SCRATCH, "board-repo-"));
     const tools = mkdtempSync(join(OUTLINE_SCRATCH, "board-bin-"));
@@ -2137,7 +2195,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.credential_evidence@1.0.0", "footprint.patch_comparisons@1.0.0", "footprint.overlap@2.10.0", "footprint.cochanges@1.0.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -2149,7 +2207,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(landing.after_merge.statement.length).toBeGreaterThan(0);
     expect(landing.digest).toMatch(/^[0-9a-f]{64}$/);
     const receipt = receiptOf(out);
-    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(6);
+    expect(resultsInBundle(receipt, receiptPathOf(out)).length).toBe(7);
   });
 
   test("--human puts the landing plan after the changed files", async () => {
@@ -2172,7 +2230,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.1.0", "footprint.blast_radius@1.7.0", "footprint.overlap@2.10.0", "footprint.patch_comparisons@1.0.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.revert_scenarios@1.0.0", "footprint.persisted_formats@1.0.0", "footprint.credential_evidence@1.0.0", "footprint.cochanges@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -2272,12 +2330,16 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(receipt?.markdown).toContain("Decoder or recovery name match");
   });
 
-  test("overlap states its limitation when gh is unavailable", async () => {
+  test("overlap follows patch comparisons and states its limitation when gh is unavailable", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(CHANGED_RANGE_RESULTS);
-    const overlap = out.filter((o) => o.event === "result")[4] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
+    const overlap = out.find((o) => o.event === "result" && o._schema.id === "footprint.overlap") as (Line & {
+      overlap: { available: boolean; code: string; reason: string; summary: string };
+      digest: string;
+    }) | undefined;
+    if (overlap === undefined) throw new Error("Expected the overlap result");
     expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.10.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
