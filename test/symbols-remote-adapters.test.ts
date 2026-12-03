@@ -8,6 +8,7 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { computeOverlap, type PullRequest } from "../src/overlap.ts";
 import { analyseSymbols, type Outliner, type Span } from "../src/symbols.ts";
 import { ghRemote } from "../src/adapters/gh-remote.ts";
+import { fakeOutlineGraft } from "./fixtures/fake-outline-graft.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -45,7 +46,7 @@ function spansOf(content: string): Span[] {
 }
 const standIn: Outliner = async (content) => spansOf(content);
 
-type Answers = Record<string, { out?: string; err?: string; code?: number; sleep?: number }>;
+type Answers = Record<string, { out?: string; err?: string; code?: number; neverReturns?: boolean }>;
 
 /** A real subprocess serving canned GitHub answers and logging its exact argument bytes. */
 function fakeGh(answers: Answers, lists?: { rows: object[]; files: Record<number, string[]> }): { gh: string; calls: () => string[][] } {
@@ -67,7 +68,7 @@ function fakeGh(answers: Answers, lists?: { rows: object[]; files: Record<number
   script.push('if [ "$1" != api ]; then exit 1; fi', "for endpoint; do :; done", 'case "$endpoint" in');
   for (const [i, [endpoint, response]] of Object.entries(answers).entries()) {
     script.push(`  ${quote(endpoint)})`);
-    if (response.sleep !== undefined) script.push(`    /bin/sleep ${response.sleep / 1000}`);
+    if (response.neverReturns === true) script.push("    exec /bin/sleep 2000000");
     if (response.err !== undefined) script.push(`    printf '%s\\n' ${quote(response.err)} >&2`);
     if (response.out !== undefined) {
       const output = join(dir, `response-${i}`);
@@ -189,7 +190,7 @@ describe("GitHub transport for symbol overlap", () => {
     const w = await world({ a: alphaBody, b: betaBody });
     const slow: Answers = {};
     // Never answers in any run's lifetime: a call the deadline did not stop hangs, not passes.
-    for (const [k, v] of Object.entries(w.answers)) slow[k] = { ...v, sleep: 2_000_000_000 };
+    for (const [k, v] of Object.entries(w.answers)) slow[k] = { ...v, neverReturns: true };
     const g = fakeGh(slow);
     const r = await run(w, [pr(1, w.heads.a!, w.main), pr(2, w.heads.b!, w.main)], g.gh, { timeoutMs: 400 });
     expect(file0(r)).toMatchObject({ level: "undetermined", code: "gh.timeout" });
@@ -217,24 +218,6 @@ describe("GitHub transport for symbol overlap", () => {
 });
 
 describe("symbol level through the GitHub API, end to end", () => {
-  function fakeGraft(bin: string): string {
-    const path = join(bin, "fake-graft");
-    writeFileSync(path, [
-      `#!${process.execPath}`,
-      'import { readFileSync } from "node:fs";',
-      'import { join } from "node:path";',
-      "const a = process.argv.slice(2);",
-      'const cwd = a[a.indexOf("--cwd") + 1];',
-      'const name = a[a.indexOf("outline") + 1];',
-      'const lines = readFileSync(join(cwd, name), "utf8").split("\\n");',
-      "const jumpTable = [];",
-      "lines.forEach((l, i) => { const m = /^export function (\\w+)/.exec(l); if (!m) return; let e = i; while (e < lines.length - 1 && !lines[e].startsWith(\"}\")) e += 1; jumpTable.push({ symbol: m[1], kind: \"function\", start: i + 1, end: e + 1 }); });",
-      'console.log(JSON.stringify({ _schema: { id: "graft.cli.read_outline", version: "3.0.0" }, path: name, outline: [], jumpTable }));',
-    ].join("\n"));
-    chmodSync(path, 0o755);
-    return path;
-  }
-
   test("a pull request whose head is not local gets a decided symbol level through the CLI, and the record validates", async () => {
     const w = await world({ a: alphaBody, b: betaBody }, ["a"]);
     const headA = w.heads.a!;
@@ -243,7 +226,7 @@ describe("symbol level through the GitHub API, end to end", () => {
     const bin = scratch("bin-");
     for (const exe of ["git", "node"]) { const found = Bun.which(exe); if (found !== null) symlinkSync(found, join(bin, exe)); }
     symlinkSync(g.gh, join(bin, "gh"));
-    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), "main...a"], { cwd: w.dir, env: { ...process.env, PATH: bin, FOOTPRINT_GRAFT: fakeGraft(bin), XDG_STATE_HOME: scratch("state-") }, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), "main...a"], { cwd: w.dir, env: { ...process.env, PATH: bin, FOOTPRINT_GRAFT: fakeOutlineGraft(bin), XDG_STATE_HOME: scratch("state-") }, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     expect(status).toBe(0);
     const lines = `${stdout}${stderr}`.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string; version: string } });

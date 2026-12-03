@@ -10,6 +10,7 @@ import { computeOverlap, type PullRequest } from "../src/overlap.ts";
 import { analyseSymbols, type Outliner, type Span } from "../src/symbols.ts";
 import { ghCli } from "../src/adapters/gh.ts";
 import { graftOutliner, resolveGraft } from "../src/adapters/graft.ts";
+import { fakeOutlineGraft } from "./fixtures/fake-outline-graft.ts";
 import { importHistory, type FixtureBranch } from "./fixtures/git-history.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -345,37 +346,12 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
     expect(absent.overlap.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ level: "undetermined", code: "git.base_missing" });
   });
 
-  /** A stand-in graft for the CLI: answers `read outline` with the stand-in spans, fails everything else. */
-  function fakeGraft(bin: string): string {
-    const path = join(bin, "fake-graft");
-    writeFileSync(path, [
-      `#!${process.execPath}`,
-      'import { chmodSync, readFileSync } from "node:fs";',
-      'import { join } from "node:path";',
-      "const a = process.argv.slice(2);",
-      'const cwd = a[a.indexOf("--cwd") + 1];',
-      'if (a.includes("read") && a.includes("outline")) {',
-      '  const name = a[a.indexOf("outline") + 1];',
-      '  const lines = readFileSync(join(cwd, name), "utf8").split("\\n");',
-      "  const jumpTable = [];",
-      "  lines.forEach((l, i) => { const m = /^export function (\\w+)/.exec(l); if (!m) return; let e = i; while (e < lines.length - 1 && !lines[e].startsWith(\"}\")) e += 1; jumpTable.push({ symbol: m[1], kind: \"function\", start: i + 1, end: e + 1 }); });",
-      '  if (process.env.FAKE_GRAFT_LOCK === "1") chmodSync(cwd, 0o500);',
-      '  console.log(JSON.stringify({ _schema: { id: "graft.cli.read_outline", version: "3.0.0" }, path: name, outline: [], jumpTable }));',
-      "  process.exit(0);",
-      "}",
-      'process.stderr.write("fake graft answers read outline only\\n");',
-      "process.exit(1);",
-    ].join("\n"));
-    chmodSync(path, 0o755);
-    return path;
-  }
-
   async function cliIn(dir: string, gh: string[], args: string[], env: Record<string, string> = {}) {
     const bin = scratch("bin-");
     for (const exe of ["git", "node"]) { const found = Bun.which(exe); if (found !== null) symlinkSync(found, join(bin, exe)); }
     writeFileSync(join(bin, "gh"), `${gh.join("\n")}\n`);
     chmodSync(join(bin, "gh"), 0o755);
-    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd: dir, env: { ...process.env, PATH: bin, FOOTPRINT_GRAFT: fakeGraft(bin), XDG_STATE_HOME: scratch("state-"), ...env }, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args], { cwd: dir, env: { ...process.env, PATH: bin, FOOTPRINT_GRAFT: fakeOutlineGraft(bin), XDG_STATE_HOME: scratch("state-"), ...env }, stdout: "pipe", stderr: "pipe" });
     const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     const lines = `${stdout}${stderr}`.split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as Record<string, unknown> & { _schema: { id: string } });
     return { status, lines, overlap: (lines.find((l) => l.event === "result" && l._schema.id === "footprint.overlap") as { overlap: ReturnType<typeof computeOverlap> } | undefined)?.overlap };
