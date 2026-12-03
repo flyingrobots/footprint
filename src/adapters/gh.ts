@@ -1,3 +1,4 @@
+import type { RemoteAllowance } from "../remote.ts";
 // The gh adapter (flyingrobots/footprint#107): the only code that runs gh or reads its JSON.
 //
 // Every gh call footprint makes is here, all through `gh pr` and `gh api`:
@@ -38,6 +39,7 @@ import { ghRemote } from "./gh-remote.ts";
 export interface GhCliOptions {
   /** At most this many `gh api` reads of contents and compares per run. */
   readonly remoteBudget?: number;
+  readonly allowance?: RemoteAllowance;
   /** Each of those reads is stopped after this long. */
   readonly remoteTimeoutMs?: number;
 }
@@ -90,6 +92,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
 
   const remote = ghRemote(location, cwd, {
     ...(opts.remoteBudget === undefined ? {} : { budget: opts.remoteBudget }),
+    ...(opts.allowance === undefined ? {} : { allowance: opts.allowance }),
     timeoutMs: opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS,
   });
   const rateLimit = () => remote.rateLimit();

@@ -1,0 +1,327 @@
+import { posix } from "node:path";
+import { z } from "zod";
+import picomatch from "picomatch";
+import type { FileChange } from "../footprint.ts";
+import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
+import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
+import { cargoLock, npmLock, pnpmLock, pypiLock, pythonName, readToml } from "./dependency-locks.ts";
+
+const MAX_INPUT_BYTES = 2 * 1024 * 1024;
+const MAX_MANIFESTS = 24;
+const Strings = z.array(z.string());
+const Specifiers = z.record(z.string(), z.string());
+const NpmManifest = z.object({
+  dependencies: Specifiers.optional(), devDependencies: Specifiers.optional(),
+  optionalDependencies: Specifiers.optional(), peerDependencies: Specifiers.optional(),
+});
+const CargoSpecifier = z.union([z.string(), z.object({
+  package: z.string().optional(), version: z.string().optional(), git: z.string().optional(),
+  path: z.string().optional(), registry: z.string().optional(), workspace: z.boolean().optional(),
+})]);
+const CargoDeps = z.record(z.string(), CargoSpecifier);
+const CargoTables = z.object({
+  dependencies: CargoDeps.optional(), "dev-dependencies": CargoDeps.optional(), "build-dependencies": CargoDeps.optional(),
+});
+const CargoManifest = CargoTables.extend({
+  package: z.object({ name: z.string().min(1) }).optional(),
+  workspace: z.object({
+    dependencies: CargoDeps.optional(), members: Strings.optional(), exclude: Strings.optional(),
+  }).optional(),
+  target: z.record(z.string(), CargoTables).optional(),
+});
+const PythonManifest = z.object({
+  project: z.object({
+    dependencies: Strings.optional(), "optional-dependencies": z.record(z.string(), Strings).optional(),
+  }),
+  tool: z.object({ uv: z.object({ sources: z.record(z.string(), z.unknown()).optional() }).optional() }).optional(),
+  "dependency-groups": z.record(z.string(), z.array(z.union([z.string(), z.object({ "include-group": z.string() })]))).optional(),
+});
+
+interface Declaration {
+  readonly name: string;
+  readonly requested: string;
+  readonly external: boolean;
+  readonly workspaceKey?: string;
+  readonly inheritedKey?: string;
+}
+
+interface Manifest {
+  readonly declarations: readonly Declaration[];
+  readonly owner?: string;
+  readonly members?: readonly string[];
+  readonly exclude?: readonly string[];
+}
+
+const LOCKS = {
+  npm: ["npm-shrinkwrap.json", "package-lock.json", "pnpm-lock.yaml"],
+  "crates.io": ["Cargo.lock"],
+  PyPI: ["uv.lock"],
+} as const;
+
+function typeOfManifest(path: string): RegistryName | null {
+  switch (posix.basename(path)) {
+    case "package.json": return "npm";
+    case "Cargo.toml": return "crates.io";
+    case "pyproject.toml": return "PyPI";
+    default: return null;
+  }
+}
+
+function manifestOfLock(path: string): string | null {
+  const name = posix.basename(path);
+  if (LOCKS.npm.some((file) => file === name)) return posix.join(posix.dirname(path), "package.json");
+  if (name === "Cargo.lock") return posix.join(posix.dirname(path), "Cargo.toml");
+  if (name === "uv.lock") return posix.join(posix.dirname(path), "pyproject.toml");
+  return null;
+}
+
+function readManifest(registry: RegistryName, text: string): Manifest | null {
+  if (registry === "npm") {
+    try {
+      const parsed = NpmManifest.safeParse(JSON.parse(text));
+      if (!parsed.success) return null;
+      const sections = [parsed.data.peerDependencies, parsed.data.devDependencies, parsed.data.dependencies, parsed.data.optionalDependencies];
+      const dependencies = new Map(sections.flatMap((section) => Object.entries(section ?? {})));
+      return { declarations: [...dependencies].map(([name, requested]) => ({
+        name, requested, external: /^(?:[a-z][\w+.-]*:|[\w.-]+\/[\w.-]+(?:#|$))/i.test(requested),
+      })) };
+    } catch {
+      return null;
+    }
+  }
+  if (registry === "crates.io") {
+    const parsed = CargoManifest.safeParse(readToml(text));
+    if (!parsed.success || (parsed.data.package === undefined && parsed.data.workspace === undefined)) return null;
+    const tables = [parsed.data, ...Object.values(parsed.data.target ?? {})];
+    const declarations = (section: z.infer<typeof CargoDeps>, workspace: boolean) =>
+      Object.entries(section).map(([key, value]): Declaration => typeof value === "string"
+        ? { name: key, requested: value, external: false, ...(workspace ? { workspaceKey: key } : {}) }
+        : {
+          name: value.package ?? key,
+          requested: value.version ?? (value.workspace ? "workspace" : value.git ?? value.path ?? value.registry ?? ""),
+          external: value.git !== undefined || value.path !== undefined || (value.registry !== undefined && value.registry !== "crates-io"),
+          ...(workspace ? { workspaceKey: key } : {}),
+          ...(value.workspace === true && !workspace ? { inheritedKey: key } : {}),
+        });
+    const direct = tables.flatMap((table) => [table.dependencies, table["dev-dependencies"], table["build-dependencies"]]
+      .flatMap((section) => declarations(section ?? {}, false)));
+    const workspace = declarations(parsed.data.workspace?.dependencies ?? {}, true);
+    const owner = parsed.data.package?.name;
+    return {
+      declarations: [...direct, ...workspace],
+      ...(owner === undefined ? {} : { owner }),
+      members: parsed.data.workspace?.members ?? [],
+      exclude: parsed.data.workspace?.exclude ?? [],
+    };
+  }
+  const parsed = PythonManifest.safeParse(readToml(text));
+  if (!parsed.success) return null;
+  const { project, tool } = parsed.data;
+  const groups = Object.values(parsed.data["dependency-groups"] ?? {}).flatMap((group) =>
+    group.filter((item) => typeof item === "string"));
+  const specs = [...(project.dependencies ?? []), ...Object.values(project["optional-dependencies"] ?? {}).flat(), ...groups];
+  const localSources = new Set(Object.keys(tool?.uv?.sources ?? {}).map(pythonName));
+  return { declarations: specs.flatMap((requested) => {
+    const name = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(requested)?.[1];
+    if (name === undefined) return [];
+    const key = pythonName(name);
+    return [{ name: key, requested, external: /^(?:\[[^\]]*\])?\s*@/.test(requested.trimStart().slice(name.length)) || localSources.has(key) }];
+  }) };
+}
+
+export function dependencyManifestPaths(changes: readonly FileChange[]): readonly string[] {
+  return [...new Set(changes.flatMap(({ path }) => typeOfManifest(path) !== null ? [path] : manifestOfLock(path) ?? []))].sort();
+}
+
+function locate(
+  text: string, lockfile: string, manifest: string, declaration: Declaration, owners: readonly string[],
+): LockedDependency | null {
+  switch (posix.basename(lockfile)) {
+    case "package-lock.json":
+    case "npm-shrinkwrap.json":
+      return npmLock(text, posix.relative(posix.dirname(lockfile), posix.dirname(manifest)) || ".", declaration.name);
+    case "pnpm-lock.yaml":
+      return pnpmLock(text, posix.relative(posix.dirname(lockfile), posix.dirname(manifest)) || ".", declaration.name);
+    case "Cargo.lock": {
+      const locked = cargoLock(text, owners, declaration.name);
+      if (locked === null || declaration.workspaceKey === undefined) return locked;
+      const constraint = declaration.requested.split(",").map((part) => {
+        const trimmed = part.trim();
+        return /^\d+(?:\.\d+(?:\.\d+(?:-[\w.-]+)?)?)?$/.test(trimmed) ? "^" + trimmed : trimmed;
+      }).join(" ");
+      return constraint !== "" && Bun.semver.satisfies(locked.version, constraint) ? locked : null;
+    }
+    case "uv.lock":
+      return pypiLock(text, declaration.name);
+    default: return null;
+  }
+}
+
+function unquote(value: string): string {
+  if (value.length > 1 && (value[0] === '"' || value[0] === "'") && value[0] === value.at(-1)) {
+    return value.slice(1, -1);
+  }
+  return value;
+}
+
+export function gitDependencyInputs(
+  git: Pick<HunkGitPort, "readFile"> & Partial<Pick<TargetIdentifierGitPort, "targetCandidatePaths">>,
+): DependencyInputPort {
+  return {
+    async changedDependencies(changes, base, head, ambiguous) {
+      const reads = new Map<string, ReturnType<HunkGitPort["readFile"]>>();
+      function read(commit: CommitId, path: string) {
+        const key = commit + "\0" + path;
+        const stored = reads.get(key);
+        if (stored !== undefined) return stored;
+        const result = git.readFile(commit, path, MAX_INPUT_BYTES);
+        reads.set(key, result);
+        return result;
+      }
+      async function lockAt(commit: CommitId, manifest: string, registry: RegistryName) {
+        let dir = posix.dirname(manifest);
+        for (let level = 0; level < 8; level += 1) {
+          for (const name of LOCKS[registry]) {
+            const path = posix.join(dir, name);
+            const text = await read(commit, path);
+            if (typeof text === "string") return { path, text };
+            if (text !== null) return null;
+          }
+          if (dir === ".") return null;
+          dir = posix.dirname(dir);
+        }
+        return null;
+      }
+      async function npmSettings(commit: CommitId, manifest: string): Promise<ReadonlyMap<string, ReadonlySet<string>> | null> {
+        const paths: string[] = [];
+        let dir = posix.dirname(manifest);
+        for (let level = 0; level < 8; level += 1) {
+          paths.push(posix.join(dir, ".npmrc"));
+          if (dir === ".") break;
+          dir = posix.dirname(dir);
+        }
+        const settings = new Map<string, Set<string>>();
+        for (const path of paths) {
+          const text = await read(commit, path);
+          if (text === null) continue;
+          if (typeof text !== "string") return null;
+          for (const line of text.split("\n")) {
+            const content = line.trim();
+            if (content === "" || /^[;#]/.test(content)) continue;
+            const setting = /^([^=]+)=(.*)$/.exec(content);
+            const key = unquote(setting?.[1]?.trim() ?? content).toLowerCase();
+            if (!/^(registry|@[\w.-]+:registry|omit-lockfile-registry-resolved)$/.test(key)) {
+              if (/registry/i.test(key) && !/^(?:\/\/|[^:]+-registry$)/.test(key)) return null;
+              continue;
+            }
+            const value = setting?.[2]?.trim().match(/^(?:"[^"]*"|'[^']*'|[^\s;#]+)(?=\s*(?:[;#]|$))/)?.[0];
+            if (value === undefined) return null;
+            const values = settings.get(key) ?? new Set<string>();
+            values.add(unquote(value));
+            settings.set(key, values);
+          }
+        }
+        return settings;
+      }
+
+      async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
+        const patterns = manifest.members ?? [];
+        const directory = posix.dirname(path);
+        const excluded = picomatch([...(manifest.exclude ?? [])]);
+        const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+        const members = new Set(exact.map((member) => posix.normalize(member)));
+        if (exact.length !== patterns.length) {
+          const candidates = await git.targetCandidatePaths?.(commit, ["workspace"]);
+          if (!Array.isArray(candidates)) return [];
+          const included = picomatch([...patterns]);
+          for (const candidate of candidates) {
+            if (posix.basename(candidate) !== "Cargo.toml") continue;
+            const relative = posix.relative(directory, posix.dirname(candidate));
+            if (relative !== "" && !relative.startsWith("..") && included(relative)) members.add(relative);
+          }
+        }
+        const eligible = [...members].filter((member) => member !== "." && !member.startsWith("..") &&
+          !posix.isAbsolute(member) && !excluded(member));
+        if (eligible.length > MAX_MANIFESTS) return [];
+        const results = await Promise.all(eligible.map(async (member) => {
+          const text = await read(commit, posix.join(directory, member, "Cargo.toml"));
+          return typeof text === "string" ? readManifest("crates.io", text) : null;
+        }));
+        if (results.includes(null)) return [];
+        return [manifest, ...results.filter((member) => member !== null)];
+      }
+
+      function owners(manifest: Manifest, declaration: Declaration, members: readonly Manifest[]): readonly string[] {
+        const key = declaration.workspaceKey;
+        if (key === undefined) return manifest.owner === undefined ? [] : [manifest.owner];
+        return members.flatMap((member) =>
+          member.owner !== undefined && member.declarations.some((entry) => entry.inheritedKey === key)
+            ? [member.owner] : []);
+      }
+
+      const paths = dependencyManifestPaths(changes);
+      const unavailableManifests = paths.slice(MAX_MANIFESTS);
+      const dependencies: ChangedDependency[] = [];
+      for (const manifest of paths.slice(0, MAX_MANIFESTS)) {
+        const registry = typeOfManifest(manifest);
+        if (registry === null) continue;
+        if (ambiguous.has(manifest)) {
+          unavailableManifests.push(manifest);
+          continue;
+        }
+        const previousPath = changes.find(({ path }) => path === manifest)?.previousPath ?? manifest;
+        const nextText = await read(head, manifest);
+        const prevText = await read(base, previousPath);
+        if (nextText === null) continue;
+        const next = typeof nextText === "string" ? readManifest(registry, nextText) : null;
+        const previous = prevText === null ? { declarations: [] } :
+          typeof prevText === "string" ? readManifest(registry, prevText) : null;
+        if (next === null || previous === null) {
+          unavailableManifests.push(manifest);
+          continue;
+        }
+        const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
+        const nextLock = await lockAt(head, manifest, registry);
+        const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
+        const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
+          ? await workspaceMembers(head, manifest, next) : [];
+        const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
+          ? await workspaceMembers(base, previousPath, previous) : [];
+        const old = new Map(previous.declarations.map((declaration) => [declaration.name, declaration]));
+        const seen = new Set<string>();
+        for (const declaration of next.declarations) {
+          const { name, requested } = declaration;
+          const scope = name.startsWith("@") ? name.split("/", 1)[0] : undefined;
+          // npm can ignore workspace-local configuration. A public route is safe to use only
+          // when the observed defaults and applicable scope entries agree on the public registry.
+          const scoped = scope === undefined ? undefined : settings?.get(scope.toLowerCase() + ":registry");
+          const routes = [...(settings?.get("registry") ?? []), ...(scoped ?? [])];
+          const publicRoute = routes.some((route) => /^https:\/\/registry\.npmjs\.org\/?$/.test(route));
+          const privateRoute = routes.some((route) => !/^https:\/\/registry\.npmjs\.org\/?$/.test(route));
+          const omitted = [...(settings?.get("omit-lockfile-registry-resolved") ?? [])]
+            .some((setting) => setting.toLowerCase() !== "false");
+          const external = declaration.external || (privateRoute && !publicRoute);
+          const routingUnknown = registry === "npm" && (settings === null || (privateRoute && publicRoute) || (omitted && !publicRoute));
+          if (seen.has(name + "\0" + requested)) continue;
+          seen.add(name + "\0" + requested);
+          const before = old.get(name);
+          const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, owners(next, declaration, nextMembers));
+          const prior = prevLock === null || before === undefined || before.external ? null :
+            locate(prevLock.text, prevLock.path, previousPath, before, owners(previous, before, prevMembers));
+          if (before?.requested === requested) {
+            if (locked !== null && prior === null) unavailableManifests.push(manifest);
+            if (locked === null || prior === null || locked.version === prior.version) continue;
+          }
+          if (before !== undefined && locked !== null && locked.version === prior?.version) continue;
+          dependencies.push({
+            name, requested, manifest, registry,
+            ...(nextLock === null ? {} : { lockfile: nextLock.path }),
+            ...(locked === null ? { reason: external ? "non_registry_source" : "exact_version_unavailable" } : { locked }),
+            ...(prior === null ? {} : { previousVersion: prior.version }),
+          });
+        }
+      }
+      return { dependencies, unavailableManifests: [...new Set(unavailableManifests)].sort() };
+    },
+  };
+}
