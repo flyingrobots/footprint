@@ -37,6 +37,7 @@ byPair.set("footprint.landing@1.1.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.7.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.10.0", ajv.compile(OVERLAP));
 byPair.set("footprint.patch_comparisons@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.patch_comparisons.schema.json"), "utf8"))));
+byPair.set("footprint.integration_board@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.integration_board.schema.json"), "utf8"))));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
 byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.revert_scenarios@1.0.0", ajv.compile(REVERT_SCENARIOS));
@@ -87,7 +88,7 @@ type Run = { stdout: string; stderr: string; status: number; tempDir: string };
 async function cli(args: string[], cwd = REPO, environment: Readonly<Record<string, string>> = {}): Promise<Run> {
   const tempDir = mkdtempSync(join(OUTLINE_SCRATCH, "run-"));
   const env = { ...ISOLATED_GIT_ENV, PATH: BIN, TMPDIR: tempDir, XDG_STATE_HOME: mkdtempSync(join(tmpdir(), "footprint-state-")), ...environment };
-  const offline = args[0] === "comment" || args.includes("--no-registry") ? [] : ["--no-registry"];
+  const offline = args[0] === "comment" || args[0] === "board" || args.includes("--no-registry") ? [] : ["--no-registry"];
   const proc = Bun.spawn([process.execPath, join(ROOT, "src/cli.ts"), ...args, ...offline], { cwd, env, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, status] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { stdout, stderr, status, tempDir };
@@ -2134,6 +2135,73 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(human.stdout).toContain("#2 matching commit patches");
     expect(human.stdout).toContain("#3 matching complete PR patches");
     expect(human.stdout).toContain("## Often changed together");
+  });
+
+  test("board emits one validated snapshot from pinned heads and identifies skipped pairs", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "board-repo-"));
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "board-bin-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const { main, heads } = await importHistory(dir, { "shared.txt": "old\n", "distinct.txt": "old\n" }, {
+      parent: { files: { "shared.txt": "parent\n" } },
+      conflict: { files: { "shared.txt": "conflict\n" } },
+      independent: { files: { "distinct.txt": "independent\n" } },
+      child: { from: "parent", files: { "shared.txt": "child\n" } },
+    });
+    const { parent, conflict, independent, child } = heads;
+    if (parent === undefined || conflict === undefined || independent === undefined || child === undefined) {
+      throw new Error("Fixture commits were not created");
+    }
+    const listed = (number: number, branch: string, head: string, baseRefName = "main", baseRefOid = main) => ({
+      number, title: branch, headRefName: branch, headRefOid: head,
+      baseRefName, baseRefOid, isDraft: false, isCrossRepository: false,
+    });
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      calls: [], repository: { nameWithOwner: "example/board", url: "https://github.com/example/board" },
+      pulls: [listed(1, "parent", parent), listed(2, "conflict", conflict), listed(3, "independent", independent), listed(4, "child", child, "parent", parent)],
+      files: { 1: ["shared.txt"], 2: ["shared.txt"], 3: ["distinct.txt"], 4: ["shared.txt"] },
+    }));
+    const args = ["board", "--no-fetch", "--pair-budget", "3"];
+    const env = { PATH: tools, FAKE_GH_STATE: state, FOOTPRINT_GRAFT: "/missing-graft" };
+    const wire = await cli(args, dir, env);
+    expect(wire.status, wire.stderr).toBe(0);
+    const results = validateAll(wire.stdout, "stdout").filter((line) => line.event === "result");
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({
+      _schema: { id: "footprint.integration_board", version: "1.0.0" },
+      repository: { name: "example/board", url: "https://github.com/example/board" },
+      evaluated_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      pair_budget: 3, comparisons_attempted: 3, groups: [[1, 3], [2], [4]],
+      pulls: [
+        { head_commit: parent, base_commit: main }, { head_commit: conflict, base_commit: main },
+        { head_commit: independent, base_commit: main }, { head_commit: child, base_commit: parent, stack: { below: [1] } },
+      ],
+      pairs: [
+        { left: 1, right: 2, paths: { shared: ["shared.txt"] }, merge: { result: "conflicted" } },
+        { left: 1, right: 3, paths: { shared: [] }, merge: { result: "clean" } },
+        { left: 1, right: 4, merge: { result: "clean" } },
+        { left: 2, right: 3, paths: { code: "board.pair_budget" }, merge: { result: "unavailable" } },
+        { left: 2, right: 4, paths: { code: "board.pair_budget" } },
+        { left: 3, right: 4, paths: { code: "board.pair_budget" } },
+      ],
+    });
+    const human = await cli([...args, "--human"], dir, env);
+    expect(human.status, human.stderr).toBe(0);
+    expect(human.stdout).toContain("[#4](<https://github.com/example/board/pull/4>)");
+    expect(human.stdout).toContain("No observed path overlap");
+    expect(human.stdout).toContain("3 of 6 pairs had at least one unknown observation");
+    expect(human.stdout).toContain("## Appendix. Sources");
+  });
+
+  test("board reports a missing GitHub provider instead of an empty listing", async () => {
+    const run = await cli(["board", "--no-fetch"], REPO);
+    expect(run.status, run.stderr).toBe(0);
+    const wire = validateAll(run.stdout, "stdout");
+    expect(wire.find((line) => line._schema.id === "footprint.integration_board")).toMatchObject({
+      repository: null, listing: { incomplete: true, unavailable: { code: "gh.not_found" } }, comparisons_attempted: 0,
+    });
   });
 
   test("the landing result follows the composition result in the same run", async () => {

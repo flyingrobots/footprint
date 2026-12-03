@@ -1,0 +1,344 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.integration_board/1.0.0",
+  "title": "footprint.integration_board 1.0.0",
+  "description": "Observed PR revisions and bounded path, merge and stack evidence for an on-demand repository snapshot.",
+  "type": "object",
+  "required": [
+    "event",
+    "t",
+    "seq",
+    "run",
+    "repository",
+    "evaluated_at",
+    "listing",
+    "pulls",
+    "pair_budget",
+    "comparisons_attempted",
+    "pairs",
+    "groups",
+    "ungrouped",
+    "digest",
+    "_schema"
+  ],
+  "properties": {
+    "event": {
+      "const": "result"
+    },
+    "t": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "run": {
+      "type": "string"
+    },
+    "repository": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "url"
+          ],
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evaluated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "listing": {
+      "type": "object",
+      "required": [
+        "limit",
+        "incomplete",
+        "unavailable"
+      ],
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "incomplete": {
+          "type": "boolean"
+        },
+        "unavailable": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/failure"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "pulls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "number",
+          "title",
+          "base_commit",
+          "head_commit",
+          "revisions",
+          "stack"
+        ],
+        "properties": {
+          "number": {
+            "$ref": "#/$defs/pr"
+          },
+          "title": {
+            "type": "string"
+          },
+          "base_commit": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/commit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "head_commit": {
+            "oneOf": [
+              {
+                "$ref": "#/$defs/commit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revisions": {
+            "enum": [
+              "confirmed",
+              "unconfirmed"
+            ]
+          },
+          "stack": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "below",
+                  "status"
+                ],
+                "properties": {
+                  "below": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/$defs/pr"
+                    }
+                  },
+                  "status": {
+                    "enum": [
+                      "observed",
+                      "unknown"
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "pair_budget": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "comparisons_attempted": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "left",
+          "right",
+          "paths",
+          "merge"
+        ],
+        "properties": {
+          "left": {
+            "$ref": "#/$defs/pr"
+          },
+          "right": {
+            "$ref": "#/$defs/pr"
+          },
+          "paths": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "shared"
+                ],
+                "properties": {
+                  "shared": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/$defs/failure"
+              }
+            ]
+          },
+          "merge": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "clean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "result",
+                  "paths"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "conflicted"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "result",
+                  "code",
+                  "reason"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "unavailable"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/pr"
+        }
+      }
+    },
+    "ungrouped": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/pr"
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "_schema": {
+      "type": "object",
+      "required": [
+        "id",
+        "version"
+      ],
+      "properties": {
+        "id": {
+          "const": "footprint.integration_board"
+        },
+        "version": {
+          "const": "1.0.0"
+        }
+      },
+      "additionalProperties": false
+    },
+    "markdown": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "pr": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "failure": {
+      "type": "object",
+      "required": [
+        "code",
+        "reason"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+    }
+  }
+}
