@@ -24,6 +24,7 @@ import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
 import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { DependencyRegistryResult } from "../ports/dependencies.ts";
+import type { ConfigurationEvidence } from "../configuration-evidence.ts";
 import type { PullContacts } from "../pull-contacts.ts";
 import type { PullTimeline } from "../pull-timeline.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
@@ -48,6 +49,8 @@ export const OVERLAP_SCHEMA = schema("footprint.overlap");
 export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.9.0" } as const;
 export const REGISTRY_SCHEMA = schema("footprint.dependency_registry");
 export const REGISTRY_TYPE = { id: "footprint.dependency_registry", version: "1.0.0" } as const;
+export const CONFIGURATION_SCHEMA = schema("footprint.configuration_names");
+export const CONFIGURATION_TYPE = { id: "footprint.configuration_names", version: "1.0.0" } as const;
 export const REVERT_SCENARIOS_SCHEMA = schema("footprint.revert_scenarios");
 export const REVERT_SCENARIOS_TYPE = { id: "footprint.revert_scenarios", version: "1.0.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
@@ -393,6 +396,11 @@ export function registryRecord(range: string, evidence: DependencyRegistryResult
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
 
+export function configurationRecord(range: string, evidence: ConfigurationEvidence) {
+  const semantic = { range, base_commit: evidence.base, head_commit: evidence.head, names: evidence.names, limitations: evidence.limitations };
+  return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
+}
+
 /** What `footprint comment --human` prints for its result. */
 export function commentProse(o: CommentOutcome): string {
   const verb = o.dryRun ? (o.action === "created" ? "Would create" : "Would update") : o.action === "created" ? "Created" : "Updated";
@@ -438,6 +446,7 @@ interface Human {
   blast: string;
   overlap: string;
   registry: string;
+  configuration: string;
   reverts: string;
   comment: CommentOutcome | null;
 }
@@ -469,6 +478,10 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
         case "dependency_registry":
           human.registry = r.markdown;
           run.result(registryRecord(r.range, r.evidence), REGISTRY_TYPE, { markdown: numberCaptions(r.markdown) });
+          return;
+        case "configuration_names":
+          human.configuration = r.markdown;
+          run.result(configurationRecord(r.range, r.evidence), CONFIGURATION_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "revert_scenarios":
           human.reverts = r.markdown;
@@ -506,7 +519,7 @@ export interface CliHooks {
  * positional argument is `comment` (flyingrobots/footprint#59).
  */
 export async function runCli(argv: readonly string[], handlers: { footprint: Handler; comment: Handler }, hooks: CliHooks): Promise<number> {
-  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", reverts: "", comment: null };
+  const human: Human = { composition: { opening: "", evidence: "", changedFiles: "" }, landing: "", blast: "", overlap: "", registry: "", configuration: "", reverts: "", comment: null };
   const tool = defineTool({
     name: "footprint",
     version: pkg.version,
@@ -525,7 +538,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         effects: { reads: ["<cwd>/.git", "<cwd>", "Public release metadata from npm, crates.io, and PyPI"], writes: ["$XDG_CACHE_HOME/footprint/scratch/ (default ~/.cache/footprint/scratch/): one bare repository per clone, holding fetched pull request heads (none fetched with --no-fetch) and the objects merge-tree writes", "<cwd>/.git/objects, in a partial clone only: blobs git itself fetches on demand for the composition's diff and the call-site scan"], network: true, idempotent: true },
         // No secret reaches footprint: `gh` holds its own credential and footprint never reads it.
         secrets: [],
-        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }],
+        emits: [{ ...COMPOSITION_TYPE, schema: COMPOSITION_SCHEMA }, { ...LANDING_TYPE, schema: LANDING_SCHEMA }, { ...BLAST_RADIUS_TYPE, schema: BLAST_RADIUS_SCHEMA }, { ...OVERLAP_TYPE, schema: OVERLAP_SCHEMA }, { ...REGISTRY_TYPE, schema: REGISTRY_SCHEMA }, { ...CONFIGURATION_TYPE, schema: CONFIGURATION_SCHEMA }, { ...REVERT_SCENARIOS_TYPE, schema: REVERT_SCENARIOS_SCHEMA }],
       },
       // flyingrobots/footprint#59: the one Footprint comment of a pull request, found and updated in
       // place or created, with a Changelog row per run. Named first on the command line:
@@ -547,7 +560,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       if (id === COMPOSITION_TYPE.id) return noMentions(human.composition.opening);
       if (id !== OVERLAP_TYPE.id) return "";
       const { evidence, changedFiles } = human.composition;
-      return noMentions(numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, changedFiles, human.landing].filter(Boolean).join("\n\n"), true));
+      return noMentions(numberCaptions([human.overlap, human.reverts, human.blast, evidence, human.registry, human.configuration, changedFiles, human.landing].filter(Boolean).join("\n\n"), true));
     },
   });
   // Parley dispatches on the first argument left after stripping these writer flags.
