@@ -190,6 +190,8 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     ["arbitrary marker", "@@ -1 +1 @@\n-old\n\\ bogus\n+new\n"],
     ["premature marker", "@@ -1,2 +1,2 @@\n-old\n\\ No newline at end of file\n+new\n unchanged\n"],
     ["context-only hunk", "@@ -1 +1 @@\n unchanged\n"],
+    ["cross-hunk EOF marker", "@@ -1 +1 @@\n-old\n\\ No newline at end of file\n+new\n@@ -3 +3 @@\n-old later\n+new later\n"],
+    ["out-of-order coordinates", "@@ -3 +3 @@\n-old later\n+new later\n@@ -1 +1 @@\n-old\n+new\n"],
   ])("rejects %s while reading changed lines", async (_name, patch) => {
     const { repo, base, head, unusual } = history();
     const executable = join(repo, ".git", "invalid-hunk-body");
@@ -213,6 +215,10 @@ describe("Git read operations (flyingrobots/footprint#104)", () => {
     git(repo, ["config", "diff.suppressBlankEmpty", "true"]);
     expect(await gitReadQueries(repo).changedLines(base, head, path)).toEqual({
       binary: false, hunks: 1, old: [1, 5], new: [1, 5], blank: { old: [], new: [] },
+    });
+    git(repo, ["config", "diff.interHunkContext", "0"]);
+    expect(await gitReadQueries(repo).changedLines(base, head, path)).toEqual({
+      binary: false, hunks: 2, old: [1, 5], new: [1, 5], blank: { old: [], new: [] },
     });
   });
 
