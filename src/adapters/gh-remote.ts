@@ -128,13 +128,15 @@ function decodeCommitPulls(text: string): readonly CommitPullRequest[] | Failure
 }
 
 export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
-  const read = async (args: string[], what: string, maxBytes: number): Promise<string | Failure> => {
+  const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | Failure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
     if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
-      return f.code === "gh.rate_limited" ? f : { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
+      if (f.code === "gh.rate_limited") return f;
+      if (acceptsPartial?.(r.out)) return r.out;
+      return { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
     }
     return r.out;
   };
@@ -152,7 +154,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       const out = await read([
         "api", "graphql", "-f", "query=" + LINKED_PULL_QUERY, "-F", "owner={owner}", "-F", "name={repo}",
         "-F", "number=" + number,
-      ], "links on pull request #" + number, MAX_CONTENT_BYTES);
+      ], "links on pull request #" + number, MAX_CONTENT_BYTES, (text) => !("code" in decodePullIssueLinks(text)));
       return typeof out === "string" ? decodePullIssueLinks(out) : out;
     },
     async linkedIssue(repository, number) {

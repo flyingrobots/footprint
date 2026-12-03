@@ -10,7 +10,7 @@ export interface PullReviewer {
 
 export interface PullRoleDetails {
   readonly author: string | null;
-  readonly requestedReviewers: readonly PullReviewer[];
+  readonly requestedReviewers: readonly PullReviewer[] | null;
   readonly reviewersTruncated: boolean;
 }
 

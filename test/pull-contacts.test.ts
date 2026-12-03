@@ -79,6 +79,7 @@ test("an absent CODEOWNERS file does not hide PR roles", async () => {
 
 test("preserves the known author when reviewer and closing-reference evidence are unavailable", () => {
   const decoded = decodePullIssueLinks(JSON.stringify({
+    errors: [{ path: ["repository", "pullRequest", "reviewRequests"], message: "unavailable" }],
     data: { repository: { pullRequest: {
       bodyHTML: '<a href="/example/footprint/issues/7">#7</a>',
       author: { login: "author" }, reviewRequests: null, closingIssuesReferences: null,
