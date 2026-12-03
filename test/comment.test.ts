@@ -390,3 +390,33 @@ describe("the Changelog", () => {
     expect(() => buildComment("y".repeat(65500), { rows: [], dropped: 0 }, row(1))).toThrow(/too long/);
   });
 });
+
+test("a stale saved report shows the verified live head and keeps its evaluation time", async () => {
+  const w = world();
+  const time = "2026-12-02T08:07:06.123Z";
+  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Saved evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `" + time + "`\n");
+  const first = await comment(w, [...run1, "--report", w.report]);
+  expect(first.status).toBe(0);
+  const body = w.state().comments[0]?.body;
+  expect(body).toContain("PR head moved since evaluation");
+  expect(body).toContain(HEAD);
+  expect(body).toContain(NEXT_HEAD);
+  expect(changelogRows(body!)[0]).not.toContain(time);
+  w.setHead(NEXT_HEAD);
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  const last = w.state().comments[0]?.body;
+  expect(last).toContain(time);
+  expect(last).not.toContain("PR head moved since evaluation");
+});
+
+test("an older evaluation cannot replace the already published newer one", async () => {
+  const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Older evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n");
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
