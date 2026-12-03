@@ -26,6 +26,8 @@ export interface ConfigSpan {
 export type ConfigNode = ConfigSpan & {
   readonly keySpan?: ConfigSpan;
   readonly aliasSpans?: readonly ConfigSpan[];
+  /** The alias written at this node, when its value resolves through one. */
+  readonly aliasTarget?: string;
 } & (
   | { readonly kind: "scalar"; readonly value: string | number | boolean | null }
   | ExactConfigNumber

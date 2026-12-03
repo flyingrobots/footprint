@@ -12,7 +12,7 @@ import { runCli, type CliHooks } from "../src/adapters/output.ts";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, commentCommand, parseChangelog, rowLine, type PullComment } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
-import { showObservedHead } from "../src/report-freshness.ts";
+import { readEvaluation, showObservedHead } from "../src/report-freshness.ts";
 import { compose } from "../src/footprint.ts";
 import { compositionSections } from "../src/render.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
@@ -499,6 +499,16 @@ test("a stale evaluation cannot replace a report of the live head", async () => 
   expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
+});
+
+test("leading blank lines do not turn an indented example into report metadata", () => {
+  const evaluatedAt = "2026-12-02T08:07:06.123Z";
+  const identity = "Evaluated head `" + HEAD + "` · `" + evaluatedAt + "`";
+  const preamble = "\r\n \t\r\n".repeat(9);
+  expect(readEvaluation(preamble + identity)).toEqual({ head: HEAD, evaluatedAt });
+  expect(readEvaluation("    " + identity)).toBeUndefined();
+  expect(readEvaluation(preamble + "    " + identity)).toBeUndefined();
+  expect(readEvaluation(preamble + "\t" + identity)).toBeUndefined();
 });
 
 test("the managed publisher accepts a full status opening with evaluation identity", async () => {
