@@ -608,7 +608,7 @@ async function crossPullRequest(
   };
   const borrowObjects = runner.scratchDir === "" ? undefined : join(runner.scratchDir, "objects");
   const patchGit = gitPatchReads(ctx.cwd, PATCH_LIMITS.bytes, borrowObjects);
-  const patchQueries = gitReadQueries(ctx.cwd, { borrowObjects });
+  const patchQueries = gitReadQueries(ctx.cwd, { borrowObjects, ignoreReplacements: true });
   const collectPatchComparisons = () => readPullPatchComparisons({
     ...patchGit,
     async peerRange({ number, baseTip, head }) {

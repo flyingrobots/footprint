@@ -28,6 +28,32 @@ function commitRanges(text: string): readonly HistoryRow[] | Failure {
   return rows;
 }
 
+async function apparentRoot(
+  row: HistoryRow, cwd: string, env: Record<string, string | undefined>,
+): Promise<CommitPatchRange> {
+  // The tree and first parent headers fit in this prefix even with SHA-256 IDs.
+  let remaining = 160;
+  const decoder = new TextDecoder();
+  const header = await runBounded(["git", "cat-file", "commit", row.commit], cwd, TIMEOUT_MS, "read the original commit parent", env, {
+    decode(chunk) {
+      if (chunk === undefined || remaining === 0) return "";
+      const prefix = chunk.subarray(0, remaining);
+      remaining -= prefix.length;
+      return decoder.decode(prefix);
+    },
+  });
+  if (header.ok && header.code === 0) {
+    const [tree, next] = header.out.split("\n", 2);
+    if (tree?.startsWith("tree ") && OBJECT_ID.test(tree.slice(5))) {
+      if (next?.startsWith("author ")) return row;
+      if (next?.startsWith("parent ") && OBJECT_ID.test(next.slice(7))) {
+        return { commit: row.commit, unavailable: { code: "git.patch_history_shallow", reason: "This commit has no visible parent in the shallow clone." } };
+      }
+    }
+  }
+  return { commit: row.commit, unavailable: unavailable("Git could not establish whether the apparent root had a parent.") };
+}
+
 export function gitPatchReads(cwd: string, maxPatchBytes: number, borrowObjects?: string): PatchGitPort {
   const { GIT_DIFF_OPTS: _options, ...git } = process.env;
   const env = {
@@ -85,22 +111,11 @@ export function gitPatchReads(cwd: string, maxPatchBytes: number, borrowObjects?
       if (history.code !== 0) return unavailable("Git could not read the pinned commit range.");
       const rows = commitRanges(history.out);
       if ("code" in rows) return rows;
-      const entries = rows.slice(0, limit);
-      const limited = rows.length > limit;
-      if (!entries.some(({ parent }) => parent === null)) return { entries, limited };
-
-      const shallow = await runBounded([
-        "git", "rev-parse", "--is-shallow-repository",
-      ], cwd, TIMEOUT_MS, "check the Git history boundary", env);
-      if (shallow.ok && shallow.code === 0 && shallow.out.trim() === "false") return { entries, limited };
-
-      const boundary = shallow.ok && shallow.code === 0 && shallow.out.trim() === "true"
-        ? { code: "git.patch_history_shallow", reason: "This commit has no visible parent in the shallow clone." }
-        : unavailable("Git could not establish whether the apparent root was a shallow boundary.");
-      return {
-        entries: entries.map((row) => row.parent === null ? { commit: row.commit, unavailable: boundary } : row),
-        limited,
-      };
+      const entries: CommitPatchRange[] = [];
+      for (const row of rows.slice(0, limit)) {
+        entries.push(row.parent === null ? await apparentRoot(row, cwd, env) : row);
+      }
+      return { entries, limited: rows.length > limit };
     },
   };
 }
