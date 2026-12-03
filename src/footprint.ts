@@ -3,7 +3,7 @@
 // because it is believed.
 
 import type { WireFields } from "./wire-type.ts";
-import type { Wire as CompositionWire } from "./adapters/wire-contracts/footprint.composition.types.ts";
+import type { Wire as CompositionWire } from "./adapters/wire-contracts/footprint.composition.generated.types.ts";
 import { classify, type Category } from "./classify.ts";
 
 export interface FileChange {
