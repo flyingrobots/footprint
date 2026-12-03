@@ -547,12 +547,7 @@ const BEFORE_MERGE_LABEL: Record<BeforeMergeKind, string> = {
   regenerate: "May need regenerating.",
 };
 
-/**
- * The two landing sections of the comment. Separate from `render` and from the composition result:
- * one says what the change is, this says what it takes to land it. The unguarded warning is a
- * GitHub alert because it is the one line here a reader must not scroll past — it is still an
- * observation about paths, not a verdict, and the sentence says which rule found it.
- */
+/** Render Landing with visible path observations and before-merge hazards above the fold. */
 export function renderLanding(l: Landing, budget: number = LANDING_BUDGET): string {
   return clamp(shrinkToFit({ rows: LANDING_ROWS_SHOWN }, (x) => landingSection(l, x.rows), budget).text, budget, "the landing section", true);
 }
@@ -563,11 +558,21 @@ const LANDING_ROWS_SHOWN = 50;
 function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const before = l.before_merge;
   const after = l.after_merge;
-  const alert = before.unguarded
-    ? `> [!WARNING]\n> **Nothing in this change guards it.** ${evidenceText(before.unguarded_because)}`
+  const note = before.unguarded
+    ? `> [!NOTE]\n> ${evidenceText(before.unguarded_because)}`
     : "";
-  const rows = before.items.slice(0, limit).map((item) => `- **${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`);
-  const itemsLeft = before.items.length - rows.length;
+  const visible = before.items.slice(0, limit);
+  const warnings: string[] = [];
+  const rows: string[] = [];
+  for (const item of visible) {
+    const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
+    if (item.kind === "migration" || item.kind === "regenerate") {
+      warnings.push(`> [!WARNING]\n> ${text}`);
+    } else {
+      rows.push(`- ${text}`);
+    }
+  }
+  const itemsLeft = before.items.length - visible.length;
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
@@ -586,9 +591,9 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   ].filter((part) => part !== "").join("\n\n");
   return {
     text: section("Landing", "The landing plan combines changed-path observations and the repository's declared steps.",
-      alert, details("See before-merge observations and after-merge steps", body),
+      note, ...warnings, details("See before-merge observations and after-merge steps", body),
       "Footprint reads after-merge steps from \`RELEASE.md\` and \`AGENTS.md\` and checks guards using documented path patterns."),
-    sizes: { rows: body.length },
+    sizes: { rows: body.length + warnings.reduce((sum, warning) => sum + warning.length, 0) },
   };
 }
 

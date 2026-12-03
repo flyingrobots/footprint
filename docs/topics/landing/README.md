@@ -98,10 +98,7 @@ A guard is a path pattern, in this order, first match winning per file:
 | `flag` | a path component `flags`, `flag`, `feature-flags`, `feature_flags` or `featureflags`; a `flags`- or `feature-flags`-named `.json`, `.yaml`, `.yml`, `.toml` or JS/TS file |
 | `version` | `CHANGELOG`, `CHANGES`, `HISTORY`, `NEWS`, `RELEASE`, `RELEASES` with any extension; `VERSION`, `version.txt`, `.version`; `package.json`, `Cargo.toml`, `pyproject.toml`, `go.mod`, `composer.json`, `gradle.properties` |
 
-`before_merge.unguarded_because` always states which of the three outcomes applied: the guards it
-found, the fact that no source file changed, or the rule that found nothing. In `--human`, an
-unguarded change renders as a GitHub `[!WARNING]` alert, because it is the one line in these two
-sections a reader should not scroll past.
+`before_merge.unguarded_because` states which outcome applied: the guards found, the absence of changed source files, or the rule that found no matching guard. In `--human`, a source change with no matching guard appears as a GitHub `[!NOTE]` above the fold. The note describes the changed paths.
 
 **Why a path rule and nothing cleverer.** "Is this change risky?" is a judgement, and the moment
 footprint makes it, the answer is arguable, the warning becomes noise, and the output becomes a
@@ -111,7 +108,7 @@ predict the answer.
 **What it therefore cannot see**, stated rather than papered over:
 
 - A path rule cannot tell whether the `version` field inside a changed manifest actually moved. A
-  `package.json` touched to add a dependency counts as a version entry and silences the warning.
+  `package.json` touched to add a dependency counts as a version entry and suppresses the note.
 - A feature flag read from a database, an environment variable, or a service is invisible: nothing
   in the diff names it.
 - A guard somewhere other than these paths — a flag defined inline in the source file it guards —
@@ -119,7 +116,7 @@ predict the answer.
 
 ## The before-merge items
 
-Each rule reports the matching paths in the changed-file list.
+Each rule reports the matching paths in the changed-file list. In `--human`, migration ordering and changed manifests without their lockfiles appear as GitHub `[!WARNING]` alerts above the fold. A migration path itself satisfies the guard rule, so a detected migration suppresses the no-guard note. The Landing result line carries each before-merge item and its matching paths.
 
 | Kind | When | What it says |
 | --- | --- | --- |
