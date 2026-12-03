@@ -20,7 +20,7 @@ import type { NewUses } from "./new-uses.ts";
 // file-level edge always did.
 
 import { codeSpan } from "./cell.ts";
-import { notRun, type MergeAnalysis, type MergeResult } from "./mergetree.ts";
+import { notRun, type MergeAnalysis, type MergeResult } from "./merge.ts";
 import { pullStack, type PullStack } from "./stack.ts";
 import { edgeKey, undeterminedLevel, type SymbolAnalysis, type SymbolLevel, type Symbols } from "./symbols.ts";
 

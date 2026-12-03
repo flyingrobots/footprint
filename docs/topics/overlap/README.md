@@ -30,7 +30,7 @@ scratch repository footprint owns ([where merges run](#where-merges-run)).
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
 | The top-level symbols of that file at each end | `graft read outline <file> --json`, its jump table |
-| Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --name-only --no-messages -z <a> <b>`; see [Merge results](#merge-results) |
+| Whether two heads merge, and which paths conflict | `git merge-tree --write-tree --stdin`; see [Merge results](#merge-results) |
 | A pull request head **not in the local clone** | `git fetch --quiet --no-tags --no-write-fetch-head <source> +refs/pull/<n>/head:refs/footprint/pull/<n>` in the scratch repository, the source being the repository gh lists ([fetching](#merge-results)), unless `--no-fetch` |
 | The same two facts for a pull request whose head or base commit is still **not in the local clone** | `gh api repos/{owner}/{repo}/compare/<baseRefOid>...<headRefOid>` (merge base and per-file patch) and `gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>` at the merge base and the head; see [Commits the clone lacks](#commits-the-clone-lacks) |
 
@@ -247,16 +247,11 @@ stopped after 20 seconds (`REMOTE_TIMEOUT_MS`), cached by request, and none afte
 
 The symbol level says which top-level symbols two pull requests touch in a shared file. It cannot
 say whether git would conflict, and on two real repositories it left 173 of 175 shared-file edges
-undetermined (flyingrobots/footprint#79). So footprint asks git (flyingrobots/footprint#80):
-
-```text
-git --attr-source=<merge base of a and b> -c core.attributesFile=/dev/null \
-  merge-tree --write-tree --name-only --no-messages -z <a> <b>
-```
-
-It performs the three-way merge without a checkout or the index and names the conflicted paths.
-It runs in footprint's scratch repository, with no user configuration
-([where merges run](#where-merges-run)). It runs on:
+undetermined (flyingrobots/footprint#79). Footprint asks Git for the three-way merge and
+conflicted paths (flyingrobots/footprint#80). `@git-stunts/plumbing` runs
+`git merge-tree --write-tree --stdin` in an isolated session using the scratch object store.
+Pairs with the same merge base share a process and that base supplies the committed
+attributes (flyingrobots/footprint#105). Footprint checks:
 
 - **every edge**, the two pull requests' heads: the edge's `merge`;
 - **every overlapping pull request**, against this change's head: the entry's `merge`;
@@ -275,13 +270,13 @@ The `unavailable` codes:
 | Code | When |
 | --- | --- |
 | `merge.not_run` | the merge was not attempted: no head commit for this change, or none for its base |
-| `merge.budget_spent` | this run's merges are spent (300, `MERGE_BUDGET` in `src/mergetree.ts`) |
-| `git.merge_tree_unsupported` | this git has no `merge-tree --write-tree`, or no `--attr-source` |
-| `git.merge_tree_failed` | `git merge-tree` exited with something other than 0 or 1, or the two commits have no common commit; the reason carries git's message. A missing object also removes the scratch repository, which the next run rebuilds |
+| `merge.budget_spent` | this run's merges are spent (300 pair attempts) |
+| `git.merge_tree_unsupported` | isolated merge sessions require Git 2.43 or later |
+| `git.merge_tree_failed` | the batch failed, or the two commits have no common commit. The reason carries Git's message when available. A missing object also removes the scratch repository, which the next run rebuilds |
 | `merge.scratch_failed` | the scratch repository could not be created or pointed at the clone, or something footprint did not make sits at its path; the reason says why |
 | `git.partial_clone` | the clone is a partial clone, so blobs a merge reads are missing, and reading them would fetch them into the clone; a full clone makes them available |
 | `git.shallow_clone` | the clone is shallow, so the history a merge base needs is missing; `git fetch --unshallow` (in actions/checkout, `fetch-depth: 0`) makes it available |
-| `git.timeout` | a merge (10 s) or a fetch (30 s) did not answer and was stopped |
+| `git.timeout` | a merge batch (10 s) or a fetch (30 s) did not answer and was stopped |
 | `git.head_missing` | a head is not in the clone and was not fetched: `--no-fetch`, the fetch budget (100) spent, or gh reported no head; the reason names the `git fetch <source> pull/<n>/head` to run |
 | `git.fetch_failed` | `git fetch` failed; the reason carries git's first line |
 | `git.head_moved` | the fetched `refs/pull/<n>/head` is not the commit gh listed: the pull request moved during the run, so it is not merged at a head the rest of the run did not see. The fetched ref is deleted |
@@ -315,8 +310,9 @@ flyingrobots/footprint#80, into the scratch repository:
 The clone is not written. `--no-fetch` turns fetching off, and such an edge is `unavailable` with
 the command to run.
 `mergeAnalysis` on the result records `fetch`, `mergesRun`, `mergeBudget`, `mergeTimeoutMs`,
-`fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each pair is merged once
-per run, however often it is asked for.
+`fetched`, `fetchBudget` and `fetchTimeoutMs`, so the bound is checkable. Each ordinary pair is attempted at most once per run, however often
+it is requested. The budget counts pairs. The timeout applies to each batch and separately
+to each checkpoint merge.
 
 **Waves.** A `conflicted` edge separates waves and a `clean` one does not. With no merge result
 (`unavailable`), the symbol level decides, as the decision below describes.
@@ -344,10 +340,12 @@ repository**, one per clone, under `$XDG_CACHE_HOME/footprint/scratch/` (default
   reported as `merge.scratch_failed` for every later merge in that run, and made again on the
   next. Half-made `.new-*` directories older than an hour are swept.
 - **Objects.** Its `objects/info/alternates` names the clone's object store, so nothing is copied.
-  Fetched heads, and the trees `merge-tree` writes, are its own objects.
+  Fetched heads and merged trees are its own objects. Plumbing's private session directory
+  uses that object store and is removed when the batch ends.
 - **No user configuration.** Every merge runs with no `GIT_*` variable from the caller,
   `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, `GIT_ATTR_NOSYSTEM=1` and
-  `core.attributesFile=/dev/null`.
+  private Git configuration that disables personal attribute files. Revert checkpoints
+  use footprint's own isolated scratch Git configuration.
 - **The repository's attributes.** `--attr-source` reads `.gitattributes` from the two commits'
   merge base: the repository's committed merge rules apply, and nobody's checkout or personal
   attributes do.

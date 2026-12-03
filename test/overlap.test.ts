@@ -308,6 +308,17 @@ describe("merge results on the overlap (flyingrobots/footprint#80)", () => {
     expect(o.conflicts[0]!.reason).toContain("conflict");
   });
 
+  test("a symbol-disjoint comparison does not erase a measured text conflict in the report", () => {
+    const overlap = computeOverlap([], two, { merges: merges(conflicted) });
+    const conflicts = overlap.conflicts.map((edge) => ({
+      ...edge, symbolLevel: { level: "symbol-disjoint", files: [] } as const,
+    }));
+    const report = renderOverlap({ ...overlap, conflicts });
+    expect(report).toContain("the edge separates waves");
+    expect(report).toContain("disjoint symbols in 1 shared-file comparison");
+    expect(report).not.toContain("does not separate waves");
+  });
+
   test("without merge results every edge says the merge was not run, and the waves are as before", () => {
     const o = computeOverlap([], two);
     expect(o.conflicts[0]!.merge).toMatchObject({ result: "unavailable", code: "merge.not_run" });

@@ -19,7 +19,9 @@ import { graftCli, resolveGraft } from "./adapters/graft.ts";
 import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index.ts";
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
-import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
+import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
+import type { MergePair } from "./ports/merge-batch.ts";
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
@@ -485,15 +487,23 @@ async function crossPullRequest(
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the overlap result is unaffected" });
   }
-  const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>
-    !isSide(a) ? a : !isSide(b) ? b : runner.merge(a, b);
-  const edges = new Map<string, MergeResult>();
-  for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), sideOf(c.b)));
-  const overlapping = new Map<number, MergeResult>();
-  for (const o of fileLevel.overlapping) {
-    overlapping.set(o.number, mine === null ? notRun("this change's head is not a commit") : await mergeOf(mine, sideOf(o.number)));
-  }
-  const base = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : await runner.merge({ commit: mergeOpts.baseTip }, mine);
+  const pairs: MergePair[] = [];
+  const queue = (a: Side | MergeResult, b: Side | MergeResult): number | MergeResult => {
+    if (!isSide(a)) return a;
+    if (!isSide(b)) return b;
+    return pairs.push({ a, b }) - 1;
+  };
+  const edgeWork = fileLevel.conflicts.map((c) => [edgeKey(c.a, c.b), queue(sideOf(c.a), sideOf(c.b))] as const);
+  const overlappingWork = fileLevel.overlapping.map((o) => [o.number,
+    mine === null ? notRun("this change's head is not a commit") : queue(mine, sideOf(o.number)),
+  ] as const);
+  const baseWork = mine === null || mergeOpts.baseTip === null ? notRun("this change has no head and base commit to merge") : queue({ commit: mergeOpts.baseTip }, mine);
+  const answers = await runner.mergeMany(pairs);
+  const answer = (request: number | MergeResult): MergeResult => typeof request === "number"
+    ? answers[request] ?? notRun("missing merge result") : request;
+  const edges = new Map(edgeWork.map(([key, request]) => [key, answer(request)]));
+  const overlapping = new Map(overlappingWork.map(([number, request]) => [number, answer(request)]));
+  const base = answer(baseWork);
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
   const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
@@ -501,7 +511,7 @@ async function crossPullRequest(
   const counted2 = (r: string) => [...edges.values()].filter((m) => m.result === r).length;
   out.step(
     `merge results of ${edges.size} edge${edges.size === 1 ? "" : "s"}: ${counted2("clean")} clean, ${counted2("conflicted")} conflicted, ${counted2("unavailable")} unavailable; this change against its base: ${base.result}`,
-    `git merge-tree --write-tree on each pair of heads and on this change's head and its base's tip; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} merges, each stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
+    `git merge-tree --write-tree --stdin on pairs of heads, grouped by merge base; ${merges.analysis.mergesRun} of at most ${merges.analysis.mergeBudget} pair attempts, each batch stopped after ${merges.analysis.mergeTimeoutMs} ms; ${mergeOpts.fetch ? `${merges.analysis.fetched} missing head${merges.analysis.fetched === 1 ? "" : "s"} fetched into footprint's scratch repository (at most ${merges.analysis.fetchBudget}), never the clone` : "--no-fetch: a head not in the clone is reported unavailable"}; a conflicted edge separates waves and a clean one does not`,
   );
   const counted = (lv: string) => overlap.conflicts.filter((c) => c.symbolLevel.level === lv).length;
   if (symbols !== undefined) out.step(

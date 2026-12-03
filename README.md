@@ -37,6 +37,9 @@ _Table 1. Three ways to run footprint. All three take the same arguments; footpr
 - **macOS:** never type a bare `footprint`. `/usr/bin/footprint` is an unrelated Apple memory tool that comes first on `PATH`.
 - **Agents:** the skill in [`skills/footprint/SKILL.md`](skills/footprint/SKILL.md) covers the whole pull-request workflow, from the run to the posted comment.
 
+- **Merge evidence:** overlap comparisons use the isolated merge sessions in `@git-stunts/plumbing`
+  4.0.0-rc.1 and require Git 2.43 or later. An older Git leaves that evidence unavailable.
+
 ## What it reports
 
 One run writes the core JSON Lines results and any applicable additional results, each with its own schema. `--human` puts the same evidence into a Markdown report in reading order.
