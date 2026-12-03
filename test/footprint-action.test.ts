@@ -7,8 +7,13 @@ import { parse } from "yaml";
 
 setDefaultTimeout(0);
 
-const file = join(import.meta.dir, "../.github/workflows/footprint.yml");
+const file = join(import.meta.dir, "../.github/workflows/footprint-managed.yml");
 const attempt = join(import.meta.dir, "../.github/workflows/footprint-attempt.yml");
+
+test("managed publication has its own workflow identity for retiring legacy reruns", () => {
+  expect(existsSync(join(import.meta.dir, "../.github/workflows/footprint.yml"))).toBe(false);
+  expect(existsSync(file)).toBe(true);
+});
 
 test("PR updates use a read-only report job and a serialized publisher", () => {
   expect(existsSync(file)).toBe(true);

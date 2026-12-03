@@ -39,7 +39,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: flyingrobots/footprint/.github/workflows/footprint.yml@FOOTPRINT_COMMIT
+    uses: flyingrobots/footprint/.github/workflows/footprint-managed.yml@FOOTPRINT_COMMIT
     with:
       tool-ref: FOOTPRINT_COMMIT
 ```
@@ -55,3 +55,20 @@ Changelog row with the evaluated SHA. A notice shows both commits when the saved
 evaluation carries its identity. The publisher retains an existing evaluation of
 the live head and links the superseded artifact in its Changelog. A publisher-only
 retry retrieves the artifact named by the evaluation job.
+
+## Upgrade a workflow installed before managed freshness
+
+GitHub reruns keep the commit and workflow from the original event. A legacy
+publisher may therefore write an older evaluation of the same head after a managed
+publisher has already posted. Give the managed publisher a new workflow file and
+disable the legacy workflow by ID in the repository where it ran. For Footprint
+itself, the legacy file is `.github/workflows/footprint.yml`. Drain any queued or
+running legacy jobs before starting managed publication. For an installation that
+uses a reusable workflow, apply this procedure to the consumer’s top-level workflow.
+
+Keep the same per-pull-request concurrency group and Actions bot identity so the
+managed publisher can adopt the existing comment. GitHub keeps disabled runs in
+history and prevents their reruns. Leave the legacy workflow disabled while its
+runs are eligible for rerun. See
+[Disabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)
+and [Re-running workflows and jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).

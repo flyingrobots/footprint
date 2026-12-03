@@ -10,7 +10,7 @@ const workflows = join(import.meta.dir, "../.github/workflows");
 const read = (name: string) => parse(readFileSync(join(workflows, name), "utf8"));
 
 test("one serialized workflow performs a bounded refresh using the observed head", () => {
-  const workflow = read("footprint.yml");
+  const workflow = read("footprint-managed.yml");
   expect(workflow.concurrency.group).toContain("github.event.pull_request.number");
   expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
   expect(workflow.concurrency.queue).toBe("max");
