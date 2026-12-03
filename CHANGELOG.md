@@ -37,6 +37,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   when intersecting pull requests were open. Overlap 2.9.0 preserves the times and the
   evaluation boundary behind the chart.
 
+- **Test and non-test matches per export** (flyingrobots/footprint#81). Blast radius 1.7.0
+  splits each scanned export’s lexical matching lines by file classification.
+
 - **Added exports with no other non-test mentions** (flyingrobots/footprint#173).
   Blast radius 1.6.0 reports whole-word matching lines outside the declaring file,
   with test and non-test counts and scan availability.
