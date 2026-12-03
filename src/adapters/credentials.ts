@@ -41,13 +41,14 @@ export function credentialBoundary() {
   function distinctRedactor(scope: string): (text: string) => string {
     const values = [...captured].filter((value) => scope.includes(value)).sort((a, b) => b.length - a.length);
     if (values.length === 0) return (text) => text;
-    let prefix = "credential-withheld-";
+    // Delimiters preserve adjacent digits and keep generated labels visibly separate from source text.
+    const labelFor = (prefix: string, index: number) => `${prefix}${index + 1}!`;
+    let prefix = "!withheld-";
     let suffix = 0;
-    while (scope.includes(prefix) || values.some((value) => prefix.includes(value))) {
-      prefix = `hidden-${++suffix}-`;
+    while (scope.includes(prefix) || values.some((_value, index) => redactText(labelFor(prefix, index)) !== labelFor(prefix, index))) {
+      prefix = `!hidden${++suffix}-`;
     }
-    // The closing delimiter keeps a replacement distinguishable from a literal digit beside it.
-    const labels = new Map(values.map((value, index) => [value, `${prefix}${index + 1}-end`]));
+    const labels = new Map(values.map((value, index) => [value, labelFor(prefix, index)]));
     const matches = new RegExp(values.map((value) => RegExp.escape(value)).join("|"), "g");
     return (text) => text.replace(matches, (value) => labels.get(value) ?? value);
   }

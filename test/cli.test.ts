@@ -2194,7 +2194,7 @@ describe("attributable CI test results", () => {
     git("-c", "user.name=Test Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "CI redaction fixture");
     const head = pin("HEAD");
     git("branch", alias, head);
-    const caseNames = [...names.map((name) => "case " + name), "case credential-withheld-1"];
+    const caseNames = [...names.map((name) => "case " + name), "case !withheld-1!"];
     const check = (id: number, sha: string, outcome: string) => ({
       id, app: { id: 42 }, head_sha: sha, status: "completed",
       output: { summary: JSON.stringify({
