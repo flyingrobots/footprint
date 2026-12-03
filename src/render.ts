@@ -16,6 +16,7 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import type { MoveEvidence } from "./moved-blocks.ts";
 import type { PullContacts } from "./pull-contacts.ts";
 import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
@@ -68,7 +69,7 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
   return { headline, flags };
 }
 
-function table(c: Composition): string {
+function table(c: Composition, moves?: MoveEvidence): string {
   const head = "| Kind | Files | +/- | Share |\n| --- | ---: | ---: | ---: |";
   const rows = c.byCategory.map(
     (r) => `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |`,
@@ -77,7 +78,10 @@ function table(c: Composition): string {
   // has 0% of nothing, not 100%.
   const totalShare = c.added + c.removed === 0 ? 0 : 100;
   const total = `| **total** | **${c.files}** | **+${c.added}/-${c.removed}** | **${totalShare}%** |`;
-  return [head, ...rows, total].join("\n");
+  const movedRow = moves === undefined || moves.added + moves.removed === 0 ? "" :
+    "| Matched moved blocks" + (moves.status === "partial" ? " in measured paths" : "") + " (within total) | " +
+    moves.files.length + " | +" + moves.added + "/-" + moves.removed + " | — |";
+  return [head, ...rows, total, movedRow].filter(Boolean).join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -150,6 +154,7 @@ export function compositionSections(
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
   placements?: WherePlacements,
+  moves?: MoveEvidence,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -164,7 +169,7 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, moves), available).text,
     available,
     "the composition and structural evidence",
     true,
@@ -184,6 +189,7 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
+  moves?: MoveEvidence,
 ): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
@@ -214,7 +220,18 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
-  evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
+  const moveSource = moves !== undefined && moves.added + moves.removed > 0
+    ? " The moved-block subset matches exact text in Git’s zero-context hunks." : "";
+  evidence.push(table(c, moves), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier." + moveSource));
+  if (moves !== undefined && moves.added > 0) {
+    const sourcePaths = [...new Set(moves.files.flatMap(({ sources }) => sources))].sort();
+    const shown = sourcePaths.filter((path) => path.length <= 100).slice(0, 3);
+    const sources = shown.length === 0 ? "" : " from " + shown.map(codeSpan).join(", ");
+    const more = sourcePaths.length > shown.length ? " The composition result lists the remaining sources." : "";
+    evidence.push(moves.added + " of " + c.added + " added lines match moved blocks" + sources + "." + more);
+  }
+  if (moves?.status === "partial") evidence.push("Moved-block evidence is partial. See the composition result for unmeasured paths.");
+  if (moves?.status === "unavailable") evidence.push("Moved-block evidence is unavailable. " + evidenceText(moves.reason?.reason ?? ""));
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),

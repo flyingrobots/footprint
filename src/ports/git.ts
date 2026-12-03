@@ -98,7 +98,7 @@ export interface PathHistoryEntry {
 
 export interface TargetGitPort extends Pick<HunkGitPort, "diffHunks"> {
   /** A regular file as byte-preserving text for line comparison, or null for an absent path. */
-  readComparableFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  readComparableFile(commit: CommitId, path: string, maxBytes?: number): Promise<string | null | Failure>;
   /** At most limit first-parent path changes, most recent first. */
   recentPathHistory(commit: CommitId, file: FileChange, limit: number): Promise<readonly PathHistoryEntry[] | Failure>;
 }
