@@ -66,8 +66,9 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
 } else if (args[0] === "repo" && args[1] === "view") {
   if (state.repository === undefined) fail("no git remotes found");
   out(state.repository);
-} else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint.includes("/compare/") || endpoint.includes("/contents/") || endpoint.includes("/commits/"))) {
-  const hit = state.api[endpoint];
+} else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint === "graphql" || endpoint.includes("/compare/") || endpoint.includes("/contents/") || endpoint.includes("/commits/"))) {
+  const key = endpoint === "graphql" ? args.find((arg) => arg.startsWith("number="))?.replace("number=", "graphql:") : endpoint;
+  const hit = key === undefined ? undefined : state.api[key];
   if (hit === undefined) fail("gh: Not Found (HTTP 404)");
   if (hit!.sleep !== undefined) await Bun.sleep(hit!.sleep);
   if (hit!.err !== undefined) process.stderr.write(`${hit!.err}\n`);

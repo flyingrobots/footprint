@@ -31,7 +31,7 @@ for (const s of SCHEMAS) byPair.set(`${s.id}@${s.version}`, ajv.compile(s.schema
 byPair.set("footprint.composition@1.5.0", ajv.compile(COMPOSITION));
 byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.5.0", ajv.compile(BLAST_RADIUS));
-byPair.set("footprint.overlap@2.7.0", ajv.compile(OVERLAP));
+byPair.set("footprint.overlap@2.8.0", ajv.compile(OVERLAP));
 
 // No test here depends on the network or on this repository having open pull requests: every run
 // below gets a PATH holding nothing but the `git` the CLI needs, so `gh` is absent and the overlap
@@ -879,7 +879,7 @@ describe("the CLI speaks the Parley output protocol", () => {
         base: { ref: branch, repo: { full_name: "example/project" } } };
     }
 
-    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean } = {}) {
+    async function measure(options: { target?: string; rateLimited?: boolean; secondListRate?: boolean; repoRate?: boolean; missingIntegration?: boolean; moveCheckout?: boolean; ordinaryRate?: boolean; roles?: boolean } = {}) {
       const repo = options.moveCheckout ? mergedHistory() : history ??= mergedHistory();
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "merged-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
@@ -905,6 +905,26 @@ describe("the CLI speaks the Parley output protocol", () => {
             { out: JSON.stringify([association(options.missingIntegration ? null : repo.squash, 43)]) },
           [endpoint(repo.direct)]: { out: "[]" },
           [endpoint(repo.crowded)]: { out: JSON.stringify([association(repo.crowded, 44, "crowded")]) },
+          ...(options.roles ? {
+            "graphql:41": {
+              err: "gh: reviewer metadata unavailable",
+              code: 1,
+              out: JSON.stringify({
+                errors: [{ path: ["repository", "pullRequest", "reviewRequests"], message: "unavailable" }],
+                data: { repository: { pullRequest: {
+                  bodyHTML: "", author: { login: "historical-author" }, reviewRequests: null, closingIssuesReferences: null,
+                } } },
+              }),
+            },
+            "graphql:43": { out: JSON.stringify({ data: { repository: { pullRequest: {
+              bodyHTML: "", author: null,
+              reviewRequests: {
+                nodes: [{ requestedReviewer: { __typename: "EnterpriseTeam", combinedSlug: "enterprise/core" } }],
+                pageInfo: { hasNextPage: false },
+              },
+              closingIssuesReferences: { nodes: [], pageInfo: { hasNextPage: false } },
+            } } } }) },
+          } : {}),
         },
       }));
       const run = await cli([`${repo.base}..${repo.head}`, "--target", options.target ?? "main", "--no-fetch"], repo.dir, { PATH: tools, FAKE_GH_STATE: state });
@@ -927,6 +947,18 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(markdown).toContain("#43");
       expect(markdown).toContain("#41");
       expect(markdown).not.toContain("#42");
+    });
+
+    test("retains measured pull roles when another metadata field is unavailable", async () => {
+      const { record, markdown } = await measure({ roles: true });
+      expect(record?.pull_contacts).toMatchObject({
+        pull_requests: [
+          { number: 41, relations: ["merged"], author: "historical-author", requested_reviewers: null },
+          { number: 43, relations: ["merged"], author: null, requested_reviewers: [{ kind: "team", name: "enterprise/core" }] },
+        ],
+      });
+      expect(markdown).toContain("`historical-author` | Unavailable");
+      expect(markdown).toContain("Unavailable | `enterprise/core` (team)");
     });
 
     test("states a rate limit and makes no further commit lookups", async () => {
@@ -1676,7 +1708,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(r.status).toBe(0);
     const out = validateAll(r.stdout, "stdout");
     const results = out.filter((o) => o.event === "result");
-    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.7.0"]);
+    expect(results.map((o) => `${o._schema.id}@${o._schema.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.8.0"]);
     const landing = results[1] as Line & {
       before_merge: { unguarded: boolean; guards: unknown[]; unguarded_because: string; items: unknown[] };
       after_merge: { read: { file: string; present: boolean }[]; steps: unknown[]; declared: boolean; nothing_to_do: boolean; statement: string };
@@ -1707,7 +1739,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.7.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.5.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.8.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -1720,7 +1752,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     expect(out.filter((o) => o.event === "result").map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
     const overlap = out.filter((o) => o.event === "result")[3] as Line & { overlap: { available: boolean; code: string; reason: string; summary: string }; digest: string };
-    expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.7.0" });
+    expect(overlap._schema).toEqual({ id: "footprint.overlap", version: "2.8.0" });
     expect(overlap.overlap.available).toBe(false);
     expect(overlap.overlap.code).toBe("gh.not_found");
     expect(overlap.overlap.reason).toContain("gh");

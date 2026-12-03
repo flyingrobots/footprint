@@ -485,4 +485,9 @@ links and highlights the evaluated pull request. Pull request numbers label the 
 A separate figure can show proposed conflict-wave groups when a stack graph is present.
 The wave groups carry no required order. A listing with no verified order leaves out the graph.
 
-The JSON Lines result is `footprint.overlap` 2.7.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-270).
+The pull request roles fold lists PR authors, requested reviewers and declared owners of
+shared files for overlapping, stacked and recently merged pull requests. Authors and review
+requests come from GitHub. Declared owners come from CODEOWNERS at the pinned comparison
+base. Team names are labeled and GitHub mentions are suppressed.
+
+The JSON Lines result is `footprint.overlap` 2.8.0. `--human` shows its summary in **Intersecting work**. The folds hold shared paths, the symbol and text-merge comparisons, and any proposed waves. A report with no shared paths for the evaluated change labels waves for other PRs separately. Bounded lists state how many entries they leave out. [Output reference](../output/README.md#footprintoverlap-280).

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.7.0",
-  "title": "footprint.overlap 2.7.0",
+  "$id": "https://flyingrobots.dev/footprint/schemas/footprint.overlap/2.8.0",
+  "title": "footprint.overlap 2.8.0",
   "description": "The fourth result of a footprint run: which open pull requests touch a file this change touches, the conflict graph between the open pull requests, a proposed merge order as waves, and the open pull requests above and below this one, and merged pull requests sharing paths on the target. Open overlap comes from gh pr list --json and gh pr diff --name-only; each shared file of a pair is also compared at the symbol level, from git diff -U0 and graft read outline's jump table at each side's merge base and head (flyingrobots/footprint#33). When gh cannot answer, available is false and the reason is stated rather than the section being omitted.",
   "type": "object",
   "required": [
@@ -645,6 +645,171 @@
         }
       }
     },
+    "pull_contacts": {
+      "type": "object",
+      "required": [
+        "ownership",
+        "pull_requests"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ownership": {
+          "type": "object",
+          "required": [
+            "status",
+            "base_commit"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "status": {
+              "enum": [
+                "available",
+                "missing",
+                "unavailable"
+              ]
+            },
+            "base_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1
+            },
+            "reason": {
+              "type": "object",
+              "required": [
+                "code",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "pull_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "relations",
+              "author",
+              "requested_reviewers",
+              "reviewers_truncated",
+              "declared_owners"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "number": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "relations": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "overlapping",
+                    "stacked",
+                    "merged"
+                  ]
+                }
+              },
+              "author": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "requested_reviewers": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "kind",
+                    "name"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "enum": [
+                        "account",
+                        "team"
+                      ]
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              },
+              "reviewers_truncated": {
+                "type": "boolean"
+              },
+              "declared_owners": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "path",
+                    "owners"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "owners": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "unavailable": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "digest": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
@@ -662,7 +827,7 @@
           "const": "footprint.overlap"
         },
         "version": {
-          "const": "2.7.0"
+          "const": "2.8.0"
         }
       }
     }
