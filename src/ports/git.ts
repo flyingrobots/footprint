@@ -59,6 +59,14 @@ export interface GitPort {
   limits(): Promise<{ readonly shallow: boolean; readonly partial: boolean }>;
 }
 
+export type NumstatEvidence =
+  | { readonly changes: readonly FileChange[]; readonly ambiguous: ReadonlySet<string> }
+  | { readonly exitCode: number; readonly detail: string };
+
+export interface NumstatGitPort {
+  numstat(range: string, ignoreWhitespace: boolean): Promise<NumstatEvidence>;
+}
+
 /** Git reads needed to pin a range and identify its pull request branch. */
 export type GitIdentityPort = Pick<GitPort, "resolve" | "symbolicRef" | "branchTracking" | "trackingBranch" | "remotes">;
 
@@ -98,7 +106,7 @@ export interface PathHistoryEntry {
 
 export interface TargetGitPort extends Pick<HunkGitPort, "diffHunks"> {
   /** A regular file as byte-preserving text for line comparison, or null for an absent path. */
-  readComparableFile(commit: CommitId, path: string): Promise<string | null | Failure>;
+  readComparableFile(commit: CommitId, path: string, maxBytes?: number): Promise<string | null | Failure>;
   /** At most limit first-parent path changes, most recent first. */
   recentPathHistory(commit: CommitId, file: FileChange, limit: number): Promise<readonly PathHistoryEntry[] | Failure>;
 }

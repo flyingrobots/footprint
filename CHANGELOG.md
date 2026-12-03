@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
+  shows the difference from a second Git numstat run for each comparable file.
+
+- **Unchanged moved blocks** (flyingrobots/footprint#165). Composition 1.6.0 reports
+  matched additions, removals and source paths within the existing diff totals.
+
 - **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
   reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
 
@@ -109,6 +115,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   SHA-256 repositories merge. **`--no-fetch`** turns the fetch off: such an edge is
   `unavailable` with the `git fetch` to run, and the symbol level falls back to the GitHub API as
   before.
+
+- **Verified stack order graph** (flyingrobots/footprint#149). The human report highlights
+  the evaluated pull request in the stack and shows any proposed conflict waves separately.
 
 ### Fixed
 

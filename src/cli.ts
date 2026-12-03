@@ -5,7 +5,9 @@ import { readConfigurationEvidence } from "./configuration-evidence.ts";
 import { readWorkspaces } from "./adapters/workspaces.ts";
 import { readPullTimeline } from "./pull-timeline.ts";
 import { $ } from "bun";
-import { compose, parseNumstat } from "./footprint.ts";
+import { compose } from "./footprint.ts";
+import { compareWhitespace } from "./whitespace.ts";
+import { gitNumstat } from "./adapters/git/numstat.ts";
 import { blastRadius, compositionSections, gutCheck, renderConfigurationEvidence, renderLanding, renderOverlap } from "./render.ts";
 import { structuralReview } from "./graft.ts";
 import { graftCli, resolveGraft } from "./adapters/graft.ts";
@@ -15,7 +17,8 @@ import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from ".
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
-import { ambiguousNumstatPaths, committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
+import { collectMovedBlocks } from "./moved-blocks.ts";
+import { committedTextFiles, gitHunks } from "./adapters/git/hunks.ts";
 import { configDocuments } from "./adapters/config-documents.ts";
 import { configHunkPlacements, hasDependencyBump } from "./config-hunks.ts";
 import { markdownHunkPlacements } from "./markdown-hunks.ts";
@@ -165,12 +168,17 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // and the clone's .git/info/attributes, still apply, and with them diff.<driver>.binary for a
   // driver they name; so does core.useReplaceRefs. -z gives each path verbatim, a rename under its
   // new path.
-  const diff = await $`git -c core.attributesFile=/dev/null -c core.bigFileThreshold=512m diff --numstat -z -M -l1000 --diff-algorithm=myers --no-relative --no-ext-diff --no-textconv --ignore-submodules=none ${pinned}`.quiet().nothrow();
-  if (diff.exitCode !== 0) {
-    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${diff.exitCode}: ${diff.stderr.toString().trim() || "(no message)"}`, remedy: "pass a range git can resolve", remedyTarget: range });
+  const numstat = gitNumstat(ctx.cwd);
+  const diff = await numstat.numstat(pinned, false);
+  if ("exitCode" in diff) {
+    out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${diff.exitCode}: ${diff.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
     return;
   }
-  const changes = parseNumstat(diff.text());
+  const { changes, ambiguous } = diff;
+  const whitespaceDiff = await numstat.numstat(pinned, true);
+  const whitespace = "exitCode" in whitespaceDiff
+    ? compareWhitespace(changes, null, ambiguous, "Git could not read numstat with whitespace and blank lines ignored.")
+    : compareWhitespace(changes, whitespaceDiff.changes, new Set([...ambiguous, ...whitespaceDiff.ambiguous]));
   const head = headId ?? ends.head;
   const baseRef = await rangeBase(ctx.cwd, pinned);
 
@@ -201,7 +209,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
   const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
-  const ambiguous = ambiguousNumstatPaths(diff.stdout);
+  const moves = await collectMovedBlocks(changes, hunkRange, hunkGit, ambiguous);
   const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
   const configurationBudget = configuration === undefined ? 0 : 2048;
   const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
@@ -213,8 +221,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     source: hunkPlacements,
     markdown: markdownPlacements,
     config: configPlacements,
-  });
-  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, files: changes, sections });
+  }, whitespace, moves);
+  out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
   // before the merge, and the steps to take after, read from the repository rather than invented.

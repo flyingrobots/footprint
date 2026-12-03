@@ -6,6 +6,7 @@ import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
 import type { ConfigurationEvidence } from "./configuration-evidence.ts";
 import { classify } from "./classify.ts";
+import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
@@ -17,9 +18,11 @@ import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
+import type { MoveEvidence } from "./moved-blocks.ts";
 import type { PullContacts } from "./pull-contacts.ts";
 import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
+import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
@@ -69,16 +72,34 @@ export function gutCheck(c: Composition, largeFileCount = 40, dependencyBump = f
   return { headline, flags };
 }
 
-function table(c: Composition): string {
-  const head = "| Kind | Files | +/- | Share |\n| --- | ---: | ---: | ---: |";
-  const rows = c.byCategory.map(
-    (r) => `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |`,
-  );
-  // Computed like each row's share (flyingrobots/footprint#67): a change with no changed lines
-  // has 0% of nothing, not 100%.
+function table(c: Composition, whitespace?: WhitespaceEvidence, moves?: MoveEvidence): string {
+  const head = "| Kind | Files | +/- | Share |" + (whitespace === undefined ? "" : " Whitespace-only +/- |") +
+    "\n| --- | ---: | ---: | ---: |" + (whitespace === undefined ? "" : " ---: |");
+  const measured = new Map<string, { added: number; removed: number; unavailable: boolean; known: boolean }>();
+  for (const file of whitespace?.files ?? []) {
+    const kind = classify(file.path);
+    const count = measured.get(kind) ?? { added: 0, removed: 0, unavailable: false, known: false };
+    if (file.status === "measured") {
+      count.added += file.added;
+      count.removed += file.removed;
+      count.known = true;
+    }
+    if (file.status === "unavailable") count.unavailable = true;
+    measured.set(kind, count);
+  }
+  const rows = c.byCategory.map((r) => {
+    const count = measured.get(r.category);
+    const cell = count?.known === true ? "+" + count.added + "/-" + count.removed + (count.unavailable ? " (partial)" : "") : "—";
+    return `| ${r.category} | ${r.files} | +${r.added}/-${r.removed} | ${r.share}% |` + (whitespace === undefined ? "" : " " + cell + " |");
+  });
   const totalShare = c.added + c.removed === 0 ? 0 : 100;
   const total = `| **total** | **${c.files}** | **+${c.added}/-${c.removed}** | **${totalShare}%** |`;
-  return [head, ...rows, total].join("\n");
+  const whitespaceTotal = whitespace === undefined ? "" : whitespace.status === "unavailable" ? " — |" :
+    " **+" + whitespace.added + "/-" + whitespace.removed + "**" + (whitespace.status === "partial" ? " (partial)" : "") + " |";
+  const movedRow = moves === undefined || moves.added + moves.removed === 0 ? "" :
+    "| Matched moved blocks" + (moves.status === "partial" ? " in measured paths" : "") + " (within total) | " +
+    moves.files.length + " | +" + moves.added + "/-" + moves.removed + " | — |" + (whitespace === undefined ? "" : " — |");
+  return [head, ...rows, total + whitespaceTotal, movedRow].filter(Boolean).join("\n");
 }
 
 function details(summary: string, body: string): string {
@@ -151,6 +172,8 @@ export function compositionSections(
   gut: GutCheck = gutCheck(c),
   containment?: TargetContainment,
   placements?: WherePlacements,
+  whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -165,7 +188,7 @@ export function compositionSections(
   );
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
-    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting), available).text,
+    shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,
     available,
     "the composition and structural evidence",
     true,
@@ -185,6 +208,8 @@ function compositionEvidence(
   c: Composition,
   review: StructuralReview | null | undefined,
   formattingLimit: number,
+  whitespace?: WhitespaceEvidence,
+  moves?: MoveEvidence,
 ): Rendered<"formatting"> {
   const evidence: string[] = [];
   let formattingSize = 0;
@@ -215,7 +240,23 @@ function compositionEvidence(
     : c.files === 0
       ? "Git measured an empty diff. Structural analysis was unnecessary."
       : "Git measured the line counts. Structural analysis unavailable.";
-  evidence.push(table(c), caption("Table", "Changed lines and files by kind.", "`git diff --numstat` and Footprint’s file classifier."));
+  const moveSource = moves !== undefined && moves.added + moves.removed > 0
+    ? " The moved-block subset matches exact text in Git’s zero-context hunks." : "";
+  const method = "`git diff --numstat` and Footprint’s file classifier." + (whitespace === undefined ? "" :
+    " The whitespace column subtracts a second numstat run with `-w --ignore-blank-lines`.");
+  evidence.push(table(c, whitespace, moves), caption("Table", "Changed lines and files by kind.", method + moveSource));
+  if (whitespace?.status === "partial") evidence.push("The whitespace comparison is partial. The composition result lists the incomparable paths and reasons.");
+  if (whitespace?.status === "unavailable") evidence.push("The whitespace comparison was unavailable. " + evidenceText(whitespace.reason ?? "See the composition result for the reasons."));
+
+  if (moves !== undefined && moves.added > 0) {
+    const sourcePaths = [...new Set(moves.files.flatMap(({ sources }) => sources))].sort();
+    const shown = sourcePaths.filter((path) => path.length <= 100).slice(0, 3);
+    const sources = shown.length === 0 ? "" : " from " + shown.map(codeSpan).join(", ");
+    const more = sourcePaths.length > shown.length ? " The composition result lists the remaining sources." : "";
+    evidence.push(moves.added + " of " + c.added + " added lines match moved blocks" + sources + "." + more);
+  }
+  if (moves?.status === "partial") evidence.push("Moved-block evidence is partial. See the composition result for unmeasured paths.");
+  if (moves?.status === "unavailable") evidence.push("Moved-block evidence is unavailable. " + evidenceText(moves.reason?.reason ?? ""));
   return {
     text: section("Evidence", opening,
       details("See composition and structural evidence", evidence.join("\n\n"))),
@@ -1157,6 +1198,62 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   return lines;
 }
 
+function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
+  const { self, stack } = o;
+  if (self === null || stack === null || stack.cycleAt !== null || limit === 0) return "";
+  const stackLimit = Math.min(limit, 6);
+  const below = stack.below.slice(0, stackLimit).reverse();
+  const shown = new Set([...below, self]);
+  const stackGraph = ["gitGraph", '    commit id:"Stack base"'];
+  for (const number of [...below, self]) {
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"' + (number === self ? " type:HIGHLIGHT" : ""));
+  }
+  let current = self;
+  for (const { number, parent } of stack.above.slice(0, stackLimit)) {
+    if (shown.has(number) || !shown.has(parent)) continue;
+    if (parent !== current) stackGraph.push("    checkout pr-" + parent);
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"');
+    shown.add(number);
+    current = number;
+  }
+  if (shown.size < 2) return "";
+  const graph = (root: string, lines: readonly string[]) =>
+    "```mermaid\n---\nconfig:\n  gitGraph:\n    mainBranchName: " + root + "\n---\n" + lines.join("\n") + "\n```";
+  const notes = [
+    graph("stack-base", stackGraph),
+    "The highlighted node is the evaluated pull request. The stack-base node is schematic. Each PR branch follows its verified stack parent.",
+    caption("Figure", "Verified pull request stack order.", "Confirmed head and base branch matches from the second GitHub pull request listing."),
+  ];
+  const omitted = stack.below.length + stack.above.length + 1 - shown.size;
+  if (omitted > 0) notes.push("Additional confirmed stack links are in the overlap result.");
+
+  const conflicts = new Set(o.conflicts.filter(({ symbolLevel, merge }) => separatesWaves(symbolLevel, merge)).flatMap(({ a, b }) => [a, b]));
+  const proposed = o.waves.flatMap(({ wave, pullRequests }) => pullRequests.filter((number) => conflicts.has(number)).map((number) => ({ wave, number })));
+  const waveLimit = Math.min(limit, 8);
+  const representatives = new Map<number, number>();
+  for (const { wave, number } of proposed) {
+    if (!representatives.has(wave)) representatives.set(wave, number);
+  }
+  const selected = new Set([...representatives.values()].slice(0, waveLimit));
+  for (const { number } of proposed) {
+    if (selected.size >= waveLimit) break;
+    selected.add(number);
+  }
+  const waveRows = proposed.filter(({ number }) => selected.has(number));
+  if (representatives.size > 1 && waveRows.length > 1) {
+    const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
+    for (const { number, wave } of waveRows) {
+      wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
+    }
+    notes.push(graph("wave-proposal", wavesGraph), "Wave labels are a proposal. The shared root is schematic.",
+      caption("Figure", "Proposed conflict waves.", "The greedy first-fit wave calculation and the recorded file, symbol and text-merge comparisons."));
+    if (waveRows.length < proposed.length) notes.push("Additional proposed wave entries are in the overlap result.");
+  } else if (representatives.size > 1) {
+    notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
+  }
+  return details("See how the stack is ordered", notes.join("\n\n"));
+}
+
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
@@ -1174,7 +1271,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
   const stackNote = cyclic ? "The cycle leaves stack order unresolved."
     : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
-    : unconfirmed ? "Stack order is unconfirmed." : "";
+    : unconfirmed ? "Stack order is unconfirmed."
+    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -1219,6 +1317,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);
+  const orderGraphs = mergeOrderGraphs(o, limit);
+  if (orderGraphs !== "") out.push(orderGraphs);
   const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
