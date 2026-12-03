@@ -15,6 +15,5 @@ export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, numb
   "src/cli.ts": { decode: 2, env: 2, host: 1, process: 2, record: 1, unknown: 1 }, // #104 and #105 (git, and the environment it starts from); decode: JSON.stringify quoting arguments in an error message; host, record, unknown: process.exit and the receipt-head hook at the composition root
   "src/comment.ts": { decode: 1 }, // JSON.stringify quoting the positional arguments in an error message
   "src/exports.ts": { process: 2 }, // #104 (the merge base)
-  "src/mergetree.ts": { clock: 1, env: 4, fs: 25, host: 2, process: 3, random: 2 }, // #105, #108
   "src/symbols.ts": { cast: 1, env: 1, process: 2, unknown: 1 }, // #104 (git), and isFailure(x: unknown), which can be typed over the domain union
 };

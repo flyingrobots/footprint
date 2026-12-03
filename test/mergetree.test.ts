@@ -10,6 +10,13 @@ import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { defaultCacheDir, fetchConfigEnv, fetchSourceFor, isPartialClone, mergeRunner, ownedScratch, pullSide, redactUrl, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "../src/revert-scenarios.ts";
+import { gitMergeBatches } from "../src/adapters/git/merge-batch.ts";
+import { gitHeadFetch, unlocated } from "../src/adapters/fetch/git.ts";
+import type { FetchPort } from "../src/ports/fetch.ts";
+import type { MergeResult } from "../src/merge.ts";
+import type { MergeBatchPort } from "../src/ports/merge-batch.ts";
+import { FakeFetch } from "./fakes/fetch.ts";
+import { FakeMergeBatches } from "./fakes/merge-batches.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -189,15 +196,52 @@ describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)",
     const executable = join(bin, "git");
     const calls = join(bin, "merge-calls");
     const real = Bun.which("git")!;
-    writeFileSync(executable, `#!/bin/sh\nfor arg in "$@"; do [ "$arg" = merge-tree ] && printf 'merge-tree\\n' >> "${calls}"; done\nexec "${real}" "$@"\n`);
+    writeFileSync(executable, `#!/bin/sh\ncase " $* " in *" merge-tree "*) printf '%s\\n' "$*" >> "${calls}";; esac\nexec "${real}" "$@"\n`);
     chmodSync(executable, 0o755);
     const runner = mergeRunner({ repo: clone, fetch: true, cacheDir: cache(), git: executable });
     const results = await runner.mergeMany([
       { a: pr(1), b: pr(2) }, { a: pr(3), b: pr(4) }, { a: pr(5), b: pr(6) },
     ]);
     expect(results).toEqual([{ result: "conflicted", paths: ["f.txt"] }, { result: "clean" }, { result: "clean" }]);
-    expect(readFileSync(calls, "utf8").trim().split("\n")).toEqual(["merge-tree"]);
+    const invocations = () => readFileSync(calls, "utf8").trim().split("\n");
+    expect(invocations()).toEqual([expect.stringContaining("--stdin")]);
+    expect(invocations()[0]).toContain(`--attr-source=${git(work, "rev-parse", "main")}`);
     expect(runner.analysis().mergesRun).toBe(3);
+    expect(await runner.mergeMany([{ a: pr(2), b: pr(1) }, { a: pr(2), b: pr(2) }]))
+      .toEqual([{ result: "conflicted", paths: ["f.txt"] }, { result: "clean" }]);
+    expect(invocations()).toHaveLength(2);
+    expect(invocations()[1]).toContain(`--attr-source=${pr(2).commit}`);
+    expect(runner.analysis().mergesRun).toBe(4);
+  });
+
+  test("the merge batch port preserves pair order and conflict paths", async () => {
+    const base = git(work, "rev-parse", "main");
+    const pairs = [{ a: pr(1), b: pr(2) }, { a: pr(3), b: pr(4) }];
+    const conflicted = { result: "conflicted", paths: ["f.txt"] } as const;
+    const clean = { result: "clean" } as const;
+    const real = gitMergeBatches(work, "git", 10_000, ENV);
+    const fake = new FakeMergeBatches(new Map<string, MergeResult>([
+      [`${base} ${head[1]} ${head[2]}`, conflicted],
+      [`${base} ${head[3]} ${head[4]}`, clean],
+    ]));
+    for (const port of [real, fake] satisfies readonly MergeBatchPort[]) {
+      expect(await port.compare(base, pairs)).toEqual([conflicted, clean]);
+    }
+  });
+
+  test("the fetch port caches a fetched head and names peers beyond its budget", async () => {
+    const remote = new Map([[1, pr(1).commit], [2, pr(2).commit]]);
+    const scratch = mkdtempSync(join(tmpdir(), "footprint-fetch-contract-"));
+    git(scratch, "init", "-q", "--bare");
+    const real = gitHeadFetch({ repo: clone, scratchDir: scratch, top: clone, git: "git", userEnv: unlocated(ENV), iso: ENV,
+      fetch: true, fetchFrom: `file://${origin}`, fetchBudget: 1, fetchTimeoutMs: 10_000, ready: async () => null, isSimulated: () => false });
+    const fake = new FakeFetch([], remote, 1, 10_000);
+    for (const port of [real, fake] satisfies readonly FetchPort[]) {
+      expect(await port.ensure(pr(1))).toBeNull();
+      expect(await port.ensure(pr(1))).toBeNull();
+      expect(await port.ensure(pr(2))).toMatchObject({ result: "unavailable", code: "git.head_missing" });
+      expect(port.analysis()).toEqual({ fetch: true, fetched: 1, fetchBudget: 1, fetchTimeoutMs: 10_000 });
+    }
   });
 
   test("two heads that change the same line conflict, with the path named", async () => {

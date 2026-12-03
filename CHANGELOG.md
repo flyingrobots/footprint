@@ -208,6 +208,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Changed
 
+- **Overlap merges share a Git process per merge base** (flyingrobots/footprint#105). Fetching and
+  merging sit behind separate ports. The pinned `@git-stunts/plumbing` release candidate runs
+  the ordinary pairs in isolated sessions on Git 2.43 or later. Revert checkpoint simulations
+  keep their explicit-base scratch merge. The JSON Lines schemas are unchanged.
+
 - **The human report follows reading order** (flyingrobots/footprint#124). It has one title, folded evidence, numbered tables, and a Changelog at the foot of the posted comment. The JSON Lines results keep their existing schemas and order.
 
 - **Output goes through an output port** (flyingrobots/footprint#109). `src/adapters/output.ts` is
