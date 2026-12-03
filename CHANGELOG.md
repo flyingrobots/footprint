@@ -30,6 +30,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 - **Persisted-format signals** (flyingrobots/footprint#172). A separate result reports changed
   hunks in schema and migration paths and lexical decoder candidates for changed types.
 
+- **Contract paths in landing evidence** (flyingrobots/footprint#89). Landing 1.1.0 names
+  changed paths that match documented schema, protocol, OpenAPI or environment conventions.
+
 - **New configuration names** (flyingrobots/footprint#169). The report shows literal environment
   reads and long flag definitions on added source lines, with lexical mention paths and visible scan limits.
 
