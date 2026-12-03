@@ -10,6 +10,7 @@
 // (flyingrobots/footprint#106); this module chooses what is compared and builds the result.
 
 import { $ } from "bun";
+import { classify } from "./classify.ts";
 import { SCAN_METHOD, scanCallSites, sitesFor, trackedFiles, type CallSiteScan } from "./callsites.ts";
 import {
   MITIGATION_RULE,
@@ -151,6 +152,12 @@ export function withCallSites(exports: Exports, scan: CallSiteScan, workspace?: 
 /** Every symbol the surface names, in the order the result lists them. */
 export function surfaceSymbols(surface: ExportSurface): readonly ExportedSymbol[] {
   return [...surface.added, ...surface.removed, ...surface.signatureChanged];
+}
+
+/** Partition the observed lexical rows by file classification, including declaring files. */
+export function callSiteCounts(sites: readonly AssignedCallSite[]): { test: number; nonTest: number } {
+  const test = sites.filter(({ file }) => classify(file) === "test").length;
+  return { test, nonTest: sites.length - test };
 }
 
 export function addedExportMentions(surface: ExportSurface) {

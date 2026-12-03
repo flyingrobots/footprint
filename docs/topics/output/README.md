@@ -151,7 +151,7 @@ read and how the guard rule is computed is [landing](../landing/README.md).
 
 The receipt copy also carries `markdown`. Under `--human` the plan appears in **Landing**, after **Where it changed**. The guard alert stays visible above the fold.
 
-### `footprint.blast_radius` 1.6.0
+### `footprint.blast_radius` 1.7.0
 
 When exports are added, `exports.added_export_mentions` carries the number of matching test and
 non-test lines for each added name outside its declaring file. Unreadable tracked files make
@@ -174,6 +174,7 @@ bound for the call-site scan is stated there too, under
 | `contributions` | Git history at the pinned merge base. Each file carries `file_author` and rows with a working-tree `line`, its `base_line`, and the last `contributor`. An unavailable history carries the reason. |
 | `exports.added`, `exports.removed`, `exports.signature_changed` | The symbols, each with `symbol` and `file`, plus `kind` and `signature` when graft reported them, and `previous_signature` on a signature change. Sorted by file then symbol, so the digest follows the surface rather than graft's ordering. |
 | `<symbol>.call_sites` | Where that symbol's name occurs as a whole word in the tracked, non-binary files of the working tree: one entry per line, ordered by file then line. Each carries `file`, `line`, the `system` containing it, its `mitigation` and the `mitigation_basis` that derived it. Empty means the scan found none — a symbol nothing references is listed, never dropped. Absent means no scan ran, which `call_site_scan.reason` states. |
+| `<symbol>.call_site_counts` | Observed matching lines split between files classified as `test` and all other scanned files. Contains `test` and `non_test`, including explicit zeros. Their sum equals the length of `call_sites`. Declaring files follow the same classifier. |
 | `exports.call_site_systems` | The grouping, with the rule named on it: `rule` is `workspace_package_or_path_prefix` when a package was resolved and `path_prefix` otherwise. `rule_detail` and `mitigation_rule` state the rules in words, `unassigned` is the literal `(unassigned)`, and `systems` lists each system with its `call_sites` count, ordered by name with the unassigned group last. The counts sum to `counts.call_sites`. Present exactly when the scan ran. |
 | `exports.call_site_systems.unavailable_workspace_manifests` | Paths and reasons for tracked workspace manifests the run could not use. The list is present when there was an unavailable manifest. |
 | `exports.call_site_scan` | How the call sites were found: `method` is always `identifier_scan`, with `files_scanned` and `files_skipped` (`binary`, `unreadable`). `available: false` carries a `reason` — `scan.not_run` or `scan.ls_files_failed` — and then no symbol carries `call_sites` at all. |
@@ -190,7 +191,7 @@ underscore in any script, over `git ls-files` — so they count the declaration 
 prose, and they miss dynamic dispatch and a re-export under another name. Both limits are printed
 under the list in the `--human` section. The receipt copy carries the `markdown` of this section.
 
-The blast-radius section of `--human` carries a `Call sites` column on the symbol table and, below
+The blast-radius section of `--human` carries an `Identifier matches` column split by file classification on the symbol table and, below
 it, one Markdown table per system — `| Symbol | Call site | Mitigation |` — in the same order as
 `call_site_systems.systems`. Inside a system it spells out up to twenty call sites per symbol and
 names the remainder in a sentence under the table, because the result line carries every one of
@@ -405,7 +406,7 @@ The `comment` command's errors and warnings are listed on [the pull-request comm
 `footprint --help` and `footprint --schema` are runs too: they bootstrap, write a receipt, emit
 `command` lines and the schemas footprint can emit, and close with `end`. `--help` describes the
 default command, `footprint`, and carries `footprint.composition` 1.7.0, `footprint.landing`
-1.1.0, `footprint.blast_radius` 1.6.0, `footprint.overlap` 2.9.0, `parley.error` 2.0.0 and
+1.1.0, `footprint.blast_radius` 1.7.0, `footprint.overlap` 2.9.0, `parley.error` 2.0.0 and
 `parley.startup.failed` 1.0.0, in that order. `footprint comment --help` describes the `comment`
 command and carries `footprint.comment` 1.0.0, `parley.error` 2.0.0 and `parley.startup.failed`
 1.0.0. `--schema` describes both commands and adds

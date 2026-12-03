@@ -2,7 +2,7 @@
 
 What a change does to the **export surface**: which exported symbols it added, which it removed,
 which kept their name but changed signature, and **where each of them is called from, grouped by the
-system that contains it**. One result line per run, `footprint.blast_radius` 1.6.0, emitted after
+system that contains it**. One result line per run, `footprint.blast_radius` 1.7.0, emitted after
 the landing plan.
 
 Composition answers how much changed. This answers what moved, which is the part a reviewer cannot
@@ -45,7 +45,9 @@ breaking by the first while the second reads it as minor; neither is footprint's
 | `signature_changed` | Exported at both ends under the same name, with a different signature; carries `previous_signature` when graft reported one |
 
 Each entry carries `symbol` and `file`, plus `kind` and `signature` when graft reported them, and
-its `call_sites`, each of which names the system containing it and carries that row's mitigation. A
+its `call_sites`, each of which names the system containing it and carries that row's mitigation.
+`call_site_counts` splits those same matching lines into test and non-test files, including
+matching lines in the declaring file. The two counts sum to the length of `call_sites`. A
 renamed export therefore appears twice: the old name under `removed`, the new one under `added`.
 Nothing in graft's answer says "renamed", and footprint does not infer it — a removal and an
 addition that happen to be a rename and a removal that is a deletion look the same from the
