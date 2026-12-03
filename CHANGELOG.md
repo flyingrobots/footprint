@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Open issues mentioning changed paths or symbols** (flyingrobots/footprint#146).
+  Overlap 2.7.0 records bounded GitHub Search evidence and verified literal mentions.
+
 - **Roles for intersecting pull requests** (flyingrobots/footprint#147). Overlap 2.8.0
   shows PR authors, requested reviewers and declared owners of shared files.
 

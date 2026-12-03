@@ -37,7 +37,7 @@ test("keeps authors, requested reviewers and declared owners separate for each i
     ],
   });
   expect(calls).toEqual([8, 11]);
-  const markdown = renderOverlap(unavailableOverlap("fixture", "No listing."), 8_192, undefined, undefined, result);
+  const markdown = renderOverlap(unavailableOverlap("fixture", "No listing."), 8_192, undefined, undefined, undefined, result);
   expect(markdown).toContain("| PR author | Requested reviewers | Declared owners of shared files |");
   expect(markdown).toContain("example/reviewers` (team)");
   expect(markdown).toContain("@\u200bexample/owners");

@@ -469,6 +469,11 @@ per message, one ledger for the messages.
 
 ## Reading it
 
+The open issue search looks for changed paths and changed exported names in GitHub Search.
+Footprint checks each returned candidate's title and body for the literal path or the whole-word
+identifier. Common symbols show GitHub's candidate count. The scan uses at most 12 searches
+and shares the run's remote budget. Search rate limits and incomplete results remain visible.
+
 The linked issues fold lists issues mentioned by the evaluated pull request or a pull request
 that shares a changed path. Footprint combines GitHub's closing references and issue links in
 the body HTML rendered by GitHub, then merges references that resolve to the same issue. Each row shows its source pull requests,

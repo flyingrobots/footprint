@@ -15,6 +15,7 @@ import type { UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { Overlap } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
+import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { PullContacts } from "./pull-contacts.ts";
 import type { PullStack } from "./stack.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
@@ -831,10 +832,14 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, contacts?: PullContacts): string {
-  const supplements = [merged, linked, contacts].filter((part) => part !== undefined).length;
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts): string {
+  const supplements = [merged, linked, issueMentions, contacts].filter((part) => part !== undefined).length;
   const supplementBudget = Math.floor(budget / Math.max(3, supplements * 2));
   const linkedBudget = supplementBudget;
+  const issueText = issueMentions === undefined ? "" : clamp(
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
+    supplementBudget, "open issue mentions", true,
+  );
   const linkedText = linked === undefined ? "" : clamp(
     shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
@@ -850,10 +855,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     "merged pull requests on the target",
     true,
   );
-  const occupied = [mergedText, linkedText, contactText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
+  const occupied = [mergedText, linkedText, issueText, contactText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, budget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
-  return [open, linkedText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [open, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
 }
 
 function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit: number): Rendered<"pulls" | "paths"> {
@@ -891,6 +896,41 @@ function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit
     ].filter(Boolean).join("\n\n")),
     sizes: { pulls: rows.join("\n").length - pathSize, paths: pathSize },
   };
+}
+
+function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {
+  const shown = search.terms.filter((term) => term.issues.length > 0 || term.status === "common");
+  let issueSize = 0;
+  const rows = shown.slice(0, termLimit).map((term) => {
+    const links = term.issues.slice(0, issueLimit).map(({ number }) => search.repository === undefined ? "#" + number :
+      "[#" + number + "](https://github.com/" + search.repository + "/issues/" + number + ")").join(", ");
+    const omitted = term.issues.length - Math.min(issueLimit, term.issues.length);
+    issueSize += links.length;
+    const matches = term.status === "common" ? term.candidates + " GitHub search candidates. Common symbol." :
+      links + (omitted === 0 ? "" : " and " + omitted + " more verified matches");
+    return "| " + term.kind + " | " + pipes(codeSpan(term.name)) + " | " + matches + " |";
+  });
+  const text: string[] = [];
+  if (search.status !== "available") {
+    const reasons = new Map<string, string>();
+    for (const reason of [search.reason, ...search.terms.map((term) => term.reason)]) {
+      if (reason !== undefined && !reasons.has(reason.code)) reasons.set(reason.code, reason.reason);
+    }
+    text.push(search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.");
+    if (reasons.size > 0) text.push([...reasons.values()].map((reason) => "- " + evidenceText(reason)).join("\n"));
+  } else if (shown.length === 0) {
+    text.push("No verified open issue mentions for the searched terms.");
+  }
+  const tableSize = rows.join("\n").length;
+  if (rows.length > 0) text.push([
+    "| Kind | Search term | Measured issue evidence |",
+    "| --- | --- | --- |", ...rows, "",
+    caption("Table", "Open issues mentioning changed paths or exported names.", "GitHub Search candidates checked against the issue title and body."),
+  ].join("\n"));
+  const skipped = search.terms.filter((term) => term.status === "unavailable").length;
+  if (skipped > 0) text.push(skipped + " search terms lack evidence. See the overlap result for each reason.");
+  if (shown.length > rows.length) text.push((shown.length - rows.length) + " more terms with results are in the overlap result.");
+  return { text: details("See open issue mentions", text.join("\n\n")), sizes: { terms: tableSize - issueSize, issues: issueSize } };
 }
 
 function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issues"> {

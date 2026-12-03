@@ -20,6 +20,7 @@ import type { UnsupportedLanguage } from "../languages.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
+import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { PullContacts } from "../pull-contacts.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -176,7 +177,7 @@ function pullContactsPayload(contacts: PullContacts) {
   };
 }
 
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, contacts?: PullContacts) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -201,6 +202,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       ...(linked.unavailablePullRequests === undefined ? {} : { unavailable_pull_requests: linked.unavailablePullRequests }),
       ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
     } }),
+    ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -406,7 +408,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.contacts), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;

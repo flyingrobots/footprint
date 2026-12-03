@@ -27,6 +27,7 @@ import { analyseSymbols, edgeKey, type Symbols } from "./symbols.ts";
 import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRows, surfaceSymbols } from "./exports.ts";
 import { unsupportedLanguages } from "./languages.ts";
 import { readLinkedIssues } from "./linked-issues.ts";
+import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
 import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -308,10 +309,25 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       return metadata.roles ?? { code: "gh.pull_roles_unavailable", reason: "GitHub did not supply pull request authorship and review requests." };
     },
   }, await readCodeowners(hunkGit, baseId, contactInputs.flatMap(({ sharedPaths }) => sharedPaths)), contactInputs);
+  let issueMentions: IssueMentionSearch | undefined;
+  if (gh !== null && changes.length > 0) {
+    const repo = await gh.repository();
+    if ("code" in repo) {
+      issueMentions = { status: "unavailable", terms: [], reason: repo };
+    } else {
+      const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
+        ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
+        reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },
+      };
+    }
+  }
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
+    ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(contacts === undefined ? {} : { contacts }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, contacts) });
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts) });
 }
 
 /**
