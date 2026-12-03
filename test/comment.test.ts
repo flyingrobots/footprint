@@ -420,3 +420,14 @@ test("an older evaluation cannot replace the already published newer one", async
   expect(w.state().comments).toEqual([existing]);
   expect(writes(w.state())).toHaveLength(0);
 });
+
+test("an unversioned report cannot erase a published evaluation identity", async () => {
+  const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_unidentified" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
