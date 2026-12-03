@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Computed Footprint comment changes** (flyingrobots/footprint#87). A bounded report summary
+  persists with each comment and supports factual Changelog differences across runners.
+
 - **Layout warnings** (flyingrobots/footprint#69). The human report opening identifies source
   extensions under documentation directories and tracked paths under `build/` or `out/`.
 
