@@ -221,7 +221,7 @@ function reportStatuses(
   }
   if (merge?.conflict !== undefined) {
     const { left, right, paths } = merge.conflict;
-    const shortest = paths.map(codeSpan).reduce<string | undefined>(
+    const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
       (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
     );
     const remaining = paths.length - 1;
