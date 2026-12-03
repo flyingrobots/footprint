@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
   `footprint.cochanges` result reports per-path denominators and unchanged-partner counts from
   a bounded target-history sample.
 
+- **Integration board listing counts** (flyingrobots/footprint#256). Show the count from the latest successful open listing and mark rows retained from only one listing.
 - **On-demand integration board** (flyingrobots/footprint#163). `footprint board` reports
   pinned open PR revisions, measured path and Git merge checks, stack links, and pairs left unknown.
 
