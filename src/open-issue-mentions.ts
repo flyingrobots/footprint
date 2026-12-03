@@ -35,6 +35,7 @@ function containsPath(text: string, path: string): boolean {
 
 export async function searchIssueMentions(
   search: IssueSearchPort, repository: string, paths: readonly string[], symbols: readonly string[],
+  withhold: (term: string) => boolean = () => false,
 ): Promise<IssueMentionSearch> {
   const requested = [
     ...[...new Set(paths)].sort().map((name) => ({ kind: "path" as const, name })),
@@ -44,6 +45,13 @@ export async function searchIssueMentions(
   let calls = 0;
   let stop: Failure | undefined;
   for (const term of requested) {
+    if (withhold(term.name)) {
+      terms.push({
+        kind: term.kind, name: "[withheld]", status: "unavailable", candidates: null, issues: [],
+        reason: { code: "gh.issue_search_term_withheld", reason: "Some terms were withheld from GitHub issue search." },
+      });
+      continue;
+    }
     if (calls >= ISSUE_SEARCH_LIMIT) {
       stop ??= { code: "gh.issue_search_budget_spent", reason: "The issue search reached its per-report query limit." };
     }

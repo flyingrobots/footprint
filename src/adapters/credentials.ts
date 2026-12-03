@@ -31,6 +31,13 @@ export function credentialBoundary() {
     },
   };
 
+  function containsCapturedCredential(text: string): boolean {
+    for (const value of captured) {
+      if (text.includes(value)) return true;
+    }
+    return false;
+  }
+
   function redactText(text: string): string {
     longestFirst ??= [...captured].sort((a, b) => b.length - a.length);
     for (const secret of longestFirst) text = text.replaceAll(secret, "credential-withheld");
@@ -64,5 +71,5 @@ export function credentialBoundary() {
     return Object.fromEntries(values.map((value, index) => [`FOOTPRINT_MATCHED_CREDENTIAL_${index}`, value]));
   }
 
-  return { detector, project, redactText, invocationSecrets, hasMatches: () => captured.size > 0 };
+  return { detector, project, redactText, containsCapturedCredential, invocationSecrets, hasMatches: () => captured.size > 0 };
 }

@@ -492,6 +492,7 @@ export interface CommandContext {
   /** `--dry-run`: report what would be written, write nothing. */
   readonly dryRun: boolean;
   readonly credentials: CredentialDetector;
+  readonly containsCapturedCredential: (text: string) => boolean;
 }
 
 export type Handler = (ctx: CommandContext, args: string[]) => Promise<void>;
@@ -732,7 +733,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
     },
   });
-  const context = (run: Run): CommandContext => ({ out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun, credentials: boundary.detector });
+  const context = (run: Run): CommandContext => ({
+    out: parleyOutput(run, human, boundary, validate), cwd: run.cwd, dryRun: run.dryRun,
+    credentials: boundary.detector, containsCapturedCredential: boundary.containsCapturedCredential,
+  });
   return main(tool, ["footprint", ...(named === "comment" ? argv : ["footprint", ...argv])], async (run, args) => {
     const ctx = context(run);
     if (preparationFailed) {
