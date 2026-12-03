@@ -7,6 +7,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Added
 
+- **Layout warnings** (flyingrobots/footprint#69). The human report opening identifies source
+  extensions under documentation directories and tracked paths under `build/` or `out/`.
+
 - **Whitespace-filtered line counts** (flyingrobots/footprint#166). Composition 1.7.0
   shows the difference from a second Git numstat run for each comparable file.
 

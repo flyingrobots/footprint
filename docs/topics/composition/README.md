@@ -20,6 +20,11 @@ a reviewer reads first. Everything else is collapsed behind `<details>`.
 | `🔁 Added lines found on target` | the patch adds at least one line and the ordered added lines match at the pinned target commit |
 | `Documentation only` | exactly one category, and it is `docs` |
 
+The human opening warns when the diff touches a source-language extension under `doc/` or
+`docs/`, or a tracked path under `build/` or `out/`. It shows examples and keeps the counts from
+the existing classification rules. For source-looking paths under a documentation directory,
+the warning takes the place of the documentation-only observation in Markdown.
+
 Flags are observations, not verdicts. A large change is not automatically risky.
 
 ## Where it changed
