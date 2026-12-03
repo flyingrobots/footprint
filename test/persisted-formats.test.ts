@@ -46,3 +46,31 @@ test("reports exact path hunks and same-side decoder candidates for changed type
   expect(markdown).toContain("Decoder or recovery name match");
   expect(markdown).not.toContain("Control");
 });
+
+test("ignores explicit Rust test-only contexts and shows the matched side of a rename", async () => {
+  const changed = [
+    { path: "src/runtime.rs", added: 1, removed: 1, binary: false },
+    { path: "src/record.schema.json", previousPath: "schemas/record.schema.json", added: 1, removed: 1, binary: false },
+  ];
+  const content = [
+    "#[cfg(test)]",
+    "pub struct TestOnly { value: u64 }",
+    "#[cfg(test)]",
+    "pub fn decode() -> TestOnly { todo!() }",
+  ].join("\n");
+  const git = {
+    async diffHunks(_base: string, _head: string, change: FileChange) {
+      const start = change.path.endsWith(".rs") ? 2 : 1;
+      return [{ base: { start, count: 1 }, head: { start, count: 1 } }];
+    },
+    async readFile() { return content; },
+    async targetCandidatePaths() { return ["src/runtime.rs"]; },
+    async readTargetText() { return content; },
+  };
+  const graft = {
+    async outline() { return [{ symbol: "TestOnly", kind: "struct", start: 2, end: 2 }]; },
+  };
+  const report = await measurePersistedFormats(changed, { base: "base", head: "head" }, git, graft, new Set());
+  expect(report?.hunks.map(({ path }) => path)).toEqual(["src/record.schema.json"]);
+  expect(renderPersistedFormats(report)).toContain("`schemas/record.schema.json`");
+});
