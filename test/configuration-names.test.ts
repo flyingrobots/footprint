@@ -134,3 +134,21 @@ test("the CLI reports pinned configuration names, locations and mentions without
   expect(report).toContain("Configuration names on added source lines.");
   expect(report).not.toContain("REDACTED_FIXTURE_FIELD_VALUE");
 });
+
+test("requires complete literal arguments rather than prefixes of dynamic names", () => {
+  expect(configurationNames("src/app.ts", [
+    "program.option('-p, --port <value>', 'Port');",
+    "program.option('--dynamic-' + suffix, 'Port');",
+    "const note = `outer ${`nested Bun.env.PROSE`} process.env.TEMPLATE_PROSE`;",
+  ].join("\n"))).toEqual([{ name: "--port", kind: "flag", line: 1 }]);
+  expect(configurationNames("src/app.tsx", "const page = <pre>process.env.JSX_PROSE</pre>;")).toEqual([]);
+  expect(configurationNames("src/main.rs", [
+    'let dynamic = std::env::var("DYNAMIC_RUST_".to_owned() + &suffix);',
+    'let flagged = Arg::new("test").long("dynamic-" + suffix);',
+  ].join("\n"))).toEqual([]);
+  expect(configurationNames("script.py", [
+    'value = os.getenv("DYNAMIC_PY_" + suffix())',
+    'os.environ["PURE_PY_WRITE"], other = value',
+    'parser.add_argument("--dynamic-" + suffix)',
+  ].join("\n"))).toEqual([]);
+});
