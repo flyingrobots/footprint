@@ -24,9 +24,9 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-The composition, landing plan, and blast radius come first. Dependency registry evidence and
-persisted-format signals follow when applicable, in that order. Cross-pull-request overlap
-completes the run. Each result type has its own schema and version.
+The composition, landing plan, and blast radius come first. Dependency registry evidence,
+configuration names, and persisted-format signals follow when applicable, in that order.
+Cross-pull-request overlap completes the run. Each result type has its own schema and version.
 
 ### `footprint.composition` 1.7.0
 
@@ -207,6 +207,19 @@ lock identifies an exact release. Pinned private npm routing prevents a public l
 An npm shrinkwrap takes precedence over a package lock in the same directory. The registry and GitHub reads share a 32-request budget.
 `--no-registry` preserves the pinned dependency comparison and skips public registry requests.
 
+### `footprint.configuration_names` 1.0.0
+
+Emitted when a supported literal configuration read or flag definition appears on an added source
+line, or when the scan has a stated limitation. Each name carries its added file and line, its
+novelty relative to the pinned base, and other tracked text paths with whole-word mentions at the
+pinned head. A missing base or mention observation remains explicit.
+
+The source patterns cover `process.env.NAME`, `Bun.env.NAME`, `std::env::var("NAME")`,
+`os.getenv("NAME")`, `os.environ["NAME"]`, and long flags in recognized Commander, Clap and argparse
+definitions. For example, Commander accepts the long alias in `-p, --port <value>`. The scan skips
+computed names, indirect reads, JavaScript template literals and JSX expressions. The result
+contains names and locations only.
+
 ### `footprint.persisted_formats` 1.0.0
 
 The result records one row per measured hunk with an observed signal. Schema and migration path
@@ -222,7 +235,8 @@ the measured evidence.
 
 ### `footprint.overlap` 2.9.0
 
-The fourth line in the same run, after the blast radius: schema `footprint.overlap` 2.9.0
+The overlap result follows the blast radius and any applicable additional results. Its schema is
+`footprint.overlap` 2.9.0
 (`schemas/footprint.overlap.schema.json`). What it means and how the waves are built is
 [the overlap reference](../overlap/README.md); this is the field list.
 

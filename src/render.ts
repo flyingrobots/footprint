@@ -5,6 +5,7 @@ import type { DiffHunk, HunkPlacements } from "./hunks.ts";
 import type { MarkdownHunkPlacements } from "./markdown-hunks.ts";
 import type { Composition, FileChange } from "./footprint.ts";
 import type { DependencyRegistryResult } from "./ports/dependencies.ts";
+import type { ConfigurationEvidence } from "./configuration-evidence.ts";
 import { classify } from "./classify.ts";
 import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
@@ -945,6 +946,33 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const remaining = Math.max(0, budget - occupied);
   const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls), remaining).text, remaining, "the overlap section", true);
   return [open, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+}
+
+export function renderConfigurationEvidence(result: ConfigurationEvidence, budget: number): string {
+  function render({ names }: { names: number }): Rendered<"names"> {
+    const tableRows = result.names.slice(0, names).map((row) => {
+      const reading = row.reads.slice(0, 4).map(({ path, line }) => codeSpan(path + ":" + line)).join(", ");
+      const readNote = row.reads.length <= 4 ? "" : " and " + (row.reads.length - 4) + " more";
+      const mentions = row.mentions.files.slice(0, 5).map(codeSpan).join(", ");
+      const mentionNote = row.mentions.files.length <= 5 ? "" : " and " + (row.mentions.files.length - 5) + " more";
+      const mentionLabel = row.mentions.status === "unavailable" ? "Mention lookup unavailable" :
+        row.mentions.status === "partial" ? (mentions === "" ? "Mention lookup partial" : mentions + mentionNote + " (partial)") :
+          mentions === "" ? "Mentioned nowhere else" : mentions + mentionNote;
+      const novelty = row.novelty === "new" ? "" : " (base unconfirmed)";
+      return "| " + pipes(codeSpan(row.name)) + " | " + (row.kind === "environment" ? "Environment variable" : "Long flag") +
+        novelty + " | " + pipes(reading + readNote) + " | " + pipes(mentionLabel) + " |";
+    });
+    const parts: string[] = [];
+    if (tableRows.length > 0) parts.push([
+      "| Name | Kind | Added reads or definitions | Other tracked mention paths |",
+      "| --- | --- | --- | --- |", ...tableRows, "",
+      caption("Table", "Configuration names on added source lines.", "Supported literal patterns on pinned Git hunks, a base scan for the same patterns, and whole-word matches in pinned tracked text."),
+    ].join("\n"));
+    if (result.limitations.length > 0) parts.push("Some evidence was unavailable. The configuration result names the affected stages and paths.");
+    if (tableRows.length < result.names.length) parts.push("More names are in the configuration result.");
+    return { text: details("See configuration names", parts.join("\n\n")), sizes: { names: tableRows.join("\n").length } };
+  }
+  return clamp(shrinkToFit({ names: 12 }, render, budget).text, budget, "configuration names", true);
 }
 
 function renderTimeline(timeline: PullTimeline, limit: number): Rendered<"pulls"> {

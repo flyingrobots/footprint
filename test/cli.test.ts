@@ -33,6 +33,7 @@ byPair.set("footprint.landing@1.0.0", ajv.compile(LANDING));
 byPair.set("footprint.blast_radius@1.5.0", ajv.compile(BLAST_RADIUS));
 byPair.set("footprint.overlap@2.9.0", ajv.compile(OVERLAP));
 byPair.set("footprint.dependency_registry@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.dependency_registry.schema.json"), "utf8"))));
+byPair.set("footprint.configuration_names@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.configuration_names.schema.json"), "utf8"))));
 byPair.set("footprint.persisted_formats@1.0.0", ajv.compile(JSON.parse(readFileSync(join(ROOT, "schemas/footprint.persisted_formats.schema.json"), "utf8"))));
 
 // No test here depends on the network or on this repository having open pull requests: every run
@@ -1742,7 +1743,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const h = validateAll(help.stdout, "stdout");
     expect(h[0]!.event).toBe("run"); expect(h.at(-1)!.event).toBe("end");
     expect(h.filter((o) => o.event === "command").map((o) => o.name)).toEqual(["footprint"]);
-    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.9.0", "footprint.dependency_registry@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
+    expect(h.filter((o) => o.event === "schema").map((o) => `${o.id}@${o.version}`)).toEqual(["footprint.composition@1.7.0", "footprint.landing@1.0.0", "footprint.blast_radius@1.5.0", "footprint.overlap@2.9.0", "footprint.dependency_registry@1.0.0", "footprint.configuration_names@1.0.0", "footprint.persisted_formats@1.0.0", "parley.error@2.0.0", "parley.startup.failed@1.0.0"]);
     const schema = await cli(["--schema"]);
     const s = validateAll(schema.stdout, "stdout");
     expect(s.filter((o) => o.event === "schema").length).toBeGreaterThan(2);
@@ -1848,7 +1849,7 @@ describe("the CLI speaks the Parley output protocol", () => {
     const out = validateAll(r.stdout, "stdout");
     validateAll(r.stderr, "stderr");
     expect(out.at(-1)).toMatchObject({ event: "end", status: 0 });
-    const optional = new Set(["footprint.dependency_registry", "footprint.persisted_formats"]);
+    const optional = new Set(["footprint.dependency_registry", "footprint.configuration_names", "footprint.persisted_formats"]);
     expect(out.filter((o) => o.event === "result" && !optional.has(o._schema.id)).map((o) => o._schema.id)).toEqual(["footprint.composition", "footprint.landing", "footprint.blast_radius", "footprint.overlap"]);
   });
 });
