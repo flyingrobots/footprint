@@ -169,3 +169,13 @@ test("recognizes reads beside multiline writes and masks regex and JSX text", ()
     'consume(os.environ["REAL_PY_READ"], mode=True)',
   ].join("\n"))).toEqual([{ name: "REAL_PY_READ", kind: "environment", line: 6 }]);
 });
+
+test("recognizes destructuring defaults while masking conditional regex and JSX text", () => {
+  const source = [
+    "let account;",
+    "({ account = process.env.REAL_DEFAULT_READ } = from);",
+    "const regex = valid ? /process.env.TERNARY_REGEX_PROSE/ : null;",
+    '<pre title={total < 5 ? "small" : "large"}>process.env.JSX_CONDITION_PROSE</pre>',
+  ].join("\n");
+  expect(configurationNames("src/view.tsx", source)).toEqual([{ name: "REAL_DEFAULT_READ", kind: "environment", line: 2 }]);
+});
