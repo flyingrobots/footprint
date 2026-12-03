@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitPatchReads } from "../src/adapters/git/patch-reads.ts";
+import { gitReadQueries } from "../src/adapters/git/reads.ts";
 import { importHistory } from "./fixtures/git-history.ts";
 
 setDefaultTimeout(0);
@@ -78,6 +79,7 @@ test("a shallow boundary preserves readable commit ranges and marks only the bou
       cwd: clone,
     });
     expect(fetched.exitCode, fetched.stderr.toString()).toBe(0);
+    expect(await gitReadQueries(clone, { originalHistory: true }).mergeBase(main, newer)).toBeNull();
     expect(await reads.patchId(main, newer)).toMatch(/^[0-9a-f]{40}$/);
     expect(await reads.commitRanges({ base: main, head: newer }, 3)).toMatchObject({
       entries: [
@@ -107,18 +109,22 @@ test("a shallow boundary preserves readable commit ranges and marks only the bou
 
 test("local grafts do not rewrite commit patch ancestry", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "footprint-patch-graft-"));
-  const { main, heads } = await importHistory(scratch, { "text": "old\n" }, {
-    changed: { files: { "text": "new\n" } },
-  });
-  const changed = heads.changed;
-  if (changed === undefined) throw new Error("Fixture commit was not created");
-  writeFileSync(join(scratch, ".git", "info", "grafts"), changed + "\n");
-  const revision = Bun.spawnSync(["git", "rev-list", "--parents", `${main}..${changed}`], { cwd: scratch });
-  expect(revision.exitCode, revision.stderr.toString()).toBe(0);
-  expect(revision.stdout.toString().trim()).toBe(changed);
-  expect(await gitPatchReads(scratch, 1024 * 1024).commitRanges({ base: main, head: changed }, 3)).toEqual({
-    entries: [{ commit: changed, parent: main }], limited: false,
-  });
+  try {
+    const { main, heads } = await importHistory(scratch, { "text": "old\n" }, {
+      changed: { files: { "text": "new\n" } },
+    });
+    const changed = heads.changed;
+    if (changed === undefined) throw new Error("Fixture commit was not created");
+    writeFileSync(join(scratch, ".git", "info", "grafts"), changed + "\n");
+    const revision = Bun.spawnSync(["git", "rev-list", "--parents", `${main}..${changed}`], { cwd: scratch });
+    expect(revision.exitCode, revision.stderr.toString()).toBe(0);
+    expect(revision.stdout.toString().trim()).toBe(changed);
+    expect(await gitPatchReads(scratch, 1024 * 1024).commitRanges({ base: main, head: changed }, 3)).toEqual({
+      entries: [{ commit: changed, parent: main }], limited: false,
+    });
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 });
 
 test("blank context lines hash the same with either repository diff setting", async () => {

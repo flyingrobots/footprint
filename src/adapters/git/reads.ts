@@ -123,8 +123,11 @@ export function gitReadQueries(
   const env = { ...process.env, GIT_NO_LAZY_FETCH: "1",
     ...(originalHistory ? { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } : {}),
     ...(borrowObjects === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: borrowObjects }) };
+  const command = originalHistory
+    ? [executable, "-c", "advice.graftFileDeprecated=false"]
+    : [executable];
   const run = (args: readonly string[], label: string, stdin?: string) =>
-    runBounded([executable, ...args], cwd, timeoutMs, label, env, undefined, stdin);
+    runBounded([...command, ...args], cwd, timeoutMs, label, env, undefined, stdin);
   return {
     async trackedFiles() {
       const result = await runBounded([executable, "ls-files", "-z"], cwd, timeoutMs, "git ls-files", env, new TextDecoder("utf-8", { ignoreBOM: true }));
