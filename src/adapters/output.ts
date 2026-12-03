@@ -20,6 +20,7 @@ import type { UnsupportedLanguage } from "../languages.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
 import type { LinkedIssues } from "../linked-issues.ts";
+import type { IssueMentionSearch } from "../open-issue-mentions.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { TargetContainment } from "../target-containment.ts";
 import { numberCaptions, type CompositionSections, type GutCheck } from "../render.ts";
@@ -37,7 +38,7 @@ export const LANDING_TYPE = { id: "footprint.landing", version: "1.0.0" } as con
 export const BLAST_RADIUS_SCHEMA = schema("footprint.blast_radius");
 export const BLAST_RADIUS_TYPE = { id: "footprint.blast_radius", version: "1.4.0" } as const;
 export const OVERLAP_SCHEMA = schema("footprint.overlap");
-export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.6.0" } as const;
+export const OVERLAP_TYPE = { id: "footprint.overlap", version: "2.7.0" } as const;
 export const COMMENT_SCHEMA = schema("footprint.comment");
 export const COMMENT_TYPE = { id: "footprint.comment", version: "1.0.0" } as const;
 
@@ -158,7 +159,7 @@ export function landingRecord(range: string, landing: Landing) {
  * live state of the open pull requests, so — unlike the composition's — it moves when they move,
  * under the same `inv`.
  */
-export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues) {
+export function overlapRecord(range: string, overlap: Overlap, merged: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch) {
   const mergedSinceBase = {
     status: merged.status,
     merge_base: merged.mergeBase,
@@ -182,6 +183,7 @@ export function overlapRecord(range: string, overlap: Overlap, merged: MergedTar
       ...(linked.unavailablePullRequests === undefined ? {} : { unavailable_pull_requests: linked.unavailablePullRequests }),
       ...(linked.limitReached === undefined ? {} : { limit_reached: linked.limitReached }),
     } }),
+    ...(issueMentions === undefined ? {} : { issue_mentions: issueMentions }),
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) };
 }
@@ -387,7 +389,7 @@ export function parleyOutput(run: Run, human: Human): OutputPort {
           return;
         case "overlap":
           human.overlap = r.markdown;
-          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          run.result(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
           return;
         case "comment":
           human.comment = r.outcome;
