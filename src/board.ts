@@ -113,7 +113,7 @@ export async function readIntegrationBoard(
   const first = new Map(pulls.pullRequests.map((pull) => [pull.number, pull]));
   const latest = new Map((pulls.branchSnapshot ?? []).map((pull) => [pull.number, pull]));
   const numbers = [...new Set([...first.keys(), ...latest.keys()])].sort((a, b) => a - b);
-  const topologyIncomplete = first.size >= pulls.limit || latest.size >= pulls.limit ||
+  const topologyIncomplete = pulls.branchSnapshot === null || first.size >= pulls.limit || latest.size >= pulls.limit ||
     first.size !== latest.size || [...latest.values()].some((row) => !sameBranches(first.get(row.number), row));
   const rows = numbers.flatMap((number): BoardPull[] => {
     const initial = first.get(number);
@@ -123,7 +123,7 @@ export async function readIntegrationBoard(
     const base = pinned(row.baseCommit);
     const head = pinned(row.headCommit);
     const confirmed = base !== null && head !== null && observed !== undefined && initial !== undefined &&
-      initial.headMoved !== true && initial.baseCommit === base && initial.headCommit === head;
+      initial.headMoved !== true && initial.baseCommit === base && initial.headCommit === head && sameBranches(initial, observed);
     return [{ number, title: row.title, base, head, revisions: confirmed ? "confirmed" : "unconfirmed", stack: null }];
   });
   const observedRows = new Map(rows.map((row) => [row.number, row]));
@@ -178,7 +178,13 @@ export async function readIntegrationBoard(
   const pairs = pending.map(({ pair, work }) => work === undefined ? pair : { ...pair, merge: results[work] ?? pair.merge });
   return {
     repository, evaluatedAt,
-    listing: { limit: pulls.limit, incomplete: topologyIncomplete || boardPulls.some(({ revisions }) => revisions !== "confirmed"), unavailable: null },
+    listing: {
+      limit: pulls.limit,
+      incomplete: topologyIncomplete || boardPulls.some(({ revisions }) => revisions !== "confirmed"),
+      unavailable: pulls.branchSnapshot === null
+        ? { code: "board.confirmation_unavailable", reason: "GitHub did not supply the confirmation listing." }
+        : null,
+    },
     pulls: boardPulls, pairBudget, compared: queue.length, pairs, ...waveGroups(boardPulls, pairs),
   };
 }
