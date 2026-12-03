@@ -19,6 +19,7 @@ import type { CommitId, GhPort, GitIdentityPort, GraftPort } from "./ports/index
 import { landingPlan, readLandingDocs, LANDING_DOCUMENTS } from "./landing.ts";
 import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from "./overlap.ts";
 import { isPartialClone, mergeRunner, notRun, pullSide, type MergeResult, type Side } from "./mergetree.ts";
+import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
 import { collectMovedBlocks } from "./moved-blocks.ts";
@@ -311,7 +312,10 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const fetchHeads = parsed.flags["--no-fetch"] === undefined;
   const allowance = remoteAllowance();
   const gh = ghFor(ctx.cwd, allowance);
-  const overlap = await crossPullRequest(ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, { baseTip: baseId, fetch: fetchHeads });
+  const { overlap, revertScenarios } = await crossPullRequest(
+    ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft,
+    { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
+  );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(ctx.cwd, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
@@ -360,12 +364,16 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   if (configuration !== undefined) out.result({
     kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
   });
+  if (revertScenarios !== undefined) {
+    out.result({ kind: "revert_scenarios", range, scenarios: revertScenarios, markdown: renderRevertScenarios(revertScenarios) });
+  }
   out.result({ kind: "overlap", range, overlap, merged,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET, merged, linked, issueMentions, contacts, timeline) });
+    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2),
+      merged, linked, issueMentions, contacts, timeline) });
 }
 
 /**
@@ -381,19 +389,32 @@ async function crossPullRequest(
   headRef: PinnedHead,
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
-  mergeOpts: { readonly baseTip: string | null; readonly fetch: boolean },
-): Promise<Overlap> {
+  mergeOpts: {
+    readonly baseTip: string | null;
+    readonly targetTip: string | null;
+    readonly explicitTarget: boolean;
+    readonly fetch: boolean;
+  },
+): Promise<{ readonly overlap: Overlap; readonly revertScenarios?: RevertScenarios }> {
   const out = ctx.out;
+  const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
+  const revertTarget = mergeOpts.targetTip === null ? null : { commit: mergeOpts.targetTip };
+  async function withoutWaves(overlap: Overlap): Promise<{ overlap: Overlap; revertScenarios?: RevertScenarios }> {
+    if (!mergeOpts.explicitTarget || overlap.available) return { overlap };
+    const runner = mergeRunner({ repo: ctx.cwd, fetch: mergeOpts.fetch });
+    const revertScenarios = await measureReverts(runner, revertTarget, mine, [], (number) => pullSide({ number }), [], overlap.reason);
+    return { overlap, revertScenarios };
+  }
   // gh runs, and its answers are decoded, only in its adapter (flyingrobots/footprint#107).
   if (gh === null) {
     out.step("cross-pull-request overlap unavailable", "gh is not on PATH; the result states the limitation rather than omitting the section");
-    return unavailableOverlap("gh.not_found", "gh is not installed or not on PATH");
+    return withoutWaves(unavailableOverlap("gh.not_found", "gh is not installed or not on PATH"));
   }
   const pulls = await listOpenPullRequests(gh);
   if (isFailure(pulls)) {
     out.step("cross-pull-request overlap unavailable", `gh resolved but could not list the open pull requests (${pulls.code}); the result states the limitation rather than omitting the section`);
     out.warning({ code: pulls.code, problem: `gh could not list the open pull requests: ${pulls.reason}`, remedy: "run gh pr list by hand to see why; the composition result is unaffected", remedyTarget: gh.location });
-    return unavailableOverlap(pulls.code, pulls.reason);
+    return withoutWaves(unavailableOverlap(pulls.code, pulls.reason));
   }
   const source = await pullSource(gh, git);
   const branch = await rangeBranch(headRef.symbolic, source, git);
@@ -414,7 +435,7 @@ async function crossPullRequest(
   }
   const byNumber = new Map(pulls.pullRequests.map((p) => [p.number, p]));
   // A head that moved between gh's two listings is never merged at its first commit (bot review of #98).
-  const sideOf = (n: number): Side | MergeResult => pullSide(byNumber.get(n) ?? { number: n });
+  const sideOf = (n: number) => pullSide(byNumber.get(n) ?? { number: n });
   const isSide = (s: Side | MergeResult): s is Side => "commit" in s;
   const involved = new Set([...fileLevel.conflicts.flatMap((c) => [c.a, c.b]), ...fileLevel.overlapping.map((o) => o.number)]);
   for (const n of [...involved].sort((x, y) => x - y)) {
@@ -451,7 +472,6 @@ async function crossPullRequest(
   }
   const mergeOf = async (a: Side | MergeResult, b: Side | MergeResult): Promise<MergeResult> =>
     !isSide(a) ? a : !isSide(b) ? b : runner.merge(a, b);
-  const mine: Side | null = headRef.commit === null ? null : { commit: headRef.commit };
   const edges = new Map<string, MergeResult>();
   for (const c of fileLevel.conflicts) edges.set(edgeKey(c.a, c.b), await mergeOf(sideOf(c.a), sideOf(c.b)));
   const overlapping = new Map<number, MergeResult>();
@@ -479,7 +499,13 @@ async function crossPullRequest(
   if (overlap.truncated) {
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });
   }
-  return overlap;
+  if (self === null && !mergeOpts.explicitTarget) return { overlap };
+  const revertSubject = mine === null || self === null ? mine : { ...mine, pr: self };
+  const revertScenarios = await measureReverts(
+    runner, revertTarget, revertSubject, overlap.waves, sideOf, overlap.undetermined.filter(({ number }) => number !== self),
+    overlap.truncated ? "The open pull request list reached its limit. Additional pull requests may be outside these scenarios." : null,
+  );
+  return { overlap, revertScenarios };
 }
 
 /**

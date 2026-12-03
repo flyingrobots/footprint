@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { defaultCacheDir, fetchConfigEnv, fetchSourceFor, isPartialClone, mergeRunner, ownedScratch, pullSide, redactUrl, SCRATCH_MARKER, type Side } from "../src/mergetree.ts";
+import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "../src/revert-scenarios.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
 setDefaultTimeout(0);
@@ -60,6 +61,122 @@ const pr = (n: number): Side => ({ commit: head[n]!, pr: n });
 // Every runner gets its own cache, so no test writes to the real ~/.cache or sees another's refs.
 const cache = () => mkdtempSync(join(tmpdir(), "footprint-mt-cache-"));
 const run = (fetch = true) => mergeRunner({ repo: clone, fetch, cacheDir: cache() });
+
+test("reverts the integrated subject while preserving unrelated target and wave work", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-target-"));
+  git(repository, "init", "-qb", "main");
+  function commit(message: string): string {
+    git(repository, "add", "-A");
+    git(repository, "commit", "-qm", message);
+    return git(repository, "rev-parse", "HEAD");
+  }
+  writeFileSync(join(repository, "subject.txt"), "before\n");
+  writeFileSync(join(repository, "elsewhere.txt"), "original\n");
+  const base = commit("base");
+  git(repository, "switch", "-qc", "subject");
+  writeFileSync(join(repository, "subject.txt"), "before\nadded\n");
+  const subject = commit("subject additions");
+  git(repository, "switch", "-q", "main");
+  writeFileSync(join(repository, "elsewhere.txt"), "target\n");
+  const target = commit("unrelated target update");
+  git(repository, "switch", "-qc", "peer");
+  writeFileSync(join(repository, "elsewhere.txt"), "later wave\n");
+  const peer = commit("later target update");
+  git(repository, "switch", "-qc", "dependent", subject);
+  writeFileSync(join(repository, "subject.txt"), "before\nchanged by peer\n");
+  const dependent = commit("peer modifies the added line");
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
+  const integrated = await runner.integrate({ commit: target }, { commit: subject });
+  if (!("commit" in integrated)) throw Error("The pinned target and subject should integrate");
+  const afterPeer = await runner.integrate(integrated, { commit: peer });
+  if (!("commit" in afterPeer)) throw Error("The disjoint peer should integrate");
+  const reverted = await runner.revert(afterPeer, integrated, { commit: target });
+  expect(reverted.result).toBe("clean");
+  if (reverted.result !== "clean") throw Error("Expected a clean revert tree");
+  expect(git(runner.scratchDir, "show", reverted.tree + ":subject.txt")).toBe("before");
+  expect(git(runner.scratchDir, "show", reverted.tree + ":elsewhere.txt")).toBe("later wave");
+  const afterDependent = await runner.integrate(afterPeer, { commit: dependent });
+  if (!("commit" in afterDependent)) throw Error("The dependent peer should integrate");
+  expect(await runner.revert(afterDependent, integrated, { commit: target })).toEqual({
+    result: "conflicted", paths: ["subject.txt"],
+  });
+  expect(git(repository, "merge-base", subject, target)).toBe(base);
+  expect(git(repository, "rev-parse", "HEAD")).toBe(dependent);
+});
+
+test("reverts an added file and names peers skipped by the merge budget", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-add-"));
+  git(repository, "init", "-qb", "main");
+  git(repository, "commit", "-q", "--allow-empty", "-m", "base");
+  const target = { commit: git(repository, "rev-parse", "HEAD") };
+  writeFileSync(join(repository, "added.txt"), "new file\n");
+  git(repository, "add", "added.txt");
+  git(repository, "commit", "-qm", "add");
+  const subject = { commit: git(repository, "rev-parse", "HEAD") };
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache(), mergeBudget: 4 });
+  const integrated = await runner.integrate(target, subject);
+  if (!("commit" in integrated)) throw Error("Expected the subject to integrate");
+  const reverted = await runner.revert(integrated, integrated, target);
+  if (reverted.result !== "clean") throw Error("Expected a clean revert tree");
+  expect(git(runner.scratchDir, "ls-tree", "--name-only", reverted.tree)).toBe("");
+  const waves = [{ wave: 1, pullRequests: [73] }, { wave: 2, pullRequests: [74] }];
+  const report = await measureReverts(runner, target, subject, waves, () => subject, [], null);
+  expect(report.checkpoints.map(({ result }) => result.result)).toEqual(["clean", "unavailable", "unavailable"]);
+  expect(report.excluded.map(({ number }) => number)).toEqual([73, 74]);
+  expect(renderRevertScenarios(report)).toContain("#73");
+  expect(renderRevertScenarios(report)).toContain("#74");
+});
+
+test("revert scenarios exclude the evaluated subject from the proposed later waves", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-self-"));
+  git(repository, "init", "-qb", "main");
+  git(repository, "commit", "-q", "--allow-empty", "-m", "base");
+  const target = { commit: git(repository, "rev-parse", "HEAD") };
+  writeFileSync(join(repository, "added.txt"), "new file\n");
+  git(repository, "add", "added.txt");
+  git(repository, "commit", "-qm", "add");
+  const subject = { commit: git(repository, "rev-parse", "HEAD"), pr: 19 };
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
+  const waves = [{ wave: 1, pullRequests: [19] }];
+  const report = await measureReverts(runner, target, subject, waves, () => subject, [], null);
+  expect(report.checkpoints).toEqual([{ wave: 0, pullRequests: [], result: { result: "clean" } }]);
+  expect(runner.analysis().mergesRun).toBe(2);
+});
+
+test("a wave that edits a deleted file leaves its revert checkpoint unavailable", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "footprint-revert-delete-"));
+  git(repository, "init", "-qb", "main");
+  writeFileSync(join(repository, "conflict.txt"), "original\n");
+  git(repository, "add", "conflict.txt");
+  git(repository, "commit", "-qm", "base");
+  const target = { commit: git(repository, "rev-parse", "HEAD") };
+  git(repository, "switch", "-qc", "subject");
+  git(repository, "rm", "-q", "conflict.txt");
+  git(repository, "commit", "-qm", "delete file");
+  const subject = { commit: git(repository, "rev-parse", "HEAD") };
+  git(repository, "switch", "-q", "main");
+  writeFileSync(join(repository, "conflict.txt"), "peer edits file\n");
+  git(repository, "commit", "-qam", "edit");
+  const peer = { commit: git(repository, "rev-parse", "HEAD") };
+  const runner = mergeRunner({ repo: repository, fetch: false, cacheDir: cache() });
+  const waves = [{ wave: 1, pullRequests: [75] }];
+  const report = await measureReverts(runner, target, subject, waves, () => peer, [], null);
+  expect(report.checkpoints.map(({ result }) => result.result)).toEqual(["clean", "unavailable"]);
+  expect(report.excluded).toEqual([{ number: 75, reason: "#75: The forward integration conflicts in conflict.txt." }]);
+});
+
+test("a long upstream diagnostic keeps the missing-wave qualifier within the report budget", () => {
+  const report: RevertScenarios = {
+    target: null, subject: null, excluded: [],
+    checkpoints: [{ wave: 0, pullRequests: [], result: { result: "clean" } }],
+    wavesLimitation: "GitHub could not list the proposed waves. ".repeat(3000),
+  };
+  const markdown = renderRevertScenarios(report);
+  expect(markdown.length).toBeLessThanOrEqual(REVERT_MARKDOWN_BUDGET);
+  expect(markdown).toContain("Proposed waves were unavailable");
+  expect(markdown).toContain("| Target alone |");
+  expect(markdown).toContain("</details>");
+});
 
 describe("git merge-tree on two pull request heads (flyingrobots/footprint#80)", () => {
   test("the fixture's clone lacks the pull request heads, as a plain clone does", () => {

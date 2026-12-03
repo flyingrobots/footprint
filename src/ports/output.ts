@@ -23,6 +23,7 @@ import type { UnsupportedLanguage } from "../languages.ts";
 import type { MoveEvidence } from "../moved-blocks.ts";
 import type { MergedTarget } from "../merged-target.ts";
 import type { Overlap } from "../overlap.ts";
+import type { RevertScenarios } from "../revert-scenarios.ts";
 import type { TestDeclarations } from "../test-declarations.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
@@ -53,6 +54,7 @@ export type FootprintResult =
   | { readonly kind: "overlap"; readonly range: string; readonly overlap: Overlap; readonly merged: MergedTarget; readonly linked?: LinkedIssues; readonly issueMentions?: IssueMentionSearch; readonly contacts?: PullContacts; readonly timeline?: PullTimeline; readonly markdown: string }
   | { readonly kind: "dependency_registry"; readonly range: string; readonly evidence: DependencyRegistryResult; readonly markdown: string }
   | { readonly kind: "configuration_names"; readonly range: string; readonly evidence: ConfigurationEvidence; readonly markdown: string }
+  | { readonly kind: "revert_scenarios"; readonly range: string; readonly scenarios: RevertScenarios; readonly markdown: string }
   | { readonly kind: "comment"; readonly outcome: CommentOutcome };
 
 /** The structured detail some steps carry beside their prose. */
