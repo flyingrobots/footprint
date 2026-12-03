@@ -1,0 +1,1748 @@
+{
+  "captured": [
+    {
+      "event": "result",
+      "t": 1796334756608,
+      "seq": 5,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "composition": {
+        "files": 6,
+        "added": 7,
+        "removed": 3,
+        "binaryFiles": 0,
+        "byCategory": [
+          {
+            "category": "source",
+            "files": 2,
+            "added": 3,
+            "removed": 1,
+            "share": 40
+          },
+          {
+            "category": "docs",
+            "files": 1,
+            "added": 1,
+            "removed": 0,
+            "share": 10
+          },
+          {
+            "category": "config",
+            "files": 2,
+            "added": 2,
+            "removed": 2,
+            "share": 40
+          },
+          {
+            "category": "generated",
+            "files": 1,
+            "added": 1,
+            "removed": 0,
+            "share": 10
+          }
+        ]
+      },
+      "gut_check": {
+        "headline": "6 files, +7/-3",
+        "flags": [
+          "**Source changed, no tests changed.** Intentional, or missing?"
+        ]
+      },
+      "structural": {
+        "available": false
+      },
+      "hunk_placements": {
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "head_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+        "outline_budget": 24,
+        "outlines_run": 2,
+        "files": [
+          {
+            "path": "src/config.ts",
+            "hunks": [
+              {
+                "base": {
+                  "start": 1,
+                  "count": 0
+                },
+                "head": {
+                  "start": 2,
+                  "count": 2
+                },
+                "side": "head",
+                "placement": {
+                  "kind": "unplaced",
+                  "code": "graft.outline_failed",
+                  "reason": "graft read outline could not start: ENOENT: no such file or directory, posix_spawn '/missing-graft'"
+                }
+              }
+            ]
+          },
+          {
+            "path": "src/store.ts",
+            "hunks": [
+              {
+                "base": {
+                  "start": 1,
+                  "count": 1
+                },
+                "head": {
+                  "start": 1,
+                  "count": 1
+                },
+                "side": "base",
+                "placement": {
+                  "kind": "unplaced",
+                  "code": "graft.outline_failed",
+                  "reason": "graft read outline could not start: ENOENT: no such file or directory, posix_spawn '/missing-graft'"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "markdown_placements": {
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "head_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+        "files": [
+          {
+            "path": "README.md",
+            "hunks": [
+              {
+                "base": {
+                  "start": 0,
+                  "count": 0
+                },
+                "head": {
+                  "start": 1,
+                  "count": 1
+                },
+                "locations": [
+                  {
+                    "kind": "outside"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "config_placements": {
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "head_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+        "files": [
+          {
+            "path": "package-lock.json",
+            "format": "json",
+            "status": "parsed",
+            "hunks": [
+              {
+                "base": {
+                  "start": 0,
+                  "count": 0
+                },
+                "head": {
+                  "start": 1,
+                  "count": 1
+                },
+                "edits": [
+                  {
+                    "path": [
+                      "packages"
+                    ],
+                    "before": {
+                      "kind": "absent"
+                    },
+                    "after": {
+                      "kind": "value",
+                      "value": {
+                        "node_modules/esbuild": {
+                          "version": "0.28.1"
+                        }
+                      }
+                    },
+                    "dependency_bump": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "path": "package.json",
+            "format": "json",
+            "status": "parsed",
+            "hunks": [
+              {
+                "base": {
+                  "start": 1,
+                  "count": 1
+                },
+                "head": {
+                  "start": 1,
+                  "count": 1
+                },
+                "edits": [
+                  {
+                    "path": [
+                      "dependencies",
+                      "esbuild"
+                    ],
+                    "before": {
+                      "kind": "absent"
+                    },
+                    "after": {
+                      "kind": "value",
+                      "value": "^0.28.0"
+                    },
+                    "dependency_bump": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "path": "schemas/widget.schema.json",
+            "format": "json",
+            "status": "parsed",
+            "hunks": [
+              {
+                "base": {
+                  "start": 1,
+                  "count": 1
+                },
+                "head": {
+                  "start": 1,
+                  "count": 1
+                },
+                "edits": [
+                  {
+                    "path": [
+                      "type"
+                    ],
+                    "before": {
+                      "kind": "value",
+                      "value": "string"
+                    },
+                    "after": {
+                      "kind": "value",
+                      "value": "number"
+                    },
+                    "dependency_bump": false
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "test_declarations": {
+        "added": [],
+        "removed": [],
+        "unavailable": []
+      },
+      "moved_blocks": {
+        "status": "available",
+        "files": [],
+        "unmeasured": [],
+        "added": 0,
+        "removed": 0
+      },
+      "whitespace": {
+        "status": "available",
+        "added": 0,
+        "removed": 0,
+        "files": [
+          {
+            "path": "README.md",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          },
+          {
+            "path": "package-lock.json",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          },
+          {
+            "path": "package.json",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          },
+          {
+            "path": "schemas/widget.schema.json",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          },
+          {
+            "path": "src/config.ts",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          },
+          {
+            "path": "src/store.ts",
+            "status": "measured",
+            "added": 0,
+            "removed": 0
+          }
+        ]
+      },
+      "target_containment": {
+        "target_ref": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "status": "not_contained",
+        "contained_files": [],
+        "unavailable_files": [],
+        "merged_pull_requests": []
+      },
+      "digest": "6379d4d31341546a74475eba1d9f034004d97e18cc648de3818f3363edb08ad6",
+      "_schema": {
+        "id": "footprint.composition",
+        "version": "1.7.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756609,
+      "seq": 7,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "before_merge": {
+        "items": [
+          {
+            "kind": "generated",
+            "paths": [
+              "package-lock.json"
+            ],
+            "says": "1 generated or vendored file in this change: `package-lock.json`. These are produced by a tool rather than written, so they are worth confirming as regenerated rather than hand-edited."
+          },
+          {
+            "kind": "contract",
+            "paths": [
+              "schemas/widget.schema.json"
+            ],
+            "says": "`schemas/widget.schema.json` match documented contract path patterns. Review the affected contracts to check compatibility."
+          }
+        ],
+        "guards": [
+          {
+            "path": "package.json",
+            "kind": "version"
+          }
+        ],
+        "unguarded": false,
+        "unguarded_because": "1 changed file match the guard rule: `package.json` (version)."
+      },
+      "after_merge": {
+        "read": [
+          {
+            "file": "RELEASE.md",
+            "present": false,
+            "headings": []
+          },
+          {
+            "file": "AGENTS.md",
+            "present": false,
+            "headings": []
+          }
+        ],
+        "steps": [],
+        "declared": false,
+        "nothing_to_do": false,
+        "statement": "No landing steps are declared: `RELEASE.md` is absent; `AGENTS.md` is absent. footprint states none rather than inventing them."
+      },
+      "digest": "26dabc71a350305c9378091a80d8d7df8f1a38a652486a45b170a435ddcf5904",
+      "_schema": {
+        "id": "footprint.landing",
+        "version": "1.1.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756634,
+      "seq": 9,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "exports": {
+        "available": false,
+        "reason": {
+          "code": "graft.exports_failed",
+          "detail": "graft struct exports 60c37eba1c0182d98221f1816b7cd85eff65bb44 037c03a69a57f0725b7e704a2d89046694e3703f --json could not start: ENOENT: no such file or directory, posix_spawn '/missing-graft'"
+        }
+      },
+      "unanalysed_languages": [],
+      "codeowners": {
+        "status": "missing",
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44"
+      },
+      "digest": "54c483f9a32503e927a8ba386c1495e3863395a3cf71383e994224afda87d9a4",
+      "_schema": {
+        "id": "footprint.blast_radius",
+        "version": "1.7.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756743,
+      "seq": 11,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "packages": [
+        {
+          "name": "esbuild",
+          "registry": "npm",
+          "manifest": "package.json",
+          "requested": "^0.28.0",
+          "lockfile": "package-lock.json",
+          "locked_version": "0.28.1",
+          "facts": [],
+          "limitations": [
+            {
+              "field": "Registry lookup",
+              "reason": "Registry lookups were disabled for this run."
+            }
+          ]
+        }
+      ],
+      "unavailable_manifests": [],
+      "digest": "d22c08c91f4843f064bd4e60fad45808fe10bb27b46c82e4d1fa0d171408753b",
+      "_schema": {
+        "id": "footprint.dependency_registry",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756743,
+      "seq": 12,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+      "head_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+      "names": [
+        {
+          "name": "BRIEFING_NAME",
+          "kind": "environment",
+          "reads": [
+            {
+              "path": "src/config.ts",
+              "line": 2
+            }
+          ],
+          "novelty": "new",
+          "mentions": {
+            "status": "available",
+            "files": []
+          }
+        },
+        {
+          "name": "--pitch",
+          "kind": "flag",
+          "reads": [
+            {
+              "path": "src/config.ts",
+              "line": 3
+            }
+          ],
+          "novelty": "new",
+          "mentions": {
+            "status": "available",
+            "files": [
+              "README.md"
+            ]
+          }
+        }
+      ],
+      "limitations": [],
+      "digest": "2ac9d7237a8c330a6ca091bd8852631d49eb717c1d2e734a9b67bd1e007970e8",
+      "_schema": {
+        "id": "footprint.configuration_names",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756744,
+      "seq": 13,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "target_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+      "subject_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+      "checkpoints": [
+        {
+          "wave": 0,
+          "pull_requests": [],
+          "result": "clean"
+        }
+      ],
+      "excluded_pull_requests": [],
+      "waves_limitation": "gh is not installed or not on PATH",
+      "digest": "e18b3f7838d9ec4d61f8b6abffe2d71977345af8a6f068f1332942fa71e69fee",
+      "_schema": {
+        "id": "footprint.revert_scenarios",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756744,
+      "seq": 14,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+      "head_commit": "037c03a69a57f0725b7e704a2d89046694e3703f",
+      "hunks": [
+        {
+          "path": "schemas/widget.schema.json",
+          "base": {
+            "start": 1,
+            "count": 1
+          },
+          "head": {
+            "start": 1,
+            "count": 1
+          },
+          "path_evidence": [
+            "schemas/widget.schema.json"
+          ],
+          "lexical_types": []
+        }
+      ],
+      "limitations": [
+        {
+          "code": "graft.outline_failed",
+          "reason": "Some changed source sides were not outlined."
+        }
+      ],
+      "digest": "e6af5df364c410d1d931d3196dbf9cd012c547e12222d6d297182c0f13c697b8",
+      "_schema": {
+        "id": "footprint.persisted_formats",
+        "version": "1.0.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334756744,
+      "seq": 16,
+      "run": "01M8YYA7WPMKDCJMFMTJVFEG02",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "overlap": {
+        "available": false,
+        "code": "gh.not_found",
+        "reason": "gh is not installed or not on PATH",
+        "summary": "Cross-pull-request overlap unavailable: gh is not installed or not on PATH."
+      },
+      "merged_since_base": {
+        "status": "complete",
+        "merge_base": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_ref": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_branch": null,
+        "repository": null,
+        "pull_requests": []
+      },
+      "digest": "431f1a91dd8beb58a0ad53d83f435fa1ecf38bd2f1579516ae121d62b2abf435",
+      "_schema": {
+        "id": "footprint.overlap",
+        "version": "2.10.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796334758291,
+      "seq": 4,
+      "run": "01M8YYAA6X0J8ZB155DJMK9SB7",
+      "pull_request": 7,
+      "action": "created",
+      "adopted": false,
+      "dry_run": false,
+      "comment": {
+        "id": 1000,
+        "url": "https://github.com/o/r/pull/7#issuecomment-1000"
+      },
+      "head_sha": "037c03a",
+      "row": {
+        "timestamp": "2026-12-03T21:52:38Z",
+        "sha": "037c03a",
+        "change": "First report",
+        "reason": "Contract replay fixture",
+        "remarks": ""
+      },
+      "changelog": {
+        "rows": 1,
+        "carried": 0,
+        "dropped": 0
+      },
+      "chars": 8665,
+      "limit": 65536,
+      "_schema": {
+        "id": "footprint.comment",
+        "version": "1.0.0"
+      }
+    }
+  ],
+  "withEvidence": [
+    {
+      "event": "result",
+      "t": 1796335127747,
+      "seq": 8,
+      "run": "01M8YYNF6EEH4JH8PXS7BADPC0",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "exports": {
+        "available": true,
+        "base": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "head": "037c03a69a57f0725b7e704a2d89046694e3703f",
+        "added": [
+          {
+            "symbol": "packages",
+            "file": "package-lock.json",
+            "kind": "field",
+            "signature": "packages: object (1 keys)",
+            "call_site_counts": {
+              "test": 0,
+              "non_test": 1
+            },
+            "call_sites": [
+              {
+                "file": "package-lock.json",
+                "line": 1,
+                "system": "(unassigned)",
+                "mitigation": "None needed",
+                "mitigation_basis": "declaring_file"
+              }
+            ]
+          }
+        ],
+        "added_export_mentions": {
+          "status": "available",
+          "symbols": [
+            {
+              "symbol": "packages",
+              "file": "package-lock.json",
+              "test_lines": 0,
+              "non_test_lines": 0
+            }
+          ]
+        },
+        "removed": [],
+        "signature_changed": [
+          {
+            "symbol": "dependencies",
+            "file": "package.json",
+            "kind": "field",
+            "signature": "dependencies: object (1 keys)",
+            "previous_signature": "dependencies: object (0 keys)",
+            "call_site_counts": {
+              "test": 0,
+              "non_test": 1
+            },
+            "call_sites": [
+              {
+                "file": "package.json",
+                "line": 1,
+                "system": "(unassigned)",
+                "mitigation": "None needed",
+                "mitigation_basis": "declaring_file"
+              }
+            ]
+          }
+        ],
+        "counts": {
+          "added": 1,
+          "removed": 0,
+          "signature_changed": 1,
+          "call_sites": 2
+        },
+        "semver_impact": "major",
+        "call_site_scan": {
+          "available": true,
+          "method": "identifier_scan",
+          "files_scanned": 6,
+          "files_skipped": {
+            "binary": 0,
+            "unreadable": 0
+          }
+        },
+        "call_site_systems": {
+          "rule": "path_prefix",
+          "rule_detail": "A system is the first path segment of a call site's repository-relative path: the directory immediately under the repository root, however deep the file sits inside it. A file at the repository root has no such segment and is grouped under (unassigned), which is listed last and never dropped. Systems are ordered by name so the grouping follows the tree rather than the order the scan found the sites in.",
+          "mitigation_rule": "Every row's mitigation is derived from two reported facts about that call site and nothing else: whether it is in the very file the symbol is exported from, and what classify() calls that file. A call site in the symbol's own declaring file, or in a test file, is \"None needed\"; any other call site states the system it is in, or that it is outside every known system. No mitigation is a judgement about importance, risk or coverage, and none is advice: footprint reports and does not judge (AGENTS.md).",
+          "unassigned": "(unassigned)",
+          "systems": [
+            {
+              "system": "(unassigned)",
+              "call_sites": 2
+            }
+          ]
+        },
+        "contract": {
+          "id": "graft.cli.struct_exports",
+          "version": "1.0.0"
+        }
+      },
+      "unanalysed_languages": [],
+      "codeowners": {
+        "status": "missing",
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44"
+      },
+      "contributions": {
+        "base_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "files": [
+          {
+            "path": "package-lock.json",
+            "file_author": null,
+            "lines": [
+              {
+                "line": 1,
+                "base_line": null,
+                "contributor": null
+              }
+            ]
+          },
+          {
+            "path": "package.json",
+            "file_author": "Footprint fixture",
+            "lines": [
+              {
+                "line": 1,
+                "base_line": null,
+                "contributor": null
+              }
+            ]
+          }
+        ]
+      },
+      "digest": "e6ced85d540c820019ebddd1bede987e4e74ba6e0a620113c079fe85e73e4a29",
+      "_schema": {
+        "id": "footprint.blast_radius",
+        "version": "1.7.0"
+      }
+    },
+    {
+      "event": "result",
+      "t": 1796335128139,
+      "seq": 17,
+      "run": "01M8YYNF6EEH4JH8PXS7BADPC0",
+      "range": "60c37eba1c0182d98221f1816b7cd85eff65bb44...037c03a69a57f0725b7e704a2d89046694e3703f",
+      "overlap": {
+        "available": true,
+        "self": null,
+        "stack": null,
+        "openPullRequests": 0,
+        "limit": 100,
+        "truncated": false,
+        "overlapping": [],
+        "conflicts": [],
+        "waves": [],
+        "undetermined": [],
+        "symbolAnalysis": {
+          "outlinesRun": 0,
+          "outlineBudget": 24,
+          "outlineTimeoutMs": 20000,
+          "remoteCalls": 0,
+          "remoteBudget": 32,
+          "remoteTimeoutMs": 20000
+        },
+        "baseMerge": {
+          "result": "clean"
+        },
+        "mergeAnalysis": {
+          "mergesRun": 1,
+          "mergeBudget": 300,
+          "mergeTimeoutMs": 10000,
+          "fetch": false,
+          "fetched": 0,
+          "fetchBudget": 100,
+          "fetchTimeoutMs": 30000
+        },
+        "summary": "The file-overlap listing contained no open pull request."
+      },
+      "merged_since_base": {
+        "status": "complete",
+        "merge_base": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_commit": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_ref": "60c37eba1c0182d98221f1816b7cd85eff65bb44",
+        "target_branch": null,
+        "repository": null,
+        "pull_requests": []
+      },
+      "issue_mentions": {
+        "status": "unavailable",
+        "repository": "example/project",
+        "terms": [
+          {
+            "kind": "path",
+            "name": "README.md",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"README.md\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "path",
+            "name": "package-lock.json",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"package-lock.json\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "path",
+            "name": "package.json",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"package.json\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "path",
+            "name": "schemas/widget.schema.json",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"schemas/widget.schema.json\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "path",
+            "name": "src/config.ts",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"src/config.ts\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "path",
+            "name": "src/store.ts",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"src/store.ts\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "symbol",
+            "name": "dependencies",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"dependencies\" -F per_page=50"
+            }
+          },
+          {
+            "kind": "symbol",
+            "name": "packages",
+            "issues": [],
+            "status": "unavailable",
+            "candidates": null,
+            "reason": {
+              "code": "gh.remote_failed",
+              "reason": "gh api for open issues in example/project failed: fake gh: unexpected call: api search/issues --method GET -f q=repo:example/project is:issue is:open in:title,body \"packages\" -F per_page=50"
+            }
+          }
+        ]
+      },
+      "new_uses": {
+        "request_limit": 8,
+        "requests_attempted": 0,
+        "max_patch_bytes": 262144,
+        "listing_truncated": false,
+        "wave_subject": null,
+        "possible_subjects": [],
+        "scanned": [],
+        "hits": [],
+        "unavailable": []
+      },
+      "digest": "7e6b2e6fc2bc29948a49e17bbf3c6f5bd0e4d2d7a5cf1af49d11c63c6eb48f43",
+      "_schema": {
+        "id": "footprint.overlap",
+        "version": "2.10.0"
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "footprint.composition",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.landing",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.blast_radius",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.dependency_registry",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.revert_scenarios",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.persisted_formats",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.comment",
+      "label": "captured CLI result",
+      "expected": true,
+      "withEvidence": false,
+      "changes": []
+    },
+    {
+      "id": "footprint.composition",
+      "label": "exact upper share bound",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "composition",
+            "byCategory",
+            0,
+            "share"
+          ],
+          "value": 100
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "fraction over the share bound",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "composition",
+            "byCategory",
+            0,
+            "share"
+          ],
+          "value": 100.001
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "open composition record accepts an extra field",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "composition",
+            "extra"
+          ],
+          "value": "fixture"
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "closed unrestricted leaf accepts arbitrary nested JSON",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value",
+            "node_modules/esbuild"
+          ]
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value",
+            "nested"
+          ],
+          "value": [
+            null,
+            {
+              "x": [
+                false,
+                17
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "unrestricted required leaf accepts explicit null",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value"
+          ],
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "unrestricted required leaf rejects omission",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "closed unrestricted leaf rejects extra sibling",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value"
+          ],
+          "value": null
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "extra"
+          ],
+          "value": true
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "nested recursive config value",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value"
+          ]
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "kind"
+          ],
+          "value": "mapping"
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "entries"
+          ],
+          "value": [
+            {
+              "key": "deep",
+              "value": {
+                "kind": "sequence",
+                "items": [
+                  {
+                    "kind": "mapping",
+                    "entries": [
+                      {
+                        "key": 4,
+                        "value": {
+                          "kind": "value",
+                          "value": null
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.composition",
+      "label": "deep recursive required leaf rejected",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "value"
+          ]
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "kind"
+          ],
+          "value": "sequence"
+        },
+        {
+          "path": [
+            "config_placements",
+            "files",
+            0,
+            "hunks",
+            0,
+            "edits",
+            0,
+            "after",
+            "items"
+          ],
+          "value": [
+            {
+              "kind": "mapping",
+              "entries": [
+                {
+                  "key": 4,
+                  "value": {
+                    "kind": "value"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.landing",
+      "label": "open root and nested records accept additional keys",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "before_merge",
+            "extra"
+          ],
+          "value": [
+            "fixture"
+          ]
+        },
+        {
+          "path": [
+            "extra"
+          ],
+          "value": {
+            "kind": "fixture"
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.landing",
+      "label": "required known field still required in open record",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "before_merge",
+            "unguarded"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.blast_radius",
+      "label": "available lexical scan from the actual CLI",
+      "expected": true,
+      "withEvidence": true,
+      "changes": []
+    },
+    {
+      "id": "footprint.blast_radius",
+      "label": "available lexical scan needs files_scanned",
+      "expected": false,
+      "withEvidence": true,
+      "changes": [
+        {
+          "path": [
+            "exports",
+            "call_site_scan",
+            "files_scanned"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.blast_radius",
+      "label": "lexical count can be zero",
+      "expected": true,
+      "withEvidence": true,
+      "changes": [
+        {
+          "path": [
+            "exports",
+            "call_site_scan",
+            "files_scanned"
+          ],
+          "value": 0
+        }
+      ]
+    },
+    {
+      "id": "footprint.dependency_registry",
+      "label": "absolute fact URI and whole numeric value",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "packages",
+            0,
+            "facts"
+          ],
+          "value": [
+            {
+              "label": "Count",
+              "value": 12,
+              "url": "https://example.test/pkg",
+              "field": "count"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.dependency_registry",
+      "label": "relative fact URI rejected",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "packages",
+            0,
+            "facts"
+          ],
+          "value": [
+            {
+              "label": "Count",
+              "value": 12,
+              "url": "/pkg",
+              "field": "count"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.dependency_registry",
+      "label": "fraction is neither string nor integer",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "packages",
+            0,
+            "facts"
+          ],
+          "value": [
+            {
+              "label": "Count",
+              "value": 1.25,
+              "url": "https://example.test/pkg",
+              "field": "count"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "explicit null differs from omitted required key",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "base_commit"
+          ],
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "required nullable field cannot be omitted",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "base_commit"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "anchored Unicode-search hash rejects upper case",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "base_commit"
+          ],
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "anchored hash rejects a final newline",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "base_commit"
+          ],
+          "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "whole integer value beyond safe-integer shorthand",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "names",
+            0,
+            "reads",
+            0,
+            "line"
+          ],
+          "value": 9007199254740992
+        }
+      ]
+    },
+    {
+      "id": "footprint.configuration_names",
+      "label": "fractional read line rejected",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "names",
+            0,
+            "reads",
+            0,
+            "line"
+          ],
+          "value": 1.25
+        }
+      ]
+    },
+    {
+      "id": "footprint.persisted_formats",
+      "label": "hunk must retain at least one evidence branch",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "hunks",
+            0,
+            "path_evidence"
+          ],
+          "value": []
+        }
+      ]
+    },
+    {
+      "id": "footprint.revert_scenarios",
+      "label": "checkpoint selects conflicted alternative",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "checkpoints",
+            0,
+            "result"
+          ],
+          "value": "conflicted"
+        },
+        {
+          "path": [
+            "checkpoints",
+            0,
+            "paths"
+          ],
+          "value": [
+            "src/store.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.revert_scenarios",
+      "label": "clean checkpoint refuses conflicted detail",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "checkpoints",
+            0,
+            "paths"
+          ],
+          "value": [
+            "src/store.ts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "actual pull listing with overlap available",
+      "expected": true,
+      "withEvidence": true,
+      "changes": []
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "unavailable overlap requires a reason",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "overlap",
+            "reason"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "unavailable overlap forbids even a null stack",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "overlap",
+            "stack"
+          ],
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "available stack accepts a unique entry",
+      "expected": true,
+      "withEvidence": true,
+      "changes": [
+        {
+          "path": [
+            "overlap",
+            "stack"
+          ],
+          "value": {
+            "below": [],
+            "above": [
+              {
+                "number": 2,
+                "parent": 1
+              }
+            ],
+            "aboveUnconfirmed": false,
+            "truncated": false,
+            "cycleAt": null,
+            "base": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "reordered object keys do not hide duplicate stack entries",
+      "expected": false,
+      "withEvidence": true,
+      "changes": [
+        {
+          "path": [
+            "overlap",
+            "stack"
+          ],
+          "value": {
+            "below": [],
+            "above": [
+              {
+                "number": 2,
+                "parent": 1
+              },
+              {
+                "parent": 1,
+                "number": 2
+              }
+            ],
+            "aboveUnconfirmed": false,
+            "truncated": false,
+            "cycleAt": null,
+            "base": null
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "valid date-time with offset and fraction",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "pull_timeline"
+          ],
+          "value": {
+            "evaluated_at": "2026-12-03T18:00:00.123+05:30",
+            "pull_requests": [],
+            "unavailable": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "pinned format compatibility accepts the tracked leap-second boundary",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "pull_timeline"
+          ],
+          "value": {
+            "evaluated_at": "2026-12-03T24:59:60+01:00",
+            "pull_requests": [],
+            "unavailable": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.overlap",
+      "label": "missing date-time offset rejected",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "pull_timeline"
+          ],
+          "value": {
+            "evaluated_at": "2026-12-03T18:00:00",
+            "pull_requests": [],
+            "unavailable": []
+          }
+        }
+      ]
+    },
+    {
+      "id": "footprint.comment",
+      "label": "nullable fields are required even if their values are null",
+      "expected": true,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "comment",
+            "id"
+          ],
+          "value": null
+        },
+        {
+          "path": [
+            "comment",
+            "url"
+          ],
+          "value": null
+        }
+      ]
+    },
+    {
+      "id": "footprint.comment",
+      "label": "fixed limit rejects a different integer",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "limit"
+          ],
+          "value": 65535
+        }
+      ]
+    },
+    {
+      "id": "footprint.comment",
+      "label": "exact hash width rejects an overlong hash",
+      "expected": false,
+      "withEvidence": false,
+      "changes": [
+        {
+          "path": [
+            "head_sha"
+          ],
+          "value": "037c03aa"
+        }
+      ]
+    }
+  ]
+}
