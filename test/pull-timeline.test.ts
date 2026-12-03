@@ -113,3 +113,18 @@ test("keeps stack edges visible through the subject marker and preserves DST bou
   expect(chart).toContain("#3 follows #8 :milestone, order3, after subject8, 0ms");
   expect(chart).not.toContain("active, pr8");
 });
+
+test("keeps a small measured timeline when other overlap sections are present", () => {
+  const overlap = computeOverlap([], []);
+  const linked = { status: "available" as const, issues: [] };
+  const mentions = { status: "available" as const, terms: [] };
+  const merged: MergedTarget = {
+    status: "complete", mergeBase: null, targetCommit: null, targetRef: "main", targetBranch: null, repository: null, pullRequests: [],
+  };
+  const report = renderOverlap(overlap, 8192, merged, linked, mentions, timeline);
+  expect(report).toContain("after pr2");
+  expect(report).toContain("#7 Config");
+  expect(report).toContain("#9 Docs");
+  expect(report).toContain("| #9 | 2026-12-02T12:10:08.000Z | 2026-12-02T12:10:32.000Z |");
+  expect(report.length).toBeLessThanOrEqual(8192);
+});
