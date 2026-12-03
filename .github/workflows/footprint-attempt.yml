@@ -1,0 +1,302 @@
+name: Evaluate and publish a Footprint
+
+on:
+  workflow_call:
+    inputs:
+      tool-ref:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      phase:
+        required: true
+        type: number
+    outputs:
+      observed-head:
+        value: ${{ jobs.publish.outputs.observed-head }}
+      observed-base:
+        value: ${{ jobs.publish.outputs.observed-base }}
+
+permissions: {}
+
+jobs:
+  evaluate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      artifact-name: ${{ steps.artifact.outputs.name }}
+    steps:
+      - name: Check out the evaluated history
+        id: history
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: history
+      - name: Check out the trusted Footprint source
+        id: tool
+        uses: actions/checkout@v4
+        with:
+          repository: flyingrobots/footprint
+          ref: ${{ inputs.tool-ref }}
+          persist-credentials: false
+          path: footprint-tool
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install trusted dependencies
+        working-directory: footprint-tool
+        run: bun install --frozen-lockfile
+      - name: Evaluate the pinned pull request
+        working-directory: history
+        env:
+          BASE_SHA: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head }}
+          PHASE: ${{ inputs.phase }}
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: footprint-ci
+          GIT_AUTHOR_EMAIL: footprint-ci@example.invalid
+          GIT_COMMITTER_NAME: footprint-ci
+          GIT_COMMITTER_EMAIL: footprint-ci@example.invalid
+        run: |
+          git rev-parse --verify "$BASE_SHA^{commit}" > /dev/null
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" "$BASE_SHA...$HEAD_SHA" \
+            --no-registry --max-chars 57152 --human > "$RUNNER_TEMP/footprint-report.md"
+          test -s "$RUNNER_TEMP/footprint-report.md"
+          workflow=${GITHUB_WORKFLOW_REF%%@*}
+          issuer=$(printf '%s' "$workflow" | sha256sum)
+          printf '\n<!-- footprint:publication/1: %s %s %s %s -->\n' "${issuer%% *}" \
+            "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT" "$PHASE" >> "$RUNNER_TEMP/footprint-report.md"
+      - name: Explain fork publication
+        if: github.event.pull_request.head.repo.full_name != github.repository
+        run: echo 'Footprint evaluated this fork pull request. Comment publication requires a same-repository pull request.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Name the saved report
+        id: artifact
+        env:
+          PHASE: ${{ inputs.phase }}
+        run: printf 'name=footprint-report-%s-%s\n' "$PHASE" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Save the report
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.artifact.outputs.name }}
+          path: ${{ runner.temp }}/footprint-report.md
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: evaluate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      observed-head: ${{ steps.publish.outputs.observed-head }}
+      observed-base: ${{ steps.publish.outputs.observed-base }}
+    steps:
+      - name: Check out the trusted Footprint source
+        id: tool
+        uses: actions/checkout@v4
+        with:
+          repository: flyingrobots/footprint
+          ref: ${{ inputs.tool-ref }}
+          persist-credentials: false
+          path: footprint-tool
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install trusted dependencies
+        working-directory: footprint-tool
+        run: bun install --frozen-lockfile
+      - name: Read the saved report
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.evaluate.outputs.artifact-name }}
+          path: ${{ runner.temp }}/footprint-report
+      - name: Set the Actions publisher identity
+        id: identity
+        run: |
+          # The job's installation token cannot query GET /user.
+          shim="$RUNNER_TEMP/footprint-actions-bin"
+          mkdir -p "$shim"
+          printf 'FOOTPRINT_REAL_GH=%s\n' "$(command -v gh)" >> "$GITHUB_ENV"
+          cat > "$shim/gh" <<'SH'
+          #!/usr/bin/env bash
+          if [[ $# == 4 && $1 == api && $2 == user && $3 == --jq && $4 == .login ]]; then
+            printf '%s\n' 'github-actions[bot]'
+            exit 0
+          fi
+          if [[ -n ${FOOTPRINT_EXPECTED_BASE:-} && $# == 7 && $1 == pr && $2 == view &&
+                $4 == --json && $5 == headRefOid && $6 == --jq && $7 == .headRefOid ]]; then
+            snapshot=$("$FOOTPRINT_REAL_GH" pr view "$3" --json headRefOid,baseRefOid \
+              --jq '[.headRefOid, .baseRefOid] | @tsv') || exit $?
+            IFS=$'\t' read -r observed observed_base <<< "$snapshot"
+            if [[ $observed_base != "$FOOTPRINT_EXPECTED_BASE" ||
+                  ( -n $FOOTPRINT_EXPECTED_HEAD && $observed != "$FOOTPRINT_EXPECTED_HEAD" ) ]]; then
+              printf '%s\n' "$snapshot" > "$FOOTPRINT_OBSERVED_SNAPSHOT_PATH"
+              echo 'The pull request head or base changed before comment publication.' >&2
+              exit 1
+            fi
+            printf '%s\n' "$observed"
+            exit 0
+          fi
+          exec "$FOOTPRINT_REAL_GH" "$@"
+          SH
+          chmod +x "$shim/gh"
+          printf '%s\n' "$shim" >> "$GITHUB_PATH"
+      - name: Publish the saved report
+        id: publish
+        env:
+          BASE_SHA: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head }}
+          PHASE: ${{ inputs.phase }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_ACTION: ${{ github.event.action }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          REPORT_PATH: ${{ runner.temp }}/footprint-report/footprint-report.md
+        shell: bash
+        run: |
+          if ! grep -q '^export function comparePublications(' "$GITHUB_WORKSPACE/footprint-tool/src/report-freshness.ts" 2>/dev/null; then
+            echo 'The pinned Footprint tool predates managed publication. The evaluation is available as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          read_snapshot() {
+            local snapshot sha
+            snapshot=$(gh pr view "$PR_NUMBER" --json headRefOid,baseRefOid --jq '[.headRefOid, .baseRefOid] | @tsv')
+            IFS=$'\t' read -r observed observed_base <<< "$snapshot"
+            sha='^([0-9a-f]{40}|[0-9a-f]{64})$'
+            if [[ ! $observed =~ $sha || ! $observed_base =~ $sha ]]; then
+              echo 'GitHub did not report both pinned commits.' >&2
+              return 1
+            fi
+          }
+
+          diagnostics="$RUNNER_TEMP/footprint-comment-errors.jsonl"
+          live_observation="$RUNNER_TEMP/footprint-comment-observed-snapshot"
+          write_report() {
+            bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
+              --report "$REPORT_PATH" --reason "$1" --remarks "Evaluated $HEAD_SHA" 2> "$diagnostics"
+          }
+
+          guarded_report() {
+            local expected_head="$1" report_reason="$2"
+            : > "$live_observation" || return
+            FOOTPRINT_EXPECTED_HEAD="$expected_head" FOOTPRINT_EXPECTED_BASE="$BASE_SHA" \
+              FOOTPRINT_OBSERVED_SNAPSHOT_PATH="$live_observation" write_report "$report_reason"
+          }
+
+          accepted_skip() {
+            jq -es 'any(.[]; .event == "error" and
+              (.code == "comment.other_author" or .code == "comment.evaluation_superseded"))' "$diagnostics" > /dev/null
+          }
+
+          record_superseded() {
+            local observed="$1"
+            local current_report="$RUNNER_TEMP/footprint-current-report.md"
+            local row_status=0
+            local run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            gh api "repos/{owner}/{repo}/issues/$PR_NUMBER/comments" --paginate --slurp |
+              jq -j '
+                def marked:
+                  (.body | split("\n") | (.[0] // "") | gsub("^\\s+|\\s+$"; "")) == "<!-- footprint:report -->";
+                def legacy:
+                  .body | sub("^\\s+"; "") | test("^#{1,2} Footprint[ \t]*(\r?\n|$)");
+                [.[][] | select(.user.login == "github-actions[bot]" and (marked or legacy))]
+                | sort_by(marked, .created_at, .id) | last
+                | if . == null then "" elif marked then .body | split("\n") | .[1:] | join("\n") else .body end
+                | split("\n<details><summary>Changelog</summary>")
+                | if length > 1 then .[:-1] | join("\n<details><summary>Changelog</summary>") else (.[0] // "") end
+              ' > "$current_report"
+            if [ ! -s "$current_report" ]; then
+              printf '# Footprint\n\nEvaluated head %s against base %s. GitHub reported head %s and base %s at publication.\n\n[Saved evaluation artifact](%s)\n' \
+                "$HEAD_SHA" "$BASE_SHA" "$observed" "$observed_base" "$run_url" > "$current_report"
+            fi
+
+            bun "$GITHUB_WORKSPACE/footprint-tool/src/cli.ts" comment "$PR_NUMBER" \
+              --report "$current_report" --change 'Superseded evaluation' --reason "$reason" \
+              --remarks "Evaluated $HEAD_SHA. [Saved evaluation artifact]($run_url)" 2> "$diagnostics" || row_status=$?
+            cat "$diagnostics" >&2
+            if [ "$row_status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.other_author")' "$diagnostics" > /dev/null; then
+              echo 'The existing Footprint is owned by another publisher.' >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            if [ "$row_status" -ne 0 ] && jq -es 'any(.[]; .event == "error" and .code == "comment.evaluation_unidentified")' "$diagnostics" > /dev/null; then
+              echo 'The saved comment has no evaluation identity to preserve in a Changelog update. The superseded evaluation is available as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            return "$row_status"
+          }
+
+          case "$EVENT_ACTION" in
+            opened) reason='Pull request opened' ;;
+            reopened) reason='Pull request reopened' ;;
+            synchronize) reason='New commits pushed' ;;
+            *) reason='GitHub Actions evaluation' ;;
+          esac
+          if [ "$PHASE" = 1 ]; then
+            reason='Refresh after observed head or base change'
+          fi
+
+          read_snapshot
+          if [ "$observed" = "$HEAD_SHA" ] && [ "$observed_base" = "$BASE_SHA" ]; then
+            status=0
+            guarded_report "$HEAD_SHA" "$reason" || status=$?
+            cat "$diagnostics" >&2
+            if [ -s "$live_observation" ]; then
+              IFS=$'\t' read -r observed observed_base < "$live_observation"
+            elif [ "$status" -ne 0 ]; then
+              if accepted_skip; then
+                echo 'The existing Footprint remains in place.' >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              exit "$status"
+            else
+              read_snapshot
+              if [ "$observed" = "$HEAD_SHA" ] && [ "$observed_base" = "$BASE_SHA" ]; then
+                exit 0
+              fi
+            fi
+          fi
+
+          if [ "$observed_base" != "$BASE_SHA" ]; then
+            record_superseded "$observed"
+          elif grep -q '^Evaluated head ' "$REPORT_PATH"; then
+            status=0
+            guarded_report '' 'PR head movement observed' || status=$?
+            cat "$diagnostics" >&2
+            if [ -s "$live_observation" ]; then
+              IFS=$'\t' read -r observed observed_base < "$live_observation"
+              record_superseded "$observed"
+            elif [ "$status" -ne 0 ]; then
+              if jq -es 'any(.[]; .event == "error" and
+                (.code == "comment.evaluation_superseded" or .code == "comment.evaluation_unidentified"))' "$diagnostics" > /dev/null; then
+                record_superseded "$observed"
+              elif ! accepted_skip; then
+                exit "$status"
+              fi
+            fi
+          else
+            record_superseded "$observed"
+          fi
+
+          if [ "$PHASE" = 0 ]; then
+            read_snapshot
+            printf 'observed-head=%s\nobserved-base=%s\n' "$observed" "$observed_base" >> "$GITHUB_OUTPUT"
+          else
+            printf 'Footprint evaluated %s against %s. GitHub reported head %s and base %s after the refresh.\n' \
+              "$HEAD_SHA" "$BASE_SHA" "$observed" "$observed_base" >> "$GITHUB_STEP_SUMMARY"
+          fi

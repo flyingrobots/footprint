@@ -12,6 +12,7 @@ import { SCHEMAS } from "@flyingrobots/parley-emit";
 import { CHANGELOG_HEADER, CHANGELOG_OPEN, MARKER, buildComment, cellText, parseChangelog, rowLine } from "../src/comment.ts";
 import { COMMENT_REPORT_LIMIT, REPORT_LIMIT } from "../src/bound.ts";
 import { decodeSummary, encodeSummary } from "../src/adapters/report-summary.ts";
+import { showObservedHead } from "../src/report-freshness.ts";
 import type { ReportSummary } from "../src/report-summary.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -389,4 +390,154 @@ describe("the Changelog", () => {
     expect(buildComment("short", { rows: [row(1)], dropped: 12 }, row(2)).body).toContain("12 older Changelog rows dropped");
     expect(() => buildComment("y".repeat(65500), { rows: [], dropped: 0 }, row(1))).toThrow(/too long/);
   });
+});
+
+test("a stale saved report shows the verified live head and keeps its evaluation time", async () => {
+  const w = world();
+  const time = "2026-12-02T08:07:06.123Z";
+  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Saved evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `" + time + "`\n");
+  const first = await comment(w, [...run1, "--report", w.report]);
+  expect(first.status).toBe(0);
+  const body = w.state().comments[0]?.body;
+  expect(body).toContain("PR head moved since evaluation");
+  expect(body).toContain(HEAD);
+  expect(body).toContain(NEXT_HEAD);
+  expect(changelogRows(body!)[0]).not.toContain(time);
+  w.setHead(NEXT_HEAD);
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  const last = w.state().comments[0]?.body;
+  expect(last).toContain(time);
+  expect(last).not.toContain("PR head moved since evaluation");
+});
+
+test("an older evaluation cannot replace the already published newer one", async () => {
+  const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  writeFileSync(w.report, "# Footprint\n\n## Status and facts\n\n**Older evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n");
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
+
+test("an unversioned report cannot erase a published evaluation identity", async () => {
+  const newer = "# Footprint\n\n## Status and facts\n\n**Newer evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + newer, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_unidentified" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
+
+test("a stale evaluation cannot replace a report of the live head", async () => {
+  const live = "# Footprint\n\n## Status and facts\n\n**Live evidence.**\n\nEvaluated head `" + HEAD + "` · `2026-12-02T08:07:06.123Z`\n";
+  const existing: Comment = { id: 1001, login: "me", body: MARKER + "\n" + live, created_at: "2026-12-02T10:08:06Z" };
+  const w = world([existing]);
+  const stale = "# Footprint\n\n## Status and facts\n\n**Stale evidence.**\n\nEvaluated head `" + NEXT_HEAD + "` · `2026-12-02T08:08:06.123Z`\n";
+  writeFileSync(w.report, stale);
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).not.toBe(0);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+});
+
+test("a delayed managed run cannot replace a later publication generation", async () => {
+  const issuer = "e".repeat(64);
+  const saved = (time: string, generation: string) =>
+    "# Footprint\n\n## Status and facts\n\n**Managed evidence.**\n\nEvaluated head `" + HEAD + "` · `" + time +
+    "`\n\n<!-- footprint:publication/1: " + issuer + " " + generation + " -->\n";
+  const existing: Comment = {
+    id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + saved("2026-12-02T08:08:06.123Z", "11 1 0"),
+  };
+  const w = world([existing]);
+  writeFileSync(w.report, saved("2026-12-02T08:09:06.123Z", "10 2 1"));
+  const old = await comment(w, [...run1, "--report", w.report]);
+  expect(old.status).not.toBe(0);
+  expect(validateAll(old.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+
+  writeFileSync(w.report, saved("2026-12-02T08:08:06.124Z", "11 1 1"));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  expect(w.state().comments[0]?.body).toContain("11 1 1 -->");
+});
+
+
+test("rerunning the original base cannot replace a refresh of the same head", async () => {
+  const issuer = "e".repeat(64);
+  const originalBase = "a".repeat(40);
+  const observedBase = "b".repeat(40);
+  const saved = (base: string, time: string, attempt: number, phase: number) => [
+    "# Footprint",
+    "",
+    "## Status and facts",
+    "",
+    `**1 file, +1/-0** · \`${base}...${HEAD}\``,
+    "",
+    `Evaluated head \`${HEAD}\` · \`${time}\``,
+    "",
+    `<!-- footprint:publication/1: ${issuer} 10 ${attempt} ${phase} -->`,
+  ].join("\n");
+  const existing: Comment = {
+    id: 1001, login: "me", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + saved(observedBase, "2026-12-02T08:08:06.123Z", 1, 1),
+  };
+  const w = world([existing]);
+  writeFileSync(w.report, saved(originalBase, "2026-12-02T08:09:06.123Z", 2, 0));
+  const rerun = await comment(w, [...run1, "--report", w.report]);
+  expect(rerun.status).not.toBe(0);
+  expect(validateAll(rerun.stderr, "stderr")).toMatchObject([{ code: "comment.evaluation_superseded" }]);
+  expect(w.state().comments).toEqual([existing]);
+  expect(writes(w.state())).toHaveLength(0);
+
+  writeFileSync(w.report, saved(observedBase, "2026-12-02T08:10:06.123Z", 2, 1));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  expect(w.state().comments[0]?.body).toContain("10 2 1 -->");
+});
+
+test("the managed workflow adopts a retired preview issuer once", async () => {
+  const preview = "8112b6ccbba657ad5e559f55d913e5451de55401078dcbd5877f64d0a3e0bfb8";
+  const current = "208c59d6865d92547a3f17420f2015077f36c1ce89d9bbbd6c463e61be03e5f6";
+  const report = (issuer: string, run: number) => [
+    "# Footprint",
+    "",
+    `Evaluated head \`${HEAD}\` · \`2026-12-02T08:08:06.123Z\``,
+    "",
+    `<!-- footprint:publication/1: ${issuer} ${run} 1 0 -->`,
+  ].join("\n");
+  const original: Comment = {
+    id: 1001, login: "github-actions[bot]", created_at: "2026-12-02T10:08:06Z",
+    body: MARKER + "\n" + report(preview, 12),
+  };
+  const w = world([original], original.login);
+  writeFileSync(w.report, report(current, 1));
+  expect((await comment(w, [...run1, "--report", w.report])).status).toBe(0);
+  const adopted = w.state().comments;
+  expect(adopted).toHaveLength(1);
+  expect(adopted[0]?.id).toBe(original.id);
+  expect(adopted[0]?.body).toContain(current);
+
+  writeFileSync(w.report, report(preview, 13));
+  const replay = await comment(w, [...run1, "--report", w.report]);
+  expect(replay.status).not.toBe(0);
+  expect(validateAll(replay.stderr, "stderr")).toMatchObject([{ code: "comment.publication_unconfirmed" }]);
+  expect(w.state().comments).toEqual(adopted);
+});
+
+test("reusing a saved report replaces a prior movement notice", () => {
+  const evaluation = { head: HEAD, evaluatedAt: "2026-12-02T08:07:06.123Z" };
+  const third = "c".repeat(40);
+  const report = "# Footprint\n\nEvaluated head `" + HEAD + "` · `" + evaluation.evaluatedAt + "`\n";
+  const first = showObservedHead(report, evaluation, NEXT_HEAD);
+  const second = showObservedHead(first, evaluation, third);
+  expect(second.match(/PR head moved since evaluation/g)).toHaveLength(1);
+  expect(second).toContain(third);
+  expect(second).not.toContain(NEXT_HEAD);
+  expect(showObservedHead(second, evaluation, HEAD)).toBe(report);
 });

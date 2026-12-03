@@ -7,6 +7,7 @@ import type { Composition, FileChange } from "./footprint.ts";
 import type { DependencyRegistryResult } from "./ports/dependencies.ts";
 import type { ConfigurationEvidence } from "./configuration-evidence.ts";
 import { classify } from "./classify.ts";
+import { renderEvaluation, type EvaluationIdentity } from "./report-freshness.ts";
 import type { WhitespaceEvidence } from "./whitespace.ts";
 import { structuralSummary, type StructuralReview } from "./graft.ts";
 import type { BeforeMergeKind, Landing } from "./landing.ts";
@@ -198,6 +199,7 @@ export function compositionSections(
   placements?: WherePlacements,
   whitespace?: WhitespaceEvidence,
   moves?: MoveEvidence,
+  identity?: EvaluationIdentity,
 ): CompositionSections {
   const targetBadge = hasTargetAdditions(containment, c.added) ? "🔁 Added lines found on target" : undefined;
   const headline = changes.length === 0
@@ -217,12 +219,15 @@ export function compositionSections(
   const warning = layoutNotes.length === 0 ? "" : "> [!WARNING]\n> " + layoutNotes.join("\n>\n> ");
   const flags = gut.flags.filter((fact) => sourcePaths.length === 0 || fact !== DOCS_ONLY_OBSERVATION)
     .map((fact) => `- ${fact}`).join("\n");
-  const opening = clamp(
-    `# Footprint\n\n${section("Status and facts", headline, warning, flags === "" ? "" : details("See the composition observations", flags), renderTargetContainment(containment), "The sections below show the evidence for this range.")}`,
-    budget,
-    "the report opening",
-    true,
-  );
+  const evaluation = identity === undefined ? "" : renderEvaluation(identity);
+  const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
+    renderTargetContainment(containment), "The sections below show the evidence for this range."];
+  const complete = `# Footprint\n\n${section("Status and facts", headline, evaluation, ...notes)}`;
+  const identityOpening = `# Footprint\n\n${section("Status and facts", evaluation)}`;
+  const opening = evaluation !== "" && identityOpening.length <= budget && noMentions(complete).length > budget
+    ? [identityOpening, clamp([headline, ...notes].filter(Boolean).join("\n\n"),
+      budget - identityOpening.length - 2, "the report opening", true)].filter(Boolean).join("\n\n")
+    : clamp(complete, budget, "the report opening", true);
   const available = Math.max(0, budget - opening.length - COMPOSITION_SEPARATORS);
   const evidence = clamp(
     shrinkToFit({ formatting: FORMATTING_SHOWN }, (limits) => compositionEvidence(c, review, limits.formatting, whitespace, moves), available).text,

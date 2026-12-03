@@ -241,7 +241,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     source: hunkPlacements,
     markdown: markdownPlacements,
     config: configPlacements,
-  }, whitespace, moves);
+  }, whitespace, moves, { head: headId, evaluatedAt });
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer

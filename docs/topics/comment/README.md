@@ -59,6 +59,28 @@ fresh runner reads the previous baseline from GitHub. An existing comment withou
 summary yields “Previous report baseline unavailable.” The first post yields “First report.”
 Use `--change` to supply the Change cell directly.
 
+### Evaluation time and posting time
+
+The report opening preserves the evaluated head and the UTC time captured by the
+report generator. The Changelog timestamp records the later publication operation.
+When GitHub’s live head differs, the posted report shows both commits in a notice
+beside the existing evaluation identity.
+
+Before writing, the publisher checks the current comment’s evaluation identity.
+If the current comment records a newer evaluation, this invocation leaves it in
+place. An incoming report for a different head also leaves an existing evaluation of
+the observed head in place. Once the current comment carries provenance, replacements
+must carry it too.
+
+The managed Actions publisher holds one queue for each pull request through both
+publication and its bounded refresh. Across runs, the newer workflow run takes
+precedence. Within a run, an evaluation of a later observed snapshot takes
+precedence over a retry of the original event. Within each phase, the newer
+attempt takes precedence. A refresh updates the same comment. A superseded
+evaluation can leave a Changelog row while preserving newer evidence.
+Separate manual clients using the same GitHub account need a shared queue for
+publication ordering across hosts.
+
 ### Readback
 
 After a successful write, Footprint fetches the saved comment by ID. It compares the length and

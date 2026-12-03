@@ -675,6 +675,22 @@ describe("workspace package call-site grouping (#138)", () => {
 });
 
 describe("the CLI speaks the Parley output protocol", () => {
+  test("report provenance uses the pinned head for two-dot and three-dot ranges", async () => {
+    const head = Bun.spawnSync(["git", "rev-parse", "signature"], { cwd: REPO, env: ISOLATED_GIT_ENV }).stdout.toString().trim();
+    const digestBefore = await shared([RANGE]);
+    const reports = await Promise.all([shared([RANGE, "--human"]), shared([RANGE.replace("..", "..."), "--human"])]);
+    for (const result of reports) {
+      expect(result.status).toBe(0);
+      const top = result.stdout.split("<details>", 1)[0];
+      expect(top).toContain("Evaluated head `" + head + "`");
+      expect(top).toMatch(/· `\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z`/);
+    }
+    const composition = validateAll(digestBefore.stdout, "stdout").find(({ event, _schema }) =>
+      event === "result" && _schema.id === "footprint.composition");
+    expect(composition).toBeDefined();
+    expect(composition).not.toHaveProperty("evaluated_at");
+  });
+
   test("a real range validates line by line and closes with end", async () => {
     const r = await shared([RANGE]);
     expect(r.status).toBe(0);

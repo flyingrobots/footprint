@@ -8,6 +8,7 @@
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
 // The Changelog's shape and the size bound are pure functions below; the run is `commentCommand`.
+import { adoptsRetiredPublication, comparePublications, readEvaluation, readPublication, showObservedHead } from "./report-freshness.ts";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import type { CommandContext } from "./adapters/output.ts";
@@ -211,7 +212,6 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   if (gh === null) throw new Refused("gh.not_found", "gh is not installed or not on PATH; the comment cannot be read or written without it", "install gh and run gh auth login");
   const number = Number(pr);
   const login = answered(await gh.login(), gh);
-  const head = answered(await gh.headCommit(number), gh);
   const comments = answered(await gh.comments(number), gh);
 
   const target = findTarget(comments, login);
@@ -238,6 +238,48 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
     });
   }
 
+  const evaluation = readEvaluation(report);
+  const saved = target.kind === "none" ? "" : target.comment.body;
+  const previous = readEvaluation(saved);
+  const publication = readPublication(report);
+  const previousPublication = readPublication(saved);
+  const adopts = login === "github-actions[bot]" && publication !== undefined && publication !== "unreadable" &&
+    previousPublication !== undefined && previousPublication !== "unreadable" &&
+    adoptsRetiredPublication(publication, previousPublication);
+  if (publication === "unreadable" || previousPublication === "unreadable" ||
+      (previousPublication !== undefined && publication?.issuer !== previousPublication.issuer && !adopts)) {
+    throw new Refused("comment.publication_unconfirmed",
+      "The managed Footprint publisher could not verify a shared workflow identity.",
+      "Render and publish from the workflow that owns the comment.");
+  }
+  if ((previous !== undefined || publication !== undefined) && evaluation === undefined) {
+    throw new Refused("comment.evaluation_unidentified",
+      "The incoming report has no readable evaluation identity.",
+      "Render a report from the current pull request head with this version of Footprint.");
+  }
+  const older = publication !== undefined && previousPublication !== undefined
+    ? !adopts && comparePublications(publication, previousPublication) < 0
+    : evaluation !== undefined && previous !== undefined && evaluation.evaluatedAt < previous.evaluatedAt;
+  if (older) {
+    throw new Refused("comment.evaluation_superseded",
+      "A newer Footprint evaluation is already on this pull request.",
+      "Render a new report from the current pull request head.");
+  }
+  const head = answered(await gh.headCommit(number), gh);
+  if (previous?.head === head && evaluation?.head !== head) {
+    throw new Refused("comment.evaluation_superseded",
+      "The existing Footprint already describes the live pull request head.",
+      "Render a new report from the current pull request head.");
+  }
+  const reportForPosting = evaluation === undefined ? report : showObservedHead(report, evaluation, head);
+  if (evaluation?.head != null && evaluation.head !== head) {
+    out.warning({
+      code: "comment.head_moved",
+      problem: "GitHub reported head " + head + " after Footprint evaluated " + evaluation.head + ".",
+      remedy: "Evaluate the observed pull request head and publish the refreshed report.",
+      remedyTarget: head,
+    });
+  }
   const carried = target.kind === "none" ? { rows: [], dropped: 0 } : parseChangelog(target.comment.body);
   const remarks = [flags["--remarks"] ?? "", target.kind === "legacy" ? ADOPTED : ""].filter((x) => x.trim() !== "").join(" ");
   const change = flags["--change"] ?? compareReports(
@@ -248,7 +290,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   const row: ChangelogRow = { timestamp: timestamp(system.clock), sha: head.slice(0, SHORT_SHA), change, reason: flags["--reason"]!, remarks };
   let built: Built;
   try {
-    built = buildComment(report, carried, rowLine(row));
+    built = buildComment(reportForPosting, carried, rowLine(row));
   } catch (e) {
     throw new Refused("comment.too_long", e instanceof Error ? e.message : String(e), `write the report with --max-chars ${COMMENT_REPORT_LIMIT}`, reportPath);
   }
