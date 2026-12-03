@@ -480,6 +480,11 @@ the body HTML rendered by GitHub, then merges references that resolve to the sam
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 
+When the branch listing verifies a stack, the report includes a Git graph of its branch
+links and highlights the evaluated pull request. Pull request numbers label the branches. The diagram uses a schematic base node.
+A separate figure can show proposed conflict-wave groups when a stack graph is present.
+The wave groups carry no required order. A listing with no verified order leaves out the graph.
+
 The pull request roles fold lists PR authors, requested reviewers and declared owners of
 shared files for overlapping, stacked and recently merged pull requests. Authors and review
 requests come from GitHub. Declared owners come from CODEOWNERS at the pinned comparison

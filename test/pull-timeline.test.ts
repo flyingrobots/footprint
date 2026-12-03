@@ -91,7 +91,7 @@ test("a lifetime read deduplicates intersecting work and records missing evidenc
   expect(markdown).toContain("```mermaid\ngantt");
   expect(markdown).toContain("Usable dates were unavailable for #7");
   expect(markdown).toContain("| #9 | 2026-12-02T12:10:08.000Z | 2026-12-02T12:10:32.000Z |");
-  expect(markdown).toContain("| Figure 1 | When intersecting pull requests were open.");
+  expect(markdown).toMatch(/\| Figure [1-9]\d* \| When intersecting pull requests were open\./);
   expect(markdown.length).toBeLessThanOrEqual(8192);
 });
 

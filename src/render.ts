@@ -20,6 +20,7 @@ import type { MoveEvidence } from "./moved-blocks.ts";
 import type { PullContacts } from "./pull-contacts.ts";
 import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
+import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
 import type { TestDeclarations } from "./test-declarations.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
@@ -1146,6 +1147,62 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   return lines;
 }
 
+function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
+  const { self, stack } = o;
+  if (self === null || stack === null || stack.cycleAt !== null || limit === 0) return "";
+  const stackLimit = Math.min(limit, 6);
+  const below = stack.below.slice(0, stackLimit).reverse();
+  const shown = new Set([...below, self]);
+  const stackGraph = ["gitGraph", '    commit id:"Stack base"'];
+  for (const number of [...below, self]) {
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"' + (number === self ? " type:HIGHLIGHT" : ""));
+  }
+  let current = self;
+  for (const { number, parent } of stack.above.slice(0, stackLimit)) {
+    if (shown.has(number) || !shown.has(parent)) continue;
+    if (parent !== current) stackGraph.push("    checkout pr-" + parent);
+    stackGraph.push("    branch pr-" + number, '    commit id:"PR ' + number + '"');
+    shown.add(number);
+    current = number;
+  }
+  if (shown.size < 2) return "";
+  const graph = (root: string, lines: readonly string[]) =>
+    "```mermaid\n---\nconfig:\n  gitGraph:\n    mainBranchName: " + root + "\n---\n" + lines.join("\n") + "\n```";
+  const notes = [
+    graph("stack-base", stackGraph),
+    "The highlighted node is the evaluated pull request. The stack-base node is schematic. Each PR branch follows its verified stack parent.",
+    caption("Figure", "Verified pull request stack order.", "Confirmed head and base branch matches from the second GitHub pull request listing."),
+  ];
+  const omitted = stack.below.length + stack.above.length + 1 - shown.size;
+  if (omitted > 0) notes.push("Additional confirmed stack links are in the overlap result.");
+
+  const conflicts = new Set(o.conflicts.filter(({ symbolLevel, merge }) => separatesWaves(symbolLevel, merge)).flatMap(({ a, b }) => [a, b]));
+  const proposed = o.waves.flatMap(({ wave, pullRequests }) => pullRequests.filter((number) => conflicts.has(number)).map((number) => ({ wave, number })));
+  const waveLimit = Math.min(limit, 8);
+  const representatives = new Map<number, number>();
+  for (const { wave, number } of proposed) {
+    if (!representatives.has(wave)) representatives.set(wave, number);
+  }
+  const selected = new Set([...representatives.values()].slice(0, waveLimit));
+  for (const { number } of proposed) {
+    if (selected.size >= waveLimit) break;
+    selected.add(number);
+  }
+  const waveRows = proposed.filter(({ number }) => selected.has(number));
+  if (representatives.size > 1 && waveRows.length > 1) {
+    const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
+    for (const { number, wave } of waveRows) {
+      wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
+    }
+    notes.push(graph("wave-proposal", wavesGraph), "Wave labels are a proposal. The shared root is schematic.",
+      caption("Figure", "Proposed conflict waves.", "The greedy first-fit wave calculation and the recorded file, symbol and text-merge comparisons."));
+    if (waveRows.length < proposed.length) notes.push("Additional proposed wave entries are in the overlap result.");
+  } else if (representatives.size > 1) {
+    notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
+  }
+  return details("See how the stack is ordered", notes.join("\n\n"));
+}
+
 function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
@@ -1163,7 +1220,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
   const stackNote = cyclic ? "The cycle leaves stack order unresolved."
     : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
-    : unconfirmed ? "Stack order is unconfirmed." : "";
+    : unconfirmed ? "Stack order is unconfirmed."
+    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -1208,6 +1266,8 @@ function overlapSection(o: Overlap, limit: number): Rendered<"pulls"> {
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);
+  const orderGraphs = mergeOrderGraphs(o, limit);
+  if (orderGraphs !== "") out.push(orderGraphs);
   const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
