@@ -97,6 +97,40 @@ function gitAdd(dir: string, paths: string[]): void {
   if (r.exitCode !== 0) throw new Error(`git add failed: ${new TextDecoder().decode(r.stderr)}`);
 }
 
+test("added exports use the whole-word grep oracle outside their declaring file", async () => {
+  const dir = scratchRepo();
+  const paths = ["api.ts", "api.test.ts", "index.ts", "README.md"];
+  writeFileSync(join(dir, "api.ts"), "export const tested = 1;\nexport const reused = 1;\nexport const alone = 1;\nexport const defaultPort = 1;\n");
+  writeFileSync(join(dir, "api.test.ts"), "tested;\ntested;\n");
+  writeFileSync(join(dir, "index.ts"), 'export { reused } from "./api";\n');
+  writeFileSync(join(dir, "README.md"), "The defaultPort is configurable.\n");
+  gitAdd(dir, paths);
+  const names = ["tested", "reused", "alone", "defaultPort"];
+  const added = names.map((symbol) => ({ symbol, file: "api.ts" }));
+  const scan = await scanCallSites(dir, names);
+  const surface = { ...available(parseExportSurfaceText(SIGNATURE_CHANGE)), added, signatureChanged: [] };
+  const exports = withCallSites({ available: true, surface }, scan);
+  const counts = names.map((symbol) => {
+    const sites = [...grepOracle(symbol, dir)].filter((site) => !site.startsWith("api.ts:"));
+    const testLines = sites.filter((site) => site.startsWith("api.test.ts:")).length;
+    return { symbol, file: "api.ts", test_lines: testLines, non_test_lines: sites.length - testLines };
+  });
+  const record = exportsRecord("base..head", exports, []);
+  expect(validate(enveloped(record))).toBe(true);
+  expect(record.exports).toMatchObject({ added_export_mentions: { status: "available", symbols: counts } });
+  const report = blastRadius(exports);
+  expect(report).toContain("Added exports with no non-test matches outside their declaring files");
+  expect(report).toContain("| `tested` | `api.ts` | 2 |");
+  expect(report).toContain("| `alone` | `api.ts` | 0 |");
+  expect(report).not.toContain("| `reused` | `api.ts` | 0 |");
+  expect(report).not.toContain("| `defaultPort` | `api.ts` | 0 |");
+
+  unlinkSync(join(dir, "index.ts"));
+  const partial = withCallSites({ available: true, surface }, await scanCallSites(dir, names));
+  expect(exportsRecord("base..head", partial, []).exports).toMatchObject({ added_export_mentions: { status: "partial" } });
+  expect(blastRadius(partial)).not.toContain("Added exports with no non-test matches outside their declaring files");
+});
+
 describe("the call-site scan is a pure function over one file's text", () => {
   test("a whole-word occurrence is a call site and a substring is not", () => {
     const text = [
@@ -284,8 +318,8 @@ describe("the record carries the call sites", () => {
     return enveloped(exportsRecord("origin/main...HEAD", exports, unanalysed));
   }
 
-  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.5.0", () => {
-    expect(BLAST_RADIUS_TYPE.version).toBe("1.5.0");
+  test("the record validates against schemas/footprint.blast_radius.schema.json at 1.6.0", () => {
+    expect(BLAST_RADIUS_TYPE.version).toBe("1.6.0");
     const withSites = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), SCAN);
     const line = record(withSites) as Record<string, unknown>;
     if (!validate(line)) throw new Error(ajv.errorsText(validate.errors));
