@@ -209,6 +209,12 @@ test("the opening warns about source under docs and tracked build or out paths",
   expect(render(compose(normal), normal, "base..head", null)).not.toContain("> [!WARNING]");
 });
 
+test("the composition observations do not call source under docs non-executable", () => {
+  const changes = [{ path: "packages/ui/docs/example.tsx", added: 1, removed: 0, binary: false }];
+  const observed = gutCheck(compose(changes), undefined, false, changes);
+  expect(observed.flags).not.toContain("Documentation only. No executable surface touched.");
+});
+
 describe("mermaidPie", () => {
   test("renders a pie whose slices are the category line totals", () => {
     const pie = mermaidPie(compose(parseNumstat(z("100\t50\tsrc/a.ts", "30\t0\tdocs/x.md"))));
