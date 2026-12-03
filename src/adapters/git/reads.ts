@@ -113,15 +113,15 @@ function oidRead(result: Bounded, code: string, operation: string): string | nul
 
 export function gitReadQueries(
   cwd: string,
-  { executable = "git", borrowObjects, timeoutMs = TIMEOUT_MS, ignoreReplacements = false }: {
+  { executable = "git", borrowObjects, timeoutMs = TIMEOUT_MS, originalHistory = false }: {
     readonly executable?: string;
     readonly borrowObjects?: string;
     readonly timeoutMs?: number;
-    readonly ignoreReplacements?: boolean;
+    readonly originalHistory?: boolean;
   } = {},
 ): GitReadPort & SymbolGitPort {
   const env = { ...process.env, GIT_NO_LAZY_FETCH: "1",
-    ...(ignoreReplacements ? { GIT_NO_REPLACE_OBJECTS: "1" } : {}),
+    ...(originalHistory ? { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" } : {}),
     ...(borrowObjects === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: borrowObjects }) };
   const run = (args: readonly string[], label: string, stdin?: string) =>
     runBounded([executable, ...args], cwd, timeoutMs, label, env, undefined, stdin);

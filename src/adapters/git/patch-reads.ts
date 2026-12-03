@@ -57,7 +57,8 @@ async function apparentRoot(
 export function gitPatchReads(cwd: string, maxPatchBytes: number, borrowObjects?: string): PatchGitPort {
   const { GIT_DIFF_OPTS: _options, ...git } = process.env;
   const env = {
-    ...git, GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1",
+    ...git, GIT_ATTR_NOSYSTEM: "1", GIT_NO_LAZY_FETCH: "1",
+    GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null",
     ...(borrowObjects === undefined ? {} : { GIT_ALTERNATE_OBJECT_DIRECTORIES: borrowObjects }),
   };
 
