@@ -131,7 +131,13 @@ async function readPinnedComparison(cwd: string, range: string, targetRef: strin
     : { code: "git.hunk_range_unavailable", reason: baseRef.ok ? "The range's commits could not be pinned." : baseRef.detail };
   const hunkGit = gitHunks(cwd);
   const credentials = await measureCredentialEvidence(hunkGit, hunkRange, diff.changes, diff.ambiguous, detector);
-  return { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials };
+  const headFiles = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
+  const config = "code" in hunkRange || headFiles === null ? null : {
+    base: configDocuments(committedTextFiles(hunkGit, hunkRange.base)),
+    head: configDocuments(headFiles),
+  };
+  const configPlacements = await configHunkPlacements(diff.changes, hunkRange, hunkGit, config, detector);
+  return { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials, headFiles, configPlacements };
 }
 
 let preparedComparison: { cwd: string; range: string; target: string; promise: ReturnType<typeof readPinnedComparison> } | undefined;
@@ -255,7 +261,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     out.error({ code: "git.diff_failed", problem: `git diff --numstat ${range} exited ${comparison.exitCode}: ${comparison.detail}`, remedy: "pass a range git can resolve", remedyTarget: range });
     return;
   }
-  const { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials } = comparison;
+  const { git, targetPin, baseId, pinnedHead, pinned, numstat, diff, readGit, baseRef, hunkRange, hunkGit, credentials, headFiles, configPlacements } = comparison;
   const targetCommit = targetPin.commit;
   const headId = pinnedHead.commit;
   const { changes, ambiguous } = diff;
@@ -283,13 +289,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the composition result is unaffected" });
   });
-  const headFiles = "code" in hunkRange ? null : committedTextFiles(hunkGit, hunkRange.head);
-  const config = "code" in hunkRange || headFiles === null ? null : {
-    base: configDocuments(committedTextFiles(hunkGit, hunkRange.base)),
-    head: configDocuments(headFiles),
-  };
   const markdownPlacements = await markdownHunkPlacements(changes, hunkRange, hunkGit, headFiles);
-  const configPlacements = await configHunkPlacements(changes, hunkRange, hunkGit, config);
   const persistedFormats = await measurePersistedFormats(changes, hunkRange, hunkGit, graft, ambiguous).finally(() => {
     const cleanup = graft?.dispose() ?? null;
     if (cleanup !== null) out.warning({ code: cleanup.code, problem: cleanup.reason, remedy: "remove the directory by hand; the persisted-format result is unaffected" });
@@ -441,7 +441,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       issueMentions = { status: "unavailable", terms: [], reason: repo };
     } else {
       const names = graftSurface.available ? surfaceSymbols(graftSurface.surface).map(({ symbol }) => symbol) : [];
-      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names);
+      const searched = await searchIssueMentions(gh.remote, repo.nameWithOwner, paths, names, ctx.containsCapturedCredential);
       issueMentions = graftSurface.available && ambiguous.size === 0 ? searched : {
         ...searched, status: searched.status === "unavailable" ? "unavailable" : "partial",
         reason: { code: "issue_search.inputs_partial", reason: "Some exported names or changed paths were unavailable to issue search." },

@@ -233,6 +233,35 @@ describe("added credential evidence (#120)", () => {
     expect(human.stdout).toContain(expectedPartner.path);
   });
 
+  test("keeps captured values from the GitHub issue search transport", async () => {
+    const dir = fixture(false);
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "issue-credential-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const git = (...args: string[]) => {
+      const result = Bun.spawnSync([join(BIN, "git"), ...args], { cwd: dir, env: ISOLATED_GIT_ENV });
+      expect(result.exitCode).toBe(0);
+      return result.stdout.toString().trim();
+    };
+    writeFileSync(join(dir, repeated + ".txt"), "ordinary text\n");
+    git("add", "--", repeated + ".txt");
+    git("commit", "-qm", "synthetic issue search term");
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", head: git("rev-parse", "HEAD"), pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+    }));
+    const result = await cli(["main..candidate", "--no-fetch", "--human"], dir, { PATH: tools, FAKE_GH_STATE: state });
+    expect(result.status).toBe(0);
+    const { calls } = JSON.parse(readFileSync(state, "utf8")) as { calls: { args: string[] }[] };
+    const issueCalls = calls.filter(({ args }) => args.includes("search/issues"));
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes("CHANGELOG.md")))).toBe(true);
+    expect(issueCalls.some(({ args }) => args.some((arg) => arg.includes(repeated)))).toBe(false);
+    expect(result.stdout).toContain("Some terms were withheld from GitHub issue search.");
+    expect(result.stdout.includes(repeated)).toBe(false);
+  });
+
   test("an already present added-line match takes priority over possible secret", async () => {
     const result = await cli(["main..candidate", "--target", "candidate", "--no-fetch", "--human"], fixture(false));
     expect(result.status).toBe(0);
@@ -267,6 +296,120 @@ describe("added credential evidence (#120)", () => {
     expect(human.status).toBe(0);
     expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
     expect(decodeSummary(human.stdout)?.base).toBeNull();
+  });
+});
+
+describe("historical configuration credentials (#224)", () => {
+  test("withholds selected JSON and YAML history while preserving locations and ordinary values", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "config-credential-history-"));
+    const repeated = "ghp_" + "A".repeat(36);
+    const removedKey = "gho_" + "B".repeat(36);
+    const nestedKeyA = "ghu_" + "C".repeat(36);
+    const nestedKeyB = "ghs_" + "D".repeat(36);
+    const yamlValue = "xoxb-" + "E".repeat(12);
+    const yamlParent = "ghp_" + "F".repeat(36);
+    const aliasValue = "xoxb-" + "G".repeat(12);
+    const aliasKey = "ghp_" + "H".repeat(36);
+    const flowValue = "xoxb-" + "I".repeat(12);
+    const flowKey = "ghp_" + "J".repeat(36);
+    function git(...args: string[]) {
+      const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
+      expect(run.exitCode).toBe(0);
+    }
+    git("init", "-q", "-b", repeated);
+    const beforeJson = {
+      auth: repeated,
+      [removedKey]: "ordinary key evidence",
+      section: { [nestedKeyA]: "first", [nestedKeyB]: "second", "credential-withheld": "ordinary placeholder" },
+      label: "before",
+    };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(beforeJson, null, 2) + "\n");
+    const parentKey = `"\\x67${yamlParent.slice(1)}":`;
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n${parentKey}\n  existing: ordinary\n`);
+    const anchor = `existing: &prior\n  ${aliasKey}: ${aliasValue}\n  ordinary: retain\n`;
+    writeFileSync(join(dir, "aliases.yaml"), anchor);
+    const flow = `existing: &flow {"\\x67${flowKey.slice(1)}": "\\x78${flowValue.slice(1)}", ordinary: `;
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}before}\n`);
+    git("add", ".");
+    git("commit", "-qm", "synthetic before settings");
+    git("checkout", "-qb", "candidate");
+    writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - ordinary\n${parentKey}\n  existing: ordinary\n  new: visible\n`);
+    writeFileSync(join(dir, "aliases.yaml"), `label: changed\n${anchor}new: *prior\n`);
+    writeFileSync(join(dir, "edited-alias.yaml"), `${flow}after}\nnew: *flow\n`);
+    git("add", ".");
+    git("commit", "-qm", "synthetic after settings");
+
+    const args = [`${repeated}..candidate`, "--target", "candidate", "--no-fetch"];
+    const wire = await cli(args, dir);
+    const human = await cli([...args, "--human"], dir);
+    const badImpact = await cli([...args, "--impact", flowValue], dir);
+    expect(wire.status).toBe(0);
+    expect(human.status).toBe(0);
+    expect(badImpact.status).not.toBe(0);
+    const output = validateAll(wire.stdout, "stdout");
+    const receipt = receiptOf(output);
+    const bundle = resultsInBundle(receipt, receiptPathOf(output));
+    const badOutput = validateAll(badImpact.stdout, "stdout");
+    expect(validateAll(badImpact.stderr, "stderr")).toMatchObject([{ code: "impact.invalid" }]);
+    const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
+      badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
+    for (const [index, view] of views.entries()) {
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent, aliasValue, aliasKey, flowValue, flowKey]
+        .filter((sample) => view.includes(sample)).length;
+      expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
+    }
+
+    const composition = output.find(({ _schema }) => _schema.id === "footprint.composition");
+    const receiptComposition = bundle.find(({ _schema }) => _schema.id === "footprint.composition");
+    const credentials = output.find(({ _schema }) => _schema.id === "footprint.credential_evidence");
+    expect(credentials?.findings).toEqual([]);
+    expect(receiptComposition?.config_placements).toEqual(composition?.config_placements);
+    expect(receiptComposition?.digest).toBe(composition?.digest);
+    const { event, t, seq, run, _schema, digest, ...semantic } = composition!;
+    expect(digest).toBe(createHash("sha256").update(canonical(semantic)).digest("hex"));
+    const config = composition?.config_placements as { files: { path: string; hunks: { edits: unknown[] }[] }[] };
+    const json = config.files.find(({ path }) => path === "settings.json");
+    const edits = json?.hunks.flatMap(({ edits }) => edits);
+    expect(edits).toContainEqual({
+      path: ["auth"], before: { kind: "value", value: "credential-withheld" },
+      after: { kind: "value", value: "rotated" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["label"], before: { kind: "value", value: "before" },
+      after: { kind: "value", value: "after" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["section"], before: { kind: "value", value: {
+        "credential-withheld [2]": "first", "credential-withheld [3]": "second", "credential-withheld": "ordinary placeholder",
+      } },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["credential-withheld"], before: { kind: "value", value: "ordinary key evidence" },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    const yaml = config.files.find(({ path }) => path === "settings.yaml");
+    expect(yaml?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["credential-withheld", "new"], before: { kind: "absent" },
+      after: { kind: "value", value: "visible" }, dependency_bump: false,
+    });
+    const aliases = config.files.find(({ path }) => path === "aliases.yaml");
+    expect(aliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "retain" } },
+      dependency_bump: false,
+    });
+    const editedAliases = config.files.find(({ path }) => path === "edited-alias.yaml");
+    expect(editedAliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "after" } },
+      dependency_bump: false,
+    });
+    expect(human.stdout).toContain("settings.json");
+    expect(human.stdout).toContain("settings.yaml");
+    expect(human.stdout).toContain("historical credential-shaped text withheld");
+    expect(human.stdout).not.toContain("㊙️ Possible secret");
   });
 });
 

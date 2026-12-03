@@ -83,3 +83,17 @@ test("encodes a literal search and rejects results outside open issues", () => {
   });
   expect(decodeOpenIssueSearch(JSON.stringify({ ...page, items: [{ ...item, pull_request: {} }] }))).toMatchObject({ code: "gh.remote_failed" });
 });
+
+
+test("withholds searches for a repository qualifier containing captured material", async () => {
+  const search: IssueSearchPort = {
+    async searchOpenIssues() { throw new Error("A search reached the transport"); },
+  };
+  const repository = "example/withheld-test-fixture";
+  const result = await searchIssueMentions(search, repository, ["src/ordinary.ts"], [], (value) => value === repository);
+  expect(result).toMatchObject({
+    status: "unavailable",
+    terms: [{ kind: "path", name: "[withheld]", reason: { code: "gh.issue_search_term_withheld" } }],
+  });
+  expect(result.repository).toBeUndefined();
+});
