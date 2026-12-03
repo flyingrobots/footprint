@@ -259,6 +259,8 @@ describe("historical configuration credentials (#224)", () => {
     const nestedKeyB = "ghs_" + "D".repeat(36);
     const yamlValue = "xoxb-" + "E".repeat(12);
     const yamlParent = "ghp_" + "F".repeat(36);
+    const aliasValue = "xoxb-" + "G".repeat(12);
+    const aliasKey = "ghp_" + "H".repeat(36);
     function git(...args: string[]) {
       const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
       expect(run.exitCode).toBe(0);
@@ -273,11 +275,14 @@ describe("historical configuration credentials (#224)", () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify(beforeJson, null, 2) + "\n");
     const parentKey = `"\\x67${yamlParent.slice(1)}":`;
     writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n${parentKey}\n  existing: ordinary\n`);
+    const anchor = `existing: &prior\n  ${aliasKey}: ${aliasValue}\n  ordinary: retain\n`;
+    writeFileSync(join(dir, "aliases.yaml"), anchor);
     git("add", ".");
     git("commit", "-qm", "synthetic before settings");
     git("checkout", "-qb", "candidate");
     writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
     writeFileSync(join(dir, "settings.yaml"), `items:\n  - ordinary\n${parentKey}\n  existing: ordinary\n  new: visible\n`);
+    writeFileSync(join(dir, "aliases.yaml"), `label: changed\n${anchor}new: *prior\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic after settings");
 
@@ -296,7 +301,8 @@ describe("historical configuration credentials (#224)", () => {
     const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
       badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
     for (const [index, view] of views.entries()) {
-      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent].filter((sample) => view.includes(sample)).length;
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent, aliasValue, aliasKey]
+        .filter((sample) => view.includes(sample)).length;
       expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
     }
 
@@ -331,6 +337,12 @@ describe("historical configuration credentials (#224)", () => {
     expect(yaml?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
       path: ["credential-withheld", "new"], before: { kind: "absent" },
       after: { kind: "value", value: "visible" }, dependency_bump: false,
+    });
+    const aliases = config.files.find(({ path }) => path === "aliases.yaml");
+    expect(aliases?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["new"], before: { kind: "absent" },
+      after: { kind: "value", value: { "credential-withheld": "credential-withheld", ordinary: "retain" } },
+      dependency_bump: false,
     });
     expect(human.stdout).toContain("settings.json");
     expect(human.stdout).toContain("settings.yaml");
