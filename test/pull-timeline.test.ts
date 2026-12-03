@@ -68,12 +68,13 @@ test("a lifetime read deduplicates intersecting work and records missing evidenc
     pullRequests: [{ number: 9, baseBranch: "main", integrationCommit: "a".repeat(40), sharedFiles: ["changed.ts"] }],
   };
   const calls: number[] = [];
-  const result = await readPullTimeline(async (number) => {
+  const read: Parameters<typeof readPullTimeline>[0] = async (number) => {
     calls.push(number);
     const dates = timeline.pulls.find((pull) => pull.number === number);
     if (number === 7 || dates === undefined) return { code: "gh.timeout", reason: "GitHub timed out." };
     return { closing: [], references: [], dates: { openedAt: dates.openedAt, mergedAt: dates.mergedAt, title: dates.title, state: dates.mergedAt === null ? "OPEN" : "MERGED" } };
-  }, overlap, merged, evaluatedAt);
+  };
+  const result = await readPullTimeline(read, overlap, merged, evaluatedAt);
   expect(calls).toEqual([2, 7, 9]);
   expect(result).toMatchObject({
     evaluatedAt,
