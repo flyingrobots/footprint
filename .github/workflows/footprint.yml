@@ -1,0 +1,44 @@
+name: Pull request Footprint
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  workflow_call:
+    inputs:
+      tool-ref:
+        description: Trusted version of flyingrobots/footprint to run
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: footprint-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  initial:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/footprint-attempt.yml
+    with:
+      tool-ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+      base: ${{ github.event.pull_request.base.sha }}
+      head: ${{ github.event.pull_request.head.sha }}
+      phase: 0
+
+  refresh:
+    if: needs.initial.outputs.observed-head != ''
+    needs: initial
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/footprint-attempt.yml
+    with:
+      tool-ref: ${{ inputs.tool-ref || github.event.pull_request.base.sha }}
+      base: ${{ needs.initial.outputs.observed-base }}
+      head: ${{ needs.initial.outputs.observed-head }}
+      phase: 1

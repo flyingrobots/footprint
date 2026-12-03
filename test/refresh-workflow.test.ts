@@ -13,6 +13,7 @@ test("one serialized workflow performs a bounded refresh using the observed head
   const workflow = read("footprint.yml");
   expect(workflow.concurrency.group).toContain("github.event.pull_request.number");
   expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
+  expect(workflow.concurrency.queue).toBe("max");
   expect(Object.keys(workflow.jobs)).toEqual(["initial", "refresh"]);
   expect(workflow.jobs.initial.with.phase).toBe(0);
   const refresh = workflow.jobs.refresh;
@@ -54,6 +55,7 @@ test("the publish step shows movement, then the refresh replaces its notice in p
       ...process.env, PATH: join(root, "test/fixtures/fake-gh") + ":" + process.env.PATH,
       XDG_STATE_HOME: workspace, FAKE_GH_STATE: state, GITHUB_WORKSPACE: workspace,
       GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, RUNNER_TEMP: workspace,
+      GITHUB_SERVER_URL: "https://github.com", GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "2",
       REPORT_PATH: report, EVENT_ACTION: "synchronize", PR_NUMBER: "7", HEAD_SHA: revision, PHASE: phase,
     },
   });
@@ -75,5 +77,14 @@ test("the publish step shows movement, then the refresh replaces its notice in p
   expect(comments()).toHaveLength(1);
   expect(comments()[0]?.id).toBe(stale?.id);
   expect(comments()[0]?.body).toContain("Refresh after observed head movement");
+  expect(comments()[0]?.body).not.toContain("PR head moved since evaluation");
+
+  writeReport(prior, 0);
+  const delayed = run(prior, "0");
+  expect(delayed.exitCode, delayed.stderr.toString()).toBe(0);
+  expect(comments()).toHaveLength(1);
+  expect(comments()[0]?.id).toBe(stale?.id);
+  expect(comments()[0]?.body).toContain("Evaluated head `" + head + "`");
+  expect(comments()[0]?.body).toContain("Superseded evaluation");
   expect(comments()[0]?.body).not.toContain("PR head moved since evaluation");
 });
