@@ -258,23 +258,26 @@ describe("historical configuration credentials (#224)", () => {
     const nestedKeyA = "ghu_" + "C".repeat(36);
     const nestedKeyB = "ghs_" + "D".repeat(36);
     const yamlValue = "xoxb-" + "E".repeat(12);
+    const yamlParent = "ghp_" + "F".repeat(36);
     function git(...args: string[]) {
       const run = Bun.spawnSync(["git", ...args], { cwd: dir, env: ISOLATED_GIT_ENV, stdout: "pipe", stderr: "pipe" });
       expect(run.exitCode).toBe(0);
     }
     git("init", "-q", "-b", repeated);
-    writeFileSync(join(dir, "settings.json"), JSON.stringify({
+    const beforeJson = {
       auth: repeated,
       [removedKey]: "ordinary key evidence",
       section: { [nestedKeyA]: "first", [nestedKeyB]: "second", "credential-withheld": "ordinary placeholder" },
       label: "before",
-    }, null, 2) + "\n");
-    writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n`);
+    };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(beforeJson, null, 2) + "\n");
+    const parentKey = `"\\x67${yamlParent.slice(1)}":`;
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - token: "\\x78${yamlValue.slice(1)}"\n  - ordinary\n${parentKey}\n  existing: ordinary\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic before settings");
     git("checkout", "-qb", "candidate");
     writeFileSync(join(dir, "settings.json"), '{"auth":"rotated","label":"after"}\n');
-    writeFileSync(join(dir, "settings.yaml"), "items:\n  - ordinary\n");
+    writeFileSync(join(dir, "settings.yaml"), `items:\n  - ordinary\n${parentKey}\n  existing: ordinary\n  new: visible\n`);
     git("add", ".");
     git("commit", "-qm", "synthetic after settings");
 
@@ -293,7 +296,7 @@ describe("historical configuration credentials (#224)", () => {
     const views = [wire.stdout + wire.stderr, human.stdout + human.stderr,
       badImpact.stdout + badImpact.stderr, JSON.stringify([receipt, bundle, receiptOf(badOutput)])];
     for (const [index, view] of views.entries()) {
-      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue].filter((sample) => view.includes(sample)).length;
+      const leaks = [repeated, removedKey, nestedKeyA, nestedKeyB, yamlValue, yamlParent].filter((sample) => view.includes(sample)).length;
       expect(leaks, `historical credential matches in output channel ${index}`).toBe(0);
     }
 
@@ -314,11 +317,24 @@ describe("historical configuration credentials (#224)", () => {
       path: ["label"], before: { kind: "value", value: "before" },
       after: { kind: "value", value: "after" }, dependency_bump: false,
     });
-    const placementText = JSON.stringify(config);
-    for (const marker of ["ordinary key evidence", "first", "second", "ordinary placeholder"]) expect(placementText).toContain(marker);
+    expect(edits).toContainEqual({
+      path: ["section"], before: { kind: "value", value: {
+        "credential-withheld [2]": "first", "credential-withheld [3]": "second", "credential-withheld": "ordinary placeholder",
+      } },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    expect(edits).toContainEqual({
+      path: ["credential-withheld"], before: { kind: "value", value: "ordinary key evidence" },
+      after: { kind: "absent" }, dependency_bump: false,
+    });
+    const yaml = config.files.find(({ path }) => path === "settings.yaml");
+    expect(yaml?.hunks.flatMap(({ edits }) => edits)).toContainEqual({
+      path: ["credential-withheld", "new"], before: { kind: "absent" },
+      after: { kind: "value", value: "visible" }, dependency_bump: false,
+    });
     expect(human.stdout).toContain("settings.json");
     expect(human.stdout).toContain("settings.yaml");
-    expect(human.stdout).toContain("historical credential withheld");
+    expect(human.stdout).toContain("historical credential-shaped text withheld");
     expect(human.stdout).not.toContain("㊙️ Possible secret");
   });
 });

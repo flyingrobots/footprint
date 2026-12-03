@@ -54,6 +54,13 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
 | `digest` | SHA-256 over the canonical JSON of the evidence fields above, so two runs compare with one string |
 
+Footprint checks decoded strings in selected before-side JSON and YAML snapshots and their
+existing key paths against the shared credential shapes. Matched text is withheld in emitted
+evidence and receipts. If different keys would get the same placeholder in a mapping, numbered
+placeholders preserve each associated value and any original key using that spelling. The human
+report marks the affected configuration location. The independent credential result and its
+**㊙️ Possible secret** heading still describe added-line matches.
+
 Test declaration detection applies to paths classified as test files. It scans JavaScript and
 TypeScript `it`, `test` and `describe` calls with a literal first argument, Rust
 `#[test]` and `proptest!` functions, and Python `def test_…` declarations.
