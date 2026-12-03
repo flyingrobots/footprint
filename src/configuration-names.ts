@@ -90,18 +90,38 @@ function templateEnd(text: string, start: number): number {
 }
 
 function jsxEnd(text: string, start: number): number {
-  const tag = /<\/?(?:[A-Za-z][\w.:-]*\b|(?=>))[^<>]*>/g;
+  const tag = /<(\/?)([A-Za-z][\w.:-]*|(?=>))(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
   tag.lastIndex = start;
   const first = tag.exec(text);
-  if (first?.index !== start || first[0].startsWith("</")) return start;
+  if (first?.index !== start || first[1] === "/") return start;
   if (first[0].endsWith("/>")) return tag.lastIndex;
-  let depth = 1;
+  const open = [first[2]];
   for (let match = tag.exec(text); match !== null; match = tag.exec(text)) {
-    if (match[0].startsWith("</")) depth -= 1;
-    else if (!match[0].endsWith("/>")) depth += 1;
-    if (depth === 0) return tag.lastIndex;
+    if (match[1] === "/") {
+      if (open.pop() !== match[2]) return start;
+      if (open.length === 0) return tag.lastIndex;
+    } else if (!match[0].endsWith("/>")) {
+      open.push(match[2]);
+    }
   }
   return start;
+}
+
+function regexCanStart(tokens: readonly Token[]): boolean {
+  const previous = tokens.at(-1);
+  if (previous === undefined || ["=", "(", "[", ",", ":", ";", "return", "=>"].includes(previous.text)) return true;
+  if (previous.kind !== "punctuation" || previous.text !== ")") return false;
+  let depth = 0;
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index];
+    if (token?.kind !== "punctuation") continue;
+    if (token.text === ")") depth += 1;
+    if (token.text === "(" && --depth === 0) {
+      const lead = tokens[index - 1];
+      return lead?.kind === "word" && ["if", "while", "for", "with"].includes(lead.text);
+    }
+  }
+  return false;
 }
 
 function lex(text: string, language: Language, jsx: boolean): readonly Token[] {
@@ -174,8 +194,7 @@ function lex(text: string, language: Language, jsx: boolean): readonly Token[] {
       consume(Math.min(text.length, close + delimiter.length));
       continue;
     }
-    if (language === "javascript" && first === "/" &&
-      ["=", "(", "[", ",", ":", "return", "=>"].includes(tokens.at(-1)?.text ?? "")) {
+    if (language === "javascript" && first === "/" && regexCanStart(tokens)) {
       const pattern = /^\/(?:\\.|\[(?:\\.|[^\]\\\r\n])*\]|[^/\\[\r\n])+\/[dgimsuvy]*/.exec(text.slice(index));
       if (pattern !== null) {
         tokens.push({ kind: "punctuation", text: "regex", line: startingLine });
@@ -201,7 +220,19 @@ export function configurationNames(path: string, text: string): readonly Configu
   const language = languageAt(path);
   if (language === null) return [];
   const tokens = lex(text, language, /\.[jt]sx$/i.test(path));
+  const parents: (number | undefined)[] = [];
+  const groups = new Map<number, number>();
+  const open: number[] = [];
   const found: ConfigurationName[] = [];
+  for (const [index, token] of tokens.entries()) {
+    parents.push(open.at(-1));
+    if (token.kind !== "punctuation") continue;
+    if (["(", "[", "{"].includes(token.text)) open.push(index);
+    if ([")", "]", "}"].includes(token.text)) {
+      const parent = open.pop();
+      if (parent !== undefined) groups.set(parent, index);
+    }
+  }
   function matches(index: number, pattern: readonly string[]): boolean {
     return pattern.every((part, offset) => {
       const token = tokens[index + offset];
@@ -232,7 +263,22 @@ export function configurationNames(path: string, text: string): readonly Configu
   }
   function pythonWrite(index: number): boolean {
     if (matches(index + 6, ["="])) return true;
+    let statement = index;
+    for (let parent = parents[index]; parent !== undefined; parent = parents[parent]) {
+      const before = tokens[parent - 1];
+      if (matches(parent, ["("]) && before?.kind === "word" && before.text !== "del") break;
+      statement = parent;
+    }
+    const startLine = tokens[statement]?.line;
+    for (let cursor = statement - 1; cursor >= 0 && tokens[cursor]?.line === startLine; cursor -= 1) {
+      if (matches(cursor, [";"]) || matches(cursor, ["="])) break;
+      if (matches(cursor, ["del"])) return true;
+    }
     if (!matches(index + 6, [","]) && !matches(index + 6, [")"])) return false;
+    if (statement < index) {
+      const close = groups.get(statement);
+      if (close !== undefined && matches(close + 1, ["="])) return true;
+    }
     const line = tokens[index]?.line;
     for (let cursor = index - 1; cursor >= 0 && tokens[cursor]?.line === line; cursor -= 1) {
       if (matches(cursor, [";"])) break;
@@ -245,12 +291,19 @@ export function configurationNames(path: string, text: string): readonly Configu
     }
     return false;
   }
+  function javascriptWrite(index: number): boolean {
+    if (matches(index + 5, ["="])) return true;
+    const parent = parents[index];
+    if (parent === undefined || (!matches(parent, ["{"]) && !matches(parent, ["["]))) return false;
+    const close = groups.get(parent);
+    return close !== undefined && matches(close + 1, ["="]);
+  }
   for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word") continue;
     const before = tokens[index - 1]?.text;
     if (language === "javascript") {
       if (["process", "Bun"].includes(token.text) && before !== "." && before !== "?." && before !== "delete" &&
-        matches(index + 1, [".", "env", "."]) && !matches(index + 5, ["="])) environment(index + 4, "word");
+        matches(index + 1, [".", "env", "."]) && !javascriptWrite(index)) environment(index + 4, "word");
       if (before === "." && ["option", "requiredOption"].includes(token.text) && matches(index + 1, ["("]) &&
         endsArgument(index + 3)) flag(index + 2, "commander");
       if (before === "new" && matches(index, ["Option", "("]) && endsArgument(index + 3)) flag(index + 2, "commander");
