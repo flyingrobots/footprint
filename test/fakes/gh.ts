@@ -118,7 +118,7 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       if (n !== pr) return { code: "gh.call_failed", reason: `gh api --method POST failed: no pull requests found for ${n}` };
       const id = nextId ?? 1000 + comments.length;
       nextId = id + 1;
-      comments.push({ id, login: typeof login === "string" ? login : "", body, created_at: new Date(Date.UTC(2026, 10, 23, 12, 0, comments.length)).toISOString() });
+      comments.push({ id, login: typeof login === "string" ? login : "", body, url: commentUrl(n, id), created_at: new Date(Date.UTC(2026, 10, 23, 12, 0, comments.length)).toISOString() });
       return { id, url: commentUrl(n, id) };
     },
     async updateComment(id, body): Promise<WrittenComment | GhFailure> {

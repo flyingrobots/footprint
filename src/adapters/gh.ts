@@ -66,7 +66,7 @@ export function classifyFailure(stderr: string, exitCode: number): PullsFailure 
 }
 
 const FIELDS = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid";
-const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
+const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at, html_url} | @json";
 const WRITTEN_JQ = "{id, html_url} | @json";
 const COMMENT_BODY_JQ = "{id, body} | @json";
 const PullFilePages = z.array(z.array(z.object({ filename: z.string().min(1) }))).min(1);
@@ -284,7 +284,7 @@ export function decodeRepository(text: string): GhRepository | Failure {
 }
 
 // One comment per line, as COMMENTS_JQ prints it. `login` is null for a deleted account.
-const Comment = z.object({ id: z.number(), login: z.string().nullable(), body: z.string(), created_at: z.string() });
+const Comment = z.object({ id: z.number(), login: z.string().nullable(), body: z.string(), created_at: z.string(), html_url: z.string().optional() });
 
 /** The comments listing as comments, or gh.response_invalid naming the line. Pure. */
 export function decodeComments(text: string, label: string): readonly PullComment[] | GhFailure {
@@ -297,7 +297,7 @@ export function decodeComments(text: string, label: string): readonly PullCommen
     if (!json.ok) return invalid(json.message);
     const c = Comment.safeParse(json.value);
     if (!c.success) return invalid(where(c.error.issues));
-    comments.push({ id: c.data.id, login: c.data.login, body: c.data.body, created_at: c.data.created_at });
+    comments.push({ id: c.data.id, login: c.data.login, body: c.data.body, created_at: c.data.created_at, ...(c.data.html_url === undefined ? {} : { url: c.data.html_url }) });
   }
   return comments;
 }

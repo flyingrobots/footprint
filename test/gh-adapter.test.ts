@@ -184,7 +184,7 @@ for (const [name, make] of PORTS) {
       const body = `${MARKER}\n## Footprint\n\n"quoted" \\ back\\slash, \`code\`, tab\there, ünïcødé — and a | pipe\n`;
       expect(await port.createComment(7, body)).toEqual({ id: 1001, url: "https://github.com/o/r/pull/7#issuecomment-1001" });
       expect(await port.commentBody(1001)).toBe(body);
-      expect(await port.comments(7)).toEqual([THEIRS, { id: 1001, login: "me", body, created_at: "2026-11-23T12:00:01.000Z" }]);
+      expect(await port.comments(7)).toEqual([THEIRS, { id: 1001, login: "me", body, url: "https://github.com/o/r/pull/7#issuecomment-1001", created_at: "2026-11-23T12:00:01.000Z" }]);
     });
 
     test("golden: update rewrites the user's own comment in place", async () => {
