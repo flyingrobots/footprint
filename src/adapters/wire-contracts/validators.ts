@@ -1,3 +1,4 @@
+import type { z } from "zod";
 import { Wire as blastRadius } from "./footprint.blast_radius.generated.zod.ts";
 import { Wire as comment } from "./footprint.comment.generated.zod.ts";
 import { Wire as composition } from "./footprint.composition.generated.zod.ts";
@@ -8,7 +9,7 @@ import { Wire as overlap } from "./footprint.overlap.generated.zod.ts";
 import { Wire as persistedFormats } from "./footprint.persisted_formats.generated.zod.ts";
 import { Wire as revertScenarios } from "./footprint.revert_scenarios.generated.zod.ts";
 
-export const generatedValidators = new Map<string, { safeParse(input: unknown): { success: boolean } }>([
+export const generatedValidators = new Map<string, z.ZodType>([
   ["footprint.blast_radius", blastRadius],
   ["footprint.comment", comment],
   ["footprint.composition", composition],

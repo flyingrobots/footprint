@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pkg from "../package.json" with { type: "json" };
+import fixture from "../test/fixtures/wire-contract-boundaries.json" with { type: "json" };
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const generator = resolve(root, "tools/wire-contracts");
@@ -34,7 +35,7 @@ const publishedBase = comparison === undefined
   : git("rev-parse", "--verify", "--end-of-options", `${comparison}^{commit}`).trim();
 const baseline = publishedBase === undefined
   ? new Set<string>()
-  : new Set(git("ls-tree", "-r", "--name-only", publishedBase, "schemas").trim().split("\n"));
+  : new Set(git("ls-tree", "-r", "--name-only", publishedBase, "schemas", "src/adapters/wire-contracts").trim().split("\n"));
 
 function identity(schema: {
   $id?: string;
@@ -63,6 +64,12 @@ try {
   if (await cargo.exited !== 0) throw new Error("Wesley wire contract generation failed");
 
   const generatedFiles = (await readdir(destination)).sort();
+  const requiredSchemas = new Set(fixture.captured.map((record) => `${record._schema.id}.schema.json`));
+  for (const path of baseline) {
+    const generatedType = path.match(/^src\/adapters\/wire-contracts\/(footprint\.[a-z_]+)\.generated\.types\.ts$/);
+    if (generatedType?.[1] !== undefined) requiredSchemas.add(`${generatedType[1]}.schema.json`);
+  }
+  deepStrictEqual([...requiredSchemas].filter((file) => !generatedFiles.includes(file)), [], "Missing generated wire contracts");
   const generatedTypes = generatedFiles.filter((file) => file.endsWith(".ts"));
   const checkedIn = (await readdir(contracts)).filter((file) => /^footprint\..+\.generated\.(types|zod)\.ts$/.test(file)).sort();
   const staleFiles = checkedIn.filter((file) => !generatedTypes.includes(file));
