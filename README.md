@@ -108,7 +108,7 @@ Not shipped yet, each tracked by an issue:
 
 ## Status
 
-**v0.7.1** is published on npm as `@flyingrobots/footprint`. A release is published on GitHub when its tag is pushed, and the npm version is staged for the owner to approve ([the release workflow](docs/workflows/release/README.md)). Changes since the release are in the [changelog](CHANGELOG.md).
+**v0.8.0** is the current release version. A pushed tag creates the GitHub release, and the owner approves the staged `@flyingrobots/footprint` package on npm. [Release workflow](docs/workflows/release/README.md) · [Changelog](CHANGELOG.md)
 
 ## Docs
 

@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-04
+
 ### Added
 
 - **Often changed together** (flyingrobots/footprint#161). The independent
