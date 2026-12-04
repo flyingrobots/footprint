@@ -5,6 +5,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-04
+
+### Fixed
+
+- Preserve leading and trailing spaces in pull request filenames when computing overlap.
+- Bound GitHub subprocess time and output. Check for a saved comment after an uncertain write, and retain its link when confirmed.
+- Stream call-site scans and stop reading files as soon as their binary prefix is detected.
+
 ## [0.8.0] — 2026-12-04
 
 ### Upgrade from 0.7.1
