@@ -97,14 +97,12 @@ graft is optional. Without it, the report says the structural and blast-radius s
 
 footprint is that report, and never the arrest. It has no severity, no score, no pass or fail, and no threshold a pipeline could switch on. A large change is not automatically risky, and a one-line change to an authorisation check outweighs a thousand lines of prose. Read the evidence, then decide. A report built to be a gate gets gamed, and stops meaning anything.
 
-## Direction
+## Recent additions
 
-Not shipped yet, each tracked by an issue:
-
-- Whether each overlapping pair of pull requests actually merges cleanly, from `git merge-tree` ([#79](https://github.com/flyingrobots/footprint/issues/79), [#80](https://github.com/flyingrobots/footprint/issues/80)).
-- Each changed symbol's call sites counted as test and non-test ([#81](https://github.com/flyingrobots/footprint/issues/81)).
-- The CODEOWNERS of each system a changed symbol is called from ([#85](https://github.com/flyingrobots/footprint/issues/85)).
-- Open pull requests that add a call to a symbol this change removes or re-signs ([#88](https://github.com/flyingrobots/footprint/issues/88)).
+- **Integration board.** `footprint board --human` lists observed open pull requests and reports bounded path and Git text-merge checks for confirmed revisions. [Board documentation](docs/topics/output/README.md#on-demand-integration-board)
+- **Test and non-test matches.** Blast radius splits each scanned export’s whole-word matches by file classification and shows scan limits. [Blast radius documentation](docs/topics/blast-radius/README.md)
+- **Declared owners.** Footprint looks up CODEOWNERS for call-site files at the pinned comparison base and reports unavailable evidence. [Blast radius documentation](docs/topics/blast-radius/README.md)
+- **Other PRs’ added lines.** Footprint reports lexical matches for removed or re-signed exports in other open PRs’ added lines and includes their locations. [Overlap documentation](docs/topics/overlap/README.md)
 
 ## Status
 

@@ -7,6 +7,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [0.8.0] — 2026-12-04
 
+### Upgrade from 0.7.1
+
+If you validate Footprint's JSON Lines, update the schema allowlist for the result types below. Dispatch records by both `_schema.id` and `_schema.version`. The `footprint.comment` result stays at 1.0.0. Commands can declare additional independent result types, and some run only when their evidence is available or explicitly requested. Consumers that assume a fixed list of types or positions should handle the additional records.
+
+| Result type | In 0.7.1 | In 0.8.0 |
+| --- | --- | --- |
+| `footprint.composition` | 1.0.0 | 1.7.0 |
+| `footprint.landing` | 1.0.0 | 1.1.0 |
+| `footprint.blast_radius` | 1.1.0 | 1.7.0 |
+| `footprint.overlap` | 2.2.0 | 2.10.0 |
+
+_Table 1. Versions of the per-range result schemas that changed in 0.8.0._
+
+The overlap timeline can include `date-time` fields. Enable that format in validators that check formats. [Output documentation](https://github.com/flyingrobots/footprint/blob/v0.8.0/docs/topics/output/README.md) · [Date-time compatibility note](https://github.com/flyingrobots/footprint/blob/v0.8.0/docs/topics/output/date-time-compatibility.md)
+
 ### Added
 
 - **Often changed together** (flyingrobots/footprint#161). The independent
