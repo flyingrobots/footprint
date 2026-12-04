@@ -66,6 +66,16 @@ export function contentsPath(sha: string, path: string): string {
 
 interface Ran { readonly code: number; readonly out: string; readonly err: string }
 
+const activeGh = new Set<ReturnType<typeof Bun.spawn>>();
+
+function stopGhOnExit(exitCode: number): never {
+  for (const proc of activeGh) killGroup(proc);
+  process.exit(exitCode);
+}
+
+const interruptGh = () => stopGhOnExit(130);
+const terminateGh = () => stopGhOnExit(143);
+
 /** `gh` with its stdout capped; killed at the deadline, or when stdout passes the cap. */
 export async function runGh(gh: string, cwd: string, args: readonly string[], timeoutMs: number, maxBytes: number, input?: string): Promise<Ran | "timeout" | "too_large" | "interrupted"> {
   let proc: ReturnType<typeof Bun.spawn>;
@@ -74,43 +84,56 @@ export async function runGh(gh: string, cwd: string, args: readonly string[], ti
   } catch (e) {
     return { code: 127, out: "", err: `gh could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
-  const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
-  const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-  let tooLarge = false;
-  const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
-    const decoder = new TextDecoder();
-    let text = "";
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
-      bytes += value.length;
-      if (bytes > cap) {
-        if (isOut) { tooLarge = true; killGroup(proc); }
-        reader.cancel().catch(() => {});
-        return text;
+  if (activeGh.size === 0) {
+    process.on("SIGINT", interruptGh);
+    process.on("SIGTERM", terminateGh);
+  }
+  activeGh.add(proc);
+  try {
+    const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
+    let tooLarge = false;
+    const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
+      const decoder = new TextDecoder();
+      let text = "";
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        bytes += value.length;
+        if (bytes > cap) {
+          if (isOut) { tooLarge = true; killGroup(proc); }
+          reader.cancel().catch(() => {});
+          return text;
+        }
+        text += decoder.decode(value, { stream: true });
       }
-      text += decoder.decode(value, { stream: true });
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
+    const done = Promise.all([proc.exited, drain(outReader, maxBytes, true), drain(errReader, 64 * 1024, false)]);
+    const settled = await Promise.race([done, deadline]);
+    clearTimeout(timer);
+    if (settled === "timeout") {
+      killGroup(proc);
+      outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
+      done.catch(() => {});
+      return "timeout";
     }
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
-  const done = Promise.all([proc.exited, drain(outReader, maxBytes, true), drain(errReader, 64 * 1024, false)]);
-  const settled = await Promise.race([done, deadline]);
-  clearTimeout(timer);
-  if (settled === "timeout") {
-    killGroup(proc);
-    outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
-    done.catch(() => {});
-    return "timeout";
+    if (tooLarge) return "too_large";
+    const [code, out, err] = settled;
+    if (proc.signalCode !== null && proc.signalCode !== undefined) {
+      killGroup(proc);
+      return "interrupted";
+    }
+    return { code, out, err };
+  } finally {
+    activeGh.delete(proc);
+    if (activeGh.size === 0) {
+      process.off("SIGINT", interruptGh);
+      process.off("SIGTERM", terminateGh);
+    }
   }
-  if (tooLarge) return "too_large";
-  const [code, out, err] = settled;
-  if (proc.signalCode !== null && proc.signalCode !== undefined) {
-    killGroup(proc);
-    return "interrupted";
-  }
-  return { code, out, err };
 }
 
 /** The two reads over `gh api`, unbounded: each call runs, under its deadline, when asked. */

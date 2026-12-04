@@ -4,7 +4,7 @@
 // with toEqual against the same expected value. Then the adapter's own failure paths, which only a
 // process has: a deadline, an answer that is not JSON, a gh that is not there. No case calls GitHub.
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ghCli, resolveGh } from "../src/adapters/gh.ts";
@@ -441,6 +441,28 @@ test("an immediate subprocess signal is reported as an interruption", async () =
   writeFileSync(gh, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o755 });
   const port = ghCli(gh, dir, { remoteTimeoutMs: 1500 });
   expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.interrupted" });
+});
+
+test("terminating Footprint stops a detached gh command before it can finish", async () => {
+  const dir = scratch();
+  const ready = join(dir, "ready");
+  const finished = join(dir, "finished");
+  const gh = join(dir, "gh");
+  writeFileSync(gh, '#!/bin/sh\n: > "$1"\n/bin/sleep 0.7\n: > "$2"\n', { mode: 0o755 });
+  const runner = join(import.meta.dir, "../src/adapters/gh-remote.ts");
+  const source = `import { runGh } from ${JSON.stringify(runner)};
+await runGh(${JSON.stringify(gh)}, ${JSON.stringify(dir)}, ${JSON.stringify([ready, finished])}, 3000, 1024);`;
+  const parent = Bun.spawn([process.execPath, "-e", source], { cwd: dir, stdout: "ignore", stderr: "ignore" });
+  try {
+    for (let i = 0; i < 300 && !existsSync(ready); i += 1) await Bun.sleep(10);
+    expect(existsSync(ready)).toBe(true);
+    parent.kill("SIGTERM");
+    await parent.exited;
+    await Bun.sleep(800);
+    expect(existsSync(finished)).toBe(false);
+  } finally {
+    if (parent.exitCode === null && parent.signalCode === null) parent.kill("SIGKILL");
+  }
 });
 
 describe("finding gh", () => {
