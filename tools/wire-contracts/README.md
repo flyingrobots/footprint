@@ -4,7 +4,11 @@ The nine published contracts listed in [the SDL](../../spec/footprint.graphql) h
 editable declaration. Its typed rules describe wire fields, independent field presence and
 value kinds, and constraints such as ECMAScript Unicode patterns and conditional branches.
 Footprint's profile validates and normalizes the annotations through Wesley into a versioned
-model. The three target projections read that model.
+model. The three target projections read that model. GraphQL singleton list inputs are
+coerced from the declared input types. The profile supports null-only predicates
+and permits null alongside another published value kind. An exact-null public
+value needs an explicit Zod null node for matching TypeScript inference, so
+generation refuses that form.
 
 Run `bun run contracts:generate` to update the checked-in TypeScript and Zod modules. To verify
 the result, run `bun run contracts:check`. Both commands use the toolchain in

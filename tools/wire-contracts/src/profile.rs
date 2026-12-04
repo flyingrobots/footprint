@@ -6,7 +6,7 @@ use std::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use wesley_core::{SchemaDirectiveApplication, SemanticProfile};
-use wesley_ir::{SemanticProfileId, TypeKind, WesleyIR};
+use wesley_ir::{SemanticProfileId, TypeKind, TypeReference, WesleyIR};
 
 pub const PROFILE: &str = "footprint.wire-contracts/v1";
 
@@ -204,16 +204,66 @@ impl SemanticProfile for Profile {
 }
 
 fn annotation<T: DeserializeOwned>(
+    ir: &WesleyIR,
     directives: &indexmap::IndexMap<String, Value>,
     expected: &str,
 ) -> Result<T, String> {
     if let Some(other) = directives.keys().find(|name| name.as_str() != expected) {
         return Err(format!("unsupported annotation @{other}"));
     }
-    let arguments = directives
+    let mut arguments = directives
         .get(expected)
+        .cloned()
         .ok_or_else(|| format!("missing @{expected}"))?;
-    serde_json::from_value(arguments.clone()).map_err(|error| format!("@{expected}: {error}"))
+    let definition = ir
+        .directive_definitions
+        .iter()
+        .find(|directive| directive.name == expected)
+        .ok_or_else(|| format!("missing declaration for @{expected}"))?;
+    if let Some(values) = arguments.as_object_mut() {
+        for argument in &definition.arguments {
+            if let Some(value) = values.get_mut(&argument.name) {
+                coerce_lists(ir, &argument.r#type, value);
+            }
+        }
+    }
+    serde_json::from_value(arguments).map_err(|error| format!("@{expected}: {error}"))
+}
+
+fn coerce_lists(ir: &WesleyIR, ty: &TypeReference, value: &mut Value) {
+    let depth = if ty.is_list {
+        ty.list_wrappers.len().max(1)
+    } else {
+        0
+    };
+    coerce_list_value(ir, &ty.base, depth, value);
+}
+
+fn coerce_list_value(ir: &WesleyIR, base: &str, depth: usize, value: &mut Value) {
+    if value.is_null() {
+        return;
+    }
+    if depth > 0 {
+        if !value.is_array() {
+            *value = Value::Array(vec![value.take()]);
+        }
+        if let Some(items) = value.as_array_mut() {
+            for item in items {
+                coerce_list_value(ir, base, depth - 1, item);
+            }
+        }
+    } else if let Some(values) = value.as_object_mut()
+        && let Some(definition) = ir
+            .types
+            .iter()
+            .find(|definition| definition.name == base && definition.kind == TypeKind::InputObject)
+    {
+        for field in &definition.fields {
+            if let Some(child) = values.get_mut(&field.name) {
+                coerce_lists(ir, &field.r#type, child);
+            }
+        }
+    }
 }
 
 fn normalize(ir: &WesleyIR) -> Result<Vec<Contract>, String> {
@@ -256,7 +306,7 @@ fn normalize(ir: &WesleyIR) -> Result<Vec<Contract>, String> {
         if definition.kind != TypeKind::Object || !definition.implements.is_empty() {
             return Err(format!("{name}: expected a contract object"));
         }
-        let contract: ContractAnnotation = annotation(&definition.directives, "contract")
+        let contract: ContractAnnotation = annotation(ir, &definition.directives, "contract")
             .map_err(|reason| format!("{name}: {reason}"))?;
         let result = contract
             .document
@@ -284,7 +334,7 @@ fn normalize(ir: &WesleyIR) -> Result<Vec<Contract>, String> {
             {
                 return Err(format!("{name}.{}: expected a WireValue field", field.name));
             }
-            let wire: WireAnnotation = annotation(&field.directives, "wire")
+            let wire: WireAnnotation = annotation(ir, &field.directives, "wire")
                 .map_err(|reason| format!("{name}.{}: {reason}", field.name))?;
             if wire.required {
                 required.push(field.name.clone());
@@ -498,6 +548,20 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_singleton_annotation_lists() -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile(SemanticProfileId::try_from(PROFILE.to_owned())?);
+        let singleton = SOURCE.replacen("rule: {kinds: [OBJECT]}", "rule: {kinds: OBJECT}", 1);
+        assert_ne!(singleton, SOURCE);
+        let explicit = lower_schema_sdl_with_profile(SOURCE, &profile)?;
+        let shorthand = lower_schema_sdl_with_profile(&singleton, &profile)?;
+        assert_eq!(
+            serde_json::to_value(explicit.model_for(&profile.0)?)?,
+            serde_json::to_value(shorthand.model_for(&profile.0)?)?
+        );
+        Ok(())
+    }
+
+    #[test]
     fn rejects_an_unsupported_rule_member() -> Result<(), Box<dyn std::error::Error>> {
         let source = SOURCE.replacen(
             "rule: {kinds: [OBJECT]}",
@@ -525,5 +589,124 @@ mod tests {
     fn rejects_an_invalid_ecmascript_pattern() -> Result<(), Box<dyn std::error::Error>> {
         let source = SOURCE.replacen("^(?:[0-9a-f]{40}|[0-9a-f]{64})$", "[", 1);
         rejects(&source, "invalid ECMAScript pattern")
+    }
+
+    fn normalize_example(
+        profile: &Profile,
+        fields: &str,
+    ) -> Result<wesley_ir::SemanticIrV1<Vec<super::Contract>>, Box<dyn std::error::Error>> {
+        let (declarations, _) = SOURCE
+            .split_once("\ntype Composition @contract")
+            .ok_or("expected the Footprint annotation declarations")?;
+        let source = format!(
+            r#"{declarations}
+type Example @contract(document: {{id: "https://example.invalid/example", title: "footprint.example 1.0.0"}}, rule: {{kinds: [OBJECT]}}) {{
+    {fields}
+}}"#
+        );
+        Ok(lower_schema_sdl_with_profile(&source, profile)?)
+    }
+
+    #[test]
+    fn exclusive_array_items_preserve_the_exact_null_match_count()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile(SemanticProfileId::try_from(PROFILE.to_owned())?);
+        let envelope = normalize_example(
+            &profile,
+            r#"
+            exclusive: WireValue @wire(required: false, rule: {
+                kinds: ARRAY, items: {one: [{unrestricted: true}, {kinds: NULL}]}
+            })
+            nullable: WireValue @wire(required: false, rule: {
+                kinds: ARRAY, items: {one: [{kinds: STRING}, {kinds: NULL}]}
+            })
+        "#,
+        )?;
+        let model = envelope
+            .model_for(&profile.0)?
+            .first()
+            .ok_or("expected an example contract")?;
+        let arena = bumpalo::Bump::new();
+        let shapes = crate::shape::lower(model, &arena)?;
+        let zod = wesley_zod::emit_contract_document_zod(
+            "Wire",
+            &shapes.root,
+            &shapes.definitions,
+            None,
+        )?;
+        let json = crate::json_schema::render(model);
+        let output = std::process::Command::new("bun").args(["-e", r#"
+            import Ajv2020 from "ajv/dist/2020.js";
+            const [source, document] = process.argv.slice(1);
+            const module = await import("data:application/typescript;base64," + Buffer.from(source).toString("base64"));
+            const validate = new Ajv2020({ strict: false }).compile(JSON.parse(document));
+            for (const [record, expected] of [
+                [{ exclusive: [null] }, false],
+                [{ exclusive: ["x"] }, true],
+                [{ nullable: [null] }, true],
+                [{ nullable: ["x"] }, true],
+            ]) {
+                if (validate(record) !== expected || module.Wire.safeParse(record).success !== expected) {
+                    throw new Error("Disagreed on " + JSON.stringify(record));
+                }
+            }
+        "#, "--", &zod, &json]).output()?;
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn public_exact_null_shapes_are_refused_but_nullable_strings_still_emit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile(SemanticProfileId::try_from(PROFILE.to_owned())?);
+        for rule in ["{kinds: NULL, all: [{kinds: NULL}]}", "{kinds: NULL}"] {
+            let fields = format!("field: WireValue @wire(required: true, rule: {rule})");
+            let envelope = normalize_example(&profile, &fields)?;
+            let model = envelope
+                .model_for(&profile.0)?
+                .first()
+                .ok_or("expected an example contract")?;
+            let arena = bumpalo::Bump::new();
+            let output = crate::typescript::render(&crate::shape::lower(model, &arena)?);
+            assert!(
+                matches!(output, Err(ref reason) if reason.contains("an exact-null output")),
+                "{output:?}"
+            );
+        }
+        let envelope = normalize_example(
+            &profile,
+            "field: WireValue @wire(required: true, rule: {kinds: [STRING, NULL]})",
+        )?;
+        let model = envelope
+            .model_for(&profile.0)?
+            .first()
+            .ok_or("expected an example contract")?;
+        let arena = bumpalo::Bump::new();
+        let output = crate::typescript::render(&crate::shape::lower(model, &arena)?)?;
+        assert!(output.contains("field: string | null;"), "{output}");
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_fractional_literals_before_typescript_projection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let profile = Profile(SemanticProfileId::try_from(PROFILE.to_owned())?);
+        match normalize_example(
+            &profile,
+            "field: WireValue @wire(required: true, rule: {literal: {number: 1.5}})",
+        ) {
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .contains("a numeric literal must be a safe integer"),
+                "{error}"
+            ),
+            Ok(_) => return Err("expected the fractional literal to be refused".into()),
+        }
+        Ok(())
     }
 }

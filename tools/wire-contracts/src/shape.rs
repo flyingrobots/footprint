@@ -108,10 +108,18 @@ impl<'a> Projection<'a> {
                 .filter(|branch| !only_null(branch))
                 .map(|branch| self.schema(branch, false))
                 .collect::<Result<Vec<_>>>()?;
-            (
-                self.union(&shapes, exclusive, with_null),
-                self.partial(rule)?,
-            )
+            let mut tests = self.partial(rule)?;
+            if exclusive
+                && !with_null
+                && group.iter().any(|branch| {
+                    !only_null(branch)
+                        && admits_null(branch, self.definitions, &mut BTreeSet::new())
+                })
+            {
+                // Unrestricted branches can still accept null after shape projection.
+                tests.push(self.reject_null());
+            }
+            (self.union(&shapes, exclusive, with_null), tests)
         } else {
             (Shape::Unknown, self.partial(rule)?)
         };
@@ -155,10 +163,7 @@ impl<'a> Projection<'a> {
             ));
         }
         if !allow_null && matches!(shape, Shape::Unknown) && !tests.is_empty() {
-            let null = self
-                .memory
-                .alloc(self.test_schema(self.union(&[], false, true)));
-            tests.push(Test::Not(null));
+            tests.push(self.reject_null());
         }
         Ok(self.constrain(shape, &tests))
     }
@@ -289,6 +294,13 @@ impl<'a> Projection<'a> {
 
     fn test_schema(&self, schema: Shape<'a>) -> Test<'a> {
         Test::Schema(self.memory.alloc(schema))
+    }
+
+    fn reject_null(&self) -> Test<'a> {
+        Test::Not(
+            self.memory
+                .alloc(self.test_schema(self.union(&[], false, true))),
+        )
     }
 
     fn constrain(&self, shape: Shape<'a>, tests: &[Test<'a>]) -> Shape<'a> {

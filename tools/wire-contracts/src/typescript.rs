@@ -87,14 +87,26 @@ fn ty(shape: &Shape<'_>) -> Result<TsType, String> {
 }
 
 fn nullable(shape: &Shape<'_>) -> Result<TsType, String> {
-    // The Zod projection uses a checked impossible non-null branch for exact null.
-    if let Shape::Constrained {
-        shape: Shape::String,
-        predicate:
-            ContractPredicate::All([ContractPredicate::Not(ContractPredicate::Schema(Shape::String))]),
-    } = shape
-    {
-        return Ok(TsType::Null);
+    if excludes_every_non_null_value(shape) {
+        return Err(
+            "an exact-null output needs an explicit Zod null shape; use null-only rules in predicates"
+                .into(),
+        );
     }
     Ok(TsType::Union(vec![ty(shape)?, TsType::Null]))
+}
+
+fn excludes_every_non_null_value(shape: &Shape<'_>) -> bool {
+    match shape {
+        // The validation projection encodes an impossible non-null value as string AND NOT string.
+        Shape::Constrained {
+            shape: Shape::String,
+            predicate:
+                ContractPredicate::All(
+                    [ContractPredicate::Not(ContractPredicate::Schema(Shape::String))],
+                ),
+        } => true,
+        Shape::Constrained { shape, .. } => excludes_every_non_null_value(shape),
+        _ => false,
+    }
 }

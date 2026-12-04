@@ -18,16 +18,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let profile = profile::Profile(SemanticProfileId::try_from(profile::PROFILE.to_owned())?);
     let normalized = lower_schema_sdl_with_profile(&fs::read_to_string(input)?, &profile)?;
     let output = Path::new(destination);
-    fs::create_dir_all(output)?;
+    let mut artifacts = Vec::new();
     for contract in normalized.model_for(&profile.0)? {
         let memory = bumpalo::Bump::new();
         let shapes = shape::lower(contract, &memory)?;
         let prefix = format!("footprint.{}", contract.result);
-        fs::write(
-            output.join(format!("{prefix}.schema.json")),
-            json_schema::render(contract),
-        )?;
-        let types = typescript::render(&shapes)?;
+        let types = typescript::render(&shapes).map_err(|error| format!("{prefix}: {error}"))?;
         let zod = wesley_zod::emit_contract_document_zod_with_types(
             "Wire",
             &shapes.root,
@@ -35,8 +31,18 @@ fn main() -> Result<(), Box<dyn Error>> {
             Some("./formats"),
             &format!("./{prefix}.generated.types"),
         )?;
-        fs::write(output.join(format!("{prefix}.generated.types.ts")), types)?;
-        fs::write(output.join(format!("{prefix}.generated.zod.ts")), zod)?;
+        artifacts.extend([
+            (
+                format!("{prefix}.schema.json"),
+                json_schema::render(contract),
+            ),
+            (format!("{prefix}.generated.types.ts"), types),
+            (format!("{prefix}.generated.zod.ts"), zod),
+        ]);
+    }
+    fs::create_dir_all(output)?;
+    for (file, contents) in artifacts {
+        fs::write(output.join(file), contents)?;
     }
     Ok(())
 }
