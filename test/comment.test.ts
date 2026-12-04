@@ -167,6 +167,53 @@ test("a fresh posting runner compares the saved comment and honors explicit Chan
   expect(changelogRows(fresh.state().comments[0]!.body).at(-1)).toContain("Manual observation");
 });
 
+test("a timed-out comment creation is reconciled by reading the saved body", async () => {
+  const w = world();
+  const create = w.gh.createComment;
+  w.gh.createComment = async (number, body) => {
+    await create(number, body);
+    return { code: "gh.timeout", reason: "write timed out" };
+  };
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).toBe(0);
+  expect(writes(w.state())).toHaveLength(1);
+  expect(validateAll(run.stdout, "stdout").find((line) => line.event === "result")).toMatchObject({
+    action: "created", comment: { id: w.state().comments[0]?.id, url: expect.stringContaining("#issuecomment-") },
+  });
+});
+
+test("a timed-out comment update is reconciled by reading the existing comment ID", async () => {
+  const existing = { id: 11, login: "me", body: MARKER + "\n\n# Footprint", url: "https://github.com/o/r/pull/7#issuecomment-11", created_at: "2026-12-01T00:00:00Z" };
+  const w = world([existing]);
+  const update = w.gh.updateComment;
+  w.gh.updateComment = async (id, body) => {
+    await update(id, body);
+    return { code: "gh.timeout", reason: "write timed out" };
+  };
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).toBe(0);
+  expect(w.state().calls).toEqual([{ kind: "update", number: existing.id }, { kind: "read", number: existing.id }]);
+  expect(validateAll(run.stdout, "stdout").find((line) => line.event === "result")).toMatchObject({
+    action: "updated", comment: { id: existing.id, url: existing.url },
+  });
+});
+
+test("a timed-out creation with no matching saved body requires verification before rerunning", async () => {
+  const w = world();
+  let attempts = 0;
+  w.gh.createComment = async () => {
+    attempts += 1;
+    return { code: "gh.timeout", reason: "write timed out" };
+  };
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).toBe(2);
+  expect(attempts).toBe(1);
+  expect(validateAll(run.stderr, "stderr")).toMatchObject([{
+    code: "gh.timeout", remedy: expect.stringContaining("before rerunning"),
+  }]);
+  expect(w.state().comments).toEqual([]);
+});
+
 test("verifies saved comment contents by id and keeps a successful write result", async () => {
   for (const mode of ["match", "crlf", "truncated", "altered", "missing"] as const) {
     const w = world([], "me", mode);

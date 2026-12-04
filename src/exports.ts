@@ -1,3 +1,4 @@
+import type { FilesPort } from "./ports/files.ts";
 // The export-surface diff: which exported symbols a change added, removed or re-signed.
 //
 // The facts come from graft's CLI contract, `graft struct exports <base-ref> <head-ref> --json`,
@@ -198,13 +199,14 @@ export function surfaceCallSiteRows(surface: ExportSurface): readonly SystemRow[
  * files of the working tree. An unavailable surface is returned unchanged and no tree is read.
  */
 export async function attachCallSites(
-  exports: Exports, repo: string, git: Pick<GitReadPort, "trackedFiles">, readWorkspace?: (paths: readonly string[]) => Promise<WorkspaceLayout>,
+  exports: Exports, repo: string, git: Pick<GitReadPort, "trackedFiles">, files: Pick<FilesPort, "streamBytes">,
+  readWorkspace?: (paths: readonly string[]) => Promise<WorkspaceLayout>,
 ): Promise<Exports> {
   if (!exports.available) return exports;
   const symbols = surfaceSymbols(exports.surface).map((s) => s.symbol);
-  if (readWorkspace === undefined || symbols.length === 0) return withCallSites(exports, await scanCallSites(repo, symbols, git));
+  if (readWorkspace === undefined || symbols.length === 0) return withCallSites(exports, await scanCallSites(repo, symbols, git, files));
   const paths = await git.trackedFiles();
-  const scan = await scanCallSites(repo, symbols, git, paths);
+  const scan = await scanCallSites(repo, symbols, git, files, paths);
   const workspace = paths === null ? undefined : await readWorkspace(paths);
   return withCallSites(exports, scan, workspace);
 }

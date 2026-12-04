@@ -13,7 +13,7 @@
 // answers, when the state carries them, the calls src/adapters/gh.ts makes for the overlap:
 //
 //   gh pr list --state open --json <fields> --limit <n>   from `pulls`, printed as given
-//   gh pr diff <n> --name-only                            from `files`; a number not in it fails
+//   gh api repos/{owner}/{repo}/pulls/<n>/files?per_page=100 --paginate --slurp   from `files`
 //   gh repo view --json nameWithOwner,url                  from `repository`; without it, no remote
 //   gh api [-H <header>] <path>                            from `api`, keyed by path; else a 404
 //
@@ -26,7 +26,7 @@
 // only from the call log, not from a success. Anything else exits 1, as an unexpected call should.
 import { readFileSync, writeFileSync } from "node:fs";
 
-interface Comment { id: number; login: string; body: string; created_at: string }
+interface Comment { id: number; login: string; body: string; created_at: string; url?: string }
 interface Answer { out?: string; err?: string; code?: number; sleep?: number }
 interface State {
   login: string; head: string; pr: number; comments: Comment[]; calls: { args: string[]; stdin?: string }[]; nextId?: number;
@@ -60,13 +60,17 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
     if (!moved.success) fail(moved.stderr.toString());
   }
   out(state.pulls);
-} else if (args[0] === "pr" && args[1] === "diff" && state.files !== undefined) {
-  const files = state.files[String(args[2])];
-  if (files === undefined) fail(`could not find pull request diff: HTTP 404: Not Found`);
-  out(files!.join("\n"));
+} else if (args[0] === "api" && endpoint?.endsWith("/files?per_page=100")) {
+  const number = endpoint.split("/").at(-2) ?? "";
+  const files = state.files?.[number];
+  if (files === undefined) fail("gh: Not Found (HTTP 404)");
+  const rows = files!.map((filename) => ({ filename }));
+  const pages = [rows.slice(0, 100)];
+  for (let i = 100; i < rows.length; i += 100) pages.push(rows.slice(i, i + 100));
+  out(pages);
 } else if (args[0] === "repo" && args[1] === "view") {
-  if (state.repository === undefined) fail("no git remotes found");
-  out(state.repository);
+  if (state.repository === undefined && state.files === undefined) fail("no git remotes found");
+  out(state.repository ?? { nameWithOwner: "o/r", url: "https://github.com/o/r" });
 } else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint === "graphql" || endpoint.includes("/compare/") || endpoint.includes("/contents/") || endpoint.includes("/commits/") || endpoint.includes("/check-runs/"))) {
   const key = endpoint === "graphql" ? args.find((arg) => arg.startsWith("number="))?.replace("number=", "graphql:") : endpoint;
   const hit = key === undefined ? undefined : state.api[key];
@@ -88,7 +92,7 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
   if (args.includes("--slurp")) {
     out([state.comments.map((c) => ({ id: c.id, user: { login: c.login }, body: c.body, created_at: c.created_at }))]);
   } else {
-    for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at });
+    for (const c of state.comments) out({ id: c.id, login: c.login, body: c.body, created_at: c.created_at, html_url: c.url });
   }
 } else if (args[0] === "api" && endpoint?.startsWith("repos/{owner}/{repo}/issues/comments/") && method === "GET") {
   const id = Number(endpoint.split("/").at(-1));
@@ -103,7 +107,7 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
   const id = state.nextId ?? 1000 + state.comments.length;
   state.nextId = id + 1;
   const body = (JSON.parse(stdin!) as { body: string }).body;
-  state.comments.push({ id, login: state.login, body, created_at: new Date(Date.UTC(2026, 10, 23, 12, 0, state.comments.length)).toISOString() });
+  state.comments.push({ id, login: state.login, body, url: url(id), created_at: new Date(Date.UTC(2026, 10, 23, 12, 0, state.comments.length)).toISOString() });
   save();
   out({ id, html_url: url(id) });
 } else if (args[0] === "api" && endpoint?.startsWith("repos/{owner}/{repo}/issues/comments/") && method === "PATCH") {

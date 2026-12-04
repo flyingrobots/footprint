@@ -10,7 +10,6 @@ import type { Rule } from "./architecture-scan.ts";
 
 export const ALLOWED: Readonly<Record<string, Readonly<Partial<Record<Rule, number>>>>> = {
   "src/bound.ts": { cast: 1 }, // Object.keys(start) as K[]: TypeScript types Object.keys as string[], so a generic record's keys need the cast
-  "src/callsites.ts": { fs: 1 }, // #108 (reads)
   "src/cli.ts": { decode: 2, env: 2, host: 1, record: 1, unknown: 1 }, // #104 and #105 (git, and the environment it starts from); decode: JSON.stringify quoting arguments in an error message; host, record, unknown: process.exit and the receipt-head hook at the composition root
   "src/comment.ts": { decode: 1 }, // JSON.stringify quoting the positional arguments in an error message
 };

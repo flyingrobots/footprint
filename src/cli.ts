@@ -378,7 +378,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   // The export surface, the third result in the same run (flyingrobots/footprint#9), and the call
   // sites of every symbol it names (flyingrobots/footprint#10).
   const graftSurface = await exportSurface(graft, readGit, pinned);
-  const surface = await attachCallSites(graftSurface, ctx.cwd, readGit, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
+  const surface = await attachCallSites(graftSurface, ctx.cwd, readGit, SYSTEM.files, (paths) => readWorkspaces(SYSTEM.files, ctx.cwd, paths));
   if (surface.available) {
     const scan = surface.surface.callSiteScan;
     const symbols = surfaceSymbols(surface.surface).length;
@@ -714,9 +714,9 @@ async function crossPullRequest(
     `each side's changed lines from git diff -U0 against its merge base, attributed to the top-level symbols of graft read outline at the merge base and the head; ${symbols.analysis.outlinesRun} of at most ${symbols.analysis.outlineBudget} outline calls, each stopped after ${symbols.analysis.outlineTimeoutMs} ms; a pull request whose commits are in neither the clone nor footprint's scratch repository is read over read-only gh api calls by commit id (${symbols.analysis.remoteCalls} of at most ${symbols.analysis.remoteBudget}, each stopped after ${symbols.analysis.remoteTimeoutMs} ms); a symbol-disjoint edge does not separate waves`,
   );
   if (self !== null) out.step(`#${self} is the pull request under review`, "it matches the range's head commit or same-repository branch, so it is excluded from the overlap rather than listed against itself");
-  out.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and gh pr diff --name-only their files; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
+  out.step(`cross-pull-request overlap over ${overlap.openPullRequests} open pull request${overlap.openPullRequests === 1 ? "" : "s"}`, "gh listed the open pull requests and the GitHub pull request files API supplied their paths; waves are greedy first-fit over the conflict graph, a proposal rather than a minimum");
   if (overlap.undetermined.length > 0) {
-    out.warning({ code: "gh.diff_failed", problem: `gh pr diff --name-only would not report the changed files of ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "run gh pr diff --name-only by hand to see why", remedyTarget: gh.location });
+    out.warning({ code: "gh.diff_failed", problem: `GitHub did not provide a complete changed-file list for ${overlap.undetermined.map((u) => `#${u.number}`).join(", ")}; those pull requests are reported as undetermined rather than assumed disjoint`, remedy: "inspect the pull request’s Files changed tab", remedyTarget: gh.location });
   }
   if (overlap.truncated) {
     out.warning({ code: "gh.list_truncated", problem: `gh returned ${overlap.openPullRequests} open pull requests, the limit asked for; there may be more that were not considered`, measured: overlap.openPullRequests, limit: overlap.limit, remedy: "narrow the question, or raise the limit in src/pulls.ts" });

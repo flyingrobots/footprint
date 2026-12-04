@@ -150,7 +150,7 @@ describe("symbol-level overlap through the CLI", () => {
     const list = JSON.stringify(prs.map((p) => ({ number: p.number, title: `pull request ${p.number}`, isDraft: false, headRefOid: p.head, headRefName: p.branch, isCrossRepository: false, baseRefName: "main", baseRefOid: base })));
     writeFileSync(join(dir, ".git", "fake-gh-list.json"), list);
     for (const p of prs) {
-      writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), `${p.files.join("\n")}\n`);
+      writeFileSync(join(dir, ".git", `fake-gh-diff-${p.number}.txt`), JSON.stringify([p.files.map((filename) => ({ filename }))]));
       if (p.patch !== undefined) writeFileSync(join(dir, ".git", `fake-gh-patch-${p.number}.txt`), p.patch);
     }
     const gh = [
@@ -158,7 +158,8 @@ describe("symbol-level overlap through the CLI", () => {
       `D=${JSON.stringify(join(dir, ".git"))}`,
       'if [ "$1 $2" = "pr list" ]; then /bin/cat "$D/fake-gh-list.json"; exit 0; fi',
       'if [ "$1 $2 $4" = "pr diff --color" ]; then /bin/cat "$D/fake-gh-patch-$3.txt"; exit $?; fi',
-      'if [ "$1 $2" = "pr diff" ]; then /bin/cat "$D/fake-gh-diff-$3.txt"; exit 0; fi',
+      `if [ "$1 $2" = "repo view" ]; then printf '%s\\n' '{"nameWithOwner":"o/r","url":"https://github.com/o/r"}'; exit 0; fi`,
+      'case "$1 $2" in "api repos/o/r/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
       'echo "unexpected gh $*" >&2; exit 1',
     ].join("\n");
     writeFileSync(join(bin, "gh"), `${gh}\n`);
@@ -359,12 +360,13 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
 
   function listingGh(dir: string, rows: object[], files: Record<number, string[]>, onFirstList = ""): string[] {
     writeFileSync(join(dir, ".git", "fake-gh-list.json"), JSON.stringify(rows));
-    for (const [n, f] of Object.entries(files)) writeFileSync(join(dir, ".git", `fake-gh-diff-${n}.txt`), `${f.join("\n")}\n`);
+    for (const [n, f] of Object.entries(files)) writeFileSync(join(dir, ".git", `fake-gh-diff-${n}.txt`), JSON.stringify([f.map((filename) => ({ filename }))]));
     return [
       "#!/bin/sh",
       `D=${JSON.stringify(join(dir, ".git"))}`,
       `if [ "$1 $2" = "pr list" ]; then if [ ! -f "$D/fake-gh-listed" ]; then : > "$D/fake-gh-listed"; ${onFirstList || ":"}; fi; /bin/cat "$D/fake-gh-list.json"; exit 0; fi`,
-      'if [ "$1 $2" = "pr diff" ]; then /bin/cat "$D/fake-gh-diff-$3.txt"; exit 0; fi',
+      `if [ "$1 $2" = "repo view" ]; then printf '%s\\n' '{"nameWithOwner":"o/r","url":"https://github.com/o/r"}'; exit 0; fi`,
+      'case "$1 $2" in "api repos/o/r/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
       'echo "unexpected gh $*" >&2; exit 1',
     ];
   }

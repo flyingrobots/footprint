@@ -2,11 +2,11 @@
 // `{number, title, isDraft, files}` record for `src/overlap.ts` to compute over; gh runs, and its
 // JSON is decoded, only in the adapter (src/adapters/gh.ts, flyingrobots/footprint#107).
 //
-// Two listings per run plus one file list per pull request, all read-only (and, since
+// Two listings per run plus one paginated file list per pull request, all read-only (and, since
 // flyingrobots/footprint#80, the repository gh lists from, which src/cli.ts asks for).
 //
-// The second listing binds each file list to a head commit (flyingrobots/footprint#56): `gh pr
-// diff` answers for whatever the head is when it runs, so a pull request whose head commit differs
+// The second listing binds each file list to a head commit (flyingrobots/footprint#56): GitHub
+// gives file lists for whatever the head is when it answers, so a pull request whose head commit differs
 // between the two listings, or is missing from the second, is marked `headMoved` and its symbol
 // level is undetermined rather than computed from a commit its file list may not describe.
 //

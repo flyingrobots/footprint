@@ -140,7 +140,7 @@ One `footprint.comment` 1.0.0 line (`schemas/footprint.comment.schema.json`):
 | `action` | `created` or `updated`; under `--dry-run`, what would have been done |
 | `adopted` | True when an unmarked Footprint comment was adopted |
 | `dry_run` | True under `--dry-run`; nothing was written |
-| `comment` | `id` and `url` (`html_url`) as GitHub answered the write; `null` where a dry run has none |
+| `comment` | `id` and `url` (`html_url`) as GitHub answered the write or the recovery read; `null` where a dry run has none |
 | `head_sha` | The 7-character head SHA written in the row |
 | `row` | The row appended, before escaping |
 | `changelog` | `rows` in the comment now, `carried` from before, `dropped` in all |
@@ -156,6 +156,7 @@ One `footprint.comment` 1.0.0 line (`schemas/footprint.comment.schema.json`):
 | `report.unreadable` | The `--report` file cannot be read, or is empty | 2 |
 | `gh.not_found` | `gh` is not on `PATH` | 2 |
 | `gh.unauthenticated`, `gh.rate_limited`, `gh.no_remote`, `gh.call_failed` | A `gh` call failed; `problem` carries gh's own message | 2 |
+| `gh.timeout`, `gh.content_too_large`, `gh.interrupted` | A GitHub call hit a deadline or output limit, or a signal interrupted it. After an unconfirmed write, check the pull request before rerunning | 2 |
 | `gh.response_invalid` | `gh` answered something footprint could not read: a comments line that is not a comment, or a write answer without its `id` or `html_url`. After a write, the remedy says the comment may have been written; a rerun finds and updates it | 2 |
 | `comment.other_author` | The Footprint comment was written by another user; nothing was written | 2 |
 | `comment.too_long` | The report leaves no room for one Changelog row under 65536 characters; nothing was written | 2 |

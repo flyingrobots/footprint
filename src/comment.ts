@@ -120,6 +120,7 @@ export interface PullComment {
   readonly login: string | null;
   readonly body: string;
   readonly created_at: string;
+  readonly url?: string;
 }
 
 export type Target =
@@ -304,8 +305,32 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   );
 
   let written: WrittenComment | null = null;
+  let recovered: PullComment | null = null;
+  const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
   if (!ctx.dryRun) {
-    written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
+    const answer = target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body);
+    if ("code" in answer && (answer.code === "gh.timeout" || answer.code === "gh.content_too_large" || answer.code === "gh.interrupted")) {
+      const sent = normalize(built.body);
+      if (target.kind === "none") {
+        const before = new Set(comments.map((comment) => comment.id));
+        const after = await gh.comments(number);
+        if (!("code" in after)) {
+          const matches = after.filter((comment) => !before.has(comment.id) && comment.login === login && normalize(comment.body) === sent);
+          if (matches.length === 1) recovered = matches[0]!;
+        }
+      } else {
+        const saved = await gh.commentBody(target.comment.id);
+        if (typeof saved === "string" && normalize(saved) === sent) recovered = target.comment;
+      }
+      if (recovered === null) {
+        throw new Refused(answer.code, `${answer.reason}. Footprint could not confirm the saved comment.`,
+          "Check the pull request for the intended comment before rerunning Footprint.", gh.location);
+      }
+    } else {
+      written = answered(answer, gh);
+    }
+  }
+  if (written !== null) {
     const saved = await gh.commentBody(written.id);
     if (typeof saved !== "string") {
       out.warning({
@@ -315,7 +340,6 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
         remedyTarget: written.url,
       });
     } else {
-      const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
       const digest = (body: string) => createHash("sha256").update(body).digest("hex");
       const sent = normalize(built.body);
       const returned = normalize(saved);
@@ -329,7 +353,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       }
     }
   }
-  const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
+  const id = written?.id ?? recovered?.id ?? (target.kind === "none" ? null : target.comment.id);
   out.result({
     kind: "comment",
     outcome: {
@@ -337,7 +361,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       action: target.kind === "none" ? "created" : "updated",
       adopted: target.kind === "legacy",
       dryRun: ctx.dryRun,
-      comment: { id, url: written?.url ?? null },
+      comment: { id, url: written?.url ?? recovered?.url ?? null },
       headSha: row.sha,
       row,
       changelog: { rows: built.rows.length, carried: carried.rows.length, dropped: built.dropped },

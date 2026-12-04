@@ -61,7 +61,7 @@ export function compose(changes: readonly FileChange[]): Composition {
  * `added\tremoved\tpath\0`, or for a rename or copy `added\tremoved\t\0old\0new\0`; a binary file
  * counts as `-\t-`. Paths are verbatim: `-z` turns off git's C-quoting and its `{old => new}`
  * rename text, neither of which names a real file. A change is reported under its new path, as
- * `gh pr diff --name-only` names it.
+ * the GitHub pull request files API names it.
  */
 export function parseNumstat(numstat: string): FileChange[] {
   const out: FileChange[] = [];

@@ -13,7 +13,7 @@
 // limit are footprint's own rules, in src/remote.ts.
 
 import { z } from "zod";
-import type { ByteReader } from "./bounded.ts";
+import { killGroup, type ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure, SymbolFailure } from "../symbols.ts";
 import type { TestPort, TestSide } from "../ports/tests.ts";
@@ -66,48 +66,74 @@ export function contentsPath(sha: string, path: string): string {
 
 interface Ran { readonly code: number; readonly out: string; readonly err: string }
 
+const activeGh = new Set<ReturnType<typeof Bun.spawn>>();
+
+function stopGhOnExit(exitCode: number): never {
+  for (const proc of activeGh) killGroup(proc);
+  process.exit(exitCode);
+}
+
+const interruptGh = () => stopGhOnExit(130);
+const terminateGh = () => stopGhOnExit(143);
+
 /** `gh` with its stdout capped; killed at the deadline, or when stdout passes the cap. */
-async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number, maxBytes: number): Promise<Ran | "timeout" | "too_large"> {
+export async function runGh(gh: string, cwd: string, args: readonly string[], timeoutMs: number, maxBytes: number, input?: string): Promise<Ran | "timeout" | "too_large" | "interrupted"> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
+    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : new Blob([input]), detached: true });
   } catch (e) {
     return { code: 127, out: "", err: `gh could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
-  const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
-  const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-  let tooLarge = false;
-  const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
-    const decoder = new TextDecoder();
-    let text = "";
-    let bytes = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
-      bytes += value.length;
-      if (bytes > cap) {
-        if (isOut) { tooLarge = true; proc.kill("SIGKILL"); }
-        reader.cancel().catch(() => {});
-        return text;
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
-  const done = Promise.all([proc.exited, drain(outReader, maxBytes, true), drain(errReader, 64 * 1024, false)]);
-  const settled = await Promise.race([done, deadline]);
-  clearTimeout(timer);
-  if (settled === "timeout") {
-    proc.kill("SIGKILL");
-    outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
-    done.catch(() => {});
-    return "timeout";
+  if (activeGh.size === 0) {
+    process.on("SIGINT", interruptGh);
+    process.on("SIGTERM", terminateGh);
   }
-  if (tooLarge) return "too_large";
-  const [code, out, err] = settled;
-  if (proc.signalCode !== null && proc.signalCode !== undefined) return "timeout";
-  return { code, out, err };
+  activeGh.add(proc);
+  try {
+    const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
+    const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
+    let tooLarge = false;
+    const drain = async (reader: ByteReader, cap: number, isOut: boolean): Promise<string> => {
+      const decoder = new TextDecoder();
+      let text = "";
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return text + decoder.decode();
+        bytes += value.length;
+        if (bytes > cap) {
+          if (isOut) { tooLarge = true; killGroup(proc); }
+          reader.cancel().catch(() => {});
+          return text;
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
+    const done = Promise.all([proc.exited, drain(outReader, maxBytes, true), drain(errReader, 64 * 1024, false)]);
+    const settled = await Promise.race([done, deadline]);
+    clearTimeout(timer);
+    if (settled === "timeout") {
+      killGroup(proc);
+      outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
+      done.catch(() => {});
+      return "timeout";
+    }
+    if (tooLarge) return "too_large";
+    const [code, out, err] = settled;
+    if (proc.signalCode !== null && proc.signalCode !== undefined) {
+      killGroup(proc);
+      return "interrupted";
+    }
+    return { code, out, err };
+  } finally {
+    activeGh.delete(proc);
+    if (activeGh.size === 0) {
+      process.off("SIGINT", interruptGh);
+      process.off("SIGTERM", terminateGh);
+    }
+  }
 }
 
 /** The two reads over `gh api`, unbounded: each call runs, under its deadline, when asked. */
@@ -135,6 +161,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
   const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | SymbolFailure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
+    if (r === "interrupted") return { code: "gh.remote_failed", reason: `gh api for ${what} was interrupted by a signal` };
     if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
@@ -200,7 +227,7 @@ export function githubTestEvidence(
     if (!allowance.tryRead()) return { state: "unavailable", reason: "budget-exhausted" };
     const args = ["api", `repos/${repository}/check-runs/${id}`, "--hostname", "github.com"];
     const result = await runGh(gh, cwd, args, REMOTE_TIMEOUT_MS, MAX_CONTENT_BYTES);
-    if (result === "timeout") return { state: "unavailable", reason: "provider-error" };
+    if (result === "timeout" || result === "interrupted") return { state: "unavailable", reason: "provider-error" };
     if (result === "too_large") return { state: "unavailable", reason: "unreadable" };
     if (result.code === 0) return decodeTestCheck(result.out, repository, id, selection.app);
     const failure = classifyFailure(result.err, result.code);

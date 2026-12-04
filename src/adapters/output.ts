@@ -293,7 +293,7 @@ function revertScenariosRecord(range: string, scenarios: RevertScenarios) {
       wave, pull_requests: pullRequests,
       ...(result.result === "clean" ? { result: result.result } : result),
     })),
-    excluded_pull_requests: scenarios.excluded,
+    excluded_pull_requests: scenarios.excluded.map(({ number, reason }) => ({ number, reason })),
     waves_limitation: scenarios.wavesLimitation,
   };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<RevertScenariosWire>;

@@ -4,7 +4,7 @@
 // with toEqual against the same expected value. Then the adapter's own failure paths, which only a
 // process has: a deadline, an answer that is not JSON, a gh that is not there. No case calls GitHub.
 import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ghCli, resolveGh } from "../src/adapters/gh.ts";
@@ -12,6 +12,7 @@ import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
 import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
+import { computeOverlap } from "../src/overlap.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
@@ -87,7 +88,9 @@ const NOT_LOGGED_IN = "To get started with GitHub CLI, please run:  gh auth logi
 interface Scenario {
   readonly comments?: readonly PullComment[];
   readonly lists?: boolean;
+  readonly files?: Readonly<Record<number, readonly string[]>>;
   readonly repository?: boolean;
+  readonly repositoryOverride?: { nameWithOwner: string; url: string };
   /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
   readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"]; readonly commitPulls?: GhWorld["commitPulls"] };
   /** A call that fails: the stand-in's argument list and stderr, and the fake's answer for it. */
@@ -107,8 +110,8 @@ function standIn(s: Scenario): { gh: string; dir: string } {
   const state = join(dir, "state.json");
   writeFileSync(state, JSON.stringify({
     login: "me", head: HEAD, pr: 7, comments: s.comments ?? [], calls: [],
-    ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(FILES).map(([n, f]) => [n, [...f]])) } : {}),
-    ...(s.repository === true ? { repository: REPOSITORY } : {}),
+    ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(s.files ?? FILES).map(([n, f]) => [n, [...f]])) } : {}),
+    ...(s.repositoryOverride !== undefined || s.repository === true || s.lists === true ? { repository: s.repositoryOverride ?? REPOSITORY } : {}),
     ...(s.api === undefined ? {} : { api: s.api.raw }),
     ...(s.fail === undefined ? {} : { fail: { [s.fail.args]: { err: s.fail.err, code: s.fail.code ?? 1 } } }),
   }));
@@ -182,7 +185,7 @@ for (const [name, make] of PORTS) {
       const body = `${MARKER}\n## Footprint\n\n"quoted" \\ back\\slash, \`code\`, tab\there, ünïcødé — and a | pipe\n`;
       expect(await port.createComment(7, body)).toEqual({ id: 1001, url: "https://github.com/o/r/pull/7#issuecomment-1001" });
       expect(await port.commentBody(1001)).toBe(body);
-      expect(await port.comments(7)).toEqual([THEIRS, { id: 1001, login: "me", body, created_at: "2026-11-23T12:00:01.000Z" }]);
+      expect(await port.comments(7)).toEqual([THEIRS, { id: 1001, login: "me", body, url: "https://github.com/o/r/pull/7#issuecomment-1001", created_at: "2026-11-23T12:00:01.000Z" }]);
     });
 
     test("golden: update rewrites the user's own comment in place", async () => {
@@ -402,6 +405,64 @@ describe("the gh adapter states an answer it cannot read; it never throws (flyin
     expect(await port.repository()).toMatchObject({ code: expect.stringMatching(/^gh\./) });
     expect(await port.remote.content(TIP, "src/a.ts")).toMatchObject({ code: "gh.remote_failed", reason: expect.stringContaining("could not start") });
   });
+});
+
+test("pull request overlap preserves leading and trailing spaces in changed filenames", async () => {
+  const paths = [" leading.ts", "trailing.ts "];
+  const fillers = Array.from({ length: 99 }, (_, index) => `unrelated-${index}.ts`);
+  const { gh, dir } = standIn({ lists: true, files: { 7: [paths[0]!, ...fillers, paths[1]!], 9: [] } });
+  const result = await listOpenPullRequests(ghCli(gh, dir));
+  if ("code" in result) throw new Error(result.reason);
+  expect(computeOverlap(paths, result.pullRequests).overlapping.map((pull) => pull.sharedFiles)).toEqual([paths]);
+});
+
+test("changed files are read from the host and repository selected by gh", async () => {
+  const { gh, dir } = standIn({
+    lists: true,
+    repositoryOverride: { nameWithOwner: "enterprise/project", url: "https://ghe.example/enterprise/project" },
+  });
+  expect(await ghCli(gh, dir).changedFiles(7)).toEqual(["src/a.ts", "src/b.ts"]);
+  const calls = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).calls;
+  expect(calls).toContainEqual({ args: ["api", "repos/enterprise/project/pulls/7/files?per_page=100", "--hostname", "ghe.example", "--paginate", "--slurp"] });
+});
+
+test("open pull request listings and comment writes fail at the configured deadline", async () => {
+  const dir = scratch();
+  const gh = join(dir, "gh");
+  writeFileSync(gh, "#!/bin/sh\nexec /bin/sleep 1\n", { mode: 0o755 });
+  const port = ghCli(gh, dir, { remoteTimeoutMs: 50 });
+  expect(await port.openPullRequests(5)).toMatchObject({ code: "gh.list_failed", reason: expect.stringContaining("50 ms") });
+  expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.timeout" });
+});
+
+test("an immediate subprocess signal is reported as an interruption", async () => {
+  const dir = scratch();
+  const gh = join(dir, "gh");
+  writeFileSync(gh, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o755 });
+  const port = ghCli(gh, dir, { remoteTimeoutMs: 1500 });
+  expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.interrupted" });
+});
+
+test("terminating Footprint stops a detached gh command before it can finish", async () => {
+  const dir = scratch();
+  const ready = join(dir, "ready");
+  const finished = join(dir, "finished");
+  const gh = join(dir, "gh");
+  writeFileSync(gh, '#!/bin/sh\n: > "$1"\n/bin/sleep 0.7\n: > "$2"\n', { mode: 0o755 });
+  const runner = join(import.meta.dir, "../src/adapters/gh-remote.ts");
+  const source = `import { runGh } from ${JSON.stringify(runner)};
+await runGh(${JSON.stringify(gh)}, ${JSON.stringify(dir)}, ${JSON.stringify([ready, finished])}, 3000, 1024);`;
+  const parent = Bun.spawn([process.execPath, "-e", source], { cwd: dir, stdout: "ignore", stderr: "ignore" });
+  try {
+    for (let i = 0; i < 300 && !existsSync(ready); i += 1) await Bun.sleep(10);
+    expect(existsSync(ready)).toBe(true);
+    parent.kill("SIGTERM");
+    await parent.exited;
+    await Bun.sleep(800);
+    expect(existsSync(finished)).toBe(false);
+  } finally {
+    if (parent.exitCode === null && parent.signalCode === null) parent.kill("SIGKILL");
+  }
 });
 
 describe("finding gh", () => {

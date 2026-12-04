@@ -4,7 +4,7 @@ import type { RemoteAllowance } from "../remote.ts";
 // Every gh call footprint makes is here, all through `gh pr` and `gh api`:
 //
 //   gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit <n>
-//   gh pr diff <number> --name-only
+//   gh api repos/<owner>/<repo>/pulls/<number>/files?per_page=100 --hostname <host> --paginate --slurp
 //   gh repo view --json nameWithOwner,url
 //   gh api repos/{owner}/{repo}/compare/<base>...<head>                       (src/adapters/gh-remote.ts)
 //   gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>
@@ -26,15 +26,14 @@ import type { RemoteAllowance } from "../remote.ts";
 //
 // test/gh-adapter.test.ts holds this adapter and test/fakes/gh.ts to one contract.
 
-import { $ } from "bun";
 import { z } from "zod";
 import { runBounded } from "./bounded.ts";
 import type { PullComment } from "../comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../pulls.ts";
 import type { GhFailure, GhPort, GhRepository, WrittenComment } from "../ports/index.ts";
-import { remoteAllowance, REMOTE_TIMEOUT_MS } from "../remote.ts";
+import { MAX_CONTENT_BYTES, remoteAllowance, REMOTE_TIMEOUT_MS } from "../remote.ts";
 import type { Failure } from "../symbols.ts";
-import { ghRemote } from "./gh-remote.ts";
+import { ghRemote, runGh } from "./gh-remote.ts";
 import { addedPatchLines } from "./pull-patch.ts";
 
 export interface GhCliOptions {
@@ -67,28 +66,28 @@ export function classifyFailure(stderr: string, exitCode: number): PullsFailure 
 }
 
 const FIELDS = "number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid";
-const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at} | @json";
+const COMMENTS_JQ = ".[] | {id, login: .user.login, body, created_at, html_url} | @json";
 const WRITTEN_JQ = "{id, html_url} | @json";
 const COMMENT_BODY_JQ = "{id, body} | @json";
+const PullFilePages = z.array(z.array(z.object({ filename: z.string().min(1) }))).min(1);
 const CommentBody = z.object({ id: z.number(), body: z.string() });
 /** `gh repo view` is stopped after this long. */
 const REPO_VIEW_TIMEOUT_MS = 20_000;
 
 /** gh run from `location`, in the working directory `cwd`. */
 export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): GhPort {
-  /** One comment-side call: its stdout, or why not, named by its first three arguments. */
-  const call = (args: readonly string[], input?: string): string | GhFailure => {
+  const timeoutMs = opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS;
+  const responseLimit = 64 * MAX_CONTENT_BYTES;
+  const call = async (args: readonly string[], options: { input?: string; deadline?: number; includeCommand?: boolean } = {}): Promise<string | GhFailure> => {
     const named = `gh ${args.slice(0, 3).join(" ")}`;
-    let r: { readonly exitCode: number | null; readonly out: string; readonly err: string };
-    try {
-      const ran = Bun.spawnSync([location, ...args], { cwd, stdin: input === undefined ? "ignore" : Buffer.from(input), stdout: "pipe", stderr: "pipe" });
-      r = { exitCode: ran.exitCode, out: ran.stdout.toString(), err: ran.stderr.toString() };
-    } catch (e) {
-      return { code: "gh.call_failed", reason: `${named} failed: gh could not start: ${e instanceof Error ? e.message : String(e)}` };
-    }
-    if (r.exitCode !== 0) {
-      const f = classifyFailure(r.err, r.exitCode ?? 1);
-      return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: `${named} failed: ${f.reason}` };
+    const deadline = options.deadline ?? timeoutMs;
+    const r = await runGh(location, cwd, args, deadline, responseLimit, options.input);
+    if (r === "timeout") return { code: "gh.timeout", reason: `${named} did not answer within ${deadline} ms and was stopped` };
+    if (r === "interrupted") return { code: "gh.interrupted", reason: `${named} was interrupted by a signal` };
+    if (r === "too_large") return { code: "gh.content_too_large", reason: `${named} exceeded the ${responseLimit}-byte response limit` };
+    if (r.code !== 0) {
+      const f = noteFailure(classifyFailure(r.err, r.code));
+      return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: options.includeCommand !== false ? `${named} failed: ${f.reason}` : f.reason };
     }
     return r.out;
   };
@@ -106,12 +105,23 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
   };
   let repositoryRead: Promise<GhRepository | Failure> | undefined;
 
+  const repository = () => {
+    const refusal = rateLimit();
+    if (refusal !== null) return Promise.resolve(refusal);
+    return repositoryRead ??= (async () => {
+      const view = await call(["repo", "view", "--json", "nameWithOwner,url"], { deadline: opts.remoteTimeoutMs ?? REPO_VIEW_TIMEOUT_MS, includeCommand: false });
+      return typeof view === "string" ? decodeRepository(view) : view;
+    })();
+  };
+
   const list = async (limit: number): Promise<readonly ListedPullRequest[] | PullsFailure> => {
     const refusal = rateLimit();
     if (refusal !== null) return refusal;
-    const listed = await $`${location} pr list --state open --json ${FIELDS} --limit ${limit}`.cwd(cwd).quiet().nothrow();
-    if (listed.exitCode !== 0) return noteFailure(classifyFailure(listed.stderr.toString(), listed.exitCode));
-    return decodePullList(listed.text());
+    const listed = await call(["pr", "list", "--state", "open", "--json", FIELDS, "--limit", String(limit)], { includeCommand: false });
+    if (typeof listed === "string") return decodePullList(listed);
+    const { code, reason } = listed;
+    if (code === "gh.rate_limited" || code === "gh.unauthenticated" || code === "gh.no_remote") return { code, reason };
+    return { code: "gh.list_failed", reason };
   };
 
   return {
@@ -119,12 +129,19 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     openPullRequests: list,
     async changedFiles(pullRequest) {
       if (rateLimit() !== null) return null;
-      const diff = await $`${location} pr diff ${pullRequest} --name-only`.cwd(cwd).quiet().nothrow();
-      if (diff.exitCode !== 0) {
-        noteFailure(classifyFailure(diff.stderr.toString(), diff.exitCode));
-        return null;
-      }
-      return diff.text().split("\n").map((l) => l.trim()).filter((l) => l !== "");
+      const repo = await repository();
+      if ("code" in repo) return null;
+      const url = z.url({ protocol: /^https?$/ }).safeParse(repo.url);
+      if (!url.success) return null;
+      const endpoint = `repos/${repo.nameWithOwner}/pulls/${pullRequest}/files?per_page=100`;
+      const out = await call(["api", endpoint, "--hostname", new URL(url.data).host, "--paginate", "--slurp"]);
+      if (typeof out !== "string") return null;
+      const json = parseJson(out);
+      const pages = json.ok ? PullFilePages.safeParse(json.value) : null;
+      if (!pages?.success) return null;
+      const paths = pages.data.flat().map((file) => file.filename);
+      // GitHub truncates this endpoint at 3000 files. At the cap, completeness is unknown.
+      return paths.length < 3000 ? paths : null;
     },
     async addedLines(pullRequest, maxBytes) {
       const paused = rateLimit();
@@ -148,27 +165,15 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
       if (bytes > maxBytes) return { code: "gh.pull_patch_budget", reason: "The pull request diff exceeded the byte limit." };
       return addedPatchLines(diff.out);
     },
-    repository() {
-      const refusal = rateLimit();
-      if (refusal !== null) return Promise.resolve(refusal);
-      return repositoryRead ??= (async () => {
-        const view = await runBounded([location, "repo", "view", "--json", "nameWithOwner,url"], cwd, REPO_VIEW_TIMEOUT_MS, "gh repo view");
-        if (!view.ok) return { code: view.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: view.reason };
-        if (view.code !== 0) {
-          const f = noteFailure(classifyFailure(view.err, view.code));
-          return { code: f.code === "gh.list_failed" ? "gh.call_failed" : f.code, reason: f.reason };
-        }
-        return decodeRepository(view.out);
-      })();
-    },
+    repository,
     remote,
     rateLimit,
     async login() {
-      const out = call(["api", "user", "--jq", ".login"]);
+      const out = await call(["api", "user", "--jq", ".login"]);
       return typeof out === "string" ? out.trim() : out;
     },
     async headCommit(pullRequest) {
-      const out = call(["pr", "view", String(pullRequest), "--json", "headRefOid", "--jq", ".headRefOid"]);
+      const out = await call(["pr", "view", String(pullRequest), "--json", "headRefOid", "--jq", ".headRefOid"]);
       if (typeof out !== "string") return out;
       const head = out.trim();
       if (!/^[0-9a-f]{40}$/.test(head)) {
@@ -178,29 +183,25 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     },
     async comments(pullRequest) {
       const endpoint = `repos/{owner}/{repo}/issues/${pullRequest}/comments`;
-      const out = call(["api", endpoint, "--paginate", "--jq", COMMENTS_JQ]);
+      const out = await call(["api", endpoint, "--paginate", "--jq", COMMENTS_JQ]);
       return typeof out === "string" ? decodeComments(out, `gh api ${endpoint}`) : out;
     },
     async commentBody(id) {
       const endpoint = `repos/{owner}/{repo}/issues/comments/${id}`;
       const label = `gh api ${endpoint}`;
-      const result = await runBounded([location, "api", endpoint, "--jq", COMMENT_BODY_JQ], cwd, REMOTE_TIMEOUT_MS, label);
-      if (!result.ok) return { code: result.kind === "timeout" ? "gh.timeout" : "gh.call_failed", reason: result.reason };
-      if (result.code !== 0) {
-        const failure = classifyFailure(result.err, result.code);
-        return { code: failure.code === "gh.list_failed" ? "gh.call_failed" : failure.code, reason: failure.reason };
-      }
-      const json = parseJson(result.out);
+      const out = await call(["api", endpoint, "--jq", COMMENT_BODY_JQ]);
+      if (typeof out !== "string") return out;
+      const json = parseJson(out);
       const parsed = json.ok ? CommentBody.safeParse(json.value) : null;
       if (parsed?.success === true && parsed.data.id === id) return parsed.data.body;
       return { code: "gh.response_invalid", reason: `${label} did not return the requested comment body.` };
     },
     async createComment(pullRequest, body) {
-      const out = call(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${pullRequest}/comments`, "--input", "-", "--jq", WRITTEN_JQ], encodeBody(body));
+      const out = await call(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${pullRequest}/comments`, "--input", "-", "--jq", WRITTEN_JQ], { input: encodeBody(body) });
       return typeof out === "string" ? decodeWritten(out, "gh api --method POST") : out;
     },
     async updateComment(id, body) {
-      const out = call(["api", "--method", "PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, "--input", "-", "--jq", WRITTEN_JQ], encodeBody(body));
+      const out = await call(["api", "--method", "PATCH", `repos/{owner}/{repo}/issues/comments/${id}`, "--input", "-", "--jq", WRITTEN_JQ], { input: encodeBody(body) });
       return typeof out === "string" ? decodeWritten(out, "gh api --method PATCH") : out;
     },
   };
@@ -290,7 +291,7 @@ export function decodeRepository(text: string): GhRepository | Failure {
 }
 
 // One comment per line, as COMMENTS_JQ prints it. `login` is null for a deleted account.
-const Comment = z.object({ id: z.number(), login: z.string().nullable(), body: z.string(), created_at: z.string() });
+const Comment = z.object({ id: z.number(), login: z.string().nullable(), body: z.string(), created_at: z.string(), html_url: z.string().optional() });
 
 /** The comments listing as comments, or gh.response_invalid naming the line. Pure. */
 export function decodeComments(text: string, label: string): readonly PullComment[] | GhFailure {
@@ -303,7 +304,7 @@ export function decodeComments(text: string, label: string): readonly PullCommen
     if (!json.ok) return invalid(json.message);
     const c = Comment.safeParse(json.value);
     if (!c.success) return invalid(where(c.error.issues));
-    comments.push({ id: c.data.id, login: c.data.login, body: c.data.body, created_at: c.data.created_at });
+    comments.push({ id: c.data.id, login: c.data.login, body: c.data.body, created_at: c.data.created_at, ...(c.data.html_url === undefined ? {} : { url: c.data.html_url }) });
   }
   return comments;
 }

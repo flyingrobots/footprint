@@ -310,7 +310,7 @@ because a publish dry run asks the registry about the package.
 - No test runs the CLI with the real `gh`. The suite keeps the real `gh` off the PATH on purpose:
   a test that listed this repository's open pull requests would depend on the network and on which
   pull requests happen to be open. Since flyingrobots/footprint#33, OUT-22a runs the CLI end to end
-  with a stand-in `gh` that answers `pr list` and `pr diff --name-only` from files. That test
+  with a stand-in `gh` that answers `pr list` and the pull request files API from files. That test
   asserts `overlap.available: true` and validates the result against 2.2.0. It does not cover how
   the real `gh` behaves.
 - The `symbols.analysis_failed` warning, raised when the symbol-level comparison throws, has no
