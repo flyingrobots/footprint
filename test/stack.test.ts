@@ -62,7 +62,7 @@ test("a three-deep stack reports both directions and the unlisted base branch", 
   expect(opening).toContain("⏳ Waits on #7");
   expect(opening).toContain("🧱 Stacked");
   expect(opening).toContain("#9");
-  expect(opening).toContain("`main` has no open pull request");
+  expect(opening).not.toContain("`main` has no open pull request");
 });
 
 test("the stack walk reports cycles without listing the current pull request as a dependency", async () => {

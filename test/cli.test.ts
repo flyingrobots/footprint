@@ -232,7 +232,7 @@ describe("added credential evidence (#120)", () => {
     for (const sample of [...samples.map(([, sample]) => sample), repeated]) {
       expect(JSON.stringify([receiptLines, receipt]).includes(sample)).toBe(false);
     }
-    expect(human.stdout.trimStart()).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
+    expect(human.stdout).toStartWith("# Footprint\n\n## ㊙️ Possible secret\n");
     expect(human.stdout).toContain("🚢 Version file matched");
     expect(human.stdout).toContain("Skipped 1 binary file.");
     expect(human.stdout).toContain(expectedPartner.path);
@@ -287,7 +287,7 @@ describe("added credential evidence (#120)", () => {
   });
 
   test("withholds a captured revision before shortening the history endpoints", async () => {
-    const dir = fixture(false, "candidate", true);
+    const dir = fixture(false, "candidate", true, true);
     const rev = Bun.spawnSync([join(BIN, "git"), "rev-parse", "main"], { cwd: dir, env: ISOLATED_GIT_ENV });
     expect(rev.exitCode).toBe(0);
     const shortened = rev.stdout.toString().trim().slice(0, 12);
@@ -296,8 +296,8 @@ describe("added credential evidence (#120)", () => {
     const window = run.stdout.split("\n").find((line) => line.startsWith("Topological window from "));
     expect(typeof window).toBe("string");
     expect(window?.includes(shortened)).toBe(false);
-    expect(window).toBe("Topological window from withheld through withheld.");
-    expect(run.stdout).toContain("Examined 1 commits");
+    expect(window).toStartWith("Topological window from withheld through ");
+    expect(run.stdout).toContain("Examined 2 commits");
   });
 
   test("withholding a measured value cannot corrupt a typed commit field", async () => {
@@ -632,12 +632,12 @@ describe("the human report section shape (#124)", () => {
     const sections = [...stdout.matchAll(/^## ([^\n]+)\n\n([^\n]+)\n([\s\S]*?)(?=^## |$(?![\s\S]))/gm)];
     expect(sections[0]?.[1]).toMatch(/^(🔁|🥊|💥|🐘|😱|🦶) /u);
     expect(sections.slice(1).map((section) => section[1])).toEqual([
-      "Intersecting work", "Blast radius", "Evidence", "Credential evidence", "Often changed together", "Where it changed", "Landing", "Appendix. Sources",
+      "Intersecting work", "Blast radius", "Evidence", "Where it changed", "Landing", "Appendix. Sources",
     ]);
     for (const section of sections) {
       expect(section[2]).not.toMatch(/^[-#|>]|^<|^```/);
       const closing = section[3]?.trim().split("\n").at(-1) || section[2];
-      if (section[1] === "Evidence" || section[1] === "Appendix. Sources") continue;
+      if (closing === "</details>" || section[1] === "Evidence" || section[1] === "Appendix. Sources") continue;
       expect(closing).toMatch(/[.!?]$/);
       expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
     }
@@ -2357,13 +2357,13 @@ describe("the CLI speaks the Parley output protocol", () => {
     expect(history).toMatchObject({ status: "available", target_commit: main });
     const receipt = resultsInBundle(receiptOf(output), receiptPathOf(output));
     expect(receipt.find((line) => line._schema.id === "footprint.patch_comparisons")?.markdown).toContain("#3 matching complete PR patches");
-    expect(receipt.find((line) => line._schema.id === "footprint.cochanges")?.markdown).toContain("## Often changed together");
+    expect(receipt.find((line) => line._schema.id === "footprint.cochanges")).toMatchObject({ status: "available" });
     const human = await cli([...args, "--human"], dir, env);
     expect(human.status, human.stderr).toBe(0);
     expect(human.stdout).toContain("</details>\n\nGit stable patch IDs give whitespace-insensitive patch matches.");
     expect(human.stdout).toContain("#2 matching commit patches");
     expect(human.stdout).toContain("#3 matching complete PR patches");
-    expect(human.stdout).toContain("## Often changed together");
+    expect(human.stdout).not.toContain("## Often changed together");
   });
 
   test("board emits one validated snapshot from pinned heads and identifies skipped pairs", async () => {

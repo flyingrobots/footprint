@@ -1,10 +1,11 @@
+import { unavailableOverlap } from "../src/overlap.ts";
 import { expect, test, describe, setDefaultTimeout } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/classify.ts";
 import { codeSpan } from "../src/cell.ts";
 import { compose, parseNumstat, mermaidPie } from "../src/footprint.ts";
-import { blastRadius, compositionSections, gutCheck, render, renderLanding, renderReportBadges } from "../src/render.ts";
+import { blastRadius, compositionSections, gutCheck, render, renderLanding, renderOverlap, renderReportBadges } from "../src/render.ts";
 import { landingPlan } from "../src/landing.ts";
 import { pullContext, type ListedPullRequest } from "../src/pulls.ts";
 import { structuralSummary } from "../src/graft.ts";
@@ -691,4 +692,23 @@ describe("a code span shows a path with spaces at both ends exactly (flyingrobot
 
 test("the .markdown extension follows the skills configuration rule", () => {
   expect(classify("skills/x/notes.markdown")).toBe("config");
+});
+
+
+test("a complete empty merged-history search has no Markdown subsection", () => {
+  const overlap = unavailableOverlap("gh.not_found", "open pull request evidence is unavailable");
+  const empty = {
+    status: "complete", mergeBase: null, targetCommit: null, targetRef: "main",
+    targetBranch: null, repository: null, pullRequests: [],
+  } as const;
+  expect(renderOverlap(overlap, 8192, empty)).not.toContain("Merged since");
+  expect(renderOverlap(overlap, 8192, {
+    ...empty, status: "partial", reason: { code: "fixture", reason: "History was incomplete." },
+  })).toContain("History was incomplete.");
+});
+
+test("landing omits undeclared after-merge steps alongside a version observation", () => {
+  const markdown = renderLanding(landingPlan(["CHANGELOG.md", "src/main.ts"], []));
+  expect(markdown).toContain("Version file matched");
+  expect(markdown).not.toContain("### After merge");
 });

@@ -11,7 +11,7 @@ export const NOT_ASSESSED = "not assessed";
 
 export const IMPACT_NOTE =
   `<sub>**${IMPACT_COLUMNS.impact}** and **${IMPACT_COLUMNS.dataFlow}** are the reading of the agent that posted this report, from the code at this head. ` +
-  `The three behaviour columns come from the same reading. Footprint measures identifier matches. \`${NOT_ASSESSED}\` marks a reading the agent did not supply.</sub>`;
+  `Any behaviour columns shown come from the same reading. Footprint measures identifier matches. \`${NOT_ASSESSED}\` marks a reading the agent did not supply.</sub>`;
 
 export interface ImpactEntry extends Assessment {
   readonly symbol: string;

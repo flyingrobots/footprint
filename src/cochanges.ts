@@ -111,13 +111,18 @@ export function renderCoChanges(
 ): string {
   const { window, subjects, subjectsOmitted, targetCommit } = evidence;
   if (window === null) return `## Often changed together\n\nHistory unavailable (${codeSpan(evidence.reason?.reason ?? "")}).`;
-  const rows = subjects.flatMap(({ path, commits, partners }) => {
-    const label = cellText(codeSpan(path));
-    return partners.length === 0 ? [{ text: `| ${label} | — | ${commits} eligible commits |`, paired: false, path }] :
-      partners.map(({ path: partner, commits: shared }) => ({
-        text: `| ${label} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`, paired: true, path,
-      }));
-  });
+  const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
+  const limits = [
+    evidence.reason?.reason,
+    subjectsOmitted === 0 ? "" : `${subjectsOmitted} touched paths exceeded the subject limit.`,
+  ].filter(Boolean);
+  if (measured === 0) {
+    if (window.historyCapped) limits.push("The history sample reached its commit limit.");
+    return limits.length === 0 ? "" : ["## Often changed together", ...limits].join("\n\n");
+  }
+  const rows = subjects.flatMap(({ path, commits, partners }) =>
+    partners.map(({ path: partner, commits: shared }) =>
+      `| ${cellText(codeSpan(path))} | ${cellText(codeSpan(partner))} | ${shared} of ${commits} |`));
   const revisionLabel = (revision: string, abbreviated = false): string =>
     withhold(revision) ? "withheld" : codeSpan(abbreviated ? revision.slice(0, 12) : revision);
   const skipped = window.skipped;
@@ -130,25 +135,19 @@ export function renderCoChanges(
     `Skipped history · ${skipped.merges} merge, ${skipped.broad} broad, ${skipped.noEligiblePaths} with no eligible paths, ${skipped.unreadablePaths} with unreadable paths.`,
     `Denominators count eligible commits that changed the subject path. Partners changed with it at least ${COCHANGE_LIMITS.minimumShared} times and in at least half of those commits.`,
   ].join("\n\n");
-  const bounded = [
-    rows.length > 0 ? "| Touched path | Unchanged partner | Sampled together |\n| --- | --- | ---: |" :
-      "The diff has no eligible touched paths to compare.",
-  ];
+  const bounded = ["| Touched path | Unchanged partner | Sampled together |\n| --- | --- | ---: |"];
   const tableCaption = caption("Table", "Co-change evidence by touched path.",
     "`git log --topo-order --name-only --no-renames`, with an eligible-commit denominator for each touched path.");
   let chars = opening.length + bounded[0]!.length + tableCaption.length + 256;
-  const shownSubjects = new Set<string>();
   let displayedPairs = 0;
-  for (const { text, paired, path } of rows) {
+  for (const text of rows) {
     if (chars + 1 + text.length > COCHANGE_MARKDOWN_BUDGET) break;
-    shownSubjects.add(path);
-    if (paired) displayedPairs++;
+    displayedPairs++;
     chars += 1 + text.length;
     bounded.push(text);
   }
-  if (shownSubjects.size === 0 && rows.length > 0) bounded[0] = "Detail rows are available in the result.";
-  const measured = subjects.reduce((sum, subject) => sum + subject.partners.length + subject.partnersOmitted, 0);
-  const hiddenSubjects = subjects.length - shownSubjects.size;
-  const scope = `Measured ${subjects.length} touched ${subjects.length === 1 ? "path" : "paths"}. ${subjectsOmitted} beyond the subject limit. ${hiddenSubjects} measured path ${hiddenSubjects === 1 ? "row" : "rows"} omitted here. ${measured - displayedPairs} qualifying pairs omitted here.`;
-  return [opening, bounded.join("\n"), shownSubjects.size === 0 ? "" : tableCaption, "</details>", scope].filter(Boolean).join("\n\n");
+  if (displayedPairs === 0) bounded[0] = "Detail rows are available in the result.";
+  const omittedPairs = measured - displayedPairs;
+  const scope = omittedPairs === 0 ? "" : `${omittedPairs} qualifying ${omittedPairs === 1 ? "pair omitted" : "pairs omitted"} here. See the co-change result for the full sample.`;
+  return [opening, bounded.join("\n"), displayedPairs === 0 ? "" : tableCaption, "</details>", ...limits, scope].filter(Boolean).join("\n\n");
 }

@@ -55,21 +55,18 @@ test("a capped window does not count its extra commit and a subject with zero ma
   });
 });
 
-test("accounts for measured subjects with no row after the human table reaches its limit", async () => {
+test("counts qualifying pairs omitted by the human table limit", async () => {
   const touched = Array.from({ length: 32 }, (_, index) => `src/${"nested-".repeat(16)}/measured-${index}.ts`);
   const commit = "a".repeat(40);
-  const git = { sample: async () => [{ commit, merge: false, paths: touched.slice(0, 1) }] };
+  const git = { sample: async () => touched.flatMap((path, index) =>
+    [0, 1].map((side) => ({ commit: (index * 2 + side).toString(16).padStart(40, "0"), merge: false, paths: [path, "partner.ts"] }))) };
   const result = await readCoChanges(git, commit, touched);
   const report = renderCoChanges(result);
   const shown = report.split("\n").filter((line) => line.startsWith("| `src/")).length;
   expect(shown).toBeGreaterThan(0);
   expect(shown).toBeLessThan(32);
   expect(result.subjects).toHaveLength(32);
-  expect(report).toContain(`${32 - shown} measured path rows omitted here.`);
-  expect(report).toContain("0 beyond the subject limit.");
-  expect(report).toContain("0 qualifying pairs omitted here.");
-  expect(renderCoChanges(await readCoChanges(git, commit, touched.slice(0, 1))))
-    .toContain("0 measured path rows omitted here.");
+  expect(report).toContain(`${32 - shown} qualifying pairs omitted here.`);
 });
 
 test("an unresolved target leaves the observation unavailable without reading history", async () => {
@@ -97,7 +94,7 @@ test("distinguishes undecodable historical paths from commits with no eligible p
     window: { examinedCommits: 2, eligibleCommits: 0, skipped: { noEligiblePaths: 1, unreadablePaths: 1 } },
     subjects: [{ path: "input.ts", commits: 0, partners: [] }],
   });
-  expect(renderCoChanges(result)).toContain("0 qualifying pairs omitted here.");
+  expect(renderCoChanges(result)).toContain("Some sampled commits have paths that do not decode as UTF-8.");
 });
 
 test("the bounded reader preserves unusual path bytes and refuses incomplete history", async () => {

@@ -917,6 +917,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     containsCapturedCredential: boundary.containsCapturedCredential,
     redactTestEvidence: (range, evidence) => boundary.distinctRedactor(JSON.stringify([range, evidence])),
   });
+  // Parley emits a newline for each empty human result before the final composite report.
+  const humanReport = named === "footprint" && (own.includes("--human") || own.includes("--humanize"));
+  const stdout = humanReport ? (hooks.stdout ?? process.stdout) : undefined;
+  let openingPrinted = false;
   return main(tool, ["footprint", ...(named === "footprint" ? ["footprint", ...argv] : argv)], async (run, args) => {
     const ctx = context(run);
     if (preparationFailed) {
@@ -930,6 +934,11 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     }
   }, {
     ...hooks,
+    ...(stdout === undefined ? {} : { stdout: { write(line: string) {
+      if (!openingPrinted && line === "\n") return;
+      openingPrinted = true;
+      stdout.write(line);
+    } } }),
     resolved: async (args, command) => boundary.project(await hooks.resolved(args, command)).value as Record<string, unknown>,
     ...(secretNames.length === 0 ? {} : { env: { ...env, ...invocationSecrets } }),
   });

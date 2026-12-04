@@ -74,6 +74,8 @@ A report is reproducible from the same saved evidence and rendering inputs under
 
 Shorten detailed rows first. Keep the qualifiers that establish a displayed finding and distinguish omitted rows from incomplete measurement. Point readers to complete evidence where it exists. If an essential qualifier cannot fit, omit the finding with a visible omission notice. Keep captions and Sources rows aligned with what the report displays.
 
+Omit empty optional sections from the human report when their source completed and found nothing to show. Preserve unavailable and partial measurements, including their reasons. Keep structured results available for consumers that need a measured negative.
+
 ## Acceptance for the renderer
 
 Use the [accepted Wesley example](wesley-900-example.md) to check presentation and the [Echo replay](echo-1071-mockup.md) to check historical comparisons. Test the opening against both an ordinary change and a closed change. A fixture with several observations should preserve their order and render each as plain text next to its icon. A missing data source should produce a visible limitation and leave its corresponding status, badge, or diagram absent. Each published figure should be traceable to the computation that produced it, with titles and owners treated as data and comment mentions neutralised.
