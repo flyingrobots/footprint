@@ -12,6 +12,7 @@ import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
 import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
+import { computeOverlap } from "../src/overlap.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
@@ -87,6 +88,7 @@ const NOT_LOGGED_IN = "To get started with GitHub CLI, please run:  gh auth logi
 interface Scenario {
   readonly comments?: readonly PullComment[];
   readonly lists?: boolean;
+  readonly files?: Readonly<Record<number, readonly string[]>>;
   readonly repository?: boolean;
   /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
   readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"]; readonly commitPulls?: GhWorld["commitPulls"] };
@@ -107,7 +109,7 @@ function standIn(s: Scenario): { gh: string; dir: string } {
   const state = join(dir, "state.json");
   writeFileSync(state, JSON.stringify({
     login: "me", head: HEAD, pr: 7, comments: s.comments ?? [], calls: [],
-    ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(FILES).map(([n, f]) => [n, [...f]])) } : {}),
+    ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(s.files ?? FILES).map(([n, f]) => [n, [...f]])) } : {}),
     ...(s.repository === true ? { repository: REPOSITORY } : {}),
     ...(s.api === undefined ? {} : { api: s.api.raw }),
     ...(s.fail === undefined ? {} : { fail: { [s.fail.args]: { err: s.fail.err, code: s.fail.code ?? 1 } } }),
@@ -402,6 +404,24 @@ describe("the gh adapter states an answer it cannot read; it never throws (flyin
     expect(await port.repository()).toMatchObject({ code: expect.stringMatching(/^gh\./) });
     expect(await port.remote.content(TIP, "src/a.ts")).toMatchObject({ code: "gh.remote_failed", reason: expect.stringContaining("could not start") });
   });
+});
+
+test("pull request overlap preserves leading and trailing spaces in changed filenames", async () => {
+  const paths = [" leading.ts", "trailing.ts "];
+  const fillers = Array.from({ length: 99 }, (_, index) => `unrelated-${index}.ts`);
+  const { gh, dir } = standIn({ lists: true, files: { 7: [paths[0]!, ...fillers, paths[1]!], 9: [] } });
+  const result = await listOpenPullRequests(ghCli(gh, dir));
+  if ("code" in result) throw new Error(result.reason);
+  expect(computeOverlap(paths, result.pullRequests).overlapping.map((pull) => pull.sharedFiles)).toEqual([paths]);
+});
+
+test("open pull request listings and comment writes fail at the configured deadline", async () => {
+  const dir = scratch();
+  const gh = join(dir, "gh");
+  writeFileSync(gh, "#!/bin/sh\nexec /bin/sleep 1\n", { mode: 0o755 });
+  const port = ghCli(gh, dir, { remoteTimeoutMs: 50 });
+  expect(await port.openPullRequests(5)).toMatchObject({ code: "gh.list_failed", reason: expect.stringContaining("50 ms") });
+  expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.timeout" });
 });
 
 describe("finding gh", () => {

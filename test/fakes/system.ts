@@ -12,6 +12,7 @@ export function memoryFiles(files: Readonly<Record<string, string | Uint8Array |
   };
   return {
     readBytes: async (path) => look(path),
+    async *streamBytes(path) { yield look(path); },
     readText: async (path) => { const b = look(path); return b instanceof Uint8Array ? new TextDecoder().decode(b) : b; },
   };
 }

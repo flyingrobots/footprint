@@ -12,9 +12,7 @@ export interface FileFailure extends Failure {
 
 export interface FilesPort {
   readText(path: string): Promise<string | FileFailure>;
-  /**
-   * A file's bytes. The call-site scan reads bytes, because it skips a file holding a NUL in its
-   * first bytes exactly as `grep -I` does, before decoding.
-   */
   readBytes(path: string): Promise<Uint8Array | FileFailure>;
+  /** Read chunks on demand. Ending iteration early closes the file. */
+  streamBytes(path: string): AsyncIterable<Uint8Array | FileFailure>;
 }

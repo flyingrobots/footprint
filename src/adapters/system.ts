@@ -2,6 +2,7 @@
 // code that reads these from the host. test/system-adapters.test.ts holds each to the same
 // contract as its fake in test/fakes/system.ts.
 import { randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { ClockPort, EnvironmentPort, FileFailure, FilesPort, RandomPort } from "../ports/index.ts";
 
@@ -19,6 +20,20 @@ export function systemFiles(): FilesPort {
     },
     async readBytes(path) {
       try { return new Uint8Array(await readFile(path)); } catch (e) { return failure(e); }
+    },
+    async *streamBytes(path) {
+      try {
+        const stream = createReadStream(path, { highWaterMark: 8192 });
+        for await (const chunk of stream.iterator()) {
+          if (!(chunk instanceof Uint8Array)) {
+            yield { code: "file.unreadable", reason: "File stream did not yield bytes." };
+            return;
+          }
+          yield chunk;
+        }
+      } catch (e) {
+        yield failure(e);
+      }
     },
   };
 }

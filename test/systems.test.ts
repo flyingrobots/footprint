@@ -1,3 +1,4 @@
+import { systemFiles } from "../src/adapters/system.ts";
 // The system a call site lives in, and the mitigation its row carries
 // (flyingrobots/footprint#11, OUT-14 in docs/topics/output/test-plan.md).
 //
@@ -310,7 +311,7 @@ describe("no row carries a mitigation that was not derived", () => {
   // OUT-14e
   test("every mitigation of the real DoD-run surface is one of three derived forms", async () => {
     const surface = available(parseExportSurfaceText(SIGNATURE_CHANGE));
-    const scan = await scanCallSites(ROOT, surfaceSymbols(surface).map((s) => s.symbol), gitReadQueries(ROOT));
+    const scan = await scanCallSites(ROOT, surfaceSymbols(surface).map((s) => s.symbol), gitReadQueries(ROOT), systemFiles());
     const e = withCallSites(parseExportSurfaceText(SIGNATURE_CHANGE), scan);
     const sites = wireSites(e);
     expect(sites.length).toBeGreaterThan(50);

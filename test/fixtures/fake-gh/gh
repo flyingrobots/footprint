@@ -13,7 +13,7 @@
 // answers, when the state carries them, the calls src/adapters/gh.ts makes for the overlap:
 //
 //   gh pr list --state open --json <fields> --limit <n>   from `pulls`, printed as given
-//   gh pr diff <n> --name-only                            from `files`; a number not in it fails
+//   gh api repos/{owner}/{repo}/pulls/<n>/files?per_page=100 --paginate --slurp   from `files`
 //   gh repo view --json nameWithOwner,url                  from `repository`; without it, no remote
 //   gh api [-H <header>] <path>                            from `api`, keyed by path; else a 404
 //
@@ -60,10 +60,14 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
     if (!moved.success) fail(moved.stderr.toString());
   }
   out(state.pulls);
-} else if (args[0] === "pr" && args[1] === "diff" && state.files !== undefined) {
-  const files = state.files[String(args[2])];
-  if (files === undefined) fail(`could not find pull request diff: HTTP 404: Not Found`);
-  out(files!.join("\n"));
+} else if (args[0] === "api" && endpoint?.endsWith("/files?per_page=100")) {
+  const number = endpoint.split("/").at(-2) ?? "";
+  const files = state.files?.[number];
+  if (files === undefined) fail("gh: Not Found (HTTP 404)");
+  const rows = files!.map((filename) => ({ filename }));
+  const pages = [rows.slice(0, 100)];
+  for (let i = 100; i < rows.length; i += 100) pages.push(rows.slice(i, i + 100));
+  out(pages);
 } else if (args[0] === "repo" && args[1] === "view") {
   if (state.repository === undefined) fail("no git remotes found");
   out(state.repository);

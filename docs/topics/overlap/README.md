@@ -26,7 +26,7 @@ scratch repository footprint owns ([where merges run](#where-merges-run)).
 | Fact | Command |
 | --- | --- |
 | The open pull requests, their head and base branches and commits, and whether their heads come from forks | `gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100` |
-| What each one changes | `gh pr diff <number> --name-only` |
+| What each one changes | GitHub pull request files API, paginated through `gh api` |
 | That each head is still the one the files were listed for | the same `gh pr list`, run again after the file lists |
 | Each side's changed lines in a shared file | `git diff -U0 --no-textconv --no-ext-diff --no-relative <merge-base> <head> -- ':(top,literal)<file>'`, local and read-only |
 | The top-level symbols of that file at each end | `graft read outline <file> --json`, its jump table |

@@ -24,6 +24,7 @@
 // Matching is pure (`matchLines`), so most of the suite needs neither git nor a filesystem.
 
 import type { GitReadPort } from "./ports/git.ts";
+import type { FilesPort } from "./ports/files.ts";
 import { join } from "node:path";
 
 export interface CallSite {
@@ -36,8 +37,6 @@ export const SCAN_METHOD = "identifier_scan";
 
 /** The word boundary, named once: `grep -w`'s rule, and the schema and the docs quote this. */
 export const WORD_CHARACTER = "[\\p{L}\\p{N}_]";
-
-const DECODER = new TextDecoder();
 
 /** How much of a file is read to decide it is binary. GNU grep decides on its first buffer too. */
 export const BINARY_SNIFF_BYTES = 8192;
@@ -144,6 +143,44 @@ function lineOf(starts: readonly number[], offset: number): number {
   return lo + 1;
 }
 
+/** Match complete lines while retaining the unfinished line and the decoder's UTF-8 state. */
+async function scanFile(
+  chunks: ReturnType<FilesPort["streamBytes"]>, symbols: readonly string[],
+): Promise<Map<string, number[]> | "binary" | "unreadable"> {
+  const decoder = new TextDecoder();
+  const found = new Map<string, number[]>(symbols.map((symbol) => [symbol, []]));
+  // Export names normally fit within one line. Preserve the full-text matcher for other callers.
+  const multiline = symbols.some((symbol) => symbol.includes("\n"));
+  let prefix = BINARY_SNIFF_BYTES;
+  let carry = "";
+  let offset = 0;
+  const record = (text: string) => {
+    for (const [symbol, lines] of matchLines(text, symbols)) {
+      for (const line of lines) found.get(symbol)!.push(offset + line);
+    }
+  };
+  for await (const chunk of chunks) {
+    if (!(chunk instanceof Uint8Array)) return "unreadable";
+    if (prefix > 0) {
+      const head = chunk.subarray(0, prefix);
+      if (isBinary(head)) return "binary";
+      prefix -= head.length;
+    }
+    const text = decoder.decode(chunk, { stream: true });
+    const end = multiline ? -1 : text.lastIndexOf("\n");
+    if (end === -1) {
+      carry += text;
+      continue;
+    }
+    const complete = carry + text.slice(0, end + 1);
+    record(complete);
+    for (let i = complete.indexOf("\n"); i !== -1; i = complete.indexOf("\n", i + 1)) offset += 1;
+    carry = text.slice(end + 1);
+  }
+  record(carry + decoder.decode());
+  return found;
+}
+
 /**
  * Scan the tracked files of the working tree at `repo` for every symbol named.
  *
@@ -152,7 +189,8 @@ function lineOf(starts: readonly number[], offset: number): number {
  * git call and the scan honestly reports zero files scanned.
  */
 export async function scanCallSites(
-  repo: string, symbols: readonly string[], git: Pick<GitReadPort, "trackedFiles">, knownPaths?: readonly string[] | null,
+  repo: string, symbols: readonly string[], git: Pick<GitReadPort, "trackedFiles">,
+  filesystem: Pick<FilesPort, "streamBytes">, knownPaths?: readonly string[] | null,
 ): Promise<CallSiteScan> {
   const wanted = [...new Set(symbols)].filter((s) => s !== "");
   if (wanted.length === 0) {
@@ -174,20 +212,17 @@ export async function scanCallSites(
   let unreadable = 0;
 
   for (const file of files) {
-    let bytes: Uint8Array;
-    try {
-      bytes = new Uint8Array(await Bun.file(join(repo, file)).arrayBuffer());
-    } catch {
-      unreadable += 1; // tracked but not on disk: deleted in the working tree, or unreadable
+    const matches = await scanFile(filesystem.streamBytes(join(repo, file)), wanted);
+    if (matches === "unreadable") {
+      unreadable += 1;
       continue;
     }
-    if (isBinary(bytes)) {
+    if (matches === "binary") {
       binary += 1;
       continue;
     }
     filesScanned += 1;
-    const text = DECODER.decode(bytes);
-    for (const [symbol, lines] of matchLines(text, wanted)) {
+    for (const [symbol, lines] of matches) {
       const sites = found.get(symbol)!;
       for (const line of lines) sites.push({ file, line });
     }

@@ -13,7 +13,7 @@
 // limit are footprint's own rules, in src/remote.ts.
 
 import { z } from "zod";
-import type { ByteReader } from "./bounded.ts";
+import { killGroup, type ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure, SymbolFailure } from "../symbols.ts";
 import type { TestPort, TestSide } from "../ports/tests.ts";
@@ -67,10 +67,10 @@ export function contentsPath(sha: string, path: string): string {
 interface Ran { readonly code: number; readonly out: string; readonly err: string }
 
 /** `gh` with its stdout capped; killed at the deadline, or when stdout passes the cap. */
-async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number, maxBytes: number): Promise<Ran | "timeout" | "too_large"> {
+export async function runGh(gh: string, cwd: string, args: readonly string[], timeoutMs: number, maxBytes: number, input?: string): Promise<Ran | "timeout" | "too_large"> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs, killSignal: "SIGKILL" });
+    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : new Blob([input]), detached: true, timeout: timeoutMs, killSignal: "SIGKILL" });
   } catch (e) {
     return { code: 127, out: "", err: `gh could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -86,7 +86,7 @@ async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number,
       if (done) return text + decoder.decode();
       bytes += value.length;
       if (bytes > cap) {
-        if (isOut) { tooLarge = true; proc.kill("SIGKILL"); }
+        if (isOut) { tooLarge = true; killGroup(proc); }
         reader.cancel().catch(() => {});
         return text;
       }
@@ -99,7 +99,7 @@ async function runGh(gh: string, cwd: string, args: string[], timeoutMs: number,
   const settled = await Promise.race([done, deadline]);
   clearTimeout(timer);
   if (settled === "timeout") {
-    proc.kill("SIGKILL");
+    killGroup(proc);
     outReader.cancel().catch(() => {}); errReader.cancel().catch(() => {});
     done.catch(() => {});
     return "timeout";

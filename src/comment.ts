@@ -304,8 +304,32 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   );
 
   let written: WrittenComment | null = null;
+  let recoveredId: number | null = null;
+  const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
   if (!ctx.dryRun) {
-    written = answered(target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body), gh);
+    const answer = target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body);
+    if ("code" in answer && (answer.code === "gh.timeout" || answer.code === "gh.content_too_large")) {
+      const sent = normalize(built.body);
+      if (target.kind === "none") {
+        const before = new Set(comments.map((comment) => comment.id));
+        const after = await gh.comments(number);
+        if (!("code" in after)) {
+          const matches = after.filter((comment) => !before.has(comment.id) && comment.login === login && normalize(comment.body) === sent);
+          if (matches.length === 1) recoveredId = matches[0]!.id;
+        }
+      } else {
+        const saved = await gh.commentBody(target.comment.id);
+        if (typeof saved === "string" && normalize(saved) === sent) recoveredId = target.comment.id;
+      }
+      if (recoveredId === null) {
+        throw new Refused(answer.code, `${answer.reason}. Footprint could not confirm the saved comment.`,
+          "Check the pull request for the intended comment before rerunning Footprint.", gh.location);
+      }
+    } else {
+      written = answered(answer, gh);
+    }
+  }
+  if (written !== null) {
     const saved = await gh.commentBody(written.id);
     if (typeof saved !== "string") {
       out.warning({
@@ -315,7 +339,6 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
         remedyTarget: written.url,
       });
     } else {
-      const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
       const digest = (body: string) => createHash("sha256").update(body).digest("hex");
       const sent = normalize(built.body);
       const returned = normalize(saved);
@@ -329,7 +352,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
       }
     }
   }
-  const id = written?.id ?? (target.kind === "none" ? null : target.comment.id);
+  const id = written?.id ?? recoveredId ?? (target.kind === "none" ? null : target.comment.id);
   out.result({
     kind: "comment",
     outcome: {
