@@ -15,7 +15,7 @@
 import { z } from "zod";
 import type { ByteReader } from "./bounded.ts";
 import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
-import type { Failure } from "../symbols.ts";
+import type { Failure, SymbolFailure } from "../symbols.ts";
 import type { TestPort, TestSide } from "../ports/tests.ts";
 import { classifyFailure } from "./gh.ts";
 import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
@@ -30,7 +30,7 @@ const FileList = z.object({ files: z.array(z.unknown()) });
 const FileEntry = z.object({ filename: z.string(), status: z.unknown().optional(), patch: z.unknown().optional() });
 
 /** `gh api repos/.../compare/...` as the merge base it pins and the patches of its files. Pure. */
-export function parseCompare(text: string): RemoteCompare | Failure {
+export function parseCompare(text: string): RemoteCompare | SymbolFailure {
   let v: unknown;
   try {
     v = JSON.parse(text);
@@ -43,7 +43,7 @@ export function parseCompare(text: string): RemoteCompare | Failure {
   }
   const files = FileList.safeParse(v);
   if (!files.success) return { code: "gh.compare_unpinned", reason: "the GitHub compare carried no file list" };
-  const patches = new Map<string, string | Failure>();
+  const patches = new Map<string, string | SymbolFailure>();
   for (const f of files.data.files) {
     const parsed = FileEntry.safeParse(f);
     if (!parsed.success) continue;
@@ -132,13 +132,13 @@ function decodeCommitPulls(text: string): readonly CommitPullRequest[] | Failure
 }
 
 export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
-  const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | Failure> => {
+  const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | SymbolFailure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
     if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
-      if (f.code === "gh.rate_limited") return f;
+      if (f.code === "gh.rate_limited") return { ...f, code: f.code };
       if (acceptsPartial?.(r.out)) return r.out;
       return { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
     }

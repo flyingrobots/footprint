@@ -23,7 +23,7 @@ import { codeSpan } from "../cell.ts";
 import { GRAFT_EXPORTS_CONTRACT, unavailableExports, type ExportedSymbol, type Exports } from "../exports.ts";
 import type { StructuralFile, StructuralReview } from "../graft.ts";
 import type { GraftPort } from "../ports/index.ts";
-import { OUTLINE_TIMEOUT_MS, type Failure, type Outliner, type Span } from "../symbols.ts";
+import { OUTLINE_TIMEOUT_MS, type Failure, type Outliner, type Span, type SymbolFailure } from "../symbols.ts";
 
 /** The struct review contract this reads. Another id or version is graft.response_invalid. */
 export const GRAFT_REVIEW_CONTRACT = { id: "graft.cli.struct_review", version: "2.0.0" } as const;
@@ -271,8 +271,8 @@ const JumpEntries = z.array(z.object({
 }).refine(({ start, end }) => start <= end));
 
 /** `graft read outline --json` (`graft.cli.read_outline` 3.x) as spans, or why not. Pure. */
-export function parseOutline(answer: string): readonly Span[] | Failure {
-  const unreadable = (reason: string): Failure => ({ code: "graft.outline_unreadable", reason });
+export function parseOutline(answer: string): readonly Span[] | SymbolFailure {
+  const unreadable = (reason: string): SymbolFailure => ({ code: "graft.outline_unreadable", reason });
   const json = parseJson(answer);
   if (!json.ok) return unreadable("graft read outline --json returned output that is not JSON");
   // Valid JSON of the wrong shape (`null`, a number, an entry that is not an object) is unreadable,
@@ -313,7 +313,7 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
   const timeoutMs = opts.timeoutMs ?? OUTLINE_TIMEOUT_MS;
   let root: string | null = null;
   let n = 0;
-  const outline = async (content: string, path: string): Promise<readonly Span[] | Failure> => {
+  const outline = async (content: string, path: string): Promise<readonly Span[] | SymbolFailure> => {
     const name = basename(path);
     let dir: string;
     try {
@@ -336,7 +336,7 @@ export function graftOutliner(graft: string, opts: { timeoutMs?: number } = {}):
     // hold a pipe open long after the child itself has gone.
     const outReader = (proc.stdout as ReadableStream<Uint8Array>).getReader();
     const errReader = (proc.stderr as ReadableStream<Uint8Array>).getReader();
-    const timedOut: Failure = { code: "graft.outline_timeout", reason: `graft read outline ${codeSpan(path)} did not answer within ${timeoutMs} ms and was stopped` };
+    const timedOut: SymbolFailure = { code: "graft.outline_timeout", reason: `graft read outline ${codeSpan(path)} did not answer within ${timeoutMs} ms and was stopped` };
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<"timeout">((resolve) => { timer = setTimeout(() => resolve("timeout"), timeoutMs); });
     const done = Promise.all([proc.exited, drain(outReader), drain(errReader)]);

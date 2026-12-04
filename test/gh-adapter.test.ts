@@ -15,7 +15,7 @@ import { MARKER, type PullComment } from "../src/comment.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
-import type { Failure } from "../src/symbols.ts";
+import type { Failure, SymbolFailure } from "../src/symbols.ts";
 import { memoryGh, type GhWorld } from "./fakes/gh.ts";
 
 // No deadline on any test: test/no-deadline.test.ts says why.
@@ -68,7 +68,7 @@ const COMPARE_ANSWER = JSON.stringify({
 /** The same compare as footprint reads it (oracle: the codes and reasons src/remote.ts has always stated). */
 const COMPARE: RemoteCompare = {
   mergeBase: MERGE_BASE,
-  patches: new Map<string, string | Failure>([
+  patches: new Map<string, string | SymbolFailure>([
     ["src/a.ts", PATCH],
     ["logo.png", { code: "gh.patch_unavailable", reason: "GitHub gave no patch for logo.png (it omits one for binary files and very large diffs)" }],
     ["src/new.ts", { code: "gh.patch_unavailable", reason: "GitHub reports src/new.ts as renamed, and its patch is against another path; footprint reads renames as unknown rather than guess" }],
@@ -208,18 +208,18 @@ for (const [name, make] of PORTS) {
     });
 
     test("unauthenticated: the login is gh.unauthenticated, with gh's message", async () => {
-      const failure = { code: "gh.unauthenticated", reason: `gh api user --jq failed: ${NOT_LOGGED_IN}` };
+      const failure = { code: "gh.unauthenticated" as const, reason: `gh api user --jq failed: ${NOT_LOGGED_IN}` };
       expect(await make({ fail: { args: "api user --jq .login", err: NOT_LOGGED_IN, code: 4, world: { login: failure } } }).login()).toEqual(failure);
     });
 
     test("unauthenticated: the listing is gh.unauthenticated, with gh's message", async () => {
-      const failure = { code: "gh.unauthenticated", reason: NOT_LOGGED_IN };
+      const failure = { code: "gh.unauthenticated" as const, reason: NOT_LOGGED_IN };
       const s: Scenario = { lists: true, fail: { args: "pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100", err: NOT_LOGGED_IN, code: 4, world: { listings: [failure] } } };
       expect(await make(s).openPullRequests(100)).toEqual(failure);
     });
 
     test("a rate-limited listing is gh.rate_limited", async () => {
-      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const failure = { code: "gh.rate_limited" as const, reason: RATE_LIMIT };
       const s: Scenario = { lists: true, fail: { args: "pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit 100", err: RATE_LIMIT, world: { listings: [failure] } } };
       expect(await make(s).openPullRequests(100)).toEqual(failure);
     });
@@ -263,7 +263,7 @@ for (const [name, make] of PORTS) {
     });
 
     test("a rate limit is gh.rate_limited, and no further call is made", async () => {
-      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const failure = { code: "gh.rate_limited" as const, reason: RATE_LIMIT };
       const api = { raw: { [comparePath(BASE, TIP)]: { err: RATE_LIMIT, code: 1 }, [contentsPath(TIP, "src/a.ts")]: { out: CONTENT } }, compares: { [`${BASE}...${TIP}`]: failure }, contents: { [`${TIP}:src/a.ts`]: CONTENT } };
       const port = make({ api });
       expect(await port.remote.compare(BASE, TIP)).toEqual(failure);
@@ -272,7 +272,7 @@ for (const [name, make] of PORTS) {
     });
 
     test("a repository metadata rate limit also refuses the uncached symbol reader", async () => {
-      const failure = { code: "gh.rate_limited", reason: RATE_LIMIT };
+      const failure = { code: "gh.rate_limited" as const, reason: RATE_LIMIT };
       const port = make({
         api: GOLDEN_API,
         fail: { args: "repo view --json nameWithOwner,url", err: RATE_LIMIT, world: { repository: failure } },

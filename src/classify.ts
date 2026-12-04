@@ -1,14 +1,9 @@
 // What kind of file is this? The categories exist to answer one question at a glance:
 // "is this change shaped the way I think it is?"
 
-export type Category =
-  | "source"
-  | "test"
-  | "docs"
-  | "config"
-  | "ci"
-  | "generated"
-  | "assets";
+import type { CategoryTotal } from "./footprint.ts";
+
+export type Category = CategoryTotal["category"];
 
 const MARKDOWN_EXTENSIONS = "mdx?|markdown";
 const PROSE_EXTENSIONS = `${MARKDOWN_EXTENSIONS}|rst|adoc|txt`;

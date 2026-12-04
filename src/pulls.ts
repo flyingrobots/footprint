@@ -13,13 +13,13 @@
 // `gh` missing, unauthenticated or rate-limited is a stated limitation, never an omitted section:
 // an absent signal that reads as a clean signal is worse than no signal.
 
-import { LIST_LIMIT, rangeMatches, underReview, type PullRequest, type RangeHead } from "./overlap.ts";
+import { LIST_LIMIT, rangeMatches, underReview, type OverlapUnavailableCode, type PullRequest, type RangeHead } from "./overlap.ts";
 import { pullStack, type PullStack } from "./stack.ts";
 import type { CommitId, GhPort, GhRepository, GitIdentityPort, GitRef } from "./ports/index.ts";
 import { fetchSourceFor } from "./merge.ts";
 
 export interface PullsFailure {
-  readonly code: string;
+  readonly code: OverlapUnavailableCode;
   readonly reason: string;
 }
 

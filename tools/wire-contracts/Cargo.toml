@@ -1,0 +1,21 @@
+[package]
+name = "footprint-wire-contracts"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100.1"
+publish = false
+
+[dependencies]
+bumpalo = "3"
+indexmap = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wesley-core = { git = "https://github.com/flyingrobots/wesley", rev = "0eaa76e23c72cdbbdfad6b8e2884f90274c43d15", default-features = false }
+wesley-ir = { git = "https://github.com/flyingrobots/wesley", rev = "0eaa76e23c72cdbbdfad6b8e2884f90274c43d15" }
+wesley-json-schema = "=0.1.0-alpha.1"
+wesley-typescript-syntax = { git = "https://github.com/flyingrobots/wesley-typescript", rev = "08d5c9b9d84d860a94dc2da15ef0a4817f6ca59b" }
+wesley-zod = { git = "https://github.com/flyingrobots/wesley-zod", rev = "a0c88c7a6cf7e2d645994edf43b63f82ec6623bf" }
+
+[profile.dev]
+debug = 0
+incremental = false

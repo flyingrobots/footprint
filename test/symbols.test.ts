@@ -115,7 +115,7 @@ describe("symbol-level overlap with port fakes", () => {
   test("a non-code shared file is undetermined without spending a graft call", async () => {
     const repo = await fixture({ a: { readme: true }, b: { readme: true } });
     let calls = 0;
-    const counting: Outliner = async () => { calls += 1; return { code: "never", reason: "never" }; };
+    const counting: Outliner = async () => { calls += 1; return { code: "graft.outline_failed", reason: "never" }; };
     const o = await analysed(repo, [pull(1, repo.heads.a!, ["README.md"], repo.main), pull(2, repo.heads.b!, ["README.md"], repo.main)], { outliner: counting });
     expect(o.conflicts[0]!.symbolLevel.files[0]).toMatchObject({ path: "README.md", level: "undetermined", code: "language.unsupported" });
     expect(calls).toBe(0);
@@ -193,7 +193,7 @@ describe("symbol-level overlap, computed", () => {
     const prs = [1, 2, 3, 4].map((n) => ({ number: n, title: `${n}`, isDraft: false, files: n <= 2 ? ["x.ts"] : ["y.ts"] }));
     const levels = new Map([
       ["1-2", { level: "symbol-disjoint" as const, files: [{ path: "x.ts", level: "symbol-disjoint" as const, a: { symbols: ["a"], outside: 0 }, b: { symbols: ["b"], outside: 0 } }] }],
-      ["3-4", { level: "undetermined" as const, files: [{ path: "y.ts", level: "undetermined" as const, code: "graft.not_resolved", reason: "no graft" }] }],
+      ["3-4", { level: "undetermined" as const, files: [{ path: "y.ts", level: "undetermined" as const, code: "graft.not_resolved" as const, reason: "no graft" }] }],
     ]);
     const o = computeOverlap([], prs, { symbols: { edges: levels, overlapping: new Map(), analysis: { outlinesRun: 0, outlineBudget: 0, outlineTimeoutMs: 0, remoteCalls: 0, remoteBudget: 0, remoteTimeoutMs: 0 } } });
     expect(o.waves).toEqual([{ wave: 1, pullRequests: [1, 2, 3] }, { wave: 2, pullRequests: [4] }]);
@@ -268,7 +268,7 @@ describe("the overlap schema 2.10.0", () => {
 
 describe("the overlap section with symbol levels", () => {
   const disjoint = { level: "symbol-disjoint" as const, files: [{ path: "x.ts", level: "symbol-disjoint" as const, a: { symbols: ["alpha"], outside: 0 }, b: { symbols: ["beta"], outside: 0 } }] };
-  const undetermined = { level: "undetermined" as const, files: [{ path: "README.md", level: "undetermined" as const, code: "language.unsupported", reason: "graft has no grammar for .md files" }] };
+  const undetermined = { level: "undetermined" as const, files: [{ path: "README.md", level: "undetermined" as const, code: "language.unsupported" as const, reason: "graft has no grammar for .md files" }] };
 
   test("names the symbols of a disjoint file and the reason of an undetermined one", () => {
     const prs = [{ number: 1, title: "one", isDraft: false, files: ["x.ts"] }, { number: 2, title: "two", isDraft: false, files: ["x.ts", "README.md"] }];

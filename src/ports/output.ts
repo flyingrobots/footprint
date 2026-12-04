@@ -34,6 +34,7 @@ import type { TestDeclarations } from "../test-declarations.ts";
 import type { TestComparisonResult } from "../test-results.ts";
 import type { WhitespaceEvidence } from "../whitespace.ts";
 import type { TargetContainment } from "../target-containment.ts";
+import type { Wire as CommentWire } from "../adapters/wire-contracts/footprint.comment.generated.types.ts";
 import type { CompositionSections, GutCheck } from "../render.ts";
 
 /** What `footprint comment` did: footprint.comment 1.0.0. */
@@ -47,7 +48,7 @@ export interface CommentOutcome {
   readonly row: ChangelogRow;
   readonly changelog: { readonly rows: number; readonly carried: number; readonly dropped: number };
   readonly chars: number;
-  readonly limit: number;
+  readonly limit: CommentWire["limit"];
 }
 
 /**

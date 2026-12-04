@@ -184,7 +184,7 @@ describe("the --human report is bounded to the comment limit", () => {
   });
 
   test("trims merged path rows before target identity and coverage", () => {
-    const overlap: Overlap = { available: false, code: "gh.unavailable", reason: "No opening listing.", summary: "Open pull requests were unavailable." };
+    const overlap: Overlap = { available: false, code: "gh.list_failed", reason: "No opening listing.", summary: "Open pull requests were unavailable." };
     const targetCommit = "a".repeat(40);
     const merged: MergedTarget = {
       status: "partial", mergeBase: "b".repeat(40), targetCommit, targetRef: "origin/main",

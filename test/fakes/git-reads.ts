@@ -17,7 +17,7 @@ export function fakeGitReads(fixture: Reads): GitReadPort & SymbolGitPort {
     async commits(ids) { return new Map(ids.map((id) => [id, fixture.commits.has(id)])); },
     async blobId(commit, path) { return fixture.paths.get(`${commit}:${path}`) ?? null; },
     async blobs(ids) {
-      return new Map<string, string | Failure>(ids.map((id) => [id, fixture.blobs.get(id)
+      return new Map<string, string | Failure<"git.show_failed">>(ids.map((id) => [id, fixture.blobs.get(id)
         ?? { code: "git.show_failed", reason: `git cat-file blob ${id} failed: the object is missing` }]));
     },
     async changedLines(a, b, path) {

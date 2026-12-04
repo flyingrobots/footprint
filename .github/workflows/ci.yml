@@ -33,6 +33,14 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check generated wire contracts
+        env:
+          WIRE_CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bun run contracts:check --base "$WIRE_CONTRACT_BASE"
+      - name: Test the contract profile
+        working-directory: tools/wire-contracts
+        run: cargo test --locked --quiet
+
       - name: Run the gate
         env:
           # flyingrobots/footprint#25: fail loudly, not quietly, when graft is expected to answer

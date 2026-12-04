@@ -3,7 +3,7 @@ import type { GhRepository } from "./ports/gh.ts";
 import { mergeUnavailable, notRun, type MergeResult } from "./merge.ts";
 import { sharedFiles } from "./overlap.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
-import type { ListedPullRequest, PullsResult } from "./pulls.ts";
+import type { ListedPullRequest, Pulls } from "./pulls.ts";
 import { FULL_COMMIT } from "./remote.ts";
 import { pullStack } from "./stack.ts";
 import { edgeKey, type Failure } from "./symbols.ts";
@@ -101,7 +101,7 @@ function waveGroups(pulls: readonly BoardPull[], pairs: readonly BoardPair[]): P
 }
 
 export async function readIntegrationBoard(
-  merges: BoardMerges, pulls: PullsResult, repository: GhRepository | null, evaluatedAt: string,
+  merges: BoardMerges, pulls: Pulls | Failure, repository: GhRepository | null, evaluatedAt: string,
   pairBudget: number = BOARD_PAIR_BUDGET,
 ): Promise<IntegrationBoard> {
   if ("code" in pulls) {

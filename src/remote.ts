@@ -18,7 +18,7 @@
 // after a rate limit, since each would only fail the same way. Whatever cannot be tied to exact
 // commits is a failure with a code, never an empty answer.
 
-import type { Failure } from "./symbols.ts";
+import type { Failure, SymbolFailure } from "./symbols.ts";
 import type { PullDates } from "./pull-timeline.ts";
 import type { IssueSearchPage, IssueSearchPort } from "./open-issue-mentions.ts";
 import type { PullRoleDetails } from "./pull-contacts.ts";
@@ -35,7 +35,7 @@ export const FULL_COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 /** A compare, read as the merge base it pins and each file's patch (or why it has none). */
 export interface RemoteCompare {
   readonly mergeBase: string;
-  readonly patches: ReadonlyMap<string, string | Failure>;
+  readonly patches: ReadonlyMap<string, string | SymbolFailure>;
 }
 
 export interface CommitPullRequest {
@@ -66,20 +66,20 @@ export interface LinkedIssueDetails {
 }
 
 export interface Remote extends IssueSearchPort {
-  compare(base: string, head: string): Promise<RemoteCompare | Failure>;
-  content(sha: string, path: string): Promise<string | Failure>;
+  compare(base: string, head: string): Promise<RemoteCompare | SymbolFailure>;
+  content(sha: string, path: string): Promise<string | SymbolFailure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   pullIssueLinks(number: number): Promise<PullIssueLinks | Failure>;
   linkedIssue(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
-  rateLimit(): Failure | null;
+  rateLimit(): Failure<"gh.rate_limited"> | null;
   recordRateLimit(failure: Failure): void;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
 }
 
 /** The two unbounded reads an adapter answers; `boundedRemote` adds the budget, the cache and the rate-limit stop. */
 export interface RemoteApi {
-  compare(base: string, head: string): Promise<RemoteCompare | Failure>;
-  content(sha: string, path: string): Promise<string | Failure>;
+  compare(base: string, head: string): Promise<RemoteCompare | SymbolFailure>;
+  content(sha: string, path: string): Promise<string | SymbolFailure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   pullIssueLinks?(number: number): Promise<PullIssueLinks | Failure>;
   linkedIssue?(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
@@ -114,6 +114,10 @@ export function contentLabel(sha: string, path: string): string {
   return `${path} at ${sha.slice(0, 12)}`;
 }
 
+function isRateLimit(failure: Failure): failure is Failure<"gh.rate_limited"> {
+  return failure.code === "gh.rate_limited";
+}
+
 /**
  * The remote reader over an adapter's reads, bounded like the outline calls: `budget` calls per
  * run (counted when started, cached by request), each under the adapter's deadline. After a rate
@@ -124,26 +128,26 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
   const budget = allowance.limit;
   const readLabel = opts.allowance === undefined ? "gh api call" : "remote read";
   let calls = 0;
-  let limited: Failure | null = null;
-  const compares = new Map<string, Promise<RemoteCompare | Failure>>();
-  const contents = new Map<string, Promise<string | Failure>>();
+  let limited: Failure<"gh.rate_limited"> | null = null;
+  const compares = new Map<string, Promise<RemoteCompare | SymbolFailure>>();
+  const contents = new Map<string, Promise<string | SymbolFailure>>();
   const pullRequests = new Map<string, Promise<readonly CommitPullRequest[] | Failure>>();
   const issueLinks = new Map<number, Promise<PullIssueLinks | Failure>>();
   const linkedIssues = new Map<string, Promise<LinkedIssueDetails | null | Failure>>();
   const issueSearches = new Map<string, Promise<IssueSearchPage | Failure>>();
 
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
-  const refused = (what: string): Failure | null => {
+  const refused = (what: string): Failure<"gh.rate_limited" | "gh.budget_spent"> | null => {
     if (limited !== null) return limited;
     if (!allowance.tryRead()) return { code: "gh.budget_spent", reason: `the run's budget of ${budget} ${readLabel}${budget === 1 ? "" : "s"} was spent before ${what} was read` };
     calls += 1;
     return null;
   };
   const recordRateLimit = (failure: Failure): void => {
-    if (failure.code === "gh.rate_limited") limited ??= failure;
+    if (isRateLimit(failure)) limited ??= failure;
   };
 
-  const note = (failure: Failure): Failure => {
+  const note = <T extends Failure>(failure: T): T => {
     recordRateLimit(failure);
     return failure;
   };

@@ -2,6 +2,8 @@
 // estimated. A footprint that reports a number it did not derive is worse than no footprint,
 // because it is believed.
 
+import type { WireFields } from "./wire-type.ts";
+import type { Wire as CompositionWire } from "./adapters/wire-contracts/footprint.composition.generated.types.ts";
 import { classify, type Category } from "./classify.ts";
 
 export interface FileChange {
@@ -14,22 +16,8 @@ export interface FileChange {
   readonly binary: boolean;
 }
 
-export interface CategoryTotal {
-  readonly category: Category;
-  readonly files: number;
-  readonly added: number;
-  readonly removed: number;
-  /** Share of total changed lines, 0-100, rounded to one decimal. */
-  readonly share: number;
-}
-
-export interface Composition {
-  readonly files: number;
-  readonly added: number;
-  readonly removed: number;
-  readonly binaryFiles: number;
-  readonly byCategory: readonly CategoryTotal[];
-}
+export type Composition = WireFields<CompositionWire["composition"]>;
+export type CategoryTotal = Composition["byCategory"][number];
 
 const ORDER: readonly Category[] = ["source", "test", "docs", "config", "ci", "generated", "assets"];
 

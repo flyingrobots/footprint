@@ -1,7 +1,8 @@
+import type { Shape_fact, Shape_limitation, Shape_package } from "../adapters/wire-contracts/footprint.dependency_registry.generated.types.ts";
 import type { FileChange } from "../footprint.ts";
 import type { CommitId } from "./git.ts";
 
-export type RegistryName = "npm" | "crates.io" | "PyPI";
+export type RegistryName = Shape_package["registry"];
 
 export interface DependencyArtifact {
   readonly url: string;
@@ -37,18 +38,8 @@ export interface DependencyInputPort {
   ): Promise<DependencyInputs>;
 }
 
-export interface RegistryFact {
-  readonly label: string;
-  readonly value: string | number;
-  readonly url: string;
-  readonly field: string;
-}
-
-export interface RegistryLimitation {
-  readonly field: string;
-  readonly reason: string;
-  readonly url?: string;
-}
+export type RegistryFact = Readonly<Shape_fact>;
+export type RegistryLimitation = Readonly<Shape_limitation>;
 
 export interface PackageRegistryEvidence {
   readonly facts: readonly RegistryFact[];

@@ -3,7 +3,7 @@
 // these types; an answer it cannot decode is a Failure, never a crash.
 import type { Exports } from "../exports.ts";
 import type { StructuralReview } from "../graft.ts";
-import type { Failure, Span } from "../symbols.ts";
+import type { Failure, Span, SymbolFailure } from "../symbols.ts";
 import type { CommitId } from "./git.ts";
 
 export interface GraftPort {
@@ -17,7 +17,7 @@ export interface GraftPort {
    */
   exportSurface(base: string, head: string): Promise<Exports>;
   /** The top-level symbols of file content, with line spans and kinds when supplied. */
-  outline(content: string, path: string): Promise<readonly Span[] | Failure>;
+  outline(content: string, path: string): Promise<readonly Span[] | SymbolFailure>;
   /** The deadline each outline call is stopped at, so the run reports the deadline actually in force. */
   readonly outlineTimeoutMs: number;
   /** Release whatever the adapter holds for outlines; a Failure when it could not. */

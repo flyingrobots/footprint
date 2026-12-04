@@ -116,7 +116,7 @@ describe("text quoted from other pull requests and the repository names no one e
   });
 
   test("gh's own message when the overlap is unavailable", () => {
-    const md = renderOverlap(unavailableOverlap("gh.failed", "HTTP 403: ask @octocat for access"));
+    const md = renderOverlap(unavailableOverlap("gh.list_failed", "HTTP 403: ask @octocat for access"));
     expect(md).toContain("ask");
     expect(mentions(md)).toEqual([]);
   });

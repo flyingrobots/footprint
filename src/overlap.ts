@@ -1,3 +1,4 @@
+import type { Wire as OverlapWire } from "./adapters/wire-contracts/footprint.overlap.generated.types.ts";
 import type { NewUses } from "./new-uses.ts";
 // Cross-pull-request overlap: which open pull requests touch a file this change touches, which of
 // them touch each other's files, and an order they could land in.
@@ -148,9 +149,11 @@ export interface OverlapAvailable {
   readonly summary: string;
 }
 
+export type OverlapUnavailableCode = NonNullable<OverlapWire["overlap"]["code"]>;
+
 export interface OverlapUnavailable {
   readonly available: false;
-  readonly code: string;
+  readonly code: OverlapUnavailableCode;
   readonly reason: string;
   readonly summary: string;
 }
@@ -318,6 +321,6 @@ function summarize(listed: number, overlapping: number, undetermined: number, ha
 }
 
 /** The stated limitation: gh could not answer, so the section says so rather than vanishing. */
-export function unavailableOverlap(code: string, reason: string): OverlapUnavailable {
+export function unavailableOverlap(code: OverlapUnavailableCode, reason: string): OverlapUnavailable {
   return { available: false, code, reason, summary: `Cross-pull-request overlap unavailable: ${reason}.` };
 }

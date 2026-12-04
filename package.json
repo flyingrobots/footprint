@@ -19,9 +19,14 @@
   "engines": {
     "bun": ">=1.4"
   },
+  "config": {
+    "wesley": "0eaa76e23c72cdbbdfad6b8e2884f90274c43d15"
+  },
   "scripts": {
     "test": "bun test",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "contracts:generate": "bun scripts/wire-contracts.ts generate",
+    "contracts:check": "bun scripts/wire-contracts.ts check"
   },
   "dependencies": {
     "@flyingrobots/parley-emit": "^0.4.0",
