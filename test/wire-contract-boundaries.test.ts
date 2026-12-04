@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { generatedValidators } from "../src/adapters/wire-contracts/validators.ts";
 import fixture from "./fixtures/wire-contract-boundaries.json" with { type: "json" };
 
 setDefaultTimeout(0);
@@ -16,11 +15,19 @@ const captured = new Map(fixture.captured.map((record) => [record._schema.id, re
 const withEvidence = new Map(fixture.withEvidence.map((record) => [record._schema.id, record]));
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 addFormats(ajv);
-const validators = new Map([...captured.keys()].map((id) => {
+const validators = new Map<string, ReturnType<typeof ajv.compile>>();
+
+function publishedValidator(id: string) {
+  const existing = validators.get(id);
+  if (existing !== undefined) return existing;
   const schema = JSON.parse(readFileSync(join(import.meta.dir, "../schemas", `${id}.schema.json`), "utf8"));
-  return [id, ajv.compile(schema)];
-}));
-test("the production registry covers every captured wire contract", () => {
+  const validator = ajv.compile(schema);
+  validators.set(id, validator);
+  return validator;
+}
+
+test("the production registry covers every captured wire contract", async () => {
+  const { generatedValidators } = await import("../src/adapters/wire-contracts/validators.ts");
   for (const id of captured.keys()) expect(generatedValidators.has(id)).toBe(true);
 });
 
@@ -36,28 +43,35 @@ function findContainer(record: object, path: readonly (string | number)[]): obje
   return current;
 }
 
-for (const { id, label, expected, withEvidence: available, changes } of fixture.cases) {
-  test(`${id}: ${label}`, () => {
-    const source = (available ? withEvidence : captured).get(id);
-    const validate = validators.get(id);
-    if (source === undefined || validate === undefined) {
-      throw new Error(`Wire boundary fixture has no published record or schema for ${id}`);
-    }
-    const record = structuredClone(source);
-    for (const change of changes) {
-      const key = change.path.at(-1);
-      if (key === undefined) throw new Error("Wire boundary mutation has an empty path");
-      const container = findContainer(record, change.path.slice(0, -1));
-      if ("value" in change) Reflect.set(container, key, change.value);
-      else Reflect.deleteProperty(container, key);
-    }
-    const accepted = validate(record);
+function boundaryRecord({ id, withEvidence: available, changes }: typeof fixture.cases[number]) {
+  const source = (available ? withEvidence : captured).get(id);
+  if (source === undefined) throw new Error(`Wire boundary fixture has no capture for ${id}`);
+  const record = structuredClone(source);
+  for (const change of changes) {
+    const key = change.path.at(-1);
+    if (key === undefined) throw new Error("Wire boundary mutation has an empty path");
+    const container = findContainer(record, change.path.slice(0, -1));
+    if ("value" in change) Reflect.set(container, key, change.value);
+    else Reflect.deleteProperty(container, key);
+  }
+  return record;
+}
+
+for (const fixtureCase of fixture.cases) {
+  const { id, label, expected } = fixtureCase;
+  test(`${id}: ${label} (published AJV)`, () => {
+    const validate = publishedValidator(id);
+    const accepted = validate(boundaryRecord(fixtureCase));
     if (accepted !== expected) {
       throw new Error(`Expected ${expected}, got ${accepted}: ${ajv.errorsText(validate.errors)}`);
     }
-    const generated = generatedValidators.get(id);
-    if (generated === undefined) throw new Error(`Missing production validator for ${id}`);
-    const parsed = generated.safeParse(record);
+  });
+  test(`${id}: ${label} (production Zod)`, async () => {
+    const { generatedValidators } = await import("../src/adapters/wire-contracts/validators.ts");
+    const validator = generatedValidators.get(id);
+    if (validator === undefined) throw new Error(`Missing production validator for ${id}`);
+    const record = boundaryRecord(fixtureCase);
+    const parsed = validator.safeParse(record);
     if (parsed.success !== expected) {
       throw new Error(`Generated validator expected ${expected}: ${parsed.error?.message ?? "accepted"}`);
     }

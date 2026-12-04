@@ -106,7 +106,13 @@ fn excludes_every_non_null_value(shape: &Shape<'_>) -> bool {
                     [ContractPredicate::Not(ContractPredicate::Schema(Shape::String))],
                 ),
         } => true,
-        Shape::Constrained { shape, .. } => excludes_every_non_null_value(shape),
+        Shape::Constrained { shape, .. } | Shape::Nullable(shape) => {
+            excludes_every_non_null_value(shape)
+        }
+        Shape::AnyOf(shapes) | Shape::OneOf(shapes) => {
+            shapes.iter().all(excludes_every_non_null_value)
+        }
+        Shape::AllOf(shapes) => shapes.iter().any(excludes_every_non_null_value),
         _ => false,
     }
 }

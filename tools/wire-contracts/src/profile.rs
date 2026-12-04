@@ -663,7 +663,11 @@ type Example @contract(document: {{id: "https://example.invalid/example", title:
     fn public_exact_null_shapes_are_refused_but_nullable_strings_still_emit()
     -> Result<(), Box<dyn std::error::Error>> {
         let profile = Profile(SemanticProfileId::try_from(PROFILE.to_owned())?);
-        for rule in ["{kinds: NULL, all: [{kinds: NULL}]}", "{kinds: NULL}"] {
+        for rule in [
+            "{kinds: NULL, all: [{kinds: NULL}]}",
+            "{kinds: NULL}",
+            "{any: [{choices: [{nullValue: true}]}, {choices: [{nullValue: true}], all: [{kinds: NULL}]}]}",
+        ] {
             let fields = format!("field: WireValue @wire(required: true, rule: {rule})");
             let envelope = normalize_example(&profile, &fields)?;
             let model = envelope
