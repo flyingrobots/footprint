@@ -30,10 +30,7 @@ instead of GitHub's 65536, so a caller can put something beside it; the skill us
 
 ## The results
 
-The composition, landing plan, and blast radius come first. CI test results, dependency registry
-evidence, configuration names, revert scenarios, and persisted-format signals follow when applicable,
-in that order. Credential evidence and patch comparisons follow. Cross-pull-request overlap completes the run. Each result type has its own schema
-and version.
+In a successful per-range run, composition, landing, and blast radius come first. CI test results, dependency registry evidence, configuration names, revert scenarios, and persisted-format signals follow when applicable, in that order. Credential evidence follows, then patch comparisons when available, cross-pull-request overlap, and optional co-change evidence. Read through the Parley `end` record to reach the end of the stream. Each result type has its own schema and version.
 
 ### `footprint.composition` 1.7.0
 
