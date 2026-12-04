@@ -90,6 +90,7 @@ interface Scenario {
   readonly lists?: boolean;
   readonly files?: Readonly<Record<number, readonly string[]>>;
   readonly repository?: boolean;
+  readonly repositoryOverride?: { nameWithOwner: string; url: string };
   /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
   readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"]; readonly commitPulls?: GhWorld["commitPulls"] };
   /** A call that fails: the stand-in's argument list and stderr, and the fake's answer for it. */
@@ -110,7 +111,7 @@ function standIn(s: Scenario): { gh: string; dir: string } {
   writeFileSync(state, JSON.stringify({
     login: "me", head: HEAD, pr: 7, comments: s.comments ?? [], calls: [],
     ...(s.lists === true ? { pulls: ROWS, files: Object.fromEntries(Object.entries(s.files ?? FILES).map(([n, f]) => [n, [...f]])) } : {}),
-    ...(s.repository === true ? { repository: REPOSITORY } : {}),
+    ...(s.repositoryOverride !== undefined || s.repository === true || s.lists === true ? { repository: s.repositoryOverride ?? REPOSITORY } : {}),
     ...(s.api === undefined ? {} : { api: s.api.raw }),
     ...(s.fail === undefined ? {} : { fail: { [s.fail.args]: { err: s.fail.err, code: s.fail.code ?? 1 } } }),
   }));
@@ -415,6 +416,16 @@ test("pull request overlap preserves leading and trailing spaces in changed file
   expect(computeOverlap(paths, result.pullRequests).overlapping.map((pull) => pull.sharedFiles)).toEqual([paths]);
 });
 
+test("changed files are read from the host and repository selected by gh", async () => {
+  const { gh, dir } = standIn({
+    lists: true,
+    repositoryOverride: { nameWithOwner: "enterprise/project", url: "https://ghe.example/enterprise/project" },
+  });
+  expect(await ghCli(gh, dir).changedFiles(7)).toEqual(["src/a.ts", "src/b.ts"]);
+  const calls = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).calls;
+  expect(calls).toContainEqual({ args: ["api", "repos/enterprise/project/pulls/7/files?per_page=100", "--hostname", "ghe.example", "--paginate", "--slurp"] });
+});
+
 test("open pull request listings and comment writes fail at the configured deadline", async () => {
   const dir = scratch();
   const gh = join(dir, "gh");
@@ -422,6 +433,14 @@ test("open pull request listings and comment writes fail at the configured deadl
   const port = ghCli(gh, dir, { remoteTimeoutMs: 50 });
   expect(await port.openPullRequests(5)).toMatchObject({ code: "gh.list_failed", reason: expect.stringContaining("50 ms") });
   expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.timeout" });
+});
+
+test("an immediate subprocess signal is reported as an interruption", async () => {
+  const dir = scratch();
+  const gh = join(dir, "gh");
+  writeFileSync(gh, "#!/bin/sh\nkill -TERM $$\n", { mode: 0o755 });
+  const port = ghCli(gh, dir, { remoteTimeoutMs: 1500 });
+  expect(await port.createComment(7, "a report")).toMatchObject({ code: "gh.interrupted" });
 });
 
 describe("finding gh", () => {

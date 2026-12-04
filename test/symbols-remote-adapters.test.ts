@@ -57,7 +57,7 @@ function fakeGh(answers: Answers, lists?: { rows: object[]; files: Record<number
   if (lists !== undefined) {
     const rows = join(dir, "rows.json");
     writeFileSync(rows, JSON.stringify(lists.rows));
-    script.push('case "$1 $2" in', `  "pr list") exec /bin/cat ${quote(rows)} ;;`, '  "api repos/{owner}/{repo}/pulls/"*/files?per_page=100) N=${2%/files*}; case "${N##*/}" in');
+    script.push('case "$1 $2" in', `  "pr list") exec /bin/cat ${quote(rows)} ;;`, `  "repo view") printf '%s\\n' ${quote('{"nameWithOwner":"o/r","url":"https://github.com/o/r"}')}; exit 0 ;;`, '  "api repos/o/r/pulls/"*/files?per_page=100) N=${2%/files*}; case "${N##*/}" in');
     for (const [number, files] of Object.entries(lists.files)) {
       const output = join(dir, `pr-${number}.txt`);
       writeFileSync(output, JSON.stringify([files.map((filename) => ({ filename }))]));

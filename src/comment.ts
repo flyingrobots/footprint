@@ -309,7 +309,7 @@ async function post(ctx: CommandContext, argv: readonly string[], system: Commen
   const normalize = (body: string) => body.replace(/\r\n?/g, "\n");
   if (!ctx.dryRun) {
     const answer = target.kind === "none" ? await gh.createComment(number, built.body) : await gh.updateComment(target.comment.id, built.body);
-    if ("code" in answer && (answer.code === "gh.timeout" || answer.code === "gh.content_too_large")) {
+    if ("code" in answer && (answer.code === "gh.timeout" || answer.code === "gh.content_too_large" || answer.code === "gh.interrupted")) {
       const sent = normalize(built.body);
       if (target.kind === "none") {
         const before = new Set(comments.map((comment) => comment.id));

@@ -158,7 +158,8 @@ describe("symbol-level overlap through the CLI", () => {
       `D=${JSON.stringify(join(dir, ".git"))}`,
       'if [ "$1 $2" = "pr list" ]; then /bin/cat "$D/fake-gh-list.json"; exit 0; fi',
       'if [ "$1 $2 $4" = "pr diff --color" ]; then /bin/cat "$D/fake-gh-patch-$3.txt"; exit $?; fi',
-      'case "$1 $2" in "api repos/{owner}/{repo}/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
+      `if [ "$1 $2" = "repo view" ]; then printf '%s\\n' '{"nameWithOwner":"o/r","url":"https://github.com/o/r"}'; exit 0; fi`,
+      'case "$1 $2" in "api repos/o/r/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
       'echo "unexpected gh $*" >&2; exit 1',
     ].join("\n");
     writeFileSync(join(bin, "gh"), `${gh}\n`);
@@ -364,7 +365,8 @@ describe("symbol-level overlap, review follow-ups (flyingrobots/footprint#56)", 
       "#!/bin/sh",
       `D=${JSON.stringify(join(dir, ".git"))}`,
       `if [ "$1 $2" = "pr list" ]; then if [ ! -f "$D/fake-gh-listed" ]; then : > "$D/fake-gh-listed"; ${onFirstList || ":"}; fi; /bin/cat "$D/fake-gh-list.json"; exit 0; fi`,
-      'case "$1 $2" in "api repos/{owner}/{repo}/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
+      `if [ "$1 $2" = "repo view" ]; then printf '%s\\n' '{"nameWithOwner":"o/r","url":"https://github.com/o/r"}'; exit 0; fi`,
+      'case "$1 $2" in "api repos/o/r/pulls/"*/files?per_page=100) N=${2%/files*}; /bin/cat "$D/fake-gh-diff-${N##*/}.txt"; exit $? ;; esac',
       'echo "unexpected gh $*" >&2; exit 1',
     ];
   }

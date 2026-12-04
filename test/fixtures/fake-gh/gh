@@ -69,8 +69,8 @@ if (args[0] === "pr" && args[1] === "list" && state.pulls !== undefined) {
   for (let i = 100; i < rows.length; i += 100) pages.push(rows.slice(i, i + 100));
   out(pages);
 } else if (args[0] === "repo" && args[1] === "view") {
-  if (state.repository === undefined) fail("no git remotes found");
-  out(state.repository);
+  if (state.repository === undefined && state.files === undefined) fail("no git remotes found");
+  out(state.repository ?? { nameWithOwner: "o/r", url: "https://github.com/o/r" });
 } else if (args[0] === "api" && endpoint !== undefined && state.api !== undefined && (endpoint === "graphql" || endpoint.includes("/compare/") || endpoint.includes("/contents/") || endpoint.includes("/commits/") || endpoint.includes("/check-runs/"))) {
   const key = endpoint === "graphql" ? args.find((arg) => arg.startsWith("number="))?.replace("number=", "graphql:") : endpoint;
   const hit = key === undefined ? undefined : state.api[key];

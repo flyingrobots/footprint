@@ -4,7 +4,7 @@ import type { RemoteAllowance } from "../remote.ts";
 // Every gh call footprint makes is here, all through `gh pr` and `gh api`:
 //
 //   gh pr list --state open --json number,title,isDraft,headRefOid,headRefName,isCrossRepository,baseRefName,baseRefOid --limit <n>
-//   gh api repos/{owner}/{repo}/pulls/<number>/files?per_page=100 --paginate --slurp
+//   gh api repos/<owner>/<repo>/pulls/<number>/files?per_page=100 --hostname <host> --paginate --slurp
 //   gh repo view --json nameWithOwner,url
 //   gh api repos/{owner}/{repo}/compare/<base>...<head>                       (src/adapters/gh-remote.ts)
 //   gh api -H 'Accept: application/vnd.github.raw' repos/{owner}/{repo}/contents/<path>?ref=<sha>
@@ -83,6 +83,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     const deadline = options.deadline ?? timeoutMs;
     const r = await runGh(location, cwd, args, deadline, responseLimit, options.input);
     if (r === "timeout") return { code: "gh.timeout", reason: `${named} did not answer within ${deadline} ms and was stopped` };
+    if (r === "interrupted") return { code: "gh.interrupted", reason: `${named} was interrupted by a signal` };
     if (r === "too_large") return { code: "gh.content_too_large", reason: `${named} exceeded the ${responseLimit}-byte response limit` };
     if (r.code !== 0) {
       const f = noteFailure(classifyFailure(r.err, r.code));
@@ -104,6 +105,15 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
   };
   let repositoryRead: Promise<GhRepository | Failure> | undefined;
 
+  const repository = () => {
+    const refusal = rateLimit();
+    if (refusal !== null) return Promise.resolve(refusal);
+    return repositoryRead ??= (async () => {
+      const view = await call(["repo", "view", "--json", "nameWithOwner,url"], { deadline: opts.remoteTimeoutMs ?? REPO_VIEW_TIMEOUT_MS, includeCommand: false });
+      return typeof view === "string" ? decodeRepository(view) : view;
+    })();
+  };
+
   const list = async (limit: number): Promise<readonly ListedPullRequest[] | PullsFailure> => {
     const refusal = rateLimit();
     if (refusal !== null) return refusal;
@@ -119,8 +129,12 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     openPullRequests: list,
     async changedFiles(pullRequest) {
       if (rateLimit() !== null) return null;
-      const endpoint = `repos/{owner}/{repo}/pulls/${pullRequest}/files?per_page=100`;
-      const out = await call(["api", endpoint, "--paginate", "--slurp"]);
+      const repo = await repository();
+      if ("code" in repo) return null;
+      const url = z.url({ protocol: /^https?$/ }).safeParse(repo.url);
+      if (!url.success) return null;
+      const endpoint = `repos/${repo.nameWithOwner}/pulls/${pullRequest}/files?per_page=100`;
+      const out = await call(["api", endpoint, "--hostname", new URL(url.data).host, "--paginate", "--slurp"]);
       if (typeof out !== "string") return null;
       const json = parseJson(out);
       const pages = json.ok ? PullFilePages.safeParse(json.value) : null;
@@ -151,14 +165,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
       if (bytes > maxBytes) return { code: "gh.pull_patch_budget", reason: "The pull request diff exceeded the byte limit." };
       return addedPatchLines(diff.out);
     },
-    repository() {
-      const refusal = rateLimit();
-      if (refusal !== null) return Promise.resolve(refusal);
-      return repositoryRead ??= (async () => {
-        const view = await call(["repo", "view", "--json", "nameWithOwner,url"], { deadline: opts.remoteTimeoutMs ?? REPO_VIEW_TIMEOUT_MS, includeCommand: false });
-        return typeof view === "string" ? decodeRepository(view) : view;
-      })();
-    },
+    repository,
     remote,
     rateLimit,
     async login() {

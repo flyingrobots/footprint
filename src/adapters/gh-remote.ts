@@ -67,10 +67,10 @@ export function contentsPath(sha: string, path: string): string {
 interface Ran { readonly code: number; readonly out: string; readonly err: string }
 
 /** `gh` with its stdout capped; killed at the deadline, or when stdout passes the cap. */
-export async function runGh(gh: string, cwd: string, args: readonly string[], timeoutMs: number, maxBytes: number, input?: string): Promise<Ran | "timeout" | "too_large"> {
+export async function runGh(gh: string, cwd: string, args: readonly string[], timeoutMs: number, maxBytes: number, input?: string): Promise<Ran | "timeout" | "too_large" | "interrupted"> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : new Blob([input]), detached: true, timeout: timeoutMs, killSignal: "SIGKILL" });
+    proc = Bun.spawn([gh, ...args], { cwd, stdout: "pipe", stderr: "pipe", stdin: input === undefined ? "ignore" : new Blob([input]), detached: true });
   } catch (e) {
     return { code: 127, out: "", err: `gh could not start: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -106,7 +106,10 @@ export async function runGh(gh: string, cwd: string, args: readonly string[], ti
   }
   if (tooLarge) return "too_large";
   const [code, out, err] = settled;
-  if (proc.signalCode !== null && proc.signalCode !== undefined) return "timeout";
+  if (proc.signalCode !== null && proc.signalCode !== undefined) {
+    killGroup(proc);
+    return "interrupted";
+  }
   return { code, out, err };
 }
 
@@ -135,6 +138,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
   const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | SymbolFailure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
+    if (r === "interrupted") return { code: "gh.remote_failed", reason: `gh api for ${what} was interrupted by a signal` };
     if (r === "too_large") return { code: "gh.content_too_large", reason: `${what} is larger than ${maxBytes} bytes, which footprint does not read` };
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
@@ -200,7 +204,7 @@ export function githubTestEvidence(
     if (!allowance.tryRead()) return { state: "unavailable", reason: "budget-exhausted" };
     const args = ["api", `repos/${repository}/check-runs/${id}`, "--hostname", "github.com"];
     const result = await runGh(gh, cwd, args, REMOTE_TIMEOUT_MS, MAX_CONTENT_BYTES);
-    if (result === "timeout") return { state: "unavailable", reason: "provider-error" };
+    if (result === "timeout" || result === "interrupted") return { state: "unavailable", reason: "provider-error" };
     if (result === "too_large") return { state: "unavailable", reason: "unreadable" };
     if (result.code === 0) return decodeTestCheck(result.out, repository, id, selection.app);
     const failure = classifyFailure(result.err, result.code);
