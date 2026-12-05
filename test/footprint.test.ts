@@ -712,3 +712,9 @@ test("landing omits undeclared after-merge steps alongside a version observation
   expect(markdown).toContain("Version file matched");
   expect(markdown).not.toContain("### After merge");
 });
+
+test("Landing reports a matched feature flag alongside a matched version file", () => {
+  const markdown = renderLanding(landingPlan(["src/main.ts", "flags/settings.ts", "CHANGELOG.md"], []));
+  expect(markdown).toContain("Version file matched: `CHANGELOG.md`");
+  expect(markdown).toContain("Feature flag path matched: `flags/settings.ts`");
+});

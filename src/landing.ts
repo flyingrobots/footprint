@@ -265,6 +265,7 @@ function fallback(read: readonly DocumentRead[], unreadable: readonly string[]):
         ? `\`${d.file}\` has a landing section (${d.headings.join(", ")}) with no steps listed under it`
         : `\`${d.file}\` declares no release or landing section`,
   );
+  if (unreadable.length > 0) return `No landing steps were found in the documents read: ${parts.join("; ")}.`;
   return `No landing steps are declared: ${parts.join("; ")}. footprint states none rather than inventing them.`;
 }
 

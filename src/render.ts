@@ -617,12 +617,13 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const warnings = (l.unreadableDocuments ?? []).map((file) =>
     `> [!WARNING]\n> Could not read ${noMentions(codeSpan(file))} for after-merge instructions.`);
   const rows: string[] = [];
-  const versionPaths = before.guards.filter(({ kind }) => kind === "version")
-    .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
-  const versionPath = versionPaths[0];
-  if (versionPath !== undefined) {
-    const rest = versionPaths.length - 1;
-    rows.push(`- Version file matched: ${versionPath}${rest === 0 ? "" : ` and ${rest} more`}.`);
+  for (const [kind, label] of [["version", "Version file"], ["flag", "Feature flag path"]] as const) {
+    const matches = before.guards.filter((guard) => guard.kind === kind)
+      .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
+    const first = matches[0];
+    if (first === undefined) continue;
+    const rest = matches.length - 1;
+    rows.push(`- ${label} matched: ${first}${rest === 0 ? "" : ` and ${rest} more`}.`);
   }
   for (const item of visible) {
     const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
@@ -635,9 +636,6 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   const itemsLeft = before.items.length - visible.length;
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
-  }
-  if (before.items.length === 0 && versionPaths.length === 0 && before.guards.length > 0) {
-    rows.push(`- ${evidenceText(before.unguarded_because)}`);
   }
   const steps = after.steps.slice(0, limit).map((step) =>
     `- [ ] ${evidenceText(step.step)} <sub>— ${codeSpan(step.file)} › ${evidenceText(step.heading)}</sub>`);
