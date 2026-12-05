@@ -59,6 +59,15 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     expect(unassessed?.endsWith("| not assessed | not assessed | not assessed |")).toBe(true);
   });
 
+  test("a lone optional behaviour column retains its source attribution", () => {
+    const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([{
+      symbol: "alpha", system: "src", impact: "i", dataFlow: "d", forGood: "clearer diagnostics",
+    }]));
+    expect(md).toContain("| For good |");
+    expect(md).not.toContain("| Changes behaviour when |");
+    expect(md).toContain("Readings supplied by the posting agent through `--impact`.");
+  });
+
   test("behaviour readings keep table separators escaped across punctuation combinations", () => {
     const parts = ["|", "\\|", "\\\\|", "|\\", "\n|\r", "|\r\n|", "@reviewer | *marker*"];
     const suffixes = parts.flatMap((first) => parts.map((second) => first + second));
@@ -91,7 +100,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     expect(rows).toHaveLength(6);
     for (const r of rows) {
       const c = cells(r);
-      expect(c).toHaveLength(8);
+      expect(c).toHaveLength(5);
       for (const x of c) expect(x.trim()).not.toBe("");
       const covered = c[0] === "`alpha`" && c[1]!.startsWith("`src/");
       expect(c[3]).toBe(covered ? "alpha now throws on empty input" : NOT_ASSESSED);
@@ -119,7 +128,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     const row = md.split("\n").find((l) => l.startsWith("| `wide` | 60 |"))!;
     expect(row).toBeDefined();
     const c = cells(row);
-    expect(c).toHaveLength(9);
+    expect(c).toHaveLength(6);
     expect(c[4]).toBe(`\`docs\`: ${NOT_ASSESSED}<br>\`src\`: src reads it`);
     expect(c[5]).toBe(`\`docs\`: ${NOT_ASSESSED}<br>\`src\`: from argv`);
     expect(md).toContain(`| Symbol | Call sites | By system | Not \`None needed\` | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);

@@ -108,10 +108,10 @@ describe("text quoted from other pull requests and the repository names no one e
     expect(mentions(md)).toEqual([]);
   });
 
-  test("a landing heading quoted when its section lists no steps", () => {
-    const release = "# Release\n\n## Release (owner @octocat)\n\nSee the wiki.\n";
+  test("a landing heading quoted alongside a declared step", () => {
+    const release = "# Release\n\n## Release (owner @octocat)\n\n- See the wiki.\n";
     const md = renderLanding(landingPlan(["src/a.ts"], [{ file: "RELEASE.md", text: release }, { file: "AGENTS.md", text: null }]));
-    expect(md).toContain("owner");
+    expect(md).toContain(`owner @${ZWSP}octocat`);
     expect(mentions(md)).toEqual([]);
   });
 

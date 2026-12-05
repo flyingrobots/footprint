@@ -102,10 +102,10 @@ describe("the skill's commands", () => {
       const out = join(s.dir, "footprint-4242.md");
       // An empty range keeps the run short; its report opens by naming the range it read.
       const report = readFileSync(out, "utf8");
-      expect(report.trimStart()).toStartWith("# Footprint\n\n## 🦶 Treads lightly\n\n");
+      expect(report).toStartWith("# Footprint\n\n## 🦶 Treads lightly\n\n");
       expect(report).toContain("No changes in `HEAD..HEAD`.");
       const folds = [...report.matchAll(/^<details>\n[\s\S]*?^<\/details>$/gm)];
-      expect(folds.some((fold) => /^### After merge$/m.test(fold[0]))).toBe(true);
+      expect(folds.some((fold) => /^### After merge$/m.test(fold[0]))).toBe(false);
       const gh = s.ghState();
       expect(gh.comments).toHaveLength(1);
       expect(gh.comments[0]!.body.split("\n")[0]).toBe(MARKER);

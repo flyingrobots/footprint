@@ -102,16 +102,17 @@ function assemble(report: string, rows: readonly string[], dropped: number): str
  * to whatever earlier runs dropped. Throws when not even the new row fits beside the report.
  */
 export function buildComment(report: string, changelog: Changelog, row: string, limit: number = REPORT_LIMIT): Built {
+  const content = report.replace(/^(?:[ \t]*\r?\n)+/, "");
   const all = [...changelog.rows, row];
   for (let keep = all.length; keep >= 1; keep--) {
     const rows = all.slice(all.length - keep);
     const dropped = changelog.dropped + (all.length - keep);
     // The whole body, once: text footprint did not write reaches it by many paths, and a backtick
     // in any of them can free a handle (flyingrobots/footprint#78).
-    const body = noMentions(assemble(report, rows, dropped));
+    const body = noMentions(assemble(content, rows, dropped));
     if (body.length <= limit) return { body, rows, dropped };
   }
-  throw new Error(`the comment is too long: a ${report.length}-character report leaves no room for one Changelog row under ${limit} characters`);
+  throw new Error(`the comment is too long: a ${content.length}-character report leaves no room for one Changelog row under ${limit} characters`);
 }
 
 export interface PullComment {

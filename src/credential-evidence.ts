@@ -100,6 +100,7 @@ export async function measureCredentialEvidence(
 
 export function renderCredentialEvidence(evidence: CredentialEvidence, budget = CREDENTIAL_BUDGET): string {
   const { findings, scannedLines, binaryFiles, unavailable } = evidence;
+  if (findings.length === 0 && unavailable.length === 0 && binaryFiles === 0) return "";
   const scope = scannedLines === 0
     ? "No added text lines were measured."
     : findings.length === 0

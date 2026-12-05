@@ -729,3 +729,12 @@ test("reusing a saved report replaces a prior movement notice", () => {
   expect(second).not.toContain(NEXT_HEAD);
   expect(showObservedHead(second, evaluation, HEAD)).toBe(report);
 });
+
+
+test("a saved report starts immediately after the Footprint marker", async () => {
+  const w = world();
+  w.writeReport("\n \r\n\n# Footprint\n\nSaved report.\n");
+  const run = await comment(w, [...run1, "--report", w.report]);
+  expect(run.status).toBe(0);
+  expect(w.state().comments[0]?.body).toStartWith(MARKER + "\n# Footprint\n");
+});

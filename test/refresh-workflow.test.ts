@@ -62,7 +62,7 @@ test("managed evaluation cleans its preamble and retains identity in the stored 
     writeFileSync(rawReport, "\n".repeat(8) + opening + "\n");
     writeFileSync(state, JSON.stringify({ login: "github-actions[bot]", pr: 7, head, base: head, comments: [], calls: [] }));
 
-    // The renderer supplies eight blank separators. The actual workflow decides what reaches the artifact.
+    // A legacy renderer can supply blank separators. The workflow normalizes the saved artifact.
     const bun = join(tools, "bun");
     writeFileSync(bun, '#!/bin/sh\nexec cat "$EVALUATE_RENDERED_FIXTURE"\n');
     chmodSync(bun, 0o755);

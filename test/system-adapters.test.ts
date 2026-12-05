@@ -90,8 +90,8 @@ describe("the logic reads the host only through the ports", () => {
   test("the Changelog timestamp is the clock's reading, to the second in UTC", () => {
     expect(timestamp(fixedClock(Date.UTC(2026, 0, 2, 3, 4, 5, 678)))).toBe("2026-01-02T03:04:05Z");
   });
-  test("landing documents come from the files port; a missing or unreadable one reads as absent", async () => {
+  test("landing documents come from the files port; an unreadable file is identified", async () => {
     const docs = await readLandingDocs(memoryFiles({ "/r/RELEASE.md": "# Releasing\n\n## After merge\n\n- Tag it.\n", "/r/AGENTS.md": null }), "/r");
-    expect(docs).toEqual([{ file: "RELEASE.md", text: "# Releasing\n\n## After merge\n\n- Tag it.\n" }, { file: "AGENTS.md", text: null }]);
+    expect(docs).toEqual([{ file: "RELEASE.md", text: "# Releasing\n\n## After merge\n\n- Tag it.\n" }, { file: "AGENTS.md", text: null, unreadable: true }]);
   });
 });

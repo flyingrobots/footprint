@@ -151,6 +151,7 @@ const COMPOSITION_SEPARATORS = 4;
 function renderTargetContainment(result: TargetContainment | undefined): string {
   if (result === undefined || result.status === "no_changes") return "";
   const { status, matchedPaths, unavailablePaths, introducingPullRequests } = result.addedLines;
+  if (status === "missing" && matchedPaths.length === 0 && unavailablePaths.length === 0 && introducingPullRequests.length === 0) return "";
   const lines = [`Target ${codeSpan(result.targetRef)}${result.targetCommit === null ? " could not be resolved." : ` at ${codeSpan(result.targetCommit)}.`}`];
   if (status === "no_additions") lines.push("No added lines to compare.");
   if (status === "missing") lines.push("Some added lines were missing or out of order on the target.");
@@ -359,7 +360,7 @@ export function compositionSections(
   const otherEvidence = also.length === 0 ? ""
     : details("See what supports the other statuses", also.map(({ heading, explanation }) => `**${heading}**\n\n${explanation}`).join("\n\n"));
   const notes = [warning, flags === "" ? "" : details("See the composition observations", flags),
-    renderTargetContainment(containment), "The sections below show the evidence for this range."];
+    renderTargetContainment(containment)];
   const targetLimit = containment?.addedLines.status === "unavailable"
     ? `Added-line comparison was unavailable for ${containment.addedLines.unavailablePaths.length} changed paths.`
     : containment?.addedLines.status === "no_additions" && containment.status !== "no_changes"
@@ -613,14 +614,16 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
     ? `> [!NOTE]\n> ${evidenceText(before.unguarded_because)}`
     : "";
   const visible = before.items.slice(0, limit);
-  const warnings: string[] = [];
+  const warnings = (l.unreadableDocuments ?? []).map((file) =>
+    `> [!WARNING]\n> Could not read ${noMentions(codeSpan(file))} for after-merge instructions.`);
   const rows: string[] = [];
-  const versionPaths = before.guards.filter(({ kind }) => kind === "version")
-    .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
-  const versionPath = versionPaths[0];
-  if (versionPath !== undefined) {
-    const rest = versionPaths.length - 1;
-    rows.push(`- Version file matched: ${versionPath}${rest === 0 ? "" : ` and ${rest} more`}.`);
+  for (const [kind, label] of [["version", "Version file"], ["flag", "Feature flag path"]] as const) {
+    const matches = before.guards.filter((guard) => guard.kind === kind)
+      .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
+    const first = matches[0];
+    if (first === undefined) continue;
+    const rest = matches.length - 1;
+    rows.push(`- ${label} matched: ${first}${rest === 0 ? "" : ` and ${rest} more`}.`);
   }
   for (const item of visible) {
     const text = `**${BEFORE_MERGE_LABEL[item.kind]}** ${evidenceText(item.says)}`;
@@ -634,7 +637,6 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   if (itemsLeft > 0) {
     rows.push(`- <sub>${itemsLeft} more before-merge item${itemsLeft === 1 ? "" : "s"} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the landing result line carries every one.</sub>`);
   }
-  if (!before.unguarded && before.items.length === 0) rows.push(`- ${evidenceText(before.unguarded_because)}`);
   const steps = after.steps.slice(0, limit).map((step) =>
     `- [ ] ${evidenceText(step.step)} <sub>— ${codeSpan(step.file)} › ${evidenceText(step.heading)}</sub>`);
   const left = after.steps.slice(limit);
@@ -644,13 +646,14 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   }
   const body = [
     rows.length === 0 ? "" : `### Before merge\n\n${rows.join("\n")}`,
-    `### After merge\n\n${evidenceText(after.statement)}`,
+    after.steps.length > 0 ? `### After merge\n\n${evidenceText(after.statement)}` : "",
     steps.join("\n"),
   ].filter((part) => part !== "").join("\n\n");
+  if (body === "" && note === "" && warnings.length === 0) return { text: "", sizes: { rows: 0 } };
   return {
-    text: section("Landing", "The landing plan combines changed-path observations and the repository's declared steps.",
-      note, ...warnings, details("See before-merge observations and after-merge steps", body),
-      "Footprint reads after-merge steps from \`RELEASE.md\` and \`AGENTS.md\` and checks guards using documented path patterns."),
+    text: section("Landing", "Changed paths can carry landing observations or declared steps.",
+      note, ...warnings, body === "" ? "" : details("See landing observations", body),
+      "Footprint checks documented path patterns and reads declared steps from repository files."),
     sizes: { rows: body.length + warnings.reduce((sum, warning) => sum + warning.length, 0) },
   };
 }
@@ -836,8 +839,8 @@ function blastSections(
       ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined, contributions)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
-    const attribution = impact !== undefined && body.includes(`| ${IMPACT_COLUMNS.changesBehaviourWhen} |`)
-      ? caption("Listing", "Behaviour, benefits and downsides in the call-site tables.",
+    const attribution = impact !== undefined && IMPACT_FIELDS.slice(2).some((field) => body.includes(`| ${IMPACT_COLUMNS[field]} |`))
+      ? caption("Listing", "Behaviour readings in the call-site tables.",
         "Readings supplied by the posting agent through `--impact`.")
       : "";
     const summary =
@@ -938,6 +941,12 @@ function heavySymbols(rows: readonly SystemRow[], above: number): HeavySymbol[] 
     .sort((a, b) => b.total - a.total || a.symbol.localeCompare(b.symbol));
 }
 
+function displayedImpactFields(impact: ImpactIndex | undefined) {
+  if (impact === undefined) return [];
+  return IMPACT_FIELDS.filter((field) => field === "impact" || field === "dataFlow" ||
+    impact.entries.some((entry) => entry[field] !== undefined));
+}
+
 /**
  * The symbols too widely matched to list: one row each, with the count per system. A name such as
  * `type` is a whole-word match in nearly every file, so its sites are not evidence of reach; the
@@ -945,6 +954,7 @@ function heavySymbols(rows: readonly SystemRow[], above: number): HeavySymbol[] 
  */
 function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number, impact: ImpactIndex | undefined): string {
   const shown = heavy.slice(0, Math.max(0, limit));
+  const fields = displayedImpactFields(impact);
   const rows = shown.map((h) => {
     const systems = [...h.bySystem.entries()].sort(([a], [b]) => a.localeCompare(b));
     const per = systems.map(([sys, n]) => `${pipes(codeSpan(sys))} ${n}`).join(", ");
@@ -952,7 +962,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
     const row = `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |`;
     if (impact === undefined) return row;
     const assessments = systems.map(([system]) => ({ label: pipes(codeSpan(system)), assessment: impact.forSystem(h.symbol, system) }));
-    const assessed = IMPACT_FIELDS.map((field) =>
+    const assessed = fields.map((field) =>
       assessments.map(({ label, assessment }) => `${label}: ${cellText(assessment?.[field] ?? NOT_ASSESSED)}`).join("<br>"));
     return `${row} ${assessed.join(" | ")} |`;
   });
@@ -960,7 +970,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
     `**Symbols with more than ${above} call sites** — counted by system instead of listed, because a name that common matches whole-word almost anywhere. The result line carries every site.`,
   ];
   const columns = ["Symbol", "Call sites", "By system", "Not `None needed`"];
-  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
+  columns.push(...fields.map((field) => IMPACT_COLUMNS[field]));
   const head = `| ${columns.join(" | ")} |\n| ${columns.map((_, index) => index === 1 || index === 3 ? "---:" : "---").join(" | ")} |`;
   if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system.", IDENTIFIER_SOURCE));
   const left = heavy.length - shown.length;
@@ -995,8 +1005,6 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
   const columns = ["Symbol", "Call site", "Mitigation"];
   if (owners !== undefined) columns.push("Declared owners");
   if (contributions !== undefined) columns.push("File author", "Last line contributor");
-  if (impact !== undefined) columns.push(...IMPACT_FIELDS.map((field) => IMPACT_COLUMNS[field]));
-  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const candidates: SystemRow[] = [];
   const elided = new Map<string, number>();
   let symbol: string | null = null;
@@ -1016,10 +1024,13 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
     else elided.set(row.symbol, (elided.get(row.symbol) ?? 0) + 1);
   }
   const kept = keepFirst(candidates, limit, (r) => (r.site.mitigation === NONE_NEEDED ? 1 : 0));
+  const fields = displayedImpactFields(impact);
+  columns.push(...fields.map((field) => IMPACT_COLUMNS[field]));
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
   const assessed = (row: SystemRow): string => {
     if (impact === undefined) return "";
     const a = impact.forRow(row.symbol, row.site.system, row.site.file);
-    return ` ${IMPACT_FIELDS.map((field) => cellText(a?.[field] ?? NOT_ASSESSED)).join(" | ")} |`;
+    return ` ${fields.map((field) => cellText(a?.[field] ?? NOT_ASSESSED)).join(" | ")} |`;
   };
   const body = kept.map((row) => {
     const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
@@ -1153,15 +1164,20 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     timelineBudget, "the intersecting work timeline", true,
   );
   const timelineSize = timelineText === "" ? 0 : timelineText.length + 2;
-  const supplements = [merged, linked, issueMentions, contacts, newUses].filter((part) => part !== undefined).length;
+  const showMerged = merged !== undefined && (merged.status !== "complete" || merged.pullRequests.length > 0);
+  const showLinked = linked !== undefined && (linked.status !== "available" || linked.issues.length > 0);
+  const showMentions = issueMentions !== undefined && (issueMentions.status !== "available" ||
+    issueMentions.terms.some(({ status, issues }) => status !== "available" || issues.length > 0));
+  const supplements = [showMerged ? merged : undefined, showLinked ? linked : undefined,
+    showMentions ? issueMentions : undefined, contacts, newUses].filter((part) => part !== undefined).length;
   const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
-  const issueText = issueMentions === undefined ? "" : clamp(
+  const issueText = !showMentions ? "" : clamp(
     shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
     supplementBudget, "open issue mentions", true,
   );
   const linkedBudget = supplementBudget;
-  const linkedText = linked === undefined ? "" : clamp(
+  const linkedText = !showLinked ? "" : clamp(
     shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
   );
@@ -1170,7 +1186,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     supplementBudget, "pull request roles", true,
   );
   const mergedBudget = supplementBudget;
-  const mergedText = merged === undefined ? "" : clamp(
+  const mergedText = !showMerged ? "" : clamp(
     shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
     mergedBudget,
     "merged pull requests on the target",
@@ -1409,7 +1425,7 @@ function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: numb
   if (omitted > 0) rows.push(`- ${omitted} more merged pull request${omitted === 1 ? " is" : "s are"} in the result line.`);
   if (merged.reason !== undefined) {
     rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
-  } else if (rows.length === 0) rows.push("No merged pull request on the target touched a changed path in this range.");
+  }
   const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
   const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
   return {
@@ -1484,7 +1500,6 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   if (stack.cycleAt !== null) lines.push(`The listed base branches form a cycle at #${stack.cycleAt}.`);
   if (stack.base !== null) {
     const branch = codeSpan(stack.base.branch);
-    if (stack.base.match === "none") lines.push(`${branch} has no open pull request in the listing.`);
     if (stack.base.match === "ambiguous") lines.push(`Several listed pull requests use ${branch} as their head.`);
     if (stack.base.match === "unconfirmed") lines.push(`The incomplete listing does not confirm a pull request for ${branch}.`);
   } else if (stack.cycleAt === null) {

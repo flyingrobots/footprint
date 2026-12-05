@@ -195,7 +195,12 @@ export async function measurePersistedFormats(
 }
 
 export function renderPersistedFormats(report: PersistedFormats | undefined): string {
-  if (report === undefined) return "";
+  if (report === undefined || (report.hunks.length === 0 && report.limitations.length === 0)) return "";
+  if (report.hunks.length === 0) return [
+    "**Schema and migration evidence was incomplete.**",
+    ...report.limitations.slice(0, 3).map(({ reason }) => cellText(reason)),
+    ...(report.limitations.length > 3 ? ["The result record carries the remaining limitations."] : []),
+  ].join("\n\n");
   const lines = [
     "<details>",
     "<summary>See schema and migration paths and decoder name matches.</summary>",

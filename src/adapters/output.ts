@@ -4,7 +4,7 @@
 // serves --human from the Markdown each result carries. It also defines the tool (its commands,
 // effects and the schemas it emits) and runs it, so the command handlers never see parley's Run.
 import { COCHANGE_LIMITS, type CoChanges } from "../cochanges.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { canonical, defineTool, main, sha256, type MainOptions, type Run } from "@flyingrobots/parley-emit";
@@ -821,6 +821,21 @@ export interface CliHooks {
   readonly prepareCredentials: (args: readonly string[], cwd: string, detector: CredentialDetector) => Promise<void>;
 }
 
+/** Keep synchronous sink failures and short writes observable to the Parley writer. */
+function writeReportStdout(line: string): void {
+  const bytes = Buffer.from(line, "utf8");
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let offset = 0;
+  while (offset < bytes.length) {
+    try {
+      offset += writeSync(1, bytes, offset, bytes.length - offset);
+    } catch (error) {
+      if (error === null || typeof error !== "object" || !("code" in error) || error.code !== "EAGAIN") throw error;
+      Atomics.wait(pause, 0, 0, 1);
+    }
+  }
+}
+
 /**
  * Run footprint's tool over `argv` with these handlers, and return the exit status. `footprint` is
  * the default command: `footprint <range>` names none, so it is named here unless the first
@@ -917,6 +932,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     containsCapturedCredential: boundary.containsCapturedCredential,
     redactTestEvidence: (range, evidence) => boundary.distinctRedactor(JSON.stringify([range, evidence])),
   });
+  // Parley emits a newline for each empty human result before the final composite report.
+  const humanReport = named === "footprint" && (own.includes("--human") || own.includes("--humanize"));
+  const stdout = humanReport ? (hooks.stdout ?? { write: writeReportStdout }) : undefined;
+  let openingPrinted = false;
   return main(tool, ["footprint", ...(named === "footprint" ? ["footprint", ...argv] : argv)], async (run, args) => {
     const ctx = context(run);
     if (preparationFailed) {
@@ -930,6 +949,11 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
     }
   }, {
     ...hooks,
+    ...(stdout === undefined ? {} : { stdout: { write(line: string) {
+      if (!openingPrinted && line === "\n") return;
+      openingPrinted = true;
+      stdout.write(line);
+    } } }),
     resolved: async (args, command) => boundary.project(await hooks.resolved(args, command)).value as Record<string, unknown>,
     ...(secretNames.length === 0 ? {} : { env: { ...env, ...invocationSecrets } }),
   });

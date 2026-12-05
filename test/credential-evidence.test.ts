@@ -143,3 +143,8 @@ test("CI labels remain distinct after all captured values mask the final report"
   expect(label === secret).toBe(false);
   expect(boundary.redactText(label) === label).toBe(true);
 });
+
+
+test("a fully measured clean credential scan has no Markdown section", () => {
+  expect(renderCredentialEvidence({ base: null, head: null, findings: [], scannedLines: 10, binaryFiles: 0, unavailable: [] })).toBe("");
+});
