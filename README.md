@@ -106,7 +106,7 @@ footprint is that report, and never the arrest. It has no severity, no score, no
 
 ## Status
 
-**v0.8.1** is the current release version. A pushed tag creates the GitHub release, and the owner approves the staged `@flyingrobots/footprint` package on npm. [Release workflow](docs/workflows/release/README.md) · [Changelog](CHANGELOG.md)
+**v0.8.2** is the current release version. A pushed tag creates the GitHub release, and the owner approves the staged `@flyingrobots/footprint` package on npm. [Release workflow](docs/workflows/release/README.md) · [Changelog](CHANGELOG.md)
 
 ## Docs
 

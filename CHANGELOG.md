@@ -5,6 +5,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+## [0.8.2] — 2026-12-05
+
+### Changed
+
+- Omit optional human-report sections when completed checks have no findings. Keep incomplete evidence and its reasons visible.
+- Remove blank padding before the report title and hide optional call-site columns that have no supplied readings.
+
 ## [0.8.1] — 2026-12-04
 
 ### Fixed
