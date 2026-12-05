@@ -59,6 +59,15 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
     expect(unassessed?.endsWith("| not assessed | not assessed | not assessed |")).toBe(true);
   });
 
+  test("a lone optional behaviour column retains its source attribution", () => {
+    const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([{
+      symbol: "alpha", system: "src", impact: "i", dataFlow: "d", forGood: "clearer diagnostics",
+    }]));
+    expect(md).toContain("| For good |");
+    expect(md).not.toContain("| Changes behaviour when |");
+    expect(md).toContain("Readings supplied by the posting agent through `--impact`.");
+  });
+
   test("behaviour readings keep table separators escaped across punctuation combinations", () => {
     const parts = ["|", "\\|", "\\\\|", "|\\", "\n|\r", "|\r\n|", "@reviewer | *marker*"];
     const suffixes = parts.flatMap((first) => parts.map((second) => first + second));

@@ -75,7 +75,9 @@ function contractPath(path: string): boolean {
     (directories.includes("schemas") && file.endsWith(".json"));
 }
 
-export type Landing = WireFields<Pick<LandingWire, "before_merge" | "after_merge">>;
+export type Landing = WireFields<Pick<LandingWire, "before_merge" | "after_merge">> & {
+  readonly unreadableDocuments?: readonly string[];
+};
 export type BeforeMerge = Landing["before_merge"];
 export type BeforeMergeItem = BeforeMerge["items"][number];
 export type BeforeMergeKind = BeforeMergeItem["kind"];
@@ -85,8 +87,9 @@ export type DocumentRead = AfterMerge["read"][number];
 
 export interface LandingDoc {
   readonly file: string;
-  /** `null` when the document is not there, which is reported rather than skipped. */
+  /** `null` when no text was read. */
   readonly text: string | null;
+  readonly unreadable?: true;
 }
 
 /**
@@ -171,11 +174,12 @@ export function landingHeadings(text: string): string[] {
   return headings;
 }
 
-/** Read the landing documents from a directory. A document that is not there, or cannot be read, reads as absent. */
+/** Read the landing documents from a directory. Distinguish absent documents from read failures. */
 export async function readLandingDocs(files: FilesPort, dir: string): Promise<LandingDoc[]> {
   return Promise.all(LANDING_DOCUMENTS.map(async (file) => {
     const text = await files.readText(join(dir, file));
-    return { file, text: typeof text === "string" ? text : null };
+    if (typeof text === "string") return { file, text };
+    return text.code === "file.missing" ? { file, text: null } : { file, text: null, unreadable: true as const };
   }));
 }
 
@@ -250,12 +254,12 @@ function beforeMerge(paths: readonly string[]): BeforeMerge {
   return { items, guards, unguarded, unguarded_because };
 }
 
-function fallback(read: readonly DocumentRead[]): string {
+function fallback(read: readonly DocumentRead[], unreadable: readonly string[]): string {
   if (read.length === 0) {
     return "No landing steps are declared: footprint read no document, so it states none rather than inventing them.";
   }
   const parts = read.map((d) =>
-    !d.present
+    unreadable.includes(d.file) ? `\`${d.file}\` could not be read` : !d.present
       ? `\`${d.file}\` is absent`
       : d.headings.length > 0
         ? `\`${d.file}\` has a landing section (${d.headings.join(", ")}) with no steps listed under it`
@@ -279,6 +283,7 @@ export function landingPlan(paths: readonly string[], docs: readonly LandingDoc[
     present: d.text !== null,
     headings: d.text === null ? [] : landingHeadings(d.text),
   }));
+  const unreadableDocuments = docs.filter((doc) => doc.unreadable).map(({ file }) => file);
   const found = docs.flatMap((d) => (d.text === null ? [] : declaredSteps(d.file, d.text)));
   const declared = found.length > 0;
   const files = [...new Set(found.map((s) => s.file))].map((f) => `\`${f}\``);
@@ -295,10 +300,11 @@ export function landingPlan(paths: readonly string[], docs: readonly LandingDoc[
         : "Nothing to do after merge: the change touches documentation only, so no executable surface moved."
       : declared
         ? `${found.length} step${found.length === 1 ? "" : "s"} read from ${files.join(" and ")}.`
-        : fallback(read);
+        : fallback(read, unreadableDocuments);
 
   return {
     before_merge: beforeMerge(paths),
+    ...(unreadableDocuments.length === 0 ? {} : { unreadableDocuments }),
     after_merge: { read, steps: nothing_to_do ? [] : found, declared, nothing_to_do, statement },
   };
 }

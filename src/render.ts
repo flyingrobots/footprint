@@ -614,7 +614,8 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
     ? `> [!NOTE]\n> ${evidenceText(before.unguarded_because)}`
     : "";
   const visible = before.items.slice(0, limit);
-  const warnings: string[] = [];
+  const warnings = (l.unreadableDocuments ?? []).map((file) =>
+    `> [!WARNING]\n> Could not read ${noMentions(codeSpan(file))} for after-merge instructions.`);
   const rows: string[] = [];
   const versionPaths = before.guards.filter(({ kind }) => kind === "version")
     .map(({ path }) => noMentions(codeSpan(path))).sort((a, b) => a.length - b.length);
@@ -647,7 +648,7 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
   }
   const body = [
     rows.length === 0 ? "" : `### Before merge\n\n${rows.join("\n")}`,
-    after.declared ? `### After merge\n\n${evidenceText(after.statement)}` : "",
+    after.steps.length > 0 ? `### After merge\n\n${evidenceText(after.statement)}` : "",
     steps.join("\n"),
   ].filter((part) => part !== "").join("\n\n");
   if (body === "" && note === "" && warnings.length === 0) return { text: "", sizes: { rows: 0 } };
@@ -840,8 +841,8 @@ function blastSections(
       ...groups.map((g) => systemTable(g, limits.sites, new Set(heavy.map((h) => h.symbol)), impact, codeowners?.status === "available" ? codeowners.files : undefined, contributions)),
       ...unreferenced(rows.map(([, x]) => x), limits.sites),
     ].join("\n\n");
-    const attribution = impact !== undefined && body.includes(`| ${IMPACT_COLUMNS.changesBehaviourWhen} |`)
-      ? caption("Listing", "Behaviour, benefits and downsides in the call-site tables.",
+    const attribution = impact !== undefined && IMPACT_FIELDS.slice(2).some((field) => body.includes(`| ${IMPACT_COLUMNS[field]} |`))
+      ? caption("Listing", "Behaviour readings in the call-site tables.",
         "Readings supplied by the posting agent through `--impact`.")
       : "";
     const summary =

@@ -173,12 +173,19 @@ describe("before merge: the guard rule is path patterns, computed", () => {
 });
 
 describe("the two --human sections", () => {
-  test("a missing path-pattern guard is a NOTE before the folded steps", async () => {
+  test("a missing path-pattern guard is a NOTE without an empty after-merge section", async () => {
     const md = renderLanding(await fixture("no-release"));
     expect(md).toContain("## Landing");
-    expect(md).toContain("### After merge");
+    expect(md).not.toContain("### After merge");
     expect(md.split("<details>", 1)[0]).toContain("> [!NOTE]\n> 1 source file changed and no changed file is a migration");
     expect(md).not.toContain("> [!WARNING]");
+  });
+
+  test("a failed landing-file read remains visible without declared steps", async () => {
+    const docs = await readLandingDocs(memoryFiles({ "/r/RELEASE.md": null }), "/r");
+    const report = renderLanding(landingPlan(["src/app.ts"], docs));
+    expect(report).toContain("Could not read `RELEASE.md`");
+    expect(report).not.toContain("### After merge");
   });
 
   test("a migration ordering WARNING appears before the fold", async () => {
@@ -212,9 +219,8 @@ describe("the two --human sections", () => {
     expect(md).not.toContain("> [!WARNING]");
   });
 
-  test("a docs-only change renders the plain sentence and no step list", async () => {
+  test("a docs-only change omits Landing when its declared steps do not apply", async () => {
     const md = renderLanding(await fixture("docs-only"));
-    expect(md.toLowerCase()).toContain("nothing to do after merge");
-    expect(md).not.toContain("Update both changelogs.");
+    expect(md).toBe("");
   });
 });

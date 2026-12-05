@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { generatedValidators } from "../src/adapters/wire-contracts/validators.ts";
 import Ajv2020 from "ajv/dist/2020.js";
@@ -641,6 +642,18 @@ describe("the human report section shape (#124)", () => {
       expect(closing).toMatch(/[.!?]$/);
       expect(closing).not.toMatch(/^[-#|>]|^<|^```/);
     }
+  });
+
+  test("a closed stdout pipe makes the human command report a failed exit", async () => {
+    const child = spawn(process.execPath, [join(ROOT, "src/cli.ts"), "base..base", "--human", "--no-fetch"], {
+      cwd: REPO,
+      env: { ...process.env, ...ISOLATED_GIT_ENV, PATH: BIN, XDG_STATE_HOME: OUTLINE_SCRATCH },
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    child.stdout.destroy();
+    const status = await new Promise<number | null>((resolveExit, reject) =>
+      child.once("error", reject).once("close", resolveExit));
+    expect(status).toBe(4);
   });
 
   test("numbered captions follow the displayed evidence even when optional bodies disappear", async () => {
