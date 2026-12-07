@@ -456,6 +456,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
   const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus, draft } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
+    new Set(changes.flatMap((c) => c.previousPath === undefined ? [c.path] : [c.path, c.previousPath])),
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(readGit, `${targetCommit}...${headId}`);
@@ -553,6 +554,8 @@ async function crossPullRequest(
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
   departingNames: readonly string[],
+  /** Every path this change modifies, the old name of each rename included (flyingrobots/footprint#291). */
+  ownPaths: ReadonlySet<string>,
   mergeOpts: {
     readonly baseTip: string | null;
     readonly targetTip: string | null;
@@ -668,7 +671,6 @@ async function crossPullRequest(
   // A peer conflict on a path this change does not modify is target drift when the peer conflicts
   // there with this change's base alone, so those peers are merged with the base as well
   // (flyingrobots/footprint#291). They run before the merge count is read, so it includes them.
-  const ownPaths = new Set(changed);
   const measured = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]) => {
     const pair = typeof request === "number" ? pairs[request] : undefined;
     const observation = typeof request === "number" ? answers[request] : undefined;
