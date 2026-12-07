@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Fixed
+
+- Open the human report with **Conflicts** for another pull request only when the conflict is on a path this change modifies. Merged head against head, a peer that branched from an older target conflicted on paths the target changed in between, which the change never touched (flyingrobots/footprint#291). The explanation now names the peer pull request, and the intersecting-work callout names conflicted paths that lie outside this change.
+
 ## [0.8.2] — 2026-12-05
 
 ### Changed

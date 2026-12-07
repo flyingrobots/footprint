@@ -14,6 +14,7 @@ import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
 import { addedExportMentions, callSiteCounts, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./merge.ts";
+import { splitConflictPaths, type ChangeConflict } from "./merge-status.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
@@ -198,11 +199,7 @@ function layoutPathList(paths: readonly string[]): string {
 
 export interface MergeStatusEvidence {
   readonly targetMeasured: boolean;
-  readonly conflict?: {
-    readonly left: string;
-    readonly right: string;
-    readonly paths: readonly string[];
-  };
+  readonly conflict?: ChangeConflict;
 }
 
 export interface ReportBadgeEvidence {
@@ -248,7 +245,7 @@ function reportStatuses(
     explanation: `Supported detectors found ${credentialFindings} ${credentialFindings === 1 ? "match" : "matches"} on measured added lines. The values are withheld.`,
   });
   if (merge?.conflict !== undefined) {
-    const { left, right, paths } = merge.conflict;
+    const { left, right, peer, paths } = merge.conflict;
     const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
       (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
     );
@@ -257,7 +254,7 @@ function reportStatuses(
       : `Git reported ${shortest}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
     observations.push({
       heading: "🥊 Conflicts",
-      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
+      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${peer === undefined ? "" : `the head of #${peer}, `}${codeSpan(right)}. ${pathScope}`,
     });
   }
   if (tests?.passedToFailed !== undefined) {
@@ -1564,11 +1561,23 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   return details("See how the stack is ordered", notes.join("\n\n"));
 }
 
+// A conflicted path this change does not share with the peer is target drift on this change's
+// side of the head-to-head merge (flyingrobots/footprint#291). Conflicted paths are always ones the
+// peer changed, so the shared files are the change's own paths among them.
+function textConflictReason(paths: readonly string[], shared: readonly string[]): string {
+  const { inside, outside } = splitConflictPaths(paths, new Set(shared));
+  if (inside.length > 0 || outside.length === 0) return "Text merge conflicts.";
+  const shown = outside.filter((path) => path.length <= 100).slice(0, 2);
+  const remaining = outside.length - shown.length;
+  const named = [...shown.map((path) => noMentions(codeSpan(path))), ...(remaining > 0 ? [`${remaining} more path${remaining === 1 ? "" : "s"}`] : [])];
+  return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
+}
+
 function overlapCallout(o: OverlapAvailable, limit: number): string {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
-    const reason = peer.merge.result === "conflicted" ? "Text merge conflicts."
+    const reason = peer.merge.result === "conflicted" ? textConflictReason(peer.merge.paths, peer.sharedFiles)
       : peer.symbolLevel.level === "symbol-overlapping" ? "Same symbols changed; text merge unavailable."
       : "Symbol overlap undetermined.";
     peers.set(peer.number, { paths: peer.sharedFiles, reason });

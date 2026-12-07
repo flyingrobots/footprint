@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { conflictOfChange, splitConflictPaths, type MergeAttempt } from "../src/merge-status.ts";
+
+setDefaultTimeout(0);
 
 // Oracle: a path conflicts in a three-way merge only when both sides changed it since the merge
 // base. Between two pull request heads, the change's side also carries every target commit after

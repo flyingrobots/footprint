@@ -32,6 +32,7 @@ import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { conflictOfChange, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
 import { measurePersistedFormats, renderPersistedFormats } from "./persisted-formats.ts";
@@ -669,16 +670,14 @@ async function crossPullRequest(
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
   // Consider only comparisons involving the evaluated head. Edges between other PRs
   // can affect proposed waves, but do not describe this change's own merge result.
-  let conflict: MergeStatusEvidence["conflict"];
-  for (const request of [baseWork, ...overlappingWork.map(([, work]) => work)]) {
-    if (typeof request !== "number") continue;
-    const pair = pairs[request];
-    const observation = answers[request];
-    if (pair !== undefined && observation?.result === "conflicted") {
-      conflict = { left: pair.a.commit, right: pair.b.commit, paths: observation.paths };
-      break;
-    }
-  }
+  // A peer conflict counts only on the paths this change modifies (flyingrobots/footprint#291).
+  const attempts = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]): MergeAttempt[] => {
+    const pair = typeof request === "number" ? pairs[request] : undefined;
+    const observation = typeof request === "number" ? answers[request] : undefined;
+    return pair === undefined || observation === undefined ? []
+      : [{ left: pair.a, right: pair.b, result: observation, ...(peer === undefined ? {} : { peer }) }];
+  });
+  const conflict = conflictOfChange(attempts, new Set(changed));
   const mergeStatus: MergeStatusEvidence = {
     targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
     ...(conflict === undefined ? {} : { conflict }),
