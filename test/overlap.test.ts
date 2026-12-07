@@ -99,6 +99,28 @@ describe("overlap with this change", () => {
     expect(opening).toContain("The pull-request list reached its limit of 1");
   });
 
+  test("waves holding only this change's own pull request render no waves fold (flyingrobots/footprint#295)", () => {
+    const overlap = computeOverlap(["src/audit.ts"], [pr(294, ["src/audit.ts"])], { self: 294 });
+    expect(overlap.waves).toEqual([{ wave: 1, pullRequests: [294] }]);
+    const report = renderOverlap(overlap);
+    expect(report).not.toContain("Overlap among other PRs");
+    expect(report).not.toMatch(/<summary>See [^\n]* \(\d+ waves?\)\.<\/summary>/);
+    expect(report).not.toContain("**Wave 1** — #294");
+  });
+
+  test("a wave holding another pull request beside this change keeps the waves fold", () => {
+    const overlap = computeOverlap(["src/audit.ts"], [pr(294, ["src/audit.ts"]), pr(7, ["docs/README.md"])], { self: 294 });
+    expect(overlap.waves).toEqual([{ wave: 1, pullRequests: [7, 294] }]);
+    const report = renderOverlap(overlap);
+    expect(report).toMatch(/<summary>See [^\n]* \(1 wave\)\.<\/summary>/);
+    expect(report).toContain("**Wave 1** — #7, #294");
+  });
+
+  test("a wave listing without a known subject keeps the waves fold", () => {
+    const report = renderOverlap(computeOverlap(["src/audit.ts"], [pr(7, ["docs/README.md"])]));
+    expect(report).toContain("**Wave 1** — #7");
+  });
+
   test("a list at the limit says it is truncated", () => {
     const prs = Array.from({ length: 3 }, (_, i) => pr(i + 1, [`src/${i}.ts`]));
     const o = computeOverlap(["src/0.ts"], prs, { limit: 3 });
