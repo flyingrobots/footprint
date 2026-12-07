@@ -205,6 +205,16 @@ test("file-overlap waves explain where stack prerequisites take precedence", () 
   expect(report).toContain("Follow the stack prerequisites before applying the file-overlap waves.");
 });
 
+test("stack prerequisites without a waves fold do not point at file-overlap waves (flyingrobots/footprint#295)", () => {
+  const overlap = computeOverlap(["x.ts"], [{ ...listed(7, "child", "parent"), files: ["x.ts"] }, { ...listed(9, "parent", "main"), files: null }], { self: 7 });
+  expect(overlap.waves).toEqual([{ wave: 1, pullRequests: [7] }]);
+  expect(overlap.stack?.below).toEqual([9]);
+  const report = renderOverlap(overlap);
+  expect(report).toContain("⏳ Waits on #9");
+  expect(report).not.toContain("file-overlap waves");
+  expect(report).toContain("Follow the stack prerequisites.");
+});
+
 test("an unnamed same-repository head leaves a known branch candidate unconfirmed", async () => {
   const { headBranch: _unknown, ...other } = listed(8, "unnamed", "release");
   const rows = [listed(7, "shared", "main"), other, listed(9, "next", "shared")];
