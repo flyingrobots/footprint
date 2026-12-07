@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 ### Fixed
 
 - Stop opening the human report with **Conflicts** for target drift. Merged head against head, a peer that branched from an older target conflicted on paths the target changed in between, which the change never touched. A peer conflict now counts unless every conflicted path is one this change does not modify and on which the peer also conflicts with the change's base alone (flyingrobots/footprint#291). The explanation names the peer pull request, and the intersecting-work callout names a peer's drift-only conflict paths.
+- Stop offering a waves fold in the human report's Intersecting work section when every wave holds only the pull request under review. The fold read "See Overlap among other PRs (1 wave)" and listed only "Wave 1 — #N", naming the subject itself. It still renders whenever a wave holds another pull request, and the `footprint.overlap` record's `waves` field is unchanged. Without the fold, the stack note reads "Follow the stack prerequisites." rather than pointing at file-overlap waves (flyingrobots/footprint#295).
 
 ## [0.8.2] — 2026-12-05
 
