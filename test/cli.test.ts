@@ -1835,6 +1835,140 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toMatch(/^📚 Docs only · 🐣 Draft$/m);
     });
 
+    // flyingrobots/footprint#291: a peer that branched from an older main conflicts with this
+    // change's head on a path main changed in between. The change never modified that path.
+    async function driftHistory() {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, "conflict-drift-"));
+      const changelog = "# Changelog\n\n## Unreleased\n";
+      const shared = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
+      const { main: oldMain, heads } = await importHistory(dir, { "CHANGELOG.md": changelog, "shared.md": shared }, {
+        peer: { files: { "CHANGELOG.md": changelog + "- peer entry\n", "shared.md": shared.replace("one\n", "one peer\n") }, message: "peer work" },
+        drift: { ref: "main", files: { "CHANGELOG.md": changelog + "- main entry\n" }, message: "main records an entry" },
+        subject: { from: "drift", files: { "shared.md": shared.replace("nine\n", "nine subject\n") }, message: "subject work" },
+        "subject-changelog": { from: "drift", files: { "CHANGELOG.md": changelog + "- subject entry\n- main entry\n" }, message: "subject records an entry" },
+        "subject-both": { from: "drift", files: { "shared.md": shared.replace("one\n", "one subject\n") }, message: "subject edits the peer's line" },
+      });
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "conflict-drift-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      function ghState(subject: "subject" | "subject-changelog" | "subject-both", subjectFiles: readonly string[]): string {
+        const state = join(tools, `${subject}.json`);
+        writeFileSync(state, JSON.stringify({
+          login: "fixture", head: heads[subject], pr: 8, comments: [], calls: [],
+          pulls: [
+            { number: 7, title: "peer", isDraft: false, headRefOid: heads.peer, headRefName: "peer", baseRefName: "main", baseRefOid: oldMain, isCrossRepository: false },
+            { number: 8, title: subject, isDraft: false, headRefOid: heads[subject], headRefName: subject, baseRefName: "main", baseRefOid: heads.drift, isCrossRepository: false },
+          ],
+          files: { 7: ["CHANGELOG.md", "shared.md"], 8: subjectFiles },
+          repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+        }));
+        return state;
+      }
+      return { dir, tools, heads, ghState };
+    }
+    let drift: ReturnType<typeof driftHistory> | undefined;
+
+    test("does not open with conflicts when a peer conflicts only on a path the target changed", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      expect(stdout.split("## Intersecting work")[0]).not.toContain("🥊 Conflicts");
+    });
+
+    test("names the conflicted path outside the change in the intersecting pull request callout", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      // Oracle: git merge-tree of the subject and peer heads conflicts in CHANGELOG.md only.
+      expect(stdout).toContain("> - #7 · `shared.md` · Text merge conflicts only outside this change: `CHANGELOG.md`.");
+    });
+
+    test("opens with conflicts naming the peer when it conflicts on a path the change modifies", async () => {
+      const { dir, tools, heads, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject-changelog", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject-changelog", ["CHANGELOG.md"]),
+      });
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\`. Git reported \`CHANGELOG.md\`.\n`);
+    });
+
+    test("names the conflicted paths it left out as drift and why", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject-both", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject-both", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      // Oracle: subject vs peer conflicts in CHANGELOG.md and shared.md; peer vs main conflicts in CHANGELOG.md only.
+      expect(stdout.split("## Intersecting work")[0]).toContain("Git reported `shared.md`. Git also reported `CHANGELOG.md`, on which #7 conflicts with the base without this change.\n");
+    });
+
+    // Review of flyingrobots/footprint#292: a peer's rename moves the conflict to a path this
+    // change never names, and a peer branched from a newer main carries the drift itself.
+    async function peerScenario(name: string, branches: (lines: (from: number, to: number) => string) => Parameters<typeof importHistory>[2], files: { readonly peer: readonly string[]; readonly subject: readonly string[] }, peerBase: string) {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, `peer-${name}-`));
+      const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}\n`).join("");
+      const { main: oldMain, heads } = await importHistory(dir, { "a.txt": lines(1, 40), "q.txt": lines(100, 140) }, branches(lines), { checkout: "subject" });
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, `peer-${name}-gh-`));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head: heads.subject, pr: 8, comments: [], calls: [],
+        pulls: [
+          { number: 7, title: "peer", isDraft: false, headRefOid: heads.peer, headRefName: "peer", baseRefName: "main", baseRefOid: heads[peerBase] ?? oldMain, isCrossRepository: false },
+          { number: 8, title: "subject", isDraft: false, headRefOid: heads.subject, headRefName: "subject", baseRefName: "main", baseRefOid: oldMain, isCrossRepository: false },
+        ],
+        files: { 7: files.peer, 8: files.subject },
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      }));
+      return cli(["main...subject", "--human", "--no-fetch"], dir, { PATH: tools, FAKE_GH_STATE: state });
+    }
+
+    test("opens with conflicts when a peer renamed the path this change edits", async () => {
+      // Oracle: git merge-tree of subject and peer conflicts at c.txt, the peer's name for a.txt;
+      // the peer alone merges cleanly with main.
+      const { status, stdout } = await peerScenario("rename", (lines) => ({
+        peer: { files: { "a.txt": null, "c.txt": lines(1, 40).replace("\n5\n", "\nfive-p\n"), "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+        subject: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-s\n"), "q.txt": lines(100, 140) + "s\n" } },
+      }), { peer: ["c.txt", "q.txt"], subject: ["a.txt", "q.txt"] }, "old");
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain("the head of #7");
+    });
+
+    test("counts a peer conflict on the old name of a path this change renamed", async () => {
+      // Oracle: main rewrites a.txt; the subject, from that main, renames it to b.txt. Merged with
+      // the peer's edit of a.txt, git cannot pair the rename and reports a modify/delete conflict
+      // on a.txt, which the peer also conflicts on with main alone. The subject deleted a.txt.
+      const rewritten = Array.from({ length: 40 }, (_, i) => `rewritten ${i + 1}\n`).join("");
+      const { status, stdout } = await peerScenario("subject-rename", (lines) => ({
+        drift: { ref: "main", files: { "a.txt": rewritten } },
+        subject: { from: "drift", files: { "a.txt": null, "b.txt": rewritten, "q.txt": lines(100, 140) + "s\n" } },
+        peer: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-p\n"), "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+      }), { peer: ["a.txt", "q.txt"], subject: ["b.txt", "q.txt"] }, "old");
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout).not.toContain("only outside this change");
+    });
+
+    test("does not call a conflict on this change's own path outside the change", async () => {
+      const { status, stdout } = await peerScenario("newer", (lines) => ({
+        subject: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-s\n"), "q.txt": lines(100, 140) + "s\n" } },
+        drift: { ref: "main", files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-main\n") } },
+        peer: { from: "drift", files: { "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+      }), { peer: ["q.txt"], subject: ["a.txt", "q.txt"] }, "drift");
+      expect(status).toBe(0);
+      expect(stdout).toContain("> - #7 · `q.txt` · Text merge conflicts.");
+      expect(stdout).not.toContain("only outside this change");
+    });
+
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
       const { dir, comparisonBase, partial, head } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);

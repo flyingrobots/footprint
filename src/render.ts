@@ -14,6 +14,7 @@ import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
 import { addedExportMentions, callSiteCounts, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./merge.ts";
+import type { ChangeConflict } from "./merge-status.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
@@ -198,11 +199,9 @@ function layoutPathList(paths: readonly string[]): string {
 
 export interface MergeStatusEvidence {
   readonly targetMeasured: boolean;
-  readonly conflict?: {
-    readonly left: string;
-    readonly right: string;
-    readonly paths: readonly string[];
-  };
+  readonly conflict?: ChangeConflict;
+  /** Peers whose conflict with this change's head lies wholly in target drift, with those paths. */
+  readonly driftOnly?: ReadonlyMap<number, readonly string[]>;
 }
 
 export interface ReportBadgeEvidence {
@@ -248,16 +247,20 @@ function reportStatuses(
     explanation: `Supported detectors found ${credentialFindings} ${credentialFindings === 1 ? "match" : "matches"} on measured added lines. The values are withheld.`,
   });
   if (merge?.conflict !== undefined) {
-    const { left, right, paths } = merge.conflict;
+    const { left, right, peer, paths, drift } = merge.conflict;
     const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
       (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
     );
     const remaining = paths.length - 1;
-    const pathScope = shortest === undefined ? "Git reported no individual path."
-      : `Git reported ${shortest}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
+    const more = remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`;
+    const shownDrift = (drift ?? []).filter((path) => path.length <= 100).slice(0, 2).map((path) => noMentions(codeSpan(path)));
+    const moreDrift = (drift?.length ?? 0) - shownDrift.length;
+    const driftScope = peer === undefined || drift === undefined || drift.length === 0 ? ""
+      : ` Git also reported ${[...shownDrift, ...(moreDrift > 0 ? [`${moreDrift} more path${moreDrift === 1 ? "" : "s"}`] : [])].join(", ")}, on which #${peer} conflicts with the base without this change.`;
+    const pathScope = (shortest === undefined ? "Git reported no individual path." : `Git reported ${shortest}${more}.`) + driftScope;
     observations.push({
       heading: "🥊 Conflicts",
-      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${codeSpan(right)}. ${pathScope}`,
+      explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${peer === undefined ? "" : `the head of #${peer}, `}${codeSpan(right)}. ${pathScope}`,
     });
   }
   if (tests?.passedToFailed !== undefined) {
@@ -1151,10 +1154,10 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
   const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
-    const text = overlapCallout(o, peers);
+    const text = overlapCallout(o, peers, driftOnly);
     return { text, sizes: { peers: text.length } };
   }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
   const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
@@ -1564,11 +1567,21 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   return details("See how the stack is ordered", notes.join("\n\n"));
 }
 
-function overlapCallout(o: OverlapAvailable, limit: number): string {
+// A peer whose conflict with this change's head is wholly target drift (flyingrobots/footprint#291):
+// paths this change does not modify, on which the peer also conflicts with the change's base.
+function textConflictReason(outside: readonly string[] | undefined): string {
+  if (outside === undefined || outside.length === 0) return "Text merge conflicts.";
+  const shown = outside.filter((path) => path.length <= 100).slice(0, 2);
+  const remaining = outside.length - shown.length;
+  const named = [...shown.map((path) => noMentions(codeSpan(path))), ...(remaining > 0 ? [`${remaining} more path${remaining === 1 ? "" : "s"}`] : [])];
+  return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
+}
+
+function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
-    const reason = peer.merge.result === "conflicted" ? "Text merge conflicts."
+    const reason = peer.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(peer.number))
       : peer.symbolLevel.level === "symbol-overlapping" ? "Same symbols changed; text merge unavailable."
       : "Symbol overlap undetermined.";
     peers.set(peer.number, { paths: peer.sharedFiles, reason });

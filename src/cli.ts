@@ -32,6 +32,7 @@ import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { conflictOfChange, driftOnlyConflicts, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
 import { measurePersistedFormats, renderPersistedFormats } from "./persisted-formats.ts";
@@ -455,6 +456,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
   const { overlap, revertScenarios, newUses, patchComparisons, mergeStatus, draft } = await crossPullRequest(
     ctx, git, gh, changes.map((c) => c.path), pinnedHead, baseRef, graft, departingNames,
+    new Set(changes.flatMap((c) => c.previousPath === undefined ? [c.path] : [c.path, c.previousPath])),
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(readGit, `${targetCommit}...${headId}`);
@@ -534,7 +536,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(newUses === undefined ? {} : { newUses }),
     markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
       (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
-      merged, linked, issueMentions, contacts, timeline, newUses) });
+      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 
@@ -552,6 +554,8 @@ async function crossPullRequest(
   baseRef: { ok: true; ref: string } | { ok: false; detail: string },
   graft: GraftPort | null,
   departingNames: readonly string[],
+  /** Every path this change modifies, the old name of each rename included (flyingrobots/footprint#291). */
+  ownPaths: ReadonlySet<string>,
   mergeOpts: {
     readonly baseTip: string | null;
     readonly targetTip: string | null;
@@ -664,24 +668,35 @@ async function crossPullRequest(
   const edges = new Map(edgeWork.map(([key, request]) => [key, answer(request)]));
   const overlapping = new Map(overlappingWork.map(([number, request]) => [number, answer(request)]));
   const base = answer(baseWork);
+  // A peer conflict on a path this change does not modify is target drift when the peer conflicts
+  // there with this change's base alone, so those peers are merged with the base as well
+  // (flyingrobots/footprint#291). They run before the merge count is read, so it includes them.
+  const measured = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]) => {
+    const pair = typeof request === "number" ? pairs[request] : undefined;
+    const observation = typeof request === "number" ? answers[request] : undefined;
+    return pair === undefined || observation === undefined ? [] : [{ peer, pair, observation }];
+  });
+  const baseTip = mergeOpts.baseTip;
+  const driftChecks = baseTip === null ? [] : measured.filter(({ peer, observation }) => peer !== undefined
+    && observation.result === "conflicted" && observation.paths.some((path) => !ownPaths.has(path)));
+  const driftAnswers = driftChecks.length === 0 || baseTip === null ? []
+    : await runner.mergeMany(driftChecks.map(({ pair }) => ({ a: { commit: baseTip }, b: pair.b })));
   const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
   const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
   // Consider only comparisons involving the evaluated head. Edges between other PRs
   // can affect proposed waves, but do not describe this change's own merge result.
-  let conflict: MergeStatusEvidence["conflict"];
-  for (const request of [baseWork, ...overlappingWork.map(([, work]) => work)]) {
-    if (typeof request !== "number") continue;
-    const pair = pairs[request];
-    const observation = answers[request];
-    if (pair !== undefined && observation?.result === "conflicted") {
-      conflict = { left: pair.a.commit, right: pair.b.commit, paths: observation.paths };
-      break;
-    }
-  }
+  const attempts = measured.map(({ peer, pair, observation }): MergeAttempt => {
+    const peerAgainstBase = driftAnswers[driftChecks.findIndex((check) => check.peer === peer)];
+    return { left: pair.a, right: pair.b, result: observation,
+      ...(peer === undefined ? {} : { peer }), ...(peer === undefined || peerAgainstBase === undefined ? {} : { peerAgainstBase }) };
+  });
+  const conflict = conflictOfChange(attempts, ownPaths);
+  const driftOnly = driftOnlyConflicts(attempts, ownPaths);
   const mergeStatus: MergeStatusEvidence = {
     targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
     ...(conflict === undefined ? {} : { conflict }),
+    ...(driftOnly.size === 0 ? {} : { driftOnly }),
   };
   const borrowObjects = runner.scratchDir === "" ? undefined : join(runner.scratchDir, "objects");
   const patchGit = gitPatchReads(ctx.cwd, PATCH_LIMITS.bytes, borrowObjects);
@@ -734,6 +749,7 @@ async function crossPullRequest(
     mergeStatus: {
       targetMeasured: mergeStatus.targetMeasured || explicit?.targetMeasured === true,
       ...(actualConflict === undefined ? {} : { conflict: actualConflict }),
+      ...(mergeStatus.driftOnly === undefined ? {} : { driftOnly: mergeStatus.driftOnly }),
     },
   };
 }
