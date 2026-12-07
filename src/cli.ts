@@ -665,14 +665,9 @@ async function crossPullRequest(
   const edges = new Map(edgeWork.map(([key, request]) => [key, answer(request)]));
   const overlapping = new Map(overlappingWork.map(([number, request]) => [number, answer(request)]));
   const base = answer(baseWork);
-  const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
-  const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
-  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
-  // Consider only comparisons involving the evaluated head. Edges between other PRs
-  // can affect proposed waves, but do not describe this change's own merge result.
   // A peer conflict on a path this change does not modify is target drift when the peer conflicts
   // there with this change's base alone, so those peers are merged with the base as well
-  // (flyingrobots/footprint#291).
+  // (flyingrobots/footprint#291). They run before the merge count is read, so it includes them.
   const ownPaths = new Set(changed);
   const measured = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]) => {
     const pair = typeof request === "number" ? pairs[request] : undefined;
@@ -684,6 +679,11 @@ async function crossPullRequest(
     && observation.result === "conflicted" && observation.paths.some((path) => !ownPaths.has(path)));
   const driftAnswers = driftChecks.length === 0 || baseTip === null ? []
     : await runner.mergeMany(driftChecks.map(({ pair }) => ({ a: { commit: baseTip }, b: pair.b })));
+  const merges: Merges = { edges, overlapping, base, analysis: runner.analysis() };
+  const newUses = await readNewUses(gh, pulls, { commit: headRef.commit, ...branch }, departingNames);
+  const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
+  // Consider only comparisons involving the evaluated head. Edges between other PRs
+  // can affect proposed waves, but do not describe this change's own merge result.
   const attempts = measured.map(({ peer, pair, observation }): MergeAttempt => {
     const peerAgainstBase = driftAnswers[driftChecks.findIndex((check) => check.peer === peer)];
     return { left: pair.a, right: pair.b, result: observation,

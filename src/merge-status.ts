@@ -25,6 +25,8 @@ export interface ChangeConflict {
   readonly right: string;
   readonly peer?: number;
   readonly paths: readonly string[];
+  /** For a peer, the conflicted paths left out as target drift; absent for the base merge. */
+  readonly drift?: readonly string[];
 }
 
 /** A conflicted merge's paths split into those this change takes part in and target drift, each in git's order. */
@@ -43,7 +45,7 @@ export function conflictOfChange(attempts: readonly MergeAttempt[], ownPaths: Re
     if (peer === undefined) return { left: left.commit, right: right.commit, paths: result.paths };
     const { inside, outside } = attributeConflictPaths(result.paths, ownPaths, peerAgainstBase);
     if (inside.length === 0 && outside.length > 0) continue;
-    return { left: left.commit, right: right.commit, peer, paths: inside };
+    return { left: left.commit, right: right.commit, peer, paths: inside, drift: outside };
   }
   return undefined;
 }

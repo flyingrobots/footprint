@@ -247,15 +247,17 @@ function reportStatuses(
     explanation: `Supported detectors found ${credentialFindings} ${credentialFindings === 1 ? "match" : "matches"} on measured added lines. The values are withheld.`,
   });
   if (merge?.conflict !== undefined) {
-    const { left, right, peer, paths } = merge.conflict;
+    const { left, right, peer, paths, drift } = merge.conflict;
     const shortest = paths.map((path) => noMentions(codeSpan(path))).reduce<string | undefined>(
       (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
     );
     const remaining = paths.length - 1;
     const more = remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`;
-    const pathScope = shortest === undefined ? "Git reported no individual path."
-      : peer === undefined ? `Git reported ${shortest}${more}.`
-      : `Git reported ${shortest}${more}, which target drift does not explain.`;
+    const shownDrift = (drift ?? []).filter((path) => path.length <= 100).slice(0, 2).map((path) => noMentions(codeSpan(path)));
+    const moreDrift = (drift?.length ?? 0) - shownDrift.length;
+    const driftScope = peer === undefined || drift === undefined || drift.length === 0 ? ""
+      : ` Git also reported ${[...shownDrift, ...(moreDrift > 0 ? [`${moreDrift} more path${moreDrift === 1 ? "" : "s"}`] : [])].join(", ")}, on which #${peer} conflicts with the base without this change.`;
+    const pathScope = (shortest === undefined ? "Git reported no individual path." : `Git reported ${shortest}${more}.`) + driftScope;
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${peer === undefined ? "" : `the head of #${peer}, `}${codeSpan(right)}. ${pathScope}`,
