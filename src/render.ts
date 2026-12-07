@@ -14,7 +14,7 @@ import type { BeforeMergeKind, Landing } from "./landing.ts";
 import type { Exports, ExportedSymbol } from "./exports.ts";
 import { addedExportMentions, callSiteCounts, surfaceCallSiteRows } from "./exports.ts";
 import type { MergeResult } from "./merge.ts";
-import { splitConflictPaths, type ChangeConflict } from "./merge-status.ts";
+import type { ChangeConflict } from "./merge-status.ts";
 import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE_DETAIL, groupBySystem, mitigationFor, type SystemGroup, type SystemRow } from "./systems.ts";
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
@@ -200,6 +200,8 @@ function layoutPathList(paths: readonly string[]): string {
 export interface MergeStatusEvidence {
   readonly targetMeasured: boolean;
   readonly conflict?: ChangeConflict;
+  /** Peers whose conflict with this change's head lies wholly in target drift, with those paths. */
+  readonly driftOnly?: ReadonlyMap<number, readonly string[]>;
 }
 
 export interface ReportBadgeEvidence {
@@ -250,8 +252,10 @@ function reportStatuses(
       (selected, path) => selected === undefined || path.length < selected.length ? path : selected, undefined,
     );
     const remaining = paths.length - 1;
+    const more = remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`;
     const pathScope = shortest === undefined ? "Git reported no individual path."
-      : `Git reported ${shortest}${remaining === 0 ? "" : ` and ${remaining} more path${remaining === 1 ? "" : "s"}`}.`;
+      : peer === undefined ? `Git reported ${shortest}${more}.`
+      : `Git reported ${shortest}${more}, which target drift does not explain.`;
     observations.push({
       heading: "🥊 Conflicts",
       explanation: `Git merge-tree recorded a conflict between ${codeSpan(left)} and ${peer === undefined ? "" : `the head of #${peer}, `}${codeSpan(right)}. ${pathScope}`,
@@ -1148,10 +1152,10 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
   const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
-    const text = overlapCallout(o, peers);
+    const text = overlapCallout(o, peers, driftOnly);
     return { text, sizes: { peers: text.length } };
   }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
   const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
@@ -1561,23 +1565,21 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   return details("See how the stack is ordered", notes.join("\n\n"));
 }
 
-// A conflicted path this change does not share with the peer is target drift on this change's
-// side of the head-to-head merge (flyingrobots/footprint#291). Conflicted paths are always ones the
-// peer changed, so the shared files are the change's own paths among them.
-function textConflictReason(paths: readonly string[], shared: readonly string[]): string {
-  const { inside, outside } = splitConflictPaths(paths, new Set(shared));
-  if (inside.length > 0 || outside.length === 0) return "Text merge conflicts.";
+// A peer whose conflict with this change's head is wholly target drift (flyingrobots/footprint#291):
+// paths this change does not modify, on which the peer also conflicts with the change's base.
+function textConflictReason(outside: readonly string[] | undefined): string {
+  if (outside === undefined || outside.length === 0) return "Text merge conflicts.";
   const shown = outside.filter((path) => path.length <= 100).slice(0, 2);
   const remaining = outside.length - shown.length;
   const named = [...shown.map((path) => noMentions(codeSpan(path))), ...(remaining > 0 ? [`${remaining} more path${remaining === 1 ? "" : "s"}`] : [])];
   return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
 }
 
-function overlapCallout(o: OverlapAvailable, limit: number): string {
+function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
-    const reason = peer.merge.result === "conflicted" ? textConflictReason(peer.merge.paths, peer.sharedFiles)
+    const reason = peer.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(peer.number))
       : peer.symbolLevel.level === "symbol-overlapping" ? "Same symbols changed; text merge unavailable."
       : "Symbol overlap undetermined.";
     peers.set(peer.number, { paths: peer.sharedFiles, reason });

@@ -1894,7 +1894,7 @@ describe("the CLI speaks the Parley output protocol", () => {
       });
       expect(status).toBe(0);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
-      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\``);
+      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\`. Git reported \`CHANGELOG.md\`, which target drift does not explain.`);
     });
 
     // Review of flyingrobots/footprint#292: a peer's rename moves the conflict to a path this

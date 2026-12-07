@@ -32,7 +32,7 @@ import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
 import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
-import { conflictOfChange, type MergeAttempt } from "./merge-status.ts";
+import { conflictOfChange, driftOnlyConflicts, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
 import { measurePersistedFormats, renderPersistedFormats } from "./persisted-formats.ts";
@@ -535,7 +535,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(newUses === undefined ? {} : { newUses }),
     markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
       (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
-      merged, linked, issueMentions, contacts, timeline, newUses) });
+      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 
@@ -670,17 +670,31 @@ async function crossPullRequest(
   const overlap = computeOverlap(changed, pulls.pullRequests, { self, stack, limit: pulls.limit, symbols, merges, newUses });
   // Consider only comparisons involving the evaluated head. Edges between other PRs
   // can affect proposed waves, but do not describe this change's own merge result.
-  // A peer conflict counts only on the paths this change modifies (flyingrobots/footprint#291).
-  const attempts = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]): MergeAttempt[] => {
+  // A peer conflict on a path this change does not modify is target drift when the peer conflicts
+  // there with this change's base alone, so those peers are merged with the base as well
+  // (flyingrobots/footprint#291).
+  const ownPaths = new Set(changed);
+  const measured = [[undefined, baseWork] as const, ...overlappingWork].flatMap(([peer, request]) => {
     const pair = typeof request === "number" ? pairs[request] : undefined;
     const observation = typeof request === "number" ? answers[request] : undefined;
-    return pair === undefined || observation === undefined ? []
-      : [{ left: pair.a, right: pair.b, result: observation, ...(peer === undefined ? {} : { peer }) }];
+    return pair === undefined || observation === undefined ? [] : [{ peer, pair, observation }];
   });
-  const conflict = conflictOfChange(attempts, new Set(changed));
+  const baseTip = mergeOpts.baseTip;
+  const driftChecks = baseTip === null ? [] : measured.filter(({ peer, observation }) => peer !== undefined
+    && observation.result === "conflicted" && observation.paths.some((path) => !ownPaths.has(path)));
+  const driftAnswers = driftChecks.length === 0 || baseTip === null ? []
+    : await runner.mergeMany(driftChecks.map(({ pair }) => ({ a: { commit: baseTip }, b: pair.b })));
+  const attempts = measured.map(({ peer, pair, observation }): MergeAttempt => {
+    const peerAgainstBase = driftAnswers[driftChecks.findIndex((check) => check.peer === peer)];
+    return { left: pair.a, right: pair.b, result: observation,
+      ...(peer === undefined ? {} : { peer }), ...(peer === undefined || peerAgainstBase === undefined ? {} : { peerAgainstBase }) };
+  });
+  const conflict = conflictOfChange(attempts, ownPaths);
+  const driftOnly = driftOnlyConflicts(attempts, ownPaths);
   const mergeStatus: MergeStatusEvidence = {
     targetMeasured: mergeOpts.targetTip !== null && mergeOpts.targetTip === mergeOpts.baseTip && base.result !== "unavailable",
     ...(conflict === undefined ? {} : { conflict }),
+    ...(driftOnly.size === 0 ? {} : { driftOnly }),
   };
   const borrowObjects = runner.scratchDir === "" ? undefined : join(runner.scratchDir, "objects");
   const patchGit = gitPatchReads(ctx.cwd, PATCH_LIMITS.bytes, borrowObjects);
@@ -733,6 +747,7 @@ async function crossPullRequest(
     mergeStatus: {
       targetMeasured: mergeStatus.targetMeasured || explicit?.targetMeasured === true,
       ...(actualConflict === undefined ? {} : { conflict: actualConflict }),
+      ...(mergeStatus.driftOnly === undefined ? {} : { driftOnly: mergeStatus.driftOnly }),
     },
   };
 }
