@@ -1835,6 +1835,68 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toMatch(/^📚 Docs only · 🐣 Draft$/m);
     });
 
+    // flyingrobots/footprint#291: a peer that branched from an older main conflicts with this
+    // change's head on a path main changed in between. The change never modified that path.
+    async function driftHistory() {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, "conflict-drift-"));
+      const changelog = "# Changelog\n\n## Unreleased\n";
+      const shared = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n";
+      const { main: oldMain, heads } = await importHistory(dir, { "CHANGELOG.md": changelog, "shared.md": shared }, {
+        peer: { files: { "CHANGELOG.md": changelog + "- peer entry\n", "shared.md": shared.replace("one\n", "one peer\n") }, message: "peer work" },
+        drift: { ref: "main", files: { "CHANGELOG.md": changelog + "- main entry\n" }, message: "main records an entry" },
+        subject: { from: "drift", files: { "shared.md": shared.replace("nine\n", "nine subject\n") }, message: "subject work" },
+        "subject-changelog": { from: "drift", files: { "CHANGELOG.md": changelog + "- subject entry\n- main entry\n" }, message: "subject records an entry" },
+      });
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "conflict-drift-gh-"));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      function ghState(subject: "subject" | "subject-changelog", subjectFiles: readonly string[]): string {
+        const state = join(tools, `${subject}.json`);
+        writeFileSync(state, JSON.stringify({
+          login: "fixture", head: heads[subject], pr: 8, comments: [], calls: [],
+          pulls: [
+            { number: 7, title: "peer", isDraft: false, headRefOid: heads.peer, headRefName: "peer", baseRefName: "main", baseRefOid: oldMain, isCrossRepository: false },
+            { number: 8, title: subject, isDraft: false, headRefOid: heads[subject], headRefName: subject, baseRefName: "main", baseRefOid: heads.drift, isCrossRepository: false },
+          ],
+          files: { 7: ["CHANGELOG.md", "shared.md"], 8: subjectFiles },
+          repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+        }));
+        return state;
+      }
+      return { dir, tools, heads, ghState };
+    }
+    let drift: ReturnType<typeof driftHistory> | undefined;
+
+    test("does not open with conflicts when a peer conflicts only on a path the target changed", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      expect(stdout.split("## Intersecting work")[0]).not.toContain("🥊 Conflicts");
+    });
+
+    test("names the conflicted path outside the change in the intersecting pull request callout", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      // Oracle: git merge-tree of the subject and peer heads conflicts in CHANGELOG.md only.
+      expect(stdout).toContain("> - #7 · `shared.md` · Text merge conflicts only outside this change: `CHANGELOG.md`.");
+    });
+
+    test("opens with conflicts naming the peer when it conflicts on a path the change modifies", async () => {
+      const { dir, tools, heads, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject-changelog", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject-changelog", ["CHANGELOG.md"]),
+      });
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\``);
+    });
+
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
       const { dir, comparisonBase, partial, head } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
