@@ -1658,7 +1658,8 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   const evidence = out.join("\n").trim();
   out.length = 0;
   if (evidence !== "") out.push(details("See shared paths and the corresponding comparisons", evidence), "");
-  if (o.waves.length > 0) {
+  // A wave listing that names only the pull request under review orders nothing against it.
+  if (o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self))) {
     const waves = o.waves
       .slice(0, limit)
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
