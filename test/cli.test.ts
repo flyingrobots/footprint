@@ -1897,6 +1897,52 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\``);
     });
 
+    // Review of flyingrobots/footprint#292: a peer's rename moves the conflict to a path this
+    // change never names, and a peer branched from a newer main carries the drift itself.
+    async function peerScenario(name: string, branches: (lines: (from: number, to: number) => string) => Parameters<typeof importHistory>[2], files: { readonly peer: readonly string[]; readonly subject: readonly string[] }, peerBase: string) {
+      const dir = mkdtempSync(join(OUTLINE_SCRATCH, `peer-${name}-`));
+      const lines = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `${from + i}\n`).join("");
+      const { main: oldMain, heads } = await importHistory(dir, { "a.txt": lines(1, 40), "q.txt": lines(100, 140) }, branches(lines), { checkout: "subject" });
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, `peer-${name}-gh-`));
+      for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
+      symlinkSync(process.execPath, join(tools, "bun"));
+      symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+      const state = join(tools, "state.json");
+      writeFileSync(state, JSON.stringify({
+        login: "fixture", head: heads.subject, pr: 8, comments: [], calls: [],
+        pulls: [
+          { number: 7, title: "peer", isDraft: false, headRefOid: heads.peer, headRefName: "peer", baseRefName: "main", baseRefOid: heads[peerBase] ?? oldMain, isCrossRepository: false },
+          { number: 8, title: "subject", isDraft: false, headRefOid: heads.subject, headRefName: "subject", baseRefName: "main", baseRefOid: oldMain, isCrossRepository: false },
+        ],
+        files: { 7: files.peer, 8: files.subject },
+        repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      }));
+      return cli(["main...subject", "--human", "--no-fetch"], dir, { PATH: tools, FAKE_GH_STATE: state });
+    }
+
+    test("opens with conflicts when a peer renamed the path this change edits", async () => {
+      // Oracle: git merge-tree of subject and peer conflicts at c.txt, the peer's name for a.txt;
+      // the peer alone merges cleanly with main.
+      const { status, stdout } = await peerScenario("rename", (lines) => ({
+        peer: { files: { "a.txt": null, "c.txt": lines(1, 40).replace("\n5\n", "\nfive-p\n"), "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+        subject: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-s\n"), "q.txt": lines(100, 140) + "s\n" } },
+      }), { peer: ["c.txt", "q.txt"], subject: ["a.txt", "q.txt"] }, "old");
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout.split("## Intersecting work")[0]).toContain("the head of #7");
+    });
+
+    test("does not call a conflict on this change's own path outside the change", async () => {
+      const { status, stdout } = await peerScenario("newer", (lines) => ({
+        subject: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-s\n"), "q.txt": lines(100, 140) + "s\n" } },
+        drift: { ref: "main", files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-main\n") } },
+        peer: { from: "drift", files: { "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+      }), { peer: ["q.txt"], subject: ["a.txt", "q.txt"] }, "drift");
+      expect(status).toBe(0);
+      expect(stdout).toContain("> - #7 · `q.txt` · Text merge conflicts.");
+      expect(stdout).not.toContain("only outside this change");
+    });
+
     test("uses the explicitly tested target merge even when GitHub overlap is unavailable", async () => {
       const { dir, comparisonBase, partial, head } = await (fixture ??= targetHistory());
       const { status, stdout } = await cli([`${comparisonBase}..candidate`, "--target", "partial", "--no-fetch", "--human"], dir);
