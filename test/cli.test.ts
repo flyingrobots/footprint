@@ -1943,6 +1943,21 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(stdout.split("## Intersecting work")[0]).toContain("the head of #7");
     });
 
+    test("counts a peer conflict on the old name of a path this change renamed", async () => {
+      // Oracle: main rewrites a.txt; the subject, from that main, renames it to b.txt. Merged with
+      // the peer's edit of a.txt, git cannot pair the rename and reports a modify/delete conflict
+      // on a.txt, which the peer also conflicts on with main alone. The subject deleted a.txt.
+      const rewritten = Array.from({ length: 40 }, (_, i) => `rewritten ${i + 1}\n`).join("");
+      const { status, stdout } = await peerScenario("subject-rename", (lines) => ({
+        drift: { ref: "main", files: { "a.txt": rewritten } },
+        subject: { from: "drift", files: { "a.txt": null, "b.txt": rewritten, "q.txt": lines(100, 140) + "s\n" } },
+        peer: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-p\n"), "q.txt": lines(100, 140).replace("120\n", "p120\n") } },
+      }), { peer: ["a.txt", "q.txt"], subject: ["b.txt", "q.txt"] }, "old");
+      expect(status).toBe(0);
+      expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+      expect(stdout).not.toContain("only outside this change");
+    });
+
     test("does not call a conflict on this change's own path outside the change", async () => {
       const { status, stdout } = await peerScenario("newer", (lines) => ({
         subject: { files: { "a.txt": lines(1, 40).replace("\n5\n", "\nfive-s\n"), "q.txt": lines(100, 140) + "s\n" } },
