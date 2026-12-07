@@ -31,12 +31,17 @@ describe("conflictOfChange", () => {
   test("keeps a peer conflict on a path the change does not name when the peer merges cleanly with the base", () => {
     // A peer that renamed src/app.ts to src/main.ts conflicts with the change at the new name.
     const attempts: MergeAttempt[] = [{ left: head, right: peer(7), peer: 7, result: conflicted("src/main.ts"), peerAgainstBase: { result: "clean" } }];
-    expect(conflictOfChange(attempts, own)).toEqual({ left: head.commit, right: peer(7).commit, peer: 7, paths: ["src/main.ts"] });
+    expect(conflictOfChange(attempts, own)).toEqual({ left: head.commit, right: peer(7).commit, peer: 7, paths: ["src/main.ts"], drift: [] });
   });
 
   test("keeps a drift path the change also modifies", () => {
     const attempts: MergeAttempt[] = [{ left: head, right: peer(7), peer: 7, result: conflicted("CHANGELOG.md", "src/app.ts"), peerAgainstBase: conflicted("CHANGELOG.md", "src/app.ts") }];
     expect(conflictOfChange(attempts, own)?.paths).toEqual(["src/app.ts"]);
+  });
+
+  test("names the paths it left out as drift", () => {
+    const attempts: MergeAttempt[] = [{ left: head, right: peer(7), peer: 7, result: conflicted("CHANGELOG.md", "src/app.ts"), peerAgainstBase: conflicted("CHANGELOG.md") }];
+    expect(conflictOfChange(attempts, own)?.drift).toEqual(["CHANGELOG.md"]);
   });
 
   test("keeps every path when the peer's merge with the base was not measured", () => {
@@ -55,7 +60,7 @@ describe("conflictOfChange", () => {
 
   test("keeps a peer conflict whose paths git did not name, since nothing shows it is drift", () => {
     const attempts: MergeAttempt[] = [{ left: head, right: peer(5), peer: 5, result: conflicted() }];
-    expect(conflictOfChange(attempts, own)).toEqual({ left: head.commit, right: peer(5).commit, peer: 5, paths: [] });
+    expect(conflictOfChange(attempts, own)).toEqual({ left: head.commit, right: peer(5).commit, peer: 5, paths: [], drift: [] });
   });
 });
 

@@ -1846,12 +1846,13 @@ describe("the CLI speaks the Parley output protocol", () => {
         drift: { ref: "main", files: { "CHANGELOG.md": changelog + "- main entry\n" }, message: "main records an entry" },
         subject: { from: "drift", files: { "shared.md": shared.replace("nine\n", "nine subject\n") }, message: "subject work" },
         "subject-changelog": { from: "drift", files: { "CHANGELOG.md": changelog + "- subject entry\n- main entry\n" }, message: "subject records an entry" },
+        "subject-both": { from: "drift", files: { "shared.md": shared.replace("one\n", "one subject\n") }, message: "subject edits the peer's line" },
       });
       const tools = mkdtempSync(join(OUTLINE_SCRATCH, "conflict-drift-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
       symlinkSync(process.execPath, join(tools, "bun"));
       symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
-      function ghState(subject: "subject" | "subject-changelog", subjectFiles: readonly string[]): string {
+      function ghState(subject: "subject" | "subject-changelog" | "subject-both", subjectFiles: readonly string[]): string {
         const state = join(tools, `${subject}.json`);
         writeFileSync(state, JSON.stringify({
           login: "fixture", head: heads[subject], pr: 8, comments: [], calls: [],
@@ -1894,7 +1895,17 @@ describe("the CLI speaks the Parley output protocol", () => {
       });
       expect(status).toBe(0);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
-      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\`. Git reported \`CHANGELOG.md\`, which target drift does not explain.`);
+      expect(stdout.split("## Intersecting work")[0]).toContain(`and the head of #7, \`${heads.peer}\`. Git reported \`CHANGELOG.md\`.\n`);
+    });
+
+    test("names the conflicted paths it left out as drift and why", async () => {
+      const { dir, tools, ghState } = await (drift ??= driftHistory());
+      const { status, stdout } = await cli(["main...subject-both", "--human", "--no-fetch"], dir, {
+        PATH: tools, FAKE_GH_STATE: ghState("subject-both", ["shared.md"]),
+      });
+      expect(status).toBe(0);
+      // Oracle: subject vs peer conflicts in CHANGELOG.md and shared.md; peer vs main conflicts in CHANGELOG.md only.
+      expect(stdout.split("## Intersecting work")[0]).toContain("Git reported `shared.md`. Git also reported `CHANGELOG.md`, on which #7 conflicts with the base without this change.\n");
     });
 
     // Review of flyingrobots/footprint#292: a peer's rename moves the conflict to a path this
