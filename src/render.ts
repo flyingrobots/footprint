@@ -1634,8 +1634,10 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
   const cyclic = stack?.cycleAt != null;
   const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
+  // A wave listing that names only the pull request under review orders nothing against it.
+  const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
   const stackNote = cyclic ? "The cycle leaves stack order unresolved."
-    : hasLinks ? "Follow the stack prerequisites before applying the file-overlap waves."
+    : hasLinks ? (showsWaves ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
     : unconfirmed ? "Stack order is unconfirmed."
     : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
   const files = (fs: readonly string[]): string => {
@@ -1658,8 +1660,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   const evidence = out.join("\n").trim();
   out.length = 0;
   if (evidence !== "") out.push(details("See shared paths and the corresponding comparisons", evidence), "");
-  // A wave listing that names only the pull request under review orders nothing against it.
-  if (o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self))) {
+  if (showsWaves) {
     const waves = o.waves
       .slice(0, limit)
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
