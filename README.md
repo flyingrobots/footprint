@@ -1,5 +1,7 @@
 # footprint
 
+[![GitHub stars](https://img.shields.io/github/stars/flyingrobots/footprint?style=social)](https://github.com/flyingrobots/footprint) If footprint is useful to you, a star on GitHub helps other people find it.
+
 <img width="1774" height="887" alt="footprint-git" src="https://github.com/user-attachments/assets/94ac676b-b63f-4ccc-afae-f128a1249344" />
 
 **Know what you're about to merge.**
