@@ -280,23 +280,33 @@ export function gitDependencyInputs(
         return true;
       }
 
+      const changedNpmRoots = changes.filter(({ path }) => typeOfManifest(path) === "npm")
+        .map(({ path, previousPath }) => posix.dirname(previousPath ?? path));
       async function previousLock(manifest: string, previousPath: string, registry: RegistryName) {
-        const root = npmRoots.get(manifest);
-        if (root === undefined) return lockAt(base, previousPath, registry);
-        // A newly admitted workspace member may have used its own lock at base.
-        const rootPath = posix.join(root, "package.json");
-        if (!reserve(base, rootPath)) return null;
-        const text = await read(base, rootPath);
-        if (text === null) return lockAt(base, previousPath, registry, undefined, root);
-        const previous = typeof text === "string" ? readManifest("npm", text) : null;
-        if (previous === null) return null;
-        const patterns = workspacePatterns(previous);
-        if (patterns === null) return null;
-        const relative = posix.relative(root, posix.dirname(previousPath));
-        if (workspaceChild(relative) && patterns.included(relative) && !patterns.excluded(relative)) {
-          return lockAt(base, previousPath, registry, root);
+        if (registry !== "npm") return lockAt(base, previousPath, registry);
+        // The base workspace can own a departing package even if only the
+        // root manifest and the package's own lock changed.
+        const headRoot = npmRoots.get(manifest);
+        const directory = posix.dirname(previousPath);
+        const candidates = new Set(changedNpmRoots);
+        if (headRoot !== undefined) candidates.add(headRoot);
+        for (const root of [...candidates].sort((a, b) => b.length - a.length)) {
+          const relative = posix.relative(root, directory);
+          if (!workspaceChild(relative)) continue;
+          const rootPath = posix.join(root, "package.json");
+          if (ambiguous.has(rootPath) || !reserve(base, rootPath)) return null;
+          const text = await read(base, rootPath);
+          if (text === null) continue;
+          const previous = typeof text === "string" ? readManifest("npm", text) : null;
+          if (previous === null) return null;
+          const patterns = workspacePatterns(previous);
+          if (patterns === null) return null;
+          if (patterns.included(relative) && !patterns.excluded(relative)) {
+            return lockAt(base, previousPath, registry, root);
+          }
         }
-        return lockAt(base, previousPath, registry, undefined, root);
+        // A joining package cannot borrow its new workspace's unrelated base pin.
+        return lockAt(base, previousPath, registry, undefined, headRoot);
       }
 
       async function memberPaths(

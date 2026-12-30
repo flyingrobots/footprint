@@ -554,3 +554,44 @@ for (const rootVersion of ["1.1.0", "1.2.0"]) {
     }]);
   });
 }
+
+for (const [root, version, rootLockChanged, reverse] of [
+  ["", "1.2.0", true, false],
+  ["", "1.2.0", false, true],
+  ["repo/", "1.1.0", false, false],
+  ["repo/", "1.2.0", true, true],
+] as const) {
+  test("departing npm member uses the workspace base pin for " + [root, version, rootLockChanged, reverse].join(" "), async () => {
+    const member = root + "apps/demo/package.json";
+    const localLock = root + "apps/demo/package-lock.json";
+    const rootManifest = root + "package.json";
+    const rootLock = root + "package-lock.json";
+    const reader = {
+      async targetCandidatePaths() { return [rootManifest, member]; },
+      async readFile(commit: string, path: string) {
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === rootManifest) return JSON.stringify({
+          workspaces: commit === "base" ? ["apps/*"] : ["apps/*", "!apps/demo"],
+        });
+        if (path === rootLock || path === localLock) {
+          const pin = path === rootLock ? "1.1.0" : commit === "base" ? "1.0.0" : version;
+          return JSON.stringify({ packages: {
+            ...(path === rootLock && (commit === "base" || !rootLockChanged) ? { "apps/demo": {} } : {}),
+            "node_modules/sample": { version: pin },
+          } });
+        }
+        return null;
+      },
+    };
+    const files = [rootManifest, ...(rootLockChanged ? [rootLock] : []), localLock];
+    const changes = (reverse ? files.reverse() : files).map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: version === "1.1.0" ? [] : [{
+        name: "sample", registry: "npm", requested: "^1", manifest: member,
+        lockfile: localLock, previousVersion: "1.1.0", locked: { version },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
