@@ -303,16 +303,21 @@ export function gitDependencyInputs(
         return true;
       }
 
-      // Inspect direct changes on both trees. For members discovered solely
-      // through a shared lock, reuse that root within the manifest budget.
+      // A shared lock suggests a candidate, never an owner on the other tree.
+      // Check it first to avoid charging ancestors against a full member budget.
+      // If it does not cover the package, search the remaining ancestors.
       async function workspaceOwner(
         commit: CommitId, path: string, registry: RegistryName, discovered: string | undefined,
       ): Promise<string | undefined | null> {
         const directory = posix.dirname(path);
-        let root = directory;
-        for (let depth = 0; root !== "." && depth < MAX_PARENT_DEPTH; depth += 1) {
-          root = posix.dirname(root);
-          if (discovered !== undefined && root !== discovered) continue;
+        const ancestors: string[] = [];
+        let ancestor = directory;
+        while (ancestor !== "." && ancestors.length < MAX_PARENT_DEPTH) {
+          ancestor = posix.dirname(ancestor);
+          if (ancestor === discovered) ancestors.unshift(ancestor);
+          else ancestors.push(ancestor);
+        }
+        for (const root of ancestors) {
           const relative = posix.relative(root, directory);
           const rootPath = posix.join(root, registry === "npm" ? "package.json" : "Cargo.toml");
           if (ambiguous.has(rootPath) || !reserve(commit, rootPath)) return null;
@@ -333,7 +338,7 @@ export function gitDependencyInputs(
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
-        return root !== "." ? null : undefined;
+        return ancestor !== "." ? null : undefined;
       }
 
       interface Membership {

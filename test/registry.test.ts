@@ -889,3 +889,50 @@ for (const changedLocks of [true, false]) {
     });
   });
 }
+
+for (const ecosystem of ["npm", "Cargo"] as const) {
+  for (const inward of [true, false]) {
+    for (const version of ["1.1.0", "1.2.0"]) {
+      for (const edit of [false, true]) {
+        const direction = inward ? "inward" : "outward";
+        test(ecosystem + " workspace transfer " + direction + " to " + version + ", description edit " + edit, async () => {
+          const npm = ecosystem === "npm";
+          const file = npm ? "package.json" : "Cargo.toml";
+          const lock = npm ? "package-lock.json" : "Cargo.lock";
+          const member = "apps/demo/" + file;
+          const reader = {
+            async targetCandidatePaths() { return [file, "apps/" + file, member]; },
+            async readFile(commit: string, path: string) {
+              const head = commit === "head";
+              const owner = head === inward ? "apps/" : "";
+              if (path === member) {
+                const description = edit ? commit : "unchanged";
+                return npm ? JSON.stringify({ description, dependencies: { sample: "^1" } })
+                  : '[package]\nname = "lib"\ndescription = "' + description + '"\n[dependencies]\nsample = "1"';
+              }
+              if (path === file || path === "apps/" + file) {
+                const members = path === owner + file ? [owner === "" ? "apps/*" : "demo"] : [];
+                return npm ? JSON.stringify({ workspaces: members }) : "[workspace]\nmembers = " + JSON.stringify(members);
+              }
+              if (path === lock || path === "apps/" + lock || path === "apps/demo/" + lock) {
+                const pin = path === owner + lock ? (head ? version : "1.1.0") : "1.0.0";
+                return npm ? JSON.stringify({ packages: { "node_modules/sample": { version: pin } } }) : cargoSamplePin(pin);
+              }
+              return null;
+            },
+          };
+          const files = [file, "apps/" + file, lock, "apps/" + lock, ...(edit ? [member] : [])];
+          const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+          const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+          expect(result).toEqual({
+            dependencies: version === "1.1.0" ? [] : [{
+              manifest: member, registry: npm ? "npm" : "crates.io", requested: npm ? "^1" : "1",
+              name: "sample", lockfile: (inward ? "apps/" : "") + lock, previousVersion: "1.1.0", locked: { version },
+            }],
+            unavailableManifests: [],
+          });
+        });
+      }
+    }
+  }
+}
