@@ -371,11 +371,11 @@ async function npmWorkspaceChange(workspaces: readonly string[]) {
       if (path === "package.json") return JSON.stringify({ workspaces });
       if (path.startsWith("apps/lib") && path.endsWith("/package.json")) return "{}";
       if (path === "package-lock.json") return JSON.stringify({ packages: {
-        "apps/demo": {}, "apps/other": {},
+        "apps/demo": {}, "apps/other": {}, "vendor/other": {},
         "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" },
       } });
-      if (path === "apps/demo/package.json" || path === "apps/other/package.json") {
-        return JSON.stringify({ dependencies: { sample: "^1" } });
+      if (["apps/demo/package.json", "apps/other/package.json", "vendor/other/package.json"].includes(path)) {
+        return JSON.stringify({ name: path.split("/").slice(0, 2).join("-"), dependencies: { sample: "^1" } });
       }
       return null;
     },
@@ -400,5 +400,17 @@ for (const malformed of ["!", "apps/[", "!" + "*".repeat(65537)]) {
   test("workspace pattern failure leaves visible limitations for " + malformed.slice(0, 8), async () => {
     const result = await npmWorkspaceChange(["apps/*", malformed]);
     expect(result).toEqual({ dependencies: [], unavailableManifests: ["package.json"] });
+  });
+}
+
+for (const [workspaces, expected] of [
+  [["!(vendor)/*"], ["apps/demo/package.json", "apps/other/package.json"]],
+  [["!(vendor)/*/", "!apps/other/"], ["apps/demo/package.json"]],
+  [["!(vendor)/*", "!!(vendor)/other"], ["apps/demo/package.json"]],
+] as const) {
+  test("npm extglob includes workspace members for " + workspaces.join(", "), async () => {
+    const result = await npmWorkspaceChange(workspaces);
+    expect(result.dependencies.map(({ manifest }) => manifest)).toEqual([...expected]);
+    expect(result.unavailableManifests).toEqual([]);
   });
 }

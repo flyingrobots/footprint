@@ -1,6 +1,7 @@
 import { posix } from "node:path";
 import { z } from "zod";
 import picomatch from "picomatch";
+import { normalizePattern, npmWorkspacePatterns } from "./workspaces.ts";
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
@@ -89,8 +90,7 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
       const workspaces = parsed.data.workspaces;
       const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages ?? [];
       return {
-        members: patterns.filter((pattern) => !pattern.startsWith("!")),
-        exclude: patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1)),
+        ...npmWorkspacePatterns(patterns),
         declarations: [...dependencies].map(([name, requested]) => ({
           name, requested, external: /^(?:[a-z][\w+.-]*:|[\w.-]+\/[\w.-]+(?:#|$))/i.test(requested),
         })),
@@ -177,14 +177,13 @@ function unquote(value: string): string {
 }
 
 function workspacePatterns(manifest: Manifest) {
-  const normalize = (value: string) => posix.normalize(value).replace(/\/$/, "");
   const members = manifest.members ?? [];
   const exclude = manifest.exclude ?? [];
   if (members.includes("") || exclude.includes("")) return null;
   try {
-    const patterns = members.map(normalize);
-    const included = picomatch(patterns, { strictBrackets: true });
-    const excluded = picomatch(exclude.map(normalize), { strictBrackets: true });
+    const patterns = members.map(normalizePattern);
+    const included = picomatch(patterns, { dot: false, strictBrackets: true });
+    const excluded = picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
     const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
     return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
   } catch {
