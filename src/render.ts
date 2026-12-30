@@ -1154,7 +1154,7 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length): string {
   const ordered = o.available ? { ...o, overlapping: [...o.overlapping].sort((a, b) =>
     overlapPriority(a) - overlapPriority(b) || a.number - b.number) } : o;
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
@@ -1247,7 +1247,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
       ordered.undetermined.length > 0 ? `${ordered.undetermined.length} unknown file lists` : "",
     ].filter(Boolean);
-    return compactOverlap(ordered, budget, summaries, counts, driftOnly);
+    return compactOverlap(ordered, budget, summaries, counts, measure, driftOnly);
   }
   const open = clamp(full.text, remaining, "the overlap section", true);
   return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
@@ -1701,7 +1701,7 @@ function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
   return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
 }
 
-function comparisonPaths(p: SharedWith, spare?: number): string {
+function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) => number = text => text.length): string {
   const source: string[] = [];
   const other: string[] = [];
   for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
@@ -1719,7 +1719,7 @@ function comparisonPaths(p: SharedWith, spare?: number): string {
   for (const path of paths) {
     if (spare === undefined && values.length === limit) break;
     const value = noMentions(codeSpan(path));
-    length += value.length + (values.length ? 2 : 0);
+    length += measure(value) + (values.length ? 2 : 0);
     if (length > budget) break;
     values.push(value);
     const size = length + suffix(values.length).length;
@@ -1740,7 +1740,7 @@ interface OverlapNote {
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly OverlapNote[],
-  context: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+  context: readonly string[], measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
   const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
@@ -1752,7 +1752,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
       : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
     const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
-    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare)} · ${comparison} ${symbols}`);
+    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare, measure)} · ${comparison} ${symbols}`);
   }
   // Reserve one whole path per comparison before spending spare space on more paths.
   const rows = o.overlapping.map(p => row(p, 0));
@@ -1789,13 +1789,14 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
   }
   const footer = extra + "See the overlap result for full comparisons and measurement details.";
   const counts = OVERLAP_KINDS.map(() => 0);
-  let rowSize = rows.reduce((total, row) => total + row.length, 0);
+  const sizes = rows.map(text => measure(text));
+  let rowSize = sizes.reduce((total, size) => total + size, 0);
   for (let count = rows.length; count >= 0; count--) {
     const dropped = o.overlapping[count];
     if (dropped) {
       const rank = overlapPriority(dropped);
       counts[rank] = (counts[rank] ?? 0) + 1;
-      rowSize -= rows[count]?.length ?? 0;
+      rowSize -= sizes[count] ?? 0;
     }
     if (rowSize > budget) continue;
     const omitted = rows.length - count;
@@ -1818,7 +1819,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
       layouts.push(body => section("Intersecting work", listing, body, notice, line));
     }
     const bare = (body: string) => section("Intersecting work", listing, body, notice);
-    const line = shortLine(budget - bare(visible).length - 2);
+    const line = shortLine(budget - measure(bare(visible)) - 2);
     if (line && statuses.length) layouts.push(body => join(bare(body), line));
     if (count > 0) {
       // The short alert can introduce the visible comparisons itself. Keep the
@@ -1832,18 +1833,20 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     }
     for (const layout of layouts) {
       const report = noMentions(layout(visible));
-      if (report.length > budget) continue;
-      let spare = budget - report.length;
+      const size = measure(report);
+      if (size > budget) continue;
+      let spare = budget - size;
       const expanded = o.overlapping.slice(0, count).map((peer, index) => {
         const text = row(peer, spare);
-        spare -= text.length - (rows[index]?.length ?? 0);
+        spare -= measure(text) - (sizes[index] ?? 0);
         return text;
       });
-      return noMentions(layout(expanded.join("\n")));
+      const detailed = noMentions(layout(expanded.join("\n")));
+      return measure(detailed) <= budget ? detailed : report;
     }
     if (count === 0) {
       const plain = noMentions(section("Intersecting work", summary, notice, footer));
-      if (plain.length <= budget) return plain;
+      if (measure(plain) <= budget) return plain;
       const headed = section("Intersecting work", notice);
       if (headed.length <= budget) return headed;
       if (notice.length <= budget) return notice;

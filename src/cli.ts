@@ -535,8 +535,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(contacts === undefined ? {} : { contacts }),
     ...(newUses === undefined ? {} : { newUses }),
     maxChars, cochangeMarkdown,
-    renderMarkdown: budget => renderOverlap(overlap, budget,
-      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
+    renderMarkdown: (budget, measure) => renderOverlap(overlap, budget,
+      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly, measure) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 
