@@ -154,9 +154,14 @@ function jsxEnd(text: string, start: number): number {
 function regexCanStart(tokens: readonly Token[]): boolean {
   const previous = tokens.at(-1);
   if (previous === undefined || ["=", "(", "[", ",", ":", ";", "?", "&", "|", "!", "return", "=>"].includes(previous.text)) return true;
-  if (previous.kind !== "punctuation" || previous.text !== ")") return false;
+  return followsControlCondition(tokens, tokens.length);
+}
+
+function followsControlCondition(tokens: readonly Token[], position: number): boolean {
+  const previous = tokens[position - 1];
+  if (previous?.kind !== "punctuation" || previous.text !== ")") return false;
   let depth = 0;
-  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+  for (let index = position - 1; index >= 0; index -= 1) {
     const token = tokens[index];
     if (token?.kind !== "punctuation") continue;
     if (token.text === ")") depth += 1;
@@ -337,16 +342,34 @@ export function configurationNames(path: string, text: string): readonly Configu
   }
   function javascriptWrite(index: number): boolean {
     if (matches(index + 5, ["="])) return true;
-    const parent = parents[index];
-    if (parent === undefined || (!matches(parent, ["{"]) && !matches(parent, ["["]))) return false;
-    const close = groups.get(parent);
-    if (close === undefined || !matches(close + 1, ["="])) return false;
-    for (let cursor = index - 1; cursor > parent; cursor -= 1) {
-      if (parents[cursor] !== parent) continue;
-      if (matches(cursor, [","])) break;
-      if (matches(cursor, ["="])) return false;
+    // Follow only whole targets up the pattern. A computed key, subscript or
+    // default expression reads its value even inside an assignment.
+    let start = index;
+    let end = index + 5;
+    for (let parent = parents[start]; parent !== undefined; parent = parents[parent]) {
+      const close = groups.get(parent);
+      if (close === undefined || (end !== close && !matches(end, [","]))) return false;
+      if (!matches(parent, ["{"]) && !matches(parent, ["["])) return false;
+      if (matches(start - 3, [".", ".", "."])) {
+        start -= 3;
+      } else if (matches(parent, ["{"])) {
+        if (!matches(start - 1, [":"])) return false;
+        // The property key is one token or a bracketed expression.
+        start = matches(start - 2, ["]"]) ? parents[start - 2] ?? -1 : start - 2;
+      }
+      if (start !== parent + 1 && !matches(start - 1, [","])) return false;
+      if (matches(close + 1, ["="])) {
+        // target[key] = fallback assigns to target, whereas [key] = row assigns to key.
+        const before = tokens[parent - 1];
+        if (!matches(parent, ["["]) || before === undefined) return true;
+        if (before.kind === "word") return ["return", "throw", "yield", "else", "do"].includes(before.text);
+        if (matches(parent - 1, [")"])) return followsControlCondition(tokens, parent);
+        return !matches(parent - 1, ["]"]);
+      }
+      start = parent;
+      end = close + 1;
     }
-    return true;
+    return false;
   }
   for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word") continue;

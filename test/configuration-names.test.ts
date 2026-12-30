@@ -179,3 +179,43 @@ test("recognizes destructuring defaults while masking conditional regex and JSX 
   ].join("\n");
   expect(configurationNames("src/view.tsx", source)).toEqual([{ name: "REAL_DEFAULT_READ", kind: "environment", line: 2 }]);
 });
+
+test("nested destructuring writes do not count as environment reads (#269)", () => {
+  const source = [
+    "({ nested: { value: process.env.SETTING } } = input);",
+    "[{ flags: [, [Bun.env.MODE]] }] = rows;",
+    "({ defaults: [process.env.PORT = process.env.DEFAULT_PORT] } = input);",
+    "({ nested: { [process.env.KEY]: Bun.env.VALUE } } = input);",
+    "({ nested: { value = { mode: Bun.env.DEFAULT_MODE } } } = input);",
+    "const current = process.env.SETTING;",
+    "({ nested: { value: target[process.env.FIELD] = fallback } } = input);",
+    "[{ label: name = Bun.env.LABEL, ...process.env.REST }] = input;",
+    "const config = { nested: { field: Bun.env.VALUE } };",
+    "if (enabled) [{ value: process.env.CONDITIONAL }] = rows;",
+  ].join("\n");
+  expect(configurationNames("src/app.ts", source)).toEqual([
+    { name: "DEFAULT_PORT", kind: "environment", line: 3 },
+    { name: "KEY", kind: "environment", line: 4 },
+    { name: "DEFAULT_MODE", kind: "environment", line: 5 },
+    { name: "SETTING", kind: "environment", line: 6 },
+    { name: "FIELD", kind: "environment", line: 7 },
+    { name: "LABEL", kind: "environment", line: 8 },
+    { name: "VALUE", kind: "environment", line: 9 },
+  ]);
+});
+
+test("a nested write at base does not hide the first added environment read (#269)", async () => {
+  const git = {
+    async targetCandidatePaths() { return ["src/app.ts"]; },
+    async readTargetText(commit: string) {
+      return commit === "base" ? "({ nested: { value: process.env.SETTING } } = input);" : "use(process.env.SETTING);";
+    },
+    async readFile() { return null; },
+    async diffHunks() { return [{ base: { start: 1, count: 1 }, head: { start: 1, count: 1 } }]; },
+  };
+  const changes = [{ path: "src/app.ts", added: 1, removed: 1, binary: false }];
+  const report = await readConfigurationEvidence(git, { base: "base", head: "head" }, changes, new Set());
+  expect(report?.names).toMatchObject([
+    { name: "SETTING", kind: "environment", novelty: "new", reads: [{ path: "src/app.ts", line: 1 }] },
+  ]);
+});
