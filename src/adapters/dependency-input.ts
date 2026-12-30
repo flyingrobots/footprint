@@ -233,26 +233,32 @@ export function gitDependencyInputs(
       const npmRoots = new Map<string, string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
-        workspaceRoot?: string, stopBefore?: string,
+        workspaceRoot?: string,
       ) {
-        // Cargo ignores member-local locks for verified workspace members.
-        if (registry === "crates.io" && workspaceRoot !== undefined) {
-          const path = posix.join(workspaceRoot, "Cargo.lock");
+        const directory = posix.dirname(manifest);
+        const owner = workspaceRoot ?? directory;
+        // Cargo uses exactly one lock, even when a standalone crate sits
+        // below another project or a workspace member retains a local lock.
+        if (registry === "crates.io") {
+          const path = posix.join(owner, "Cargo.lock");
           const text = await read(commit, path);
           return typeof text === "string" ? { path, text } : null;
         }
-        let dir = posix.dirname(manifest);
+        let dir = directory;
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
-          if (dir === stopBefore) return null;
           for (const name of LOCKS[registry]) {
-            // npm ignores package-lock.json outside the root project.
-            if (name === "package-lock.json" && workspaceRoot !== undefined && dir !== workspaceRoot) continue;
+            // Hoisting is evidence only inside the package's own project.
+            if (name === "package-lock.json" && dir !== owner) continue;
+            if (name === "npm-shrinkwrap.json" && dir !== owner && dir !== directory) continue;
             const path = posix.join(dir, name);
             const text = await read(commit, path);
-            if (typeof text === "string") return { path, text };
-            if (text !== null) return null;
+            if (text === null) continue;
+            if (typeof text !== "string") return null;
+            if (name === "pnpm-lock.yaml" && dir !== directory &&
+              !pnpmImporters(text).includes(posix.relative(dir, directory))) continue;
+            return { path, text };
           }
-          if (dir === ".") return null;
+          if (dir === "." || dir === workspaceRoot) return null;
           dir = posix.dirname(dir);
         }
         return null;
@@ -491,12 +497,11 @@ export function gitDependencyInputs(
           unavailableManifests.push(manifest);
           continue;
         }
-        // Standalone packages cannot borrow a pin from the other tree's workspace.
-        const nextLock = await lockAt(head, manifest, registry, nextRoot, nextRoot === undefined ? prevRoot : undefined);
+        const nextLock = await lockAt(head, manifest, registry, nextRoot);
         const prevLock = previous.declarations.length === 0 ? null :
-          await lockAt(base, previousPath, registry, prevRoot, prevRoot === undefined ? nextRoot : undefined);
-        if ((nextRoot !== undefined && nextLock === null) ||
-          (prevRoot !== undefined && previous.declarations.length > 0 && prevLock === null)) {
+          await lockAt(base, previousPath, registry, prevRoot);
+        if ((nextRoot !== undefined || prevRoot !== undefined) &&
+          (nextLock === null || (previous.declarations.length > 0 && prevLock === null))) {
           unavailableManifests.push(manifest);
         }
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)

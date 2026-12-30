@@ -936,3 +936,79 @@ for (const ecosystem of ["npm", "Cargo"] as const) {
     }
   }
 }
+
+for (const kind of ["npm", "shrinkwrap", "Cargo"] as const) {
+  for (const entering of [false, true]) {
+    for (const move of [false, true]) {
+      test(kind + " ignores unrelated intermediate lock on " + (entering ? "entry" : "departure") +
+        (move ? " across hierarchies" : " in place"), async () => {
+        const cargo = kind === "Cargo";
+        const file = cargo ? "Cargo.toml" : "package.json";
+        const lock = cargo ? "Cargo.lock" : "package-lock.json";
+        const unrelated = kind === "shrinkwrap" ? "npm-shrinkwrap.json" : lock;
+        const independent = move ? "other/demo/" : "apps/demo/";
+        const member = move ? "repo/apps/demo/" : "apps/demo/";
+        const root = move ? "repo/" : "";
+        const pin = (version: string) => cargo ? cargoSamplePin(version)
+          : JSON.stringify({ packages: { "node_modules/sample": { version } } });
+        const reader = {
+          async readFile(commit: string, path: string) {
+            const covered = (commit === "head") === entering;
+            if (path === root + file) {
+              const members = covered || move ? ["apps/demo"] : [];
+              return cargo ? "[workspace]\nmembers = " + JSON.stringify(members) : JSON.stringify({ workspaces: members });
+            }
+            if (path === root + lock) return pin("1.1.0");
+            if (path === (move ? "other/" : "apps/") + file) return cargo ? '[package]\nname = "other"' : "{}";
+            if (path === (move ? "other/" : "apps/") + unrelated) return pin("1.2.0");
+            if (path === (covered ? member : independent) + file) {
+              return cargo ? '[package]\nname = "lib"\n[dependencies]\nsample = "1"' : JSON.stringify({ dependencies: { sample: "^1" } });
+            }
+            if (covered && path === member + lock) return pin("1.0.0");
+            return null;
+          },
+        };
+        const counts = { added: 1, removed: 1, binary: false };
+        const path = (entering ? member : independent) + file;
+        const changes = move ? [{ ...counts, path, previousPath: (entering ? independent : member) + file }]
+          : [{ ...counts, path: file }, { ...counts, path: member + lock }];
+        const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+        expect(result).toEqual({ dependencies: [], unavailableManifests: [path] });
+      });
+    }
+  }
+}
+
+test("verified npm owner without a lock cannot borrow a higher package lock", async () => {
+  const member = "apps/demo/package.json";
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "apps/package.json") return JSON.stringify({ workspaces: ["demo"] });
+      if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+      if (path === "npm-shrinkwrap.json") return JSON.stringify({ packages: {
+        "node_modules/sample": { version: commit === "base" ? "1.0.0" : "1.2.0" },
+      } });
+      return null;
+    },
+  };
+  const changes = [{ path: member, added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result).toEqual({ dependencies: [], unavailableManifests: [member] });
+});
+
+test("pnpm importer still identifies the owner past an unrelated package lock", async () => {
+  const member = "apps/demo/package.json";
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+      if (path === "apps/package-lock.json") return JSON.stringify({ packages: { "node_modules/sample": { version: "1.0.0" } } });
+      if (path === "pnpm-lock.yaml") return "importers:\n  apps/demo:\n    dependencies:\n      sample: " +
+        (commit === "base" ? "1.1.0" : "1.2.0");
+      return null;
+    },
+  };
+  const changes = [{ path: member, added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies.map(({ lockfile, previousVersion, locked }) => [lockfile, previousVersion, locked?.version]))
+    .toEqual([["pnpm-lock.yaml", "1.1.0", "1.2.0"]]);
+});
