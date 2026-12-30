@@ -364,3 +364,41 @@ for (const fixture of [
     });
   });
 }
+
+async function npmWorkspaceChange(workspaces: readonly string[]) {
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "package.json") return JSON.stringify({ workspaces });
+      if (path.startsWith("apps/lib") && path.endsWith("/package.json")) return "{}";
+      if (path === "package-lock.json") return JSON.stringify({ packages: {
+        "apps/demo": {}, "apps/other": {},
+        "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" },
+      } });
+      if (path === "apps/demo/package.json" || path === "apps/other/package.json") {
+        return JSON.stringify({ dependencies: { sample: "^1" } });
+      }
+      return null;
+    },
+  };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+  return gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+}
+
+for (const workspaces of [
+  ["apps/*/", "!apps/other"],
+  ["apps/*", "!apps/other/"],
+  [...Array.from({ length: 22 }, (_, index) => "apps/lib" + index), "apps/lib0/", "apps/demo"],
+]) {
+  test("workspace directory slashes preserve membership and budget for " + workspaces[0], async () => {
+    const result = await npmWorkspaceChange(workspaces);
+    expect(result.dependencies.map(({ manifest }) => manifest)).toEqual(["apps/demo/package.json"]);
+    expect(result.unavailableManifests).toEqual([]);
+  });
+}
+
+for (const malformed of ["!", "apps/[", "!" + "*".repeat(65537)]) {
+  test("workspace pattern failure leaves visible limitations for " + malformed.slice(0, 8), async () => {
+    const result = await npmWorkspaceChange(["apps/*", malformed]);
+    expect(result).toEqual({ dependencies: [], unavailableManifests: ["package.json"] });
+  });
+}

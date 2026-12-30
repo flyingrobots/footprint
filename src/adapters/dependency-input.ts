@@ -176,6 +176,23 @@ function unquote(value: string): string {
   return value;
 }
 
+function workspacePatterns(manifest: Manifest) {
+  const normalize = (value: string) => posix.normalize(value).replace(/\/$/, "");
+  const members = manifest.members ?? [];
+  const exclude = manifest.exclude ?? [];
+  if (members.includes("") || exclude.includes("")) return null;
+  try {
+    const patterns = members.map(normalize);
+    const included = picomatch(patterns, { strictBrackets: true });
+    const excluded = picomatch(exclude.map(normalize), { strictBrackets: true });
+    const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+    return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
+  } catch {
+    // Invalid or oversized patterns leave membership unmeasured.
+    return null;
+  }
+}
+
 export function gitDependencyInputs(
   git: Pick<HunkGitPort, "readFile"> & Partial<Pick<TargetIdentifierGitPort, "targetCandidatePaths">>,
 ): DependencyInputPort {
@@ -240,27 +257,25 @@ export function gitDependencyInputs(
         commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
       ): Promise<readonly string[] | null> {
         const file = posix.basename(path);
-        const patterns = manifest.members ?? [];
+        const patterns = workspacePatterns(manifest);
+        if (patterns === null) return null;
         const directory = posix.dirname(path);
-        const excluded = picomatch([...(manifest.exclude ?? [])]);
-        const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
-        const members = new Set(exact.map((member) => posix.normalize(member)));
-        if (exact.length !== patterns.length) {
+        const members = new Set(patterns.exact);
+        if (patterns.hasGlobs) {
           const literal = file === "Cargo.toml" ? "package" : file === "package.json" ? "{" : "project";
           const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
           const candidates = packages.length > 0
             ? packages.map((dir) => posix.join(directory, dir, file))
             : await git.targetCandidatePaths?.(commit, [literal]);
           if (!Array.isArray(candidates)) return null;
-          const included = picomatch([...patterns]);
           for (const candidate of candidates) {
             if (posix.basename(candidate) !== file) continue;
             const relative = posix.relative(directory, posix.dirname(candidate));
-            if (relative !== "" && !relative.startsWith("..") && included(relative)) members.add(relative);
+            if (relative !== "" && !relative.startsWith("..") && patterns.included(relative)) members.add(relative);
           }
         }
         const eligible = [...members].filter((member) => member !== "." && !member.startsWith("..") &&
-          !posix.isAbsolute(member) && !excluded(member));
+          !posix.isAbsolute(member) && !patterns.excluded(member));
         return eligible.map((member) => posix.join(directory, member, file));
       }
 
