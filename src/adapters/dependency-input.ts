@@ -306,11 +306,24 @@ export function gitDependencyInputs(
       const changedNpmManifests = changes.filter(({ path }) => typeOfManifest(path) === "npm");
       // Membership can change independently of either lock. Resolve each tree
       // from its own declarations, including direct description-only changes.
-      async function npmOwner(commit: CommitId, path: string, discovered?: string): Promise<string | undefined | null> {
+      async function npmOwner(
+        commit: CommitId, path: string, discovered: string | undefined, moved: boolean,
+      ): Promise<string | undefined | null> {
         const directory = posix.dirname(path);
-        const candidates = new Set(changedNpmManifests.map((change) =>
-          posix.dirname(commit === base ? change.previousPath ?? change.path : change.path)));
-        if (discovered !== undefined) candidates.add(discovered);
+        const candidates = new Set<string>();
+        let ancestor = directory;
+        if (moved) {
+          // A move can cross a workspace boundary without touching its manifest.
+          for (let depth = 0; ancestor !== "." && depth < MAX_PARENT_DEPTH; depth += 1) {
+            ancestor = posix.dirname(ancestor);
+            candidates.add(ancestor);
+          }
+        } else {
+          for (const change of changedNpmManifests) {
+            candidates.add(posix.dirname(commit === base ? change.previousPath ?? change.path : change.path));
+          }
+          if (discovered !== undefined) candidates.add(discovered);
+        }
         for (const root of [...candidates].sort((a, b) => b.length - a.length)) {
           const relative = posix.relative(root, directory);
           if (!workspaceChild(relative)) continue;
@@ -324,7 +337,7 @@ export function gitDependencyInputs(
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
-        return undefined;
+        return moved && ancestor !== "." ? null : undefined;
       }
 
       async function memberPaths(
@@ -463,8 +476,9 @@ export function gitDependencyInputs(
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const discovered = npmRoots.get(manifest);
         const cargoRoot = cargoRoots.get(manifest);
-        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered) : cargoRoot;
-        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered)
+        const moved = previousPath !== manifest;
+        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered, moved) : cargoRoot;
+        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered, moved)
           : cargoRoot === undefined ? undefined : await previousCargoOwner(cargoRoot, previousPath);
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);

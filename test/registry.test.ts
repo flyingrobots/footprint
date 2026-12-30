@@ -723,3 +723,72 @@ for (const scenario of ["explicit", "implicit", "joining"] as const) {
     });
   });
 }
+
+for (const join of [false, true]) {
+  for (const rootChanged of [false, true]) {
+    for (const effectiveChange of [false, true]) {
+      test("moving npm package " + (join ? "into" : "out of") + " an unchanged glob, root lock changed " +
+        rootChanged + ", effective change " + effectiveChange, async () => {
+        const from = join ? "independent/demo" : "apps/demo";
+        const to = join ? "apps/demo" : "independent/demo";
+        const path = to + "/package.json";
+        const rootLock = "package-lock.json";
+        const localLock = to + "/package-lock.json";
+        const before = join && effectiveChange ? "1.0.0" : "1.1.0";
+        const after = !join && effectiveChange ? "1.2.0" : "1.1.0";
+        const reader = {
+          async targetCandidatePaths() { return ["package.json", path]; },
+          async readFile(commit: string, file: string) {
+            const dir = commit === "base" ? from : to;
+            if (file === "package.json") return JSON.stringify({ workspaces: ["apps/*"] });
+            if (file === dir + "/package.json") return JSON.stringify({ dependencies: { sample: "^1" } });
+            if (file === rootLock) return JSON.stringify({ packages: {
+              ...((rootChanged ? dir : from) === "apps/demo" ? { "apps/demo": {} } : {}),
+              "node_modules/sample": { version: "1.1.0" },
+            } });
+            if (file === dir + "/package-lock.json") return JSON.stringify({ packages: {
+              "node_modules/sample": { version: dir === "apps/demo" ? "1.0.0" : join ? before : after },
+            } });
+            return null;
+          },
+        };
+        const counts = { added: 1, removed: 1, binary: false };
+        const changes = [
+          { ...counts, path, previousPath: from + "/package.json" },
+          { ...counts, path: localLock, previousPath: from + "/package-lock.json" },
+          ...(rootChanged ? [{ ...counts, path: rootLock }] : []),
+        ];
+        const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+        expect(result).toEqual({
+          dependencies: effectiveChange ? [{
+            name: "sample", registry: "npm", requested: "^1", manifest: path,
+            lockfile: join ? rootLock : localLock, previousVersion: before, locked: { version: after },
+          }] : [],
+          unavailableManifests: [],
+        });
+      });
+    }
+  }
+}
+
+for (const limit of ["depth", "manifest count", "unreadable parent"]) {
+  test("moving npm package discloses incomplete ownership from " + limit, async () => {
+    const path = "new/demo/package.json";
+    const previousPath = (limit === "depth" ? "a/b/c/d/e/f/g/h/i" : "old/demo") + "/package.json";
+    const reader = {
+      async readFile(commit: string, file: string) {
+        if (file === (commit === "base" ? previousPath : path)) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (limit === "unreadable parent" && file === "old/package.json") return { code: "git.read_failed", reason: "unavailable" };
+        if (limit === "manifest count" && file === "old/package.json") throw new Error("manifest budget exceeded");
+        return null;
+      },
+    };
+    const counts = { added: 1, removed: 1, binary: false };
+    const changes = [
+      { ...counts, path, previousPath },
+      ...Array.from({ length: limit === "manifest count" ? 23 : 0 }, (_, i) => ({ ...counts, path: "p" + i + "/package.json" })),
+    ];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({ dependencies: [], unavailableManifests: [path] });
+  });
+}
