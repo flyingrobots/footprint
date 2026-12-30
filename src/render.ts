@@ -20,6 +20,7 @@ import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { NewUses } from "./new-uses.ts";
 import type { Overlap, SharedWith } from "./overlap.ts";
+import type { RemoteUsage } from "./remote.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { MoveEvidence } from "./moved-blocks.ts";
@@ -1154,7 +1155,19 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length, usage?: RemoteUsage): string {
+  let reads = "";
+  if (usage && (usage.refused || linked?.status === "partial" || linked?.status === "unavailable" ||
+    issueMentions?.terms.some(term => term.status === "unavailable"))) {
+    const counts = Object.entries(usage.counts).map(([name, count]) => name + " " + count).join(", ");
+    const note = `\n\n**Remote reads** · ${usage.used} of ${usage.limit} used. ${counts}. ` +
+      (usage.refused ? "Some reads were skipped to stay within the allowance." : "Some issue evidence was unavailable.");
+    const size = Math.max(note.length, measure(note));
+    if (size < budget / 2) {
+      reads = note;
+      budget -= size;
+    }
+  }
   const ordered = o.available ? { ...o, overlapping: [...o.overlapping].sort((a, b) =>
     overlapPriority(a) - overlapPriority(b) || a.number - b.number) } : o;
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
@@ -1178,12 +1191,12 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = !showMentions ? "" : clamp(
-    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues, reads !== ""), supplementBudget).text,
     supplementBudget, "open issue mentions", true,
   );
   const linkedBudget = supplementBudget;
   const linkedText = !showLinked ? "" : clamp(
-    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
+    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues, reads !== ""), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
   );
   const contactText = contacts === undefined ? "" : clamp(
@@ -1214,7 +1227,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
     const causes = (failures: readonly (Failure | undefined)[]): string => {
       const distinct = new Map<string, string>();
       for (const failure of failures) {
-        if (failure) distinct.set(failure.code, failure.reason);
+        if (failure && !(reads && failure.code === "gh.budget_spent")) distinct.set(failure.code, failure.reason);
       }
       if (!distinct.size) return "";
       const labels = [...distinct].map(([code, reason]) => distinct.size === 1 && reason.length <= 160
@@ -1255,10 +1268,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
         newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
         newUses.unavailable) : undefined,
     ].filter(entry => entry !== undefined);
-    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, driftOnly);
+    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, driftOnly) + reads;
   }
   const open = clamp(full.text, remaining, "the overlap section", true);
-  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n") + reads;
 }
 
 function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }): Rendered<"hits" | "unavailable"> {
@@ -1405,7 +1418,7 @@ function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit
   };
 }
 
-function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {
+function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number, summarized: boolean): Rendered<"terms" | "issues"> {
   const shown = search.terms.filter((term) => term.issues.length > 0 || term.status === "common");
   let issueSize = 0;
   const rows = shown.slice(0, termLimit).map((term) => {
@@ -1421,6 +1434,7 @@ function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issu
   if (search.status !== "available") {
     const reasons = new Map<string, string>();
     for (const reason of [search.reason, ...search.terms.map((term) => term.reason)]) {
+      if (summarized && reason?.code === "gh.budget_spent") continue;
       if (reason !== undefined && !reasons.has(reason.code)) reasons.set(reason.code, reason.reason);
     }
     text.push(search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.");
@@ -1440,11 +1454,11 @@ function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issu
   return { text: details("See open issue mentions", text.join("\n\n")), sizes: { terms: tableSize - issueSize, issues: issueSize } };
 }
 
-function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issues"> {
+function renderLinkedIssues(linked: LinkedIssues, limit: number, summarized: boolean): Rendered<"issues"> {
   const body: string[] = [];
   if (linked.status !== "available") {
     body.push(linked.status === "partial" ? "Some linked issue evidence is unavailable." : "Linked issue evidence is unavailable.");
-    const firstFailure = linked.unavailablePullRequests?.[0];
+    const firstFailure = linked.unavailablePullRequests?.find(p => !summarized || p.reason.code !== "gh.budget_spent");
     if (firstFailure !== undefined) body.push("Pull request #" + firstFailure.number + " · " + evidenceText(firstFailure.reason.reason));
     if (linked.limitReached) body.push("The reference limit was reached.");
   }

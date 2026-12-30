@@ -113,7 +113,7 @@ test("prefers a changed lockfile, resolves direct version changes and excludes t
 
 test("uses the shared read allowance and records source URLs and unavailable packages", async () => {
   const allowance = remoteAllowance(3);
-  expect(allowance.tryRead()).toBe(true);
+  expect(allowance.tryRead("symbols")).toBe(true);
   const calls: string[] = [];
   const registry = dependencyRegistry(allowance, async (url) => {
     calls.push(url);

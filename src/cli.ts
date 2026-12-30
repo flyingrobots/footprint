@@ -448,6 +448,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
     baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
+  allowance.finish("tests");
   const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(range, testEvidence);
   if (testEvidence !== undefined) {
     out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
@@ -459,6 +460,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     new Set(changes.flatMap((c) => c.previousPath === undefined ? [c.path] : [c.path, c.previousPath])),
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
+  allowance.finish("symbols", "patches");
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(readGit, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
@@ -473,6 +475,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     },
     ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
   );
+  allowance.finish("merged");
   const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
   if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
   const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
@@ -485,6 +488,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       return metadata.roles ?? { code: "gh.pull_roles_unavailable", reason: "GitHub did not supply pull request authorship and review requests." };
     },
   }, await readCodeowners(hunkGit, baseId, contactInputs.flatMap(({ sharedPaths }) => sharedPaths)), contactInputs);
+  allowance.finish("pulls", "issues");
   let issueMentions: IssueMentionSearch | undefined;
   if (gh !== null && changes.length > 0) {
     const repo = await gh.repository();
@@ -499,6 +503,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       };
     }
   }
+  allowance.finish("search");
   if (hasRegistryEvidence) {
     const registry = parsed.flags["--no-registry"] === undefined ? dependencyRegistry(allowance) : null;
     const evidence = await readDependencyRegistry(dependencyInputs, registry);
@@ -536,7 +541,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(newUses === undefined ? {} : { newUses }),
     maxChars, cochangeMarkdown,
     renderMarkdown: (budget, measure) => renderOverlap(overlap, budget,
-      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly, measure) });
+      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly, measure, allowance.usage()) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 

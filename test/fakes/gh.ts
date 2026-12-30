@@ -7,11 +7,12 @@
 // Its comments are state: createComment and updateComment change what comments returns, as they
 // change the stand-in's state file. The remote reader is footprint's own bounded one
 // (src/remote.ts) over in-memory answers, so its budget, cache and rate-limit stop are the real ones.
+import type { IssueSearchPage } from "../../src/open-issue-mentions.ts";
 import type { PullComment } from "../../src/comment.ts";
 import type { ListedPullRequest, PullsFailure } from "../../src/pulls.ts";
 import type { CommitId, GhFailure, GhPort, GhRepository, WrittenComment } from "../../src/ports/index.ts";
 import type { AddedPullLine } from "../../src/ports/gh.ts";
-import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type LinkedIssueDetails, type PullIssueLinks, type RemoteCompare } from "../../src/remote.ts";
+import { MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type LinkedIssueDetails, type PullIssueLinks, type RemoteAllowance, type RemoteCompare } from "../../src/remote.ts";
 import type { Failure, SymbolFailure } from "../../src/symbols.ts";
 
 export interface GhWorld {
@@ -34,6 +35,9 @@ export interface GhWorld {
   readonly commitPulls?: Readonly<Record<string, readonly CommitPullRequest[] | Failure>>;
   readonly pullIssueLinks?: Readonly<Record<number, PullIssueLinks | Failure>>;
   readonly linkedIssues?: Readonly<Record<string, LinkedIssueDetails | null | Failure>>;
+  readonly linkedIssueFailure?: Failure;
+  readonly allowance?: RemoteAllowance;
+  readonly searchPage?: IssueSearchPage | Failure;
   readonly remoteBudget?: number;
   readonly remoteTimeoutMs?: number;
 }
@@ -41,7 +45,10 @@ export interface GhWorld {
 /** The URL the stand-in gives a comment. */
 const commentUrl = (pr: number, id: number) => `https://github.com/o/r/pull/${pr}#issuecomment-${id}`;
 
-export function memoryGh(world: GhWorld = {}): GhPort {
+export function memoryGh(world: GhWorld = {}): GhPort & {
+  readonly reads: { readonly pulls: number; readonly issues: number; readonly search: number };
+} {
+  const reads = { pulls: 0, issues: 0, search: 0 };
   const pr = world.pr ?? 7;
   const comments: PullComment[] = [...(world.comments ?? [])];
   let nextId: number | undefined;
@@ -55,12 +62,21 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       return world.commitPulls?.[sha] ?? notFound(`pull requests associated with ${sha.slice(0, 12)}`);
     },
     async pullIssueLinks(number) {
+      reads.pulls++;
       return world.pullIssueLinks?.[number] ?? notFound("linked issues on pull request #" + number);
     },
-    async linkedIssue(repository, number) {
-      const key = repository + "#" + number;
-      const issue = world.linkedIssues?.[key];
-      return issue === undefined ? notFound("issue " + key) : issue;
+    async linkedIssues(repository, numbers) {
+      reads.issues++;
+      if (world.linkedIssueFailure) return world.linkedIssueFailure;
+      return new Map(numbers.map(number => {
+        const key = repository + "#" + number;
+        const issue = world.linkedIssues?.[key];
+        return [number, issue === undefined ? notFound("issue " + key) : issue];
+      }));
+    },
+    async searchOpenIssues() {
+      reads.search++;
+      return world.searchPage ?? notFound("open issues");
     },
     async compare(base, head) {
       return world.compares?.[`${base}...${head}`] ?? notFound(compareLabel(base, head));
@@ -72,9 +88,10 @@ export function memoryGh(world: GhWorld = {}): GhPort {
       if (typeof c === "string" && Buffer.byteLength(c) > MAX_CONTENT_BYTES) return { code: "gh.content_too_large", reason: `${what} is larger than ${MAX_CONTENT_BYTES} bytes, which footprint does not read` };
       return c;
     },
-  }, world.remoteBudget === undefined ? {} : { budget: world.remoteBudget });
+  }, { allowance: world.allowance, budget: world.remoteBudget });
   const rateLimit = () => remote.rateLimit();
   return {
+    reads,
     location: world.location ?? "memory:gh",
     async openPullRequests() {
       const refusal = rateLimit();

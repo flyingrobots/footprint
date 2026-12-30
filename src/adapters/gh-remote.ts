@@ -18,7 +18,7 @@ import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compa
 import type { Failure, SymbolFailure } from "../symbols.ts";
 import type { TestPort, TestSide } from "../ports/tests.ts";
 import { classifyFailure } from "./gh.ts";
-import { decodeLinkedIssue, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssuePath } from "./gh-issues.ts";
+import { decodeLinkedIssues, decodePullIssueLinks, LINKED_PULL_QUERY, linkedIssueQuery } from "./gh-issues.ts";
 import { decodeOpenIssueSearch, openIssueQuery } from "./gh-issue-search.ts";
 import { decodeTestCheck } from "./gh-test-evidence.ts";
 import { ISSUE_SEARCH_PAGE_SIZE } from "../open-issue-mentions.ts";
@@ -188,11 +188,15 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       ], "links on pull request #" + number, MAX_CONTENT_BYTES, (text) => !("code" in decodePullIssueLinks(text)));
       return typeof out === "string" ? decodePullIssueLinks(out) : out;
     },
-    async linkedIssue(repository, number) {
-      const path = linkedIssuePath(repository, number);
-      if (typeof path !== "string") return path;
-      const out = await read(["api", path], "issue " + repository + "#" + number, MAX_CONTENT_BYTES);
-      return typeof out === "string" ? decodeLinkedIssue(out) : out;
+    async linkedIssues(repository, numbers) {
+      const query = linkedIssueQuery(repository, numbers);
+      if (typeof query !== "string") return query;
+      const [owner, name] = repository.split("/");
+      const out = await read([
+        "api", "graphql", "-f", "query=" + query, "-f", "owner=" + owner, "-f", "name=" + name,
+      ], "linked issues in " + repository, 8 * MAX_CONTENT_BYTES,
+      text => !("code" in decodeLinkedIssues(text, numbers)));
+      return typeof out === "string" ? decodeLinkedIssues(out, numbers) : out;
     },
     async searchOpenIssues(repository, term) {
       const query = openIssueQuery(repository, term);
@@ -224,7 +228,7 @@ export function githubTestEvidence(
   const read = async (repository: string, id: number | undefined): Promise<TestSide> => {
     if (id === undefined) return { state: "unavailable", reason: "not-found" };
     if (rateLimited || shared?.rateLimit()) return { state: "unavailable", reason: "rate-limited" };
-    if (!allowance.tryRead()) return { state: "unavailable", reason: "budget-exhausted" };
+    if (!allowance.tryRead("tests")) return { state: "unavailable", reason: "budget-exhausted" };
     const args = ["api", `repos/${repository}/check-runs/${id}`, "--hostname", "github.com"];
     const result = await runGh(gh, cwd, args, REMOTE_TIMEOUT_MS, MAX_CONTENT_BYTES);
     if (result === "timeout" || result === "interrupted") return { state: "unavailable", reason: "provider-error" };
