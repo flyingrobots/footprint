@@ -432,3 +432,18 @@ test("a fetch destination under local heads identifies its mapped branch", async
   const ambiguous = { ...git, trackingBranch: async () => ({ kind: "unconfirmed" } as const) };
   expect(await pullContextFor("cached", ambiguous, rows)).toEqual({ self: null, stack: null });
 });
+
+test("compact overlap keeps the nearest prerequisite and unresolved stack evidence (#301)", () => {
+  const pulls = [listed(7, "child", "parent"), listed(9, "parent", "main")].map(row =>
+    ({ ...row, title: "Long title ".repeat(20), files: ["x.ts"] }));
+  const child = computeOverlap(["x.ts"], pulls, { self: 7 });
+  const report = renderOverlap(child, 2000);
+  expect(report).toContain("⏳ Waits on #9");
+  expect(report).toContain("Follow the stack prerequisites");
+  expect(report.length).toBeLessThanOrEqual(2000);
+  const cycle = computeOverlap(["x.ts"], pulls.map(p =>
+    p.number === 9 ? { ...p, baseBranch: "child" } : p), { self: 7 });
+  const unresolved = renderOverlap(cycle, 2000);
+  expect(unresolved).toContain("cycle");
+  expect(unresolved).not.toContain("Waits on");
+});

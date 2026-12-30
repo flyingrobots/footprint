@@ -1653,6 +1653,25 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
   ].join("\n");
 }
 
+function stackContext(o: OverlapAvailable, limit: number) {
+  const stack = o.stack;
+  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
+  const cyclic = stack?.cycleAt != null;
+  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
+  // A wave listing that names only the pull request under review orders nothing against it.
+  const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
+  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
+    : hasLinks ? (showsWaves ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
+    : unconfirmed ? "Stack order is unconfirmed."
+    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
+  const lines = [
+    ...stackLines(stack, limit),
+    stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
+    stackNote,
+  ];
+  return { hasLinks, unconfirmed, showsWaves, lines };
+}
+
 const OVERLAP_KINDS = ["text conflicts", "shared symbols", "shared source files", "other files"] as const;
 
 function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
@@ -1683,7 +1702,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
     const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
     return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, true)} · ${comparison} ${symbols}`);
   });
-  const summary = [evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join(" ");
+  const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
@@ -1731,16 +1750,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
 
 
 
-  const stack = o.stack;
-  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
-  const cyclic = stack?.cycleAt != null;
-  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
-  // A wave listing that names only the pull request under review orders nothing against it.
-  const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
-  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
-    : hasLinks ? (showsWaves ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
-    : unconfirmed ? "Stack order is unconfirmed."
-    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
+  const { hasLinks, unconfirmed, showsWaves, lines } = stackContext(o, limit);
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -1792,9 +1802,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
-    ...stackLines(o.stack, limit),
-    o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
-    stackNote,
+    ...lines,
     `**${evidenceText(o.summary)}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
