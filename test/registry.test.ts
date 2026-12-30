@@ -688,3 +688,38 @@ for (const scenario of ["descriptions", "join", "depart", "unreadable declaratio
     });
   });
 }
+
+for (const scenario of ["explicit", "implicit", "joining"] as const) {
+  test("stale member Cargo.lock respects the workspace owner for " + scenario, async () => {
+    const member = "repo/lib/Cargo.toml";
+    const lock = (version: string) => [
+      "[[package]]", 'name = "lib"', 'version = "0.1.0"', 'dependencies = ["sample"]',
+      "[[package]]", 'name = "sample"', 'version = "' + version + '"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    ].join("\n");
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "repo/Cargo.toml") {
+          if (scenario === "implicit") return '[workspace]\nmembers = ["app"]';
+          if (scenario === "joining" && commit === "base") return '[workspace]\nmembers = []';
+          return '[workspace]\nmembers = ["lib"]';
+        }
+        if (path === "repo/app/Cargo.toml") return '[package]\nname = "app"\n[dependencies]\nlib = { path = "../lib" }';
+        if (path === member) return '[package]\nname = "lib"\n[dependencies]\nsample = "1"';
+        if (path === "repo/Cargo.lock") return lock(commit === "base" ? "1.1.0" : "1.2.0");
+        if (path === "repo/lib/Cargo.lock") return lock("1.0.0");
+        return null;
+      },
+    };
+    const files = scenario === "joining" ? ["repo/Cargo.toml", "repo/Cargo.lock"] : ["repo/Cargo.lock"];
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: [{
+        name: "sample", registry: "crates.io", manifest: member, requested: "1", lockfile: "repo/Cargo.lock",
+        previousVersion: scenario === "joining" ? "1.0.0" : "1.1.0", locked: { version: "1.2.0" },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}

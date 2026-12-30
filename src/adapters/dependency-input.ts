@@ -233,14 +233,20 @@ export function gitDependencyInputs(
       const npmRoots = new Map<string, string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
-        npmRoot?: string, stopBefore?: string,
+        workspaceRoot?: string, stopBefore?: string,
       ) {
+        // Cargo ignores member-local locks for verified workspace members.
+        if (registry === "crates.io" && workspaceRoot !== undefined) {
+          const path = posix.join(workspaceRoot, "Cargo.lock");
+          const text = await read(commit, path);
+          return typeof text === "string" ? { path, text } : null;
+        }
         let dir = posix.dirname(manifest);
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
           if (dir === stopBefore) return null;
           for (const name of LOCKS[registry]) {
             // npm ignores package-lock.json outside the root project.
-            if (name === "package-lock.json" && npmRoot !== undefined && dir !== npmRoot) continue;
+            if (name === "package-lock.json" && workspaceRoot !== undefined && dir !== workspaceRoot) continue;
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (typeof text === "string") return { path, text };
@@ -386,6 +392,22 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
+      const cargoRoots = new Map<string, string>();
+      const baseCargoMembers = new Map<string, readonly string[] | null>();
+      async function previousCargoOwner(root: string, member: string): Promise<string | null | undefined> {
+        const path = posix.join(root, "Cargo.toml");
+        if (!reserve(base, path)) return null;
+        let members = baseCargoMembers.get(root);
+        if (members === undefined) {
+          const text = await read(base, path);
+          const manifest = typeof text === "string" ? readManifest("crates.io", text) : null;
+          members = text === null ? [] : manifest === null ? null : await memberPaths(base, path, manifest);
+          baseCargoMembers.set(root, members);
+        }
+        if (members === null) return null;
+        return members.includes(member) ? root : undefined;
+      }
+
       for (const { path } of changes) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
@@ -403,15 +425,16 @@ export function gitDependencyInputs(
           continue;
         }
         const npmRoot = registry === "npm" && posix.basename(path) !== "pnpm-lock.yaml" ? posix.dirname(root) : undefined;
+        const cargoRoot = registry === "crates.io" ? posix.dirname(root) : undefined;
         for (const member of members) {
           if (npmRoot !== undefined) npmRoots.set(member, npmRoot);
+          if (cargoRoot !== undefined) cargoRoots.set(member, cargoRoot);
           if (paths.has(member)) continue;
           if (!reserve(head, member)) {
             unavailableManifests.push(member);
             continue;
           }
-          // A nearer lockfile owns its own subtree.
-          const owner = await lockAt(head, member, registry, npmRoot);
+          const owner = await lockAt(head, member, registry, npmRoot ?? cargoRoot);
           if (owner === null) unavailableManifests.push(member);
           else if (owner.path === path) paths.add(member);
         }
@@ -439,8 +462,10 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const discovered = npmRoots.get(manifest);
-        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered) : undefined;
-        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered) : undefined;
+        const cargoRoot = cargoRoots.get(manifest);
+        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered) : cargoRoot;
+        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered)
+          : cargoRoot === undefined ? undefined : await previousCargoOwner(cargoRoot, previousPath);
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);
           continue;
