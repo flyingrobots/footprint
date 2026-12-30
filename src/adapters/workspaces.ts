@@ -60,7 +60,7 @@ function insideRepo(parent: string, path: string): string | undefined {
   return resolved === "." ? "" : resolved;
 }
 
-function cargoPaths(manifest: CargoManifest, inherited: CargoManifest["workspace"]): readonly { path: string; inherited: boolean }[] {
+export function cargoPaths(manifest: CargoManifest, inherited: CargoManifest["workspace"]): readonly { path: string; inherited: boolean }[] {
   const groups = [manifest, ...Object.values(manifest.target ?? {})];
   const found: { path: string; inherited: boolean }[] = [];
   for (const group of groups) {
