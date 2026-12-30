@@ -208,6 +208,55 @@ test("short secondary paths replace longer omission counts to keep all compariso
   }
 });
 
+test("unreadable file lists take precedence over wave counts and repeated alerts (#301)", () => {
+  const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
+  peers[0] = { ...pull(1, [source]), title: "Merge train number 1" + "X".repeat(20) };
+  const complete = renderOverlap(computeOverlap([source], peers), 4000);
+  expect(complete).toContain("50 waves.");
+  expect(complete).not.toContain("unknown file list");
+  expect(shown(complete)).toEqual(peers.slice(0, 37).map(p => p.number));
+  for (const count of [1, 2]) {
+    const missing = Array.from({ length: count }, (_, i) => ({ ...pull(51 + i, []), files: null }));
+    const overlap = computeOverlap([source], [...peers, ...missing]);
+    const coverage = count === 1 ? "1 unknown file list." : "2 unknown file lists.";
+    for (const budget of [4000, 3970 + 2 + coverage.length, 4020, 4060]) {
+      const md = renderOverlap(overlap, budget);
+      expect(shown(md)).toEqual(shown(complete));
+      expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
+      expect(md).toContain(coverage);
+      expect(md.length).toBeLessThanOrEqual(budget);
+    }
+  }
+});
+
+test("a missing file list stays visible even if no comparison could be measured (#301)", () => {
+  const missing = computeOverlap([source], [{ ...pull(1, []), files: null }]);
+  const disjoint = computeOverlap([source], [pull(1, [docs])]);
+  for (const budget of ["1 unknown file list.".length, 120, 400]) {
+    const md = renderOverlap(missing, budget);
+    expect(md).toContain("1 unknown file list.");
+    expect(md).not.toContain("pull requests omitted");
+    expect(md.length).toBeLessThanOrEqual(budget);
+    expect(renderOverlap(disjoint, budget)).not.toContain("unknown file list");
+  }
+});
+
+test("a notice-only overlap can still distinguish unknown file lists (#301)", () => {
+  const overlap = computeOverlap([source], [pull(1, [source]), { ...pull(2, []), files: null }]);
+  const notice = "1 more pull request omitted (1 with shared source files).";
+  const coverage = "1 unknown file list.";
+  for (const budget of [notice.length + 2 + coverage.length, 110, 123]) {
+    const md = renderOverlap(overlap, budget);
+    expect(md).toContain(notice);
+    expect(md).toContain(coverage);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+  expect(shown(renderOverlap(overlap, 125))).toEqual([1]);
+  const roomy = renderOverlap(overlap, 800);
+  expect(roomy).toContain("1 wave.");
+  expect(roomy).not.toContain("1 waves.");
+});
+
 test("compact supplement status survives when comparison codes do not fit (#301)", () => {
   const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
   const overlap = computeOverlap([source], peers);

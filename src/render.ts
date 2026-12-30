@@ -1205,7 +1205,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const remaining = Math.max(0, sectionBudget - occupied);
   const includesNameEdges = newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null;
   const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
-  if (ordered.available && ordered.overlapping.length > 0 && full.text.length > remaining) {
+  if (ordered.available && (ordered.overlapping.length > 0 || ordered.undetermined.length > 0) && full.text.length > remaining) {
     // Preserve complete values for the output boundary's whole-value redaction.
     const causes = (failures: readonly (Failure | undefined)[]): string => {
       const distinct = new Map<string, string>();
@@ -1247,11 +1247,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
         newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
         newUses.unavailable) : undefined,
     ].filter(entry => entry !== undefined);
-    const counts = [
-      ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
-      ordered.undetermined.length > 0 ? `${ordered.undetermined.length} unknown file lists` : "",
-    ].filter(Boolean);
-    return compactOverlap(ordered, budget, summaries, counts, measure, driftOnly);
+    return compactOverlap(ordered, budget, summaries, measure, driftOnly);
   }
   const open = clamp(full.text, remaining, "the overlap section", true);
   return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
@@ -1748,8 +1744,8 @@ interface OverlapNote {
 }
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
-function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly OverlapNote[],
-  context: readonly string[], measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+function compactOverlap(o: OverlapAvailable, budget: number, supplements: readonly OverlapNote[],
+  measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
   const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
@@ -1777,6 +1773,13 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
   }
   if (o.baseMerge.result === "unavailable") codes.add(o.baseMerge.code);
   const limitations = codes.size === 0 ? [] : ["Comparison limitations — " + [...codes].map(codeSpan).join(", ")];
+  // Unreadable lists limit the comparison set itself, ahead of any supplement.
+  const missing = o.undetermined.length;
+  const coverage = `${missing} unknown file list${missing === 1 ? "" : "s"}`;
+  const summaries = missing === 0 ? supplements :
+    [{ status: coverage, detail: coverage, brief: coverage, priority: -1 }, ...supplements];
+  const waves = o.waves.length;
+  const context = waves ? [`${waves} wave${waves === 1 ? "" : "s"}`] : [];
   const statuses = summaries.map(entry => entry.status);
   const notes = [...summaries.map(entry => entry.detail), ...context];
   const extra = [...notes, ...limitations].map(note => note + ". ").join("");
@@ -1826,7 +1829,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     // carry the visible paths and the merge and symbol qualifications.
     const layouts = [
       (body: string) => join(alert, section("Intersecting work", summary, pathSummary,
-        details("See shared paths and the corresponding comparisons", join(body, notice, footer)))),
+        count ? details("See shared paths and the corresponding comparisons", join(body, notice, footer))
+          : join(notice, footer))),
       (body: string) => join(alert, section("Intersecting work", summary, body, notice, extra.trim())),
       (body: string) => join(alert, section("Intersecting work", opening, body, notice, extra.trim())),
     ];
@@ -1862,6 +1866,12 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     if (count === 0) {
       const plain = noMentions(section("Intersecting work", summary, notice, footer));
       if (measure(plain) <= budget) return plain;
+      if (missing > 0) {
+        const unheaded = join(opening, notice, coverage + ".");
+        if (unheaded.length <= budget) return unheaded;
+        const minimum = join(notice, coverage + ".");
+        if (minimum.length <= budget) return minimum;
+      }
       const headed = section("Intersecting work", stack, notice);
       if (headed.length <= budget) return headed;
       if (notice.length <= budget) return notice;
