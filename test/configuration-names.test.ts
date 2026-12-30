@@ -232,3 +232,61 @@ test("nested assignment keys can span several tokens while computed keys still r
     { name: "FALLBACK", kind: "environment", line: 4 },
   ]);
 });
+
+test("TypeScript assertions preserve assignment targets and genuine reads (#269)", () => {
+  const source = [
+    "({ value: process.env.SETTING! } = input);",
+    "[process.env.ARRAY as string] = input;",
+    "({ nested: [Bun.env.MODE as string | undefined] } = input);",
+    "[target[process.env.KEY as string], value = Bun.env.FALLBACK!] = input;",
+    "const result = process.env.SETTING!;",
+    "const mode = Bun.env.MODE as string;",
+  ].join("\n");
+  expect(configurationNames("src/app.ts", source)).toEqual([
+    { name: "KEY", kind: "environment", line: 4 },
+    { name: "FALLBACK", kind: "environment", line: 4 },
+    { name: "SETTING", kind: "environment", line: 5 },
+    { name: "MODE", kind: "environment", line: 6 },
+  ]);
+});
+
+test("semicolon-free statements distinguish array writes from continued subscripts (#269)", () => {
+  const source = [
+    "let unused",
+    "[process.env.SETTING] = input;",
+    "debugger",
+    "[Bun.env.MODE] = input;",
+    "receiver",
+    "[process.env.KEY] = input;",
+    "const obj = receiver",
+    "[Bun.env.OTHER] = input;",
+  ].join("\n");
+  expect(configurationNames("src/app.js", source)).toEqual([
+    { name: "KEY", kind: "environment", line: 6 },
+    { name: "OTHER", kind: "environment", line: 8 },
+  ]);
+});
+
+test("a long source expression does not exhaust the assignment walk (#269)", () => {
+  const source = "const result = process.env.SOURCE" + " + item".repeat(35000) + ";\n[process.env.DEST] = row;";
+  expect(configurationNames("src/app.ts", source)).toEqual([{ name: "SOURCE", kind: "environment", line: 1 }]);
+});
+
+test("unparseable assignment depth marks added and base evidence incomplete (#269)", async () => {
+  const deep = "[".repeat(35000) + "process.env.DEEP" + "]".repeat(35000) + " = input;";
+  const git = {
+    async targetCandidatePaths(commit: string) { return commit === "base" ? ["src/deep.ts"] : []; },
+    async readTargetText(_commit: string, path: string) {
+      return path === "src/deep.ts" ? deep : "use(process.env.READ);";
+    },
+    async readFile() { return null; },
+    async diffHunks() { return [{ base: { start: 0, count: 0 }, head: { start: 1, count: 1 } }]; },
+  };
+  const changes = ["src/deep.ts", "src/app.ts"].map(path => ({ path, added: 1, removed: 0, binary: false }));
+  const report = await readConfigurationEvidence(git, { base: "base", head: "head" }, changes, new Set());
+  expect(report?.limitations).toMatchObject([
+    { path: "src/deep.ts", stage: "added", reason: expect.stringContaining("depth") },
+    { path: "src/deep.ts", stage: "base", reason: expect.stringContaining("depth") },
+  ]);
+  expect(report?.names).toMatchObject([{ name: "READ", novelty: "unconfirmed" }]);
+});
