@@ -113,8 +113,8 @@ export async function readContributions(
     if ("code" in hunks) return { ...empty, fileAuthor, unavailable: hunks };
     const working = await workingFiles.readText(path);
     if (typeof working !== "string") return { ...empty, fileAuthor, unavailable: working };
-    const baseText = base.split("\n");
-    const workingText = working.split("\n");
+    const baseText = base.replace(/^\uFEFF/, "").split("\n");
+    const workingText = working.replace(/^\uFEFF/, "").split("\n");
     const alignment = lines.map((line) => ({ line, baseLine: baseLineFor(line, hunks) }));
     const valid = alignment.every(({ line, baseLine }) => workingText[line - 1] !== undefined
       && (baseLine === null || workingText[line - 1] === baseText[baseLine - 1]));
