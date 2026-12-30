@@ -124,3 +124,15 @@ test("Rust test ranges reach the body after braced const arguments in return typ
     expect((await changedLine(text, 5)).opening).toContain("No test files changed");
   }
 });
+
+test("a test-only Rust comparison ends before the production return expression", async () => {
+  const text = [
+    "fn f(x: i32) -> i32 {",
+    "    #[cfg(test)]",
+    "    if x < 0 { panic!() }",
+    "    x + 2",
+    "}",
+  ].join("\n");
+  expect((await changedLine(text, 4)).opening).toContain("No test files changed");
+  expect((await changedLine(text, 3)).opening).not.toContain("No test files changed");
+});
