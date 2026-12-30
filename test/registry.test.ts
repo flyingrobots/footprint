@@ -792,3 +792,35 @@ for (const limit of ["depth", "manifest count", "unreadable parent"]) {
     expect(result).toEqual({ dependencies: [], unavailableManifests: [path] });
   });
 }
+
+for (const [disable, version] of [[true, "1.2.0"], [true, "1.1.0"], [false, "1.2.0"]] as const) {
+  test("member lock alone checks ancestor ownership, root disabled " + disable + ", local pin " + version, async () => {
+    const manifest = "apps/demo/package.json";
+    const lockfile = "apps/demo/package-lock.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === manifest) return JSON.stringify({ dependencies: { sample: "^1" } });
+        const root = disable && commit === "head" ? "package.json.disabled" : "package.json";
+        if (path === root) return JSON.stringify({ workspaces: ["apps/*"] });
+        if (path === "package-lock.json" || path === lockfile) {
+          const pin = path === lockfile ? commit === "base" ? "1.0.0" : version : "1.1.0";
+          return JSON.stringify({ packages: { "node_modules/sample": { version: pin } } });
+        }
+        return null;
+      },
+    };
+    const counts = { added: 1, removed: 1, binary: false };
+    const changes = [
+      { ...counts, path: lockfile },
+      ...(disable ? [{ ...counts, path: "package.json.disabled", previousPath: "package.json" }] : []),
+    ];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: disable && version !== "1.1.0" ? [{
+        name: "sample", registry: "npm", requested: "^1", manifest, lockfile,
+        previousVersion: "1.1.0", locked: { version },
+      }] : [],
+      unavailableManifests: [],
+    });
+  });
+}
