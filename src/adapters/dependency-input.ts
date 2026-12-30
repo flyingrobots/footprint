@@ -42,7 +42,7 @@ const PythonManifest = z.object({
   }).optional(),
   tool: z.object({ uv: z.object({
     sources: z.record(z.string(), z.unknown()).optional(),
-    workspace: z.object({ members: Strings, exclude: Strings.optional() }).optional(),
+    workspace: z.object({ members: Strings.optional(), exclude: Strings.optional() }).optional(),
   }).optional() }).optional(),
   "dependency-groups": z.record(z.string(), z.array(z.union([z.string(), z.object({ "include-group": z.string() })]))).optional(),
 });
@@ -183,15 +183,32 @@ function unquote(value: string): string {
   return value;
 }
 
+function cargoExclusions(members: readonly string[], exclude: readonly string[]) {
+  // Cargo compares literal path prefixes here, even when the member list also
+  // contains globs. An explicit member subtree takes precedence over exclusions.
+  const explicit = new Set(members);
+  const excluded = new Set(exclude.map(normalizePattern));
+  return (member: string): boolean => {
+    let match = false;
+    for (let dir = member; dir !== "." && dir !== "/"; dir = posix.dirname(dir)) {
+      if (explicit.has(dir)) return false;
+      if (excluded.has(dir)) match = true;
+    }
+    return match;
+  };
+}
+
 function workspacePatterns(manifest: Manifest) {
   const members = manifest.members ?? [];
   const exclude = manifest.exclude ?? [];
   if (members.includes("") || exclude.includes("")) return null;
   try {
     const patterns = members.map(normalizePattern);
-    const included = picomatch(patterns, { dot: false, strictBrackets: true });
-    const excluded = picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
+    const cargo = manifest.cargo !== undefined;
+    const included = picomatch(patterns, { dot: cargo, strictBrackets: true });
     const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+    const excluded = cargo ? cargoExclusions(exact, exclude)
+      : picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
     return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
   } catch {
     // Invalid or oversized patterns leave membership unmeasured.
@@ -216,14 +233,20 @@ export function gitDependencyInputs(
       const npmRoots = new Map<string, string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
-        npmRoot = commit === head ? npmRoots.get(manifest) : undefined, stopBefore?: string,
+        workspaceRoot?: string, stopBefore?: string,
       ) {
+        // Cargo ignores member-local locks for verified workspace members.
+        if (registry === "crates.io" && workspaceRoot !== undefined) {
+          const path = posix.join(workspaceRoot, "Cargo.lock");
+          const text = await read(commit, path);
+          return typeof text === "string" ? { path, text } : null;
+        }
         let dir = posix.dirname(manifest);
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
           if (dir === stopBefore) return null;
           for (const name of LOCKS[registry]) {
             // npm ignores package-lock.json outside the root project.
-            if (name === "package-lock.json" && npmRoot !== undefined && dir !== npmRoot) continue;
+            if (name === "package-lock.json" && workspaceRoot !== undefined && dir !== workspaceRoot) continue;
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (typeof text === "string") return { path, text };
@@ -280,23 +303,28 @@ export function gitDependencyInputs(
         return true;
       }
 
-      async function previousLock(manifest: string, previousPath: string, registry: RegistryName) {
-        const root = npmRoots.get(manifest);
-        if (root === undefined) return lockAt(base, previousPath, registry);
-        // A newly admitted workspace member may have used its own lock at base.
-        const rootPath = posix.join(root, "package.json");
-        if (!reserve(base, rootPath)) return null;
-        const text = await read(base, rootPath);
-        if (text === null) return lockAt(base, previousPath, registry, undefined, root);
-        const previous = typeof text === "string" ? readManifest("npm", text) : null;
-        if (previous === null) return null;
-        const patterns = workspacePatterns(previous);
-        if (patterns === null) return null;
-        const relative = posix.relative(root, posix.dirname(previousPath));
-        if (workspaceChild(relative) && patterns.included(relative) && !patterns.excluded(relative)) {
-          return lockAt(base, previousPath, registry, root);
+      const changedNpmManifests = changes.filter(({ path }) => typeOfManifest(path) === "npm");
+      // Membership can change independently of either lock. Resolve each tree
+      // from its own declarations, including direct description-only changes.
+      async function npmOwner(commit: CommitId, path: string, discovered?: string): Promise<string | undefined | null> {
+        const directory = posix.dirname(path);
+        const candidates = new Set(changedNpmManifests.map((change) =>
+          posix.dirname(commit === base ? change.previousPath ?? change.path : change.path)));
+        if (discovered !== undefined) candidates.add(discovered);
+        for (const root of [...candidates].sort((a, b) => b.length - a.length)) {
+          const relative = posix.relative(root, directory);
+          if (!workspaceChild(relative)) continue;
+          const rootPath = posix.join(root, "package.json");
+          if (ambiguous.has(rootPath) || !reserve(commit, rootPath)) return null;
+          const text = await read(commit, rootPath);
+          if (text === null) continue;
+          const owner = typeof text === "string" ? readManifest("npm", text) : null;
+          if (owner === null) return null;
+          const patterns = workspacePatterns(owner);
+          if (patterns === null) return null;
+          if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
-        return lockAt(base, previousPath, registry, undefined, root);
+        return undefined;
       }
 
       async function memberPaths(
@@ -364,6 +392,22 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
+      const cargoRoots = new Map<string, string>();
+      const baseCargoMembers = new Map<string, readonly string[] | null>();
+      async function previousCargoOwner(root: string, member: string): Promise<string | null | undefined> {
+        const path = posix.join(root, "Cargo.toml");
+        if (!reserve(base, path)) return null;
+        let members = baseCargoMembers.get(root);
+        if (members === undefined) {
+          const text = await read(base, path);
+          const manifest = typeof text === "string" ? readManifest("crates.io", text) : null;
+          members = text === null ? [] : manifest === null ? null : await memberPaths(base, path, manifest);
+          baseCargoMembers.set(root, members);
+        }
+        if (members === null) return null;
+        return members.includes(member) ? root : undefined;
+      }
+
       for (const { path } of changes) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
@@ -381,15 +425,16 @@ export function gitDependencyInputs(
           continue;
         }
         const npmRoot = registry === "npm" && posix.basename(path) !== "pnpm-lock.yaml" ? posix.dirname(root) : undefined;
+        const cargoRoot = registry === "crates.io" ? posix.dirname(root) : undefined;
         for (const member of members) {
           if (npmRoot !== undefined) npmRoots.set(member, npmRoot);
+          if (cargoRoot !== undefined) cargoRoots.set(member, cargoRoot);
           if (paths.has(member)) continue;
           if (!reserve(head, member)) {
             unavailableManifests.push(member);
             continue;
           }
-          // A nearer lockfile owns its own subtree.
-          const owner = await lockAt(head, member, registry);
+          const owner = await lockAt(head, member, registry, npmRoot ?? cargoRoot);
           if (owner === null) unavailableManifests.push(member);
           else if (owner.path === path) paths.add(member);
         }
@@ -416,8 +461,23 @@ export function gitDependencyInputs(
         }
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
-        const nextLock = await lockAt(head, manifest, registry);
-        const prevLock = previous.declarations.length === 0 ? null : await previousLock(manifest, previousPath, registry);
+        const discovered = npmRoots.get(manifest);
+        const cargoRoot = cargoRoots.get(manifest);
+        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered) : cargoRoot;
+        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered)
+          : cargoRoot === undefined ? undefined : await previousCargoOwner(cargoRoot, previousPath);
+        if (nextRoot === null || prevRoot === null) {
+          unavailableManifests.push(manifest);
+          continue;
+        }
+        // Standalone packages cannot borrow a pin from the other tree's workspace.
+        const nextLock = await lockAt(head, manifest, registry, nextRoot, nextRoot === undefined ? prevRoot : undefined);
+        const prevLock = previous.declarations.length === 0 ? null :
+          await lockAt(base, previousPath, registry, prevRoot, prevRoot === undefined ? nextRoot : undefined);
+        if ((nextRoot !== undefined && nextLock === null) ||
+          (prevRoot !== undefined && previous.declarations.length > 0 && prevLock === null)) {
+          unavailableManifests.push(manifest);
+        }
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
