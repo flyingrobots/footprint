@@ -1,3 +1,5 @@
+import type { Node } from "typescript";
+
 export interface ConfigurationName {
   readonly name: string;
   readonly kind: "environment" | "flag";
@@ -5,13 +7,13 @@ export interface ConfigurationName {
 }
 
 type Language = "javascript" | "rust" | "python";
-type TokenKind = "word" | "literal" | "punctuation";
-
-interface Token {
-  readonly kind: TokenKind;
+type Token = {
   readonly text: string;
   readonly line: number;
-}
+} & (
+  | { readonly kind: "word"; readonly end: number }
+  | { readonly kind: "literal" | "punctuation" }
+);
 
 function languageAt(path: string): Language | null {
   if (/\.[cm]?[jt]sx?$/i.test(path)) return "javascript";
@@ -249,7 +251,7 @@ function lex(text: string, language: Language, jsx: boolean): readonly Token[] {
     word.lastIndex = index;
     const match = word.exec(text);
     if (match !== null) {
-      tokens.push({ kind: "word", text: match[0], line: startingLine });
+      tokens.push({ kind: "word", text: match[0], line: startingLine, end: word.lastIndex });
       consume(word.lastIndex);
       continue;
     }
@@ -258,6 +260,33 @@ function lex(text: string, language: Language, jsx: boolean): readonly Token[] {
     consume(index + operator.length);
   }
   return tokens;
+}
+
+export class AssignmentDepthError extends Error {}
+
+// The lexer owns candidate names and Git line numbers. Use syntax only to
+// identify assignment targets, where a newline can change the meaning of "[".
+function javascriptWriteEnds(path: string, text: string): ReadonlySet<number> {
+  const ts: typeof import("typescript") = require("typescript");
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest);
+  const ends = new Set<number>();
+  function target(node: Node): void {
+    if (ts.isPropertyAccessExpression(node)) ends.add(node.end);
+    else if (ts.isArrayLiteralExpression(node)) node.elements.forEach(target);
+    else if (ts.isObjectLiteralExpression(node)) node.properties.forEach(target);
+    else if (ts.isPropertyAssignment(node)) target(node.initializer);
+    else if (ts.isSpreadAssignment(node) || ts.isSpreadElement(node) ||
+      ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) ||
+      ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) ||
+      ts.isSatisfiesExpression(node)) target(node.expression);
+  }
+  const pending: Node[] = [source];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) target(node.left);
+    if (ts.isForOfStatement(node) || ts.isForInStatement(node)) target(node.initializer);
+    ts.forEachChild(node, child => { pending.push(child); });
+  }
+  return ends;
 }
 
 export function configurationNames(path: string, text: string): readonly ConfigurationName[] {
@@ -335,18 +364,25 @@ export function configurationNames(path: string, text: string): readonly Configu
     }
     return false;
   }
-  function javascriptWrite(index: number): boolean {
-    if (matches(index + 5, ["="])) return true;
-    const parent = parents[index];
-    if (parent === undefined || (!matches(parent, ["{"]) && !matches(parent, ["["]))) return false;
-    const close = groups.get(parent);
-    if (close === undefined || !matches(close + 1, ["="])) return false;
-    for (let cursor = index - 1; cursor > parent; cursor -= 1) {
-      if (parents[cursor] !== parent) continue;
-      if (matches(cursor, [","])) break;
-      if (matches(cursor, ["="])) return false;
+  function assignmentTargets(): ReadonlySet<number> {
+    const hasPattern = tokens.some((token, i) =>
+      (token.kind === "word" && token.text === "for") ||
+      (token.kind === "punctuation" && ["]", "}", ")", "!"].includes(token.text) && matches(i + 1, ["="])));
+    if (!hasPattern) return new Set();
+    try {
+      return javascriptWriteEnds(path, text);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw new AssignmentDepthError("Assignment syntax exceeded the parser depth limit.");
     }
-    return true;
+  }
+  let writeEnds: ReadonlySet<number> | undefined;
+  function javascriptWrite(index: number): boolean {
+    const name = tokens[index + 4];
+    if (name?.kind !== "word") return false;
+    if (matches(index + 5, ["="])) return true;
+    writeEnds ??= assignmentTargets();
+    return writeEnds.has(name.end);
   }
   for (const [index, token] of tokens.entries()) {
     if (token.kind !== "word") continue;
