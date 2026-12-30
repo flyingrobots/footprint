@@ -9,6 +9,11 @@ import { cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pypiLock,
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFESTS = 24;
+const MAX_PARENT_DEPTH = 8;
+
+function workspaceChild(path: string): boolean {
+  return path !== "" && path !== "." && path !== ".." && !path.startsWith("../") && !posix.isAbsolute(path);
+}
 const Strings = z.array(z.string());
 const Specifiers = z.record(z.string(), z.string());
 const NpmManifest = z.object({
@@ -208,7 +213,7 @@ export function gitDependencyInputs(
       }
       async function lockAt(commit: CommitId, manifest: string, registry: RegistryName) {
         let dir = posix.dirname(manifest);
-        for (let level = 0; level < 8; level += 1) {
+        for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
           for (const name of LOCKS[registry]) {
             const path = posix.join(dir, name);
             const text = await read(commit, path);
@@ -223,7 +228,7 @@ export function gitDependencyInputs(
       async function npmSettings(commit: CommitId, manifest: string): Promise<ReadonlyMap<string, ReadonlySet<string>> | null> {
         const paths: string[] = [];
         let dir = posix.dirname(manifest);
-        for (let level = 0; level < 8; level += 1) {
+        for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
           paths.push(posix.join(dir, ".npmrc"));
           if (dir === ".") break;
           dir = posix.dirname(dir);
@@ -270,11 +275,10 @@ export function gitDependencyInputs(
           for (const candidate of candidates) {
             if (posix.basename(candidate) !== file) continue;
             const relative = posix.relative(directory, posix.dirname(candidate));
-            if (relative !== "" && !relative.startsWith("..") && patterns.included(relative)) members.add(relative);
+            if (workspaceChild(relative) && patterns.included(relative)) members.add(relative);
           }
         }
-        const eligible = [...members].filter((member) => member !== "." && !member.startsWith("..") &&
-          !posix.isAbsolute(member) && !patterns.excluded(member));
+        const eligible = [...members].filter((member) => workspaceChild(member) && !patterns.excluded(member));
         return eligible.map((member) => posix.join(directory, member, file));
       }
 
@@ -325,7 +329,9 @@ export function gitDependencyInputs(
           }
           remaining -= 1;
           // A nearer lockfile owns its own subtree.
-          if ((await lockAt(head, member, registry))?.path === path) paths.add(member);
+          const owner = await lockAt(head, member, registry);
+          if (owner === null) unavailableManifests.push(member);
+          else if (owner.path === path) paths.add(member);
         }
       }
       const dependencies: ChangedDependency[] = [];
@@ -348,6 +354,7 @@ export function gitDependencyInputs(
           continue;
         }
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
+        if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const nextLock = await lockAt(head, manifest, registry);
         const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
