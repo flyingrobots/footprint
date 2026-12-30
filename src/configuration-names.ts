@@ -283,6 +283,7 @@ function javascriptWriteEnds(path: string, text: string): ReadonlySet<number> {
   const pending: Node[] = [source];
   for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) target(node.left);
+    if (ts.isForOfStatement(node) || ts.isForInStatement(node)) target(node.initializer);
     ts.forEachChild(node, child => { pending.push(child); });
   }
   return ends;
@@ -364,8 +365,9 @@ export function configurationNames(path: string, text: string): readonly Configu
     return false;
   }
   function assignmentTargets(): ReadonlySet<number> {
-    const hasPattern = tokens.some((token, i) => token.kind === "punctuation" &&
-      ["]", "}", ")", "!"].includes(token.text) && matches(i + 1, ["="]));
+    const hasPattern = tokens.some((token, i) =>
+      (token.kind === "word" && token.text === "for") ||
+      (token.kind === "punctuation" && ["]", "}", ")", "!"].includes(token.text) && matches(i + 1, ["="])));
     if (!hasPattern) return new Set();
     try {
       return javascriptWriteEnds(path, text);

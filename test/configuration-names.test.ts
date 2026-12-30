@@ -180,6 +180,20 @@ test("recognizes destructuring defaults while masking conditional regex and JSX 
   expect(configurationNames("src/view.tsx", source)).toEqual([{ name: "REAL_DEFAULT_READ", kind: "environment", line: 2 }]);
 });
 
+test("loop assignment targets exclude writes but retain key and iterable reads (#269)", () => {
+  const source = [
+    "for ({ nested: { [process.env.KEY]: process.env.OUT } } of rows) {}",
+    "for ([{ value: Bun.env.DEST }] of process.env.ITEMS) {}",
+    "for (process.env.NAME in entries) {}",
+    "if (process.env.FIELD in entries) use(entries);",
+  ].join("\n");
+  expect(configurationNames("src/app.ts", source)).toEqual([
+    { name: "KEY", kind: "environment", line: 1 },
+    { name: "ITEMS", kind: "environment", line: 2 },
+    { name: "FIELD", kind: "environment", line: 4 },
+  ]);
+});
+
 test("nested destructuring writes do not count as environment reads (#269)", () => {
   const source = [
     "({ nested: { value: process.env.SETTING } } = input);",
