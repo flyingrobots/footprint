@@ -354,8 +354,14 @@ export function configurationNames(path: string, text: string): readonly Configu
         start -= 3;
       } else if (matches(parent, ["{"])) {
         if (!matches(start - 1, [":"])) return false;
-        // The property key is one token or a bracketed expression.
-        start = matches(start - 2, ["]"]) ? parents[start - 2] ?? -1 : start - 2;
+        // Numeric keys span tokens. Ignore punctuation inside computed keys
+        // and stop at a default whose conditional expression also uses ':'.
+        for (let cursor = start - 2; cursor > parent; cursor -= 1) {
+          if (parents[cursor] !== parent) continue;
+          if (matches(cursor, [","])) break;
+          if (matches(cursor, ["="])) return false;
+          start = cursor;
+        }
       }
       if (start !== parent + 1 && !matches(start - 1, [","])) return false;
       if (matches(close + 1, ["="])) {

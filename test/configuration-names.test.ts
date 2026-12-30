@@ -219,3 +219,16 @@ test("a nested write at base does not hide the first added environment read (#26
     { name: "SETTING", kind: "environment", novelty: "new", reads: [{ path: "src/app.ts", line: 1 }] },
   ]);
 });
+
+test("nested assignment keys can span several tokens while computed keys still read (#269)", () => {
+  const source = [
+    "({ 10: process.env.SETTING } = input);",
+    "({ 21: { 0xFF: Bun.env.MODE }, 1_000: [process.env.PORT] } = input);",
+    "({ 1.5: { [lookup(process.env.KEY, key)]: process.env.VALUE } } = input);",
+    "({ 1e+4: { value = enabled ? 0 : process.env.FALLBACK } } = input);",
+  ].join("\n");
+  expect(configurationNames("src/app.ts", source)).toEqual([
+    { name: "KEY", kind: "environment", line: 3 },
+    { name: "FALLBACK", kind: "environment", line: 4 },
+  ]);
+});
