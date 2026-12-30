@@ -92,7 +92,11 @@ export async function readConfigurationEvidence(
 
   let baseStatus: ObservationState = "available";
   const known = new Set<string>();
-  const baseCandidates = await git.targetCandidatePaths(range.base, [...found.keys()]);
+  // Clap stores --name as "name", including inside Rust raw strings. Keep the
+  // quotes so common words do not flood the bounded scan with unrelated files.
+  const baseLiterals = [...found].flatMap(([name, { kind }]) =>
+    kind === "flag" ? [name, `"${name.slice(2)}"`] : [name]);
+  const baseCandidates = await git.targetCandidatePaths(range.base, baseLiterals);
   if ("code" in baseCandidates) {
     baseStatus = "unavailable";
     limitations.push({ stage: "base", reason: baseCandidates.reason });
