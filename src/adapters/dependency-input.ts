@@ -233,7 +233,7 @@ export function gitDependencyInputs(
       const npmRoots = new Map<string, string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
-        npmRoot = commit === head ? npmRoots.get(manifest) : undefined, stopBefore?: string,
+        npmRoot?: string, stopBefore?: string,
       ) {
         let dir = posix.dirname(manifest);
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
@@ -297,33 +297,28 @@ export function gitDependencyInputs(
         return true;
       }
 
-      const changedNpmRoots = changes.filter(({ path }) => typeOfManifest(path) === "npm")
-        .map(({ path, previousPath }) => posix.dirname(previousPath ?? path));
-      async function previousLock(manifest: string, previousPath: string, registry: RegistryName) {
-        if (registry !== "npm") return lockAt(base, previousPath, registry);
-        // The base workspace can own a departing package even if only the
-        // root manifest and the package's own lock changed.
-        const headRoot = npmRoots.get(manifest);
-        const directory = posix.dirname(previousPath);
-        const candidates = new Set(changedNpmRoots);
-        if (headRoot !== undefined) candidates.add(headRoot);
+      const changedNpmManifests = changes.filter(({ path }) => typeOfManifest(path) === "npm");
+      // Membership can change independently of either lock. Resolve each tree
+      // from its own declarations, including direct description-only changes.
+      async function npmOwner(commit: CommitId, path: string, discovered?: string): Promise<string | undefined | null> {
+        const directory = posix.dirname(path);
+        const candidates = new Set(changedNpmManifests.map((change) =>
+          posix.dirname(commit === base ? change.previousPath ?? change.path : change.path)));
+        if (discovered !== undefined) candidates.add(discovered);
         for (const root of [...candidates].sort((a, b) => b.length - a.length)) {
           const relative = posix.relative(root, directory);
           if (!workspaceChild(relative)) continue;
           const rootPath = posix.join(root, "package.json");
-          if (ambiguous.has(rootPath) || !reserve(base, rootPath)) return null;
-          const text = await read(base, rootPath);
+          if (ambiguous.has(rootPath) || !reserve(commit, rootPath)) return null;
+          const text = await read(commit, rootPath);
           if (text === null) continue;
-          const previous = typeof text === "string" ? readManifest("npm", text) : null;
-          if (previous === null) return null;
-          const patterns = workspacePatterns(previous);
+          const owner = typeof text === "string" ? readManifest("npm", text) : null;
+          if (owner === null) return null;
+          const patterns = workspacePatterns(owner);
           if (patterns === null) return null;
-          if (patterns.included(relative) && !patterns.excluded(relative)) {
-            return lockAt(base, previousPath, registry, root);
-          }
+          if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
-        // A joining package cannot borrow its new workspace's unrelated base pin.
-        return lockAt(base, previousPath, registry, undefined, headRoot);
+        return undefined;
       }
 
       async function memberPaths(
@@ -416,7 +411,7 @@ export function gitDependencyInputs(
             continue;
           }
           // A nearer lockfile owns its own subtree.
-          const owner = await lockAt(head, member, registry);
+          const owner = await lockAt(head, member, registry, npmRoot);
           if (owner === null) unavailableManifests.push(member);
           else if (owner.path === path) paths.add(member);
         }
@@ -443,8 +438,21 @@ export function gitDependencyInputs(
         }
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
-        const nextLock = await lockAt(head, manifest, registry);
-        const prevLock = previous.declarations.length === 0 ? null : await previousLock(manifest, previousPath, registry);
+        const discovered = npmRoots.get(manifest);
+        const nextRoot = registry === "npm" ? await npmOwner(head, manifest, discovered) : undefined;
+        const prevRoot = registry === "npm" ? await npmOwner(base, previousPath, discovered) : undefined;
+        if (nextRoot === null || prevRoot === null) {
+          unavailableManifests.push(manifest);
+          continue;
+        }
+        // Standalone packages cannot borrow a pin from the other tree's workspace.
+        const nextLock = await lockAt(head, manifest, registry, nextRoot, nextRoot === undefined ? prevRoot : undefined);
+        const prevLock = previous.declarations.length === 0 ? null :
+          await lockAt(base, previousPath, registry, prevRoot, prevRoot === undefined ? nextRoot : undefined);
+        if ((nextRoot !== undefined && nextLock === null) ||
+          (prevRoot !== undefined && previous.declarations.length > 0 && prevLock === null)) {
+          unavailableManifests.push(manifest);
+        }
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)

@@ -649,3 +649,42 @@ for (const [members, exclude, expected] of [
     expect(result.unavailableManifests).toEqual([]);
   });
 }
+
+for (const scenario of ["descriptions", "join", "depart", "unreadable declaration", "unreadable lock"] as const) {
+  test("unchanged npm locks use each tree's declaration for " + scenario, async () => {
+    const member = "apps/demo/package.json";
+    const localLock = "apps/demo/package-lock.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (commit === "head" && ((scenario === "unreadable declaration" && path === "package.json") ||
+          (scenario === "unreadable lock" && path === "package-lock.json"))) {
+          return { code: "git.read_failed", reason: "fixture unavailable" };
+        }
+        if (path === member) return JSON.stringify({ description: commit, dependencies: { sample: "^1" } });
+        if (path === "package.json") {
+          const standalone = (scenario === "join" && commit === "base") || (scenario === "depart" && commit === "head");
+          return JSON.stringify({ description: commit, workspaces: standalone ? [] : ["apps/*"] });
+        }
+        if (path === "package-lock.json" || path === localLock) {
+          return JSON.stringify({ packages: {
+            ...(path === localLock ? {} : { "apps/demo": {} }),
+            "node_modules/sample": { version: path === localLock ? "1.0.0" : "1.1.0" },
+          } });
+        }
+        return null;
+      },
+    };
+    const changes = ["package.json", member].map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    const join = scenario === "join";
+    expect(result).toEqual({
+      dependencies: join || scenario === "depart" ? [{
+        name: "sample", registry: "npm", requested: "^1", manifest: member,
+        lockfile: join ? "package-lock.json" : localLock,
+        previousVersion: join ? "1.0.0" : "1.1.0", locked: { version: join ? "1.1.0" : "1.0.0" },
+      }] : [],
+      unavailableManifests: scenario === "unreadable declaration" ? [member, "package.json"]
+        : scenario === "unreadable lock" ? [member] : [],
+    });
+  });
+}
