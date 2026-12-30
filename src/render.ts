@@ -1223,7 +1223,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       detail: label + causes(failures) + suffix, brief,
       priority: status === "unavailable" ? 0 : status === "partial" || suffix || failures.some(Boolean) ? 1 : 2,
     });
-    const rolesIncomplete = contacts && (contacts.ownership.status === "unavailable" || contacts.pulls.some(p => p.unavailable));
+    const reviewersTruncated = contacts?.pulls.some(p => p.reviewersTruncated);
+    const rolesIncomplete = contacts && (reviewersTruncated || contacts.ownership.status === "unavailable"
+      || contacts.pulls.some(p => p.unavailable || p.requestedReviewers === null));
+    const roleCount = contacts?.pulls.length ?? 0;
     const timelineStatus = timeline?.unavailable.length ? timeline.pulls.length ? "partial" : "unavailable" : undefined;
     const summaries = [
       showLinked ? note(`Linked issues (${linked.status})`, `Issues ${linked.limitReached && linked.status === "available" ? "limited" : linked.status}`, [
@@ -1232,9 +1235,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       showMentions ? note(`Issue mentions (${issueMentions.status})`, `Mentions ${issueMentions.status}`, [
         issueMentions.reason, ...issueMentions.terms.map(term => term.reason),
       ], issueMentions.status) : undefined,
-      contacts ? note(`Roles for ${contacts.pulls.length} pull requests`, rolesIncomplete ? "Roles incomplete" : `Roles for ${contacts.pulls.length} PRs`, [
-        contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable),
-      ]) : undefined,
+      contacts ? note(rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} pull request${roleCount === 1 ? "" : "s"}`,
+        rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} PR${roleCount === 1 ? "" : "s"}`,
+        [contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable)],
+        rolesIncomplete ? "partial" : "available", reviewersTruncated ? " (reviewer list truncated)" : "") : undefined,
       timeline ? note(timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} pull requests`,
         timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} PRs`,
         timeline.unavailable.map(p => p.reason), timelineStatus) : undefined,
@@ -1530,14 +1534,19 @@ function mergeText(m: MergeResult, limit: number): string {
   return `merge result unavailable (\`${m.code}\`): ${evidenceText(m.reason)}`;
 }
 
+function stackBadges(stack: PullStack): string[] {
+  if (stack.cycleAt !== null) return [];
+  const parent = stack.below[0];
+  const tags: string[] = [];
+  if (parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
+  if (parent !== undefined || stack.above.length > 0) tags.push("🧱 Stacked");
+  return tags;
+}
+
 function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   if (stack === null) return [];
   const related = stack.below.length + stack.above.length;
-  const parent = stack.below[0];
-  const tags: string[] = [];
-  if (stack.cycleAt === null && parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
-  if (stack.cycleAt === null && related > 0) tags.push("🧱 Stacked");
-
+  const tags = stackBadges(stack);
   const lines = tags.length === 0 ? [] : [`**${tags.join(" · ")}**`];
   const below = stack.below.slice(0, limit).map((number) => `#${number}`);
   const above = stack.above.slice(0, limit).map(({ number, parent }) => `#${number} (based on #${parent})`);
@@ -1757,6 +1766,9 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
   // Reserve one whole path per comparison before spending spare space on more paths.
   const rows = o.overlapping.map(p => row(p, 0));
   const listing = o.truncated ? "Listing truncated." : "";
+  const badges = o.stack ? stackBadges(o.stack) : [];
+  const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
+    : badges.length ? [badges.join(" "), ...badges] : [];
   const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
@@ -1807,26 +1819,29 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
     const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
     const visible = rows.slice(0, count).join("\n");
+    const room = budget - measure(section("Intersecting work", listing, visible, notice));
+    const stack = stackOptions.find(text => text.length + 2 <= room) ?? "";
+    const opening = join(stack, listing);
     // Unfold the comparisons before dropping a peer. The rows themselves then
     // carry the visible paths and the merge and symbol qualifications.
     const layouts = [
       (body: string) => join(alert, section("Intersecting work", summary, pathSummary,
         details("See shared paths and the corresponding comparisons", join(body, notice, footer)))),
       (body: string) => join(alert, section("Intersecting work", summary, body, notice, extra.trim())),
-      (body: string) => join(alert, section("Intersecting work", listing, body, notice, extra.trim())),
+      (body: string) => join(alert, section("Intersecting work", opening, body, notice, extra.trim())),
     ];
     for (const line of summariesByLength) {
-      layouts.push(body => section("Intersecting work", listing, body, notice, line));
+      layouts.push(body => section("Intersecting work", opening, body, notice, line));
     }
-    const bare = (body: string) => section("Intersecting work", listing, body, notice);
+    const bare = (body: string) => section("Intersecting work", opening, body, notice);
     const line = shortLine(budget - measure(bare(visible)) - 2);
     if (line && statuses.length) layouts.push(body => join(bare(body), line));
     if (count > 0) {
       // The short alert can introduce the visible comparisons itself. Keep the
       // ordinary heading as the minimum layout for every nonempty prefix.
       if (brief) layouts.push(
-        body => join(brief, section("Intersecting work", listing, body, notice)),
-        body => join(brief, listing, body, notice),
+        body => join(brief, bare(body)),
+        body => join(brief, opening, body, notice),
       );
       if (line && !statuses.length) layouts.push(body => join(bare(body), line));
       layouts.push(bare);
@@ -1847,7 +1862,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     if (count === 0) {
       const plain = noMentions(section("Intersecting work", summary, notice, footer));
       if (measure(plain) <= budget) return plain;
-      const headed = section("Intersecting work", notice);
+      const headed = section("Intersecting work", stack, notice);
       if (headed.length <= budget) return headed;
       if (notice.length <= budget) return notice;
       return clamp(plain, budget, "the overlap section", true);

@@ -247,6 +247,23 @@ test("mixed supplement limits fit individually without displacing comparisons (#
   }
 });
 
+test("compact role summaries distinguish truncated reviewer lists at every detail level (#301)", () => {
+  const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
+  for (const budget of [4000, 3969, 4054, 6000]) {
+    const render = (reviewersTruncated: boolean) => renderOverlap(overlap, budget, undefined, undefined, undefined, {
+      ownership: { status: "missing", base: "a".repeat(40) },
+      pulls: [{ number: 1, relations: ["overlapping"], author: "author", requestedReviewers: [],
+        reviewersTruncated, declaredOwners: [] }],
+    });
+    const complete = render(false);
+    const partial = render(true);
+    expect(partial).toContain("Roles incomplete");
+    expect(complete).not.toContain("Roles incomplete");
+    expect(shown(partial)).toEqual(shown(complete));
+    expect(partial.length).toBeLessThanOrEqual(budget);
+  }
+});
+
 test("compact roles and timeline labels distinguish failed reads from empty results (#301)", () => {
   const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
   const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
