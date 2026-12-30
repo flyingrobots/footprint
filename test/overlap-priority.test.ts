@@ -229,6 +229,27 @@ test("unreadable file lists take precedence over wave counts and repeated alerts
   }
 });
 
+test("compact and roomy overlap summaries qualify zero matches when file lists are unreadable (#301)", () => {
+  const missing = { ...pull(1, []), files: null };
+  const disjoint = pull(2, [docs]);
+  for (const peers of [[missing], [missing, disjoint], [missing, { ...missing, number: 3 }]]) {
+    const overlap = computeOverlap([source], peers);
+    const summary = overlap.summary;
+    for (const budget of [400, 8192]) {
+      const md = renderOverlap(overlap, budget);
+      expect(md).not.toContain("None of the");
+      expect(md).toContain("File overlap is unconfirmed.");
+      expect(md).toContain(peers[1]?.files === null
+        ? "2 pull requests' files could not be read." : "1 pull request's files could not be read.");
+      expect(md.length).toBeLessThanOrEqual(budget);
+    }
+    expect(overlap.summary).toBe(summary);
+  }
+  const measured = renderOverlap(computeOverlap([source], [disjoint]), 8192);
+  expect(measured).toContain("None of the 1 open pull request touches a file this change touches.");
+  expect(measured).not.toContain("unconfirmed");
+});
+
 test("a missing file list stays visible even if no comparison could be measured (#301)", () => {
   const missing = computeOverlap([source], [{ ...pull(1, []), files: null }]);
   const disjoint = computeOverlap([source], [pull(1, [docs])]);

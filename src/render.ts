@@ -1736,6 +1736,12 @@ function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) 
   return values.slice(0, shown).join(", ") + suffix(shown);
 }
 
+function humanOverlapSummary(o: OverlapAvailable): string {
+  const missing = o.undetermined.length;
+  if (missing === 0 || o.overlapping.length > 0) return evidenceText(o.summary);
+  return `File overlap is unconfirmed. ${missing} pull ${missing === 1 ? "request's" : "requests'"} files could not be read.`;
+}
+
 interface OverlapNote {
   readonly status: string;
   readonly detail: string;
@@ -1765,7 +1771,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const badges = o.stack ? stackBadges(o.stack) : [];
   const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
     : badges.length ? [badges.join(" "), ...badges] : [];
-  const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), listing].filter(Boolean).join("\n\n");
+  const summary = [...stackContext(o, 1).lines, humanOverlapSummary(o), listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
@@ -1945,7 +1951,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
     ...lines,
-    `**${evidenceText(o.summary)}**`,
+    `**${humanOverlapSummary(o)}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");
