@@ -414,3 +414,54 @@ for (const [workspaces, expected] of [
     expect(result.unavailableManifests).toEqual([]);
   });
 }
+
+async function memberPins(workspaces: readonly string[], directories: readonly string[], files = new Map<string, string>()) {
+  const manifests = directories.map((dir) => dir + "/package.json");
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "package.json") return JSON.stringify({ workspaces });
+      if (path === "package-lock.json") return JSON.stringify({ packages: {
+        ...Object.fromEntries(directories.map((dir) => [dir, {}])),
+        "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" },
+      } });
+      if (manifests.includes(path)) return JSON.stringify({ dependencies: { sample: "^1" } });
+      return files.get(path) ?? null;
+    },
+  };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+  return gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+}
+
+for (const pattern of ["..demo", "..d*"]) {
+  test("workspace child is distinct from a parent segment for " + pattern, async () => {
+    const result = await memberPins([pattern, "../other"], ["..demo", "../other", "vendor/other"]);
+    expect(result.dependencies.map(({ manifest }) => manifest)).toEqual(["..demo/package.json"]);
+    expect(result.unavailableManifests).toEqual([]);
+  });
+}
+
+test("workspace pins at seven and eight levels respect nearer locks and disclose deeper limits", async () => {
+  const seven = "a/b/c/d/e/f/g";
+  const eight = seven + "/h";
+  const nested = seven + "/nested";
+  const deeper = eight + "/i";
+  const members = [seven, eight, nested, deeper];
+  const result = await memberPins(members, members, new Map([[nested + "/package-lock.json", "{}"]]));
+  expect(result.dependencies.map(({ manifest }) => manifest)).toEqual([seven + "/package.json", eight + "/package.json"]);
+  expect(result.unavailableManifests).toEqual([deeper + "/package.json"]);
+});
+
+test("workspace pin at eight levels includes root registry routing", async () => {
+  const member = "a/b/c/d/e/f/g/h";
+  const members = [member];
+  const publicResult = await memberPins(members, members, new Map([[".npmrc", "registry=https://registry.npmjs.org/"]]));
+  expect(publicResult.dependencies.map(({ manifest }) => manifest)).toEqual([member + "/package.json"]);
+  const privateResult = await memberPins(members, members, new Map([[".npmrc", "registry=https://private.example/"]]));
+  expect(privateResult.dependencies).toEqual([]);
+});
+
+test("a workspace member discloses unavailable registry settings at the lock root", async () => {
+  const members = ["a/b/c/d/e/f/g/h"];
+  const result = await memberPins(members, members, new Map([[".npmrc", "registry="]]));
+  expect(result).toEqual({ dependencies: [], unavailableManifests: ["a/b/c/d/e/f/g/h/package.json"] });
+});
