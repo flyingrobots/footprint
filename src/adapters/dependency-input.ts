@@ -42,7 +42,7 @@ const PythonManifest = z.object({
   }).optional(),
   tool: z.object({ uv: z.object({
     sources: z.record(z.string(), z.unknown()).optional(),
-    workspace: z.object({ members: Strings, exclude: Strings.optional() }).optional(),
+    workspace: z.object({ members: Strings.optional(), exclude: Strings.optional() }).optional(),
   }).optional() }).optional(),
   "dependency-groups": z.record(z.string(), z.array(z.union([z.string(), z.object({ "include-group": z.string() })]))).optional(),
 });
@@ -183,15 +183,32 @@ function unquote(value: string): string {
   return value;
 }
 
+function cargoExclusions(members: readonly string[], exclude: readonly string[]) {
+  // Cargo compares literal path prefixes here, even when the member list also
+  // contains globs. An explicit member subtree takes precedence over exclusions.
+  const explicit = new Set(members);
+  const excluded = new Set(exclude.map(normalizePattern));
+  return (member: string): boolean => {
+    let match = false;
+    for (let dir = member; dir !== "." && dir !== "/"; dir = posix.dirname(dir)) {
+      if (explicit.has(dir)) return false;
+      if (excluded.has(dir)) match = true;
+    }
+    return match;
+  };
+}
+
 function workspacePatterns(manifest: Manifest) {
   const members = manifest.members ?? [];
   const exclude = manifest.exclude ?? [];
   if (members.includes("") || exclude.includes("")) return null;
   try {
     const patterns = members.map(normalizePattern);
-    const included = picomatch(patterns, { dot: false, strictBrackets: true });
-    const excluded = picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
+    const cargo = manifest.cargo !== undefined;
+    const included = picomatch(patterns, { dot: cargo, strictBrackets: true });
     const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+    const excluded = cargo ? cargoExclusions(exact, exclude)
+      : picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
     return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
   } catch {
     // Invalid or oversized patterns leave membership unmeasured.

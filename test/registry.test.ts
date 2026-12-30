@@ -371,10 +371,10 @@ async function npmWorkspaceChange(workspaces: readonly string[]) {
       if (path === "package.json") return JSON.stringify({ workspaces });
       if (path.startsWith("apps/lib") && path.endsWith("/package.json")) return "{}";
       if (path === "package-lock.json") return JSON.stringify({ packages: {
-        "apps/demo": {}, "apps/other": {}, "vendor/other": {},
+        "apps/demo": {}, "apps/other": {}, "apps/.hidden": {}, "vendor/other": {},
         "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" },
       } });
-      if (["apps/demo/package.json", "apps/other/package.json", "vendor/other/package.json"].includes(path)) {
+      if (["apps/demo/package.json", "apps/other/package.json", "apps/.hidden/package.json", "vendor/other/package.json"].includes(path)) {
         return JSON.stringify({ name: path.split("/").slice(0, 2).join("-"), dependencies: { sample: "^1" } });
       }
       return null;
@@ -484,7 +484,7 @@ test("npm workspace pins use the root lock at both commits despite stale member 
 
 test("implicit Cargo members follow in-tree paths through cycles, inheritance and exclusions", async () => {
   const manifests = new Map([
-    ["repo/Cargo.toml", '[workspace]\nmembers = ["apps/main"]\nexclude = ["skip/*"]\n[workspace.dependencies]\nbridge = { path = "lib/bridge" }'],
+    ["repo/Cargo.toml", '[workspace]\nmembers = ["apps/main"]\nexclude = ["skip"]\n[workspace.dependencies]\nbridge = { path = "lib/bridge" }'],
     ["repo/apps/main/Cargo.toml", '[package]\nname = "app"\n[dependencies]\nbridge = { workspace = true }'],
     ["repo/lib/bridge/Cargo.toml", '[package]\nname = "bridge"\n[build-dependencies]\ncore = { path = "../core" }\nskip = { path = "../../skip/one" }\nout = { path = "../../../outside" }'],
     ["repo/lib/core/Cargo.toml", '[package]\nname = "core"\n[dependencies]\nsample = "1"\napp = { path = "../../apps/main" }'],
@@ -593,5 +593,59 @@ for (const [root, version, rootLockChanged, reverse] of [
       }],
       unavailableManifests: [],
     });
+  });
+}
+
+test("an empty uv workspace keeps the root project's direct pin", async () => {
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "pyproject.toml") return '[project]\nname = "demo"\ndependencies = ["sample>=1"]\n[tool.uv.workspace]';
+      if (path === "uv.lock") return [
+        "[[package]]", 'name = "sample"', 'version = "' + (commit === "head" ? "1.1.0" : "1.0.0") + '"',
+        'source = { registry = "https://pypi.org/simple" }',
+      ].join("\n");
+      return null;
+    },
+  };
+  const changes = [{ path: "uv.lock", added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies.map(({ name, previousVersion, locked }) => [name, previousVersion, locked?.version]))
+    .toEqual([["sample", "1.0.0", "1.1.0"]]);
+  expect(result.unavailableManifests).toEqual([]);
+});
+
+// Membership checked against cargo metadata --offline --no-deps (Cargo 1.100.1).
+for (const [members, exclude, expected] of [
+  [["app", "crates/*"], ["vendor"], ["crates/.hidden"]],
+  [["app", "vendor/*"], ["vendor"], []],
+  [["app", "vendor/explicit"], ["vendor"], ["vendor/explicit", "vendor/explicit/inner"]],
+  [["app", "vendor/helper"], ["vendor/helper"], ["vendor/helper"]],
+  [["app"], ["vendor/*"], ["vendor/helper"]],
+] as const) {
+  test("Cargo membership for " + members.join(",") + " excluding " + exclude.join(","), async () => {
+    const packages = new Map([
+      ["crates/.hidden", "hidden"], ["vendor/helper", "helper"],
+      ["vendor/explicit", "explicit"], ["vendor/explicit/inner", "inner"],
+    ]);
+    const reader = {
+      async targetCandidatePaths() { return [...packages.keys()].map((dir) => dir + "/Cargo.toml"); },
+      async readFile(commit: string, path: string) {
+        if (path === "Cargo.toml") return "[workspace]\nmembers = " + JSON.stringify(members) + "\nexclude = " + JSON.stringify(exclude);
+        if (path === "app/Cargo.toml") return '[package]\nname = "app"\n[dependencies]\nhelper = { path = "../vendor/helper" }';
+        if (path === "Cargo.lock") return [
+          ...[...packages.values()].flatMap((name) => ["[[package]]", 'name = "' + name + '"', 'version = "0.1.0"', 'dependencies = ["sample"]']),
+          "[[package]]", 'name = "sample"', 'version = "' + (commit === "base" ? "1.0.0" : "1.1.0") + '"',
+          'source = "registry+https://github.com/rust-lang/crates.io-index"',
+        ].join("\n");
+        const name = packages.get(path.replace(/\/Cargo\.toml$/, ""));
+        if (name === undefined) return null;
+        return '[package]\nname = "' + name + '"\n[dependencies]\nsample = "1"' +
+          (name === "explicit" ? '\ninner = { path = "./inner" }' : "");
+      },
+    };
+    const changes = [{ path: "Cargo.lock", added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies.map(({ manifest }) => manifest)).toEqual(expected.map((dir) => dir + "/Cargo.toml"));
+    expect(result.unavailableManifests).toEqual([]);
   });
 }
