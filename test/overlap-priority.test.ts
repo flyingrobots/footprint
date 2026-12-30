@@ -261,10 +261,13 @@ test("compact roles and timeline labels distinguish failed reads from empty resu
 
 test("unavailable merged history outranks optional supplement counts (#301)", () => {
   const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
-  const md = renderOverlap(overlap, 3973, {
-    status: "unavailable", mergeBase: null, targetCommit: null, targetRef: "main",
-    targetBranch: null, repository: null, pullRequests: [],
-  }, { status: "partial", issues: [] });
+  const md = renderOverlap(
+    overlap, 3973, {
+      status: "unavailable", mergeBase: null, targetCommit: null, targetRef: "main",
+      targetBranch: null, repository: null, pullRequests: [],
+    },
+    { status: "partial", issues: [] },
+  );
   expect(shown(md)).toHaveLength(37);
   expect(md).toContain("Merged unavailable.");
   expect(md.length).toBeLessThanOrEqual(3973);
