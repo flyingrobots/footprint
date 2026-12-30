@@ -1157,7 +1157,7 @@ function cell(signature: string | undefined): string {
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
   const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
-    const text = overlapCallout(o, peers, driftOnly);
+    const { text } = overlapCallout(o, peers, driftOnly);
     return { text, sizes: { peers: text.length } };
   }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
   const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
@@ -1611,7 +1611,7 @@ function textConflictReason(outside: readonly string[] | undefined): string {
   return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
 }
 
-function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>, includeAdvice = true): string {
+function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>, includeAdvice = true) {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
@@ -1633,7 +1633,11 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
       peers.set(peer, { paths, reason });
     }
   }
-  if (peers.size === 0) return "";
+  const first = peers.keys().next().value;
+  if (first === undefined) return { text: "", brief: "" };
+  const others = peers.size - 1;
+  const brief = `> [!IMPORTANT]\n> Inspect #${first}` + (others
+    ? ` and ${others} more intersecting pull request${others === 1 ? "" : "s"}.` : " for overlap.");
   const visible = [...peers].slice(0, Math.max(1, Math.min(limit, 4)));
   const examples = visible.map(([number, { paths, reason }]) => {
     const shown = paths.filter((path) => path.length <= 100).slice(0, 2).map(codeSpan);
@@ -1642,7 +1646,7 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
     return `> - #${number}${location === "" ? "" : " · " + location} · ${reason}`;
   });
   const omitted = peers.size - visible.length;
-  return [
+  const text = [
     "> [!IMPORTANT]",
     "> **Intersecting pull requests to inspect**",
     ">",
@@ -1653,6 +1657,7 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
       "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
     ] : []),
   ].join("\n");
+  return { text, brief };
 }
 
 function stackContext(o: OverlapAvailable, limit: number) {
@@ -1712,7 +1717,7 @@ function comparisonPaths(p: SharedWith, spare?: number): string {
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
-  const alert = overlapCallout(o, 1, driftOnly, false);
+  const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
   const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
   const pathSummary = paths.size === 0 ? "" : examples.length === paths.size
@@ -1764,11 +1769,16 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
       (body: string) => join(alert, section("Intersecting work", summary, body, notice, extra.trim())),
       (body: string) => join(alert, section("Intersecting work", listing, body, notice, extra.trim())),
     ];
-    // Keep the alert for partial lists unless doing so would cost the last row.
-    if (count === 1 || omitted === 0) layouts.push(
-      body => section("Intersecting work", listing, body, notice, extra.trim()),
-      body => section("Intersecting work", listing, body, notice),
-    );
+    if (count > 0) {
+      layouts.push(body => section("Intersecting work", listing, body, notice, extra.trim()));
+      // The short alert can introduce the visible comparisons itself. Keep the
+      // ordinary heading as the minimum layout for every nonempty prefix.
+      if (brief) layouts.push(
+        body => join(brief, section("Intersecting work", listing, body, notice)),
+        body => join(brief, listing, body, notice),
+      );
+      layouts.push(body => section("Intersecting work", listing, body, notice));
+    }
     for (const layout of layouts) {
       const report = noMentions(layout(visible));
       if (report.length > budget) continue;

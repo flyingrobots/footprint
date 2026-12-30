@@ -71,6 +71,29 @@ test("a tight budget keeps the comparison and uncertainty ahead of stack advice 
   }
 });
 
+test("each small budget fits the longest complete prefix including its typed notice (#301)", () => {
+  const numbers = [12, 13, 14, 15];
+  const overlap = computeOverlap([source], numbers.map(n => pull(n, [source])));
+  const rows = numbers.map(n =>
+    `- **#${n}** Merge train number ${n} — \`src/Writer.ts\` · Text merge unavailable. Symbol overlap undetermined.`);
+  // Enumerate the shortest complete reports independently of the renderer's layout search.
+  const prefixes = numbers.map((_, index) => {
+    const count = index + 1;
+    const left = numbers.length - count;
+    const notice = left ? `${left} more pull request${left === 1 ? "" : "s"} omitted (${left} with shared source files).` : "";
+    const minimum = ["## Intersecting work", rows.slice(0, count).join("\n"), notice].filter(Boolean).join("\n\n");
+    return { count, notice, size: minimum.length };
+  });
+  for (let budget = 150; budget <= 500; budget++) {
+    const expected = prefixes.filter(prefix => prefix.size <= budget).at(-1);
+    const md = renderOverlap(overlap, budget);
+    expect(shown(md)).toEqual(numbers.slice(0, expected?.count ?? 0));
+    for (const row of rows.slice(0, expected?.count ?? 0)) expect(md).toContain(row);
+    if (expected?.notice) expect(md).toContain(expected.notice);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
 test("all complete comparisons survive when they fit without a repeated alert (#301)", () => {
   const overlap = computeOverlap([source], [pull(12, [source]), pull(13, [source])]);
   for (const budget of [300, 350, 400]) {
