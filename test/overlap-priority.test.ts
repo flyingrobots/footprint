@@ -223,6 +223,53 @@ test("compact supplement status survives when comparison codes do not fit (#301)
   }
 });
 
+test("mixed supplement limits fit individually without displacing comparisons (#301)", () => {
+  const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
+  const overlap = computeOverlap([source], peers);
+  const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
+  const linked = { status: "partial", issues: [], unavailablePullRequests: [{ number: 50, reason }] } as const;
+  const mentions = { status: "unavailable", terms: [], reason } as const;
+  // 37 complete rows and the typed omission notice take 3950 characters.
+  for (const [budget, expected] of [
+    [4000, ["Issues partial.", "Mentions unavailable.", "50 waves."]],
+    [3999, ["Issues partial.", "Mentions unavailable.", "50 waves."]],
+    [3989, ["Issues partial.", "Mentions unavailable."]],
+    [3973, ["Mentions unavailable."]],
+    [3967, ["Issues partial."]],
+    [3961, ["50 waves."]],
+  ] as const) {
+    const md = renderOverlap(overlap, budget, undefined, linked, mentions);
+    expect(shown(md)).toEqual(peers.slice(0, 37).map(peer => peer.number));
+    expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
+    for (const label of expected) expect(md).toContain(label);
+    expect(md).not.toMatch(/ +$|\n{3,}/m);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("compact roles and timeline labels distinguish failed reads from empty results (#301)", () => {
+  const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
+  const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
+  const md = renderOverlap(overlap, 4000, undefined, undefined, undefined,
+    { ownership: { status: "unavailable", base: null, reason }, pulls: [] },
+    { evaluatedAt: "2026-12-30T00:00:00Z", pulls: [], unavailable: [{ number: 50, reason }] });
+  expect(shown(md)).toHaveLength(37);
+  expect(md).toContain("Roles incomplete.");
+  expect(md).toContain("Timeline unavailable.");
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
+test("unavailable merged history outranks optional supplement counts (#301)", () => {
+  const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
+  const md = renderOverlap(overlap, 3973, {
+    status: "unavailable", mergeBase: null, targetCommit: null, targetRef: "main",
+    targetBranch: null, repository: null, pullRequests: [],
+  }, { status: "partial", issues: [] });
+  expect(shown(md)).toHaveLength(37);
+  expect(md).toContain("Merged unavailable.");
+  expect(md.length).toBeLessThanOrEqual(3973);
+});
+
 test("the compact supplement line reports unavailable searches even without a cause (#301)", () => {
   const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
   const md = renderOverlap(computeOverlap([source], peers), 4000, undefined, undefined, { status: "unavailable", terms: [] });

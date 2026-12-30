@@ -1217,21 +1217,31 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
         ? evidenceText(reason) : codeSpan(code));
       return " — " + labels.join(", ");
     };
-    const note = (label: string, failures: readonly (Failure | undefined)[], suffix = "") =>
-      ({ status: label + suffix, detail: label + causes(failures) + suffix });
+    const note = (label: string, brief: string, failures: readonly (Failure | undefined)[],
+      status?: "available" | "complete" | "partial" | "unavailable", suffix = ""): OverlapNote => ({
+      status: !status && failures.some(Boolean) ? brief : label + suffix,
+      detail: label + causes(failures) + suffix, brief,
+      priority: status === "unavailable" ? 0 : status === "partial" || suffix || failures.some(Boolean) ? 1 : 2,
+    });
+    const rolesIncomplete = contacts && (contacts.ownership.status === "unavailable" || contacts.pulls.some(p => p.unavailable));
+    const timelineStatus = timeline?.unavailable.length ? timeline.pulls.length ? "partial" : "unavailable" : undefined;
     const summaries = [
-      showLinked ? note(`Linked issues (${linked.status})`, [
+      showLinked ? note(`Linked issues (${linked.status})`, `Issues ${linked.limitReached && linked.status === "available" ? "limited" : linked.status}`, [
         ...(linked.unavailablePullRequests ?? []).map(p => p.reason), ...linked.issues.map(issue => issue.unavailable),
-      ], linked.limitReached ? " (limit reached)" : "") : undefined,
-      showMentions ? note(`Issue mentions (${issueMentions.status})`, [
+      ], linked.status, linked.limitReached ? " (limit reached)" : "") : undefined,
+      showMentions ? note(`Issue mentions (${issueMentions.status})`, `Mentions ${issueMentions.status}`, [
         issueMentions.reason, ...issueMentions.terms.map(term => term.reason),
-      ]) : undefined,
-      contacts ? note(`Roles for ${contacts.pulls.length} pull requests`, [
+      ], issueMentions.status) : undefined,
+      contacts ? note(`Roles for ${contacts.pulls.length} pull requests`, rolesIncomplete ? "Roles incomplete" : `Roles for ${contacts.pulls.length} PRs`, [
         contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable),
       ]) : undefined,
-      timeline ? note(`Timeline for ${timeline.pulls.length} pull requests`, timeline.unavailable.map(p => p.reason)) : undefined,
-      showMerged ? note(`Merged comparisons (${merged.status})`, [merged.reason]) : undefined,
-      newUses ? note(`${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable`, newUses.unavailable) : undefined,
+      timeline ? note(timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} pull requests`,
+        timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} PRs`,
+        timeline.unavailable.map(p => p.reason), timelineStatus) : undefined,
+      showMerged ? note(`Merged comparisons (${merged.status})`, `Merged ${merged.status}`, [merged.reason], merged.status) : undefined,
+      newUses ? note(`${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable`,
+        newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
+        newUses.unavailable) : undefined,
     ].filter(entry => entry !== undefined);
     const counts = [
       ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
@@ -1721,8 +1731,15 @@ function comparisonPaths(p: SharedWith, spare?: number): string {
   return values.slice(0, shown).join(", ") + suffix(shown);
 }
 
+interface OverlapNote {
+  readonly status: string;
+  readonly detail: string;
+  readonly brief: string;
+  readonly priority: number;
+}
+
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
-function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly { status: string; detail: string }[],
+function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly OverlapNote[],
   context: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
@@ -1755,7 +1772,20 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
   if (statuses.length) {
     summariesByLength.add(notes.join(". ") + ".");
     summariesByLength.add([...statuses, ...context].join(". ") + ".");
-    summariesByLength.add(statuses.join(". ") + ".");
+  }
+  const labels = [...summaries, ...context.map(brief => ({ brief, priority: 3 }))];
+  // Prefer unavailable measurements, then partial ones. Within each group,
+  // take the shortest labels first and print them in the usual report order.
+  const ranked = [...labels].sort((a, b) => a.priority - b.priority || a.brief.length - b.brief.length);
+  function shortLine(room: number): string {
+    const selected = new Set<typeof labels[number]>();
+    for (const label of ranked) {
+      const cost = label.brief.length + (selected.size ? 2 : 1);
+      if (cost > room) continue;
+      selected.add(label);
+      room -= cost;
+    }
+    return labels.filter(label => selected.has(label)).map(label => label.brief + ".").join(" ");
   }
   const footer = extra + "See the overlap result for full comparisons and measurement details.";
   const counts = OVERLAP_KINDS.map(() => 0);
@@ -1787,6 +1817,9 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
     for (const line of summariesByLength) {
       layouts.push(body => section("Intersecting work", listing, body, notice, line));
     }
+    const bare = (body: string) => section("Intersecting work", listing, body, notice);
+    const line = shortLine(budget - bare(visible).length - 2);
+    if (line && statuses.length) layouts.push(body => join(bare(body), line));
     if (count > 0) {
       // The short alert can introduce the visible comparisons itself. Keep the
       // ordinary heading as the minimum layout for every nonempty prefix.
@@ -1794,7 +1827,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, summaries: readonly
         body => join(brief, section("Intersecting work", listing, body, notice)),
         body => join(brief, listing, body, notice),
       );
-      layouts.push(body => section("Intersecting work", listing, body, notice));
+      if (line && !statuses.length) layouts.push(body => join(bare(body), line));
+      layouts.push(bare);
     }
     for (const layout of layouts) {
       const report = noMentions(layout(visible));
