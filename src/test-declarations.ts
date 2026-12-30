@@ -9,6 +9,8 @@ type Language = "javascript" | "rust" | "python";
 type Declaration = { readonly name: string; readonly line: number; readonly endLine?: number };
 type LocatedDeclaration = { readonly path: string; readonly name: string; readonly line: number };
 
+export type RustTestScan = "changed" | "unchanged" | "unavailable";
+
 export interface TestDeclarations {
   readonly added: readonly LocatedDeclaration[];
   readonly removed: readonly LocatedDeclaration[];
@@ -118,10 +120,11 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
 
 /** Line ranges of Rust items or modules explicitly guarded by a test attribute. */
 export function rustTestItemLines(text: string): readonly { readonly start: number; readonly end: number }[] {
-  const marker = /#\s*(!?)\s*\[\s*(?:test|cfg\s*\(\s*test\s*\))\s*\]/g;
-  if (!marker.test(text)) return [];
+  if (!text.includes("test")) return [];
   const code = codeLines(text, "rust").join("\n");
-  marker.lastIndex = 0;
+  const marker = /#\s*(!?)\s*\[/g;
+  const nextAttribute = /\s*#\s*\[/y;
+  const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|static\b|type\b)/uy;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
     let left = 0;
@@ -135,18 +138,42 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   }
   const excluded: { start: number; end: number }[] = [];
   for (let match = marker.exec(code); match !== null; match = marker.exec(code)) {
+    // Outer attributes belong to the same item regardless of their order.
+    const inner = match[1] === "!";
+    let testOnly = false;
     let index = marker.lastIndex;
+    do {
+      const start = index;
+      let depth = 1;
+      while (index < code.length && depth > 0) {
+        if (code[index] === "[") depth += 1;
+        if (code[index] === "]") depth -= 1;
+        index += 1;
+      }
+      testOnly ||= /^(?:test|cfg\s*\(\s*test\s*\))$/.test(code.slice(start, index - 1).trim());
+      nextAttribute.lastIndex = index;
+      if (inner || !nextAttribute.test(code)) break;
+      index = nextAttribute.lastIndex;
+    } while (index < code.length);
+    marker.lastIndex = index;
+    if (!testOnly) continue;
+
+    // Initializers can have several top-level blocks before the final semicolon.
+    terminated.lastIndex = index;
+    const needsSemicolon = !inner && terminated.test(code);
     let groups = 0;
     // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
-    let braces = match[1] === "!" ? 1 : 0;
+    let braces = inner ? 1 : 0;
     for (; index < code.length; index += 1) {
       const token = code[index];
       if (token === "[" || token === "(") { groups += 1; continue; }
       if (token === "]" || token === ")") { groups -= 1; continue; }
       if (groups > 0) continue;
       if (token === "{") braces += 1;
-      else if (token === "}" && --braces <= 0) break;
-      else if (token === ";" && braces === 0) break;
+      else if (token === "}") {
+        braces -= 1;
+        if (braces < 0 || (braces === 0 && !needsSemicolon)) break;
+      } else if (token === ";" && braces === 0) break;
     }
     excluded.push({ start: lineAt(match.index), end: lineAt(index) });
     marker.lastIndex = index + 1;
@@ -231,8 +258,9 @@ export async function collectTestDeclarations(
   range: { readonly base: CommitId; readonly head: CommitId } | Failure,
   git: HunkGitPort,
   ambiguous: ReadonlySet<string>,
-): Promise<{ readonly testDeclarations: TestDeclarations; readonly rustTestsChanged: boolean }> {
+): Promise<{ readonly testDeclarations: TestDeclarations; readonly rustTestScan: RustTestScan }> {
   let rustTestsChanged = false;
+  let rustUnavailable = false;
   const added: LocatedDeclaration[] = [];
   const removed: LocatedDeclaration[] = [];
   const unavailable: TestDeclarations["unavailable"][number][] = [];
@@ -243,13 +271,23 @@ export async function collectTestDeclarations(
     const baseLanguage = languageOf(previousPath);
     const headLanguage = languageOf(path);
     if (baseLanguage === undefined && headLanguage === undefined) continue;
-    if (change.binary || (change.added === 0 && change.removed === 0)) continue;
+    const rust = baseLanguage === "rust" || headLanguage === "rust";
+    if (change.binary) {
+      if (rust) {
+        rustUnavailable = true;
+        unavailable.push({ path, side: "both", code: "git.hunks_binary", reason: "Git reports a binary file without text hunks." });
+      }
+      continue;
+    }
+    if (change.added === 0 && change.removed === 0) continue;
     if (ambiguous.has(path)) {
+      rustUnavailable ||= rust;
       unavailable.push({ path, side: "both", code: "git.hunk_path_ambiguous", reason: "The changed path cannot be read without losing pathname bytes." });
       continue;
     }
     const hunks = "code" in range ? range : await git.diffHunks(range.base, range.head, change);
     if ("code" in hunks) {
+      rustUnavailable ||= rust;
       unavailable.push({ path, side: "both", ...hunks });
       continue;
     }
@@ -261,6 +299,7 @@ export async function collectTestDeclarations(
       const sidePath = side === "base" ? previousPath : path;
       const text = await git.readFile(range[side], sidePath);
       if (typeof text !== "string") {
+        rustUnavailable ||= language === "rust";
         unavailable.push({ path: sidePath, side, ...(text ?? { code: "git.hunk_content_missing", reason: "The selected commit does not contain the file." }) });
         continue;
       }
@@ -279,5 +318,6 @@ export async function collectTestDeclarations(
     }
   }
 
-  return { testDeclarations: { added, removed, unavailable }, rustTestsChanged };
+  const rustTestScan = rustTestsChanged ? "changed" : rustUnavailable ? "unavailable" : "unchanged";
+  return { testDeclarations: { added, removed, unavailable }, rustTestScan };
 }

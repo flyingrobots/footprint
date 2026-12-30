@@ -27,7 +27,7 @@ import type { PullContacts } from "./pull-contacts.ts";
 import { pullTimelineChart, type PullTimeline } from "./pull-timeline.ts";
 import type { PullStack } from "./stack.ts";
 import { separatesWaves, type OverlapAvailable } from "./overlap.ts";
-import type { TestDeclarations } from "./test-declarations.ts";
+import type { RustTestScan, TestDeclarations } from "./test-declarations.ts";
 import type { TestStatusEvidence } from "./test-results.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
@@ -234,7 +234,7 @@ function reportStatuses(
   target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
   credentialFindings: number,
   tests: TestStatusEvidence | undefined,
-  rustTestsChanged: boolean,
+  rustTestScan: RustTestScan,
 ): readonly StatusObservation[] {
   const observations: StatusObservation[] = [];
   if (hasTargetAdditions(target)) {
@@ -284,7 +284,7 @@ function reportStatuses(
     heading: "🐘 Extra large",
     explanation: `Git numstat counted ${composition.files} changed files.`,
   });
-  if (!rustTestsChanged && composition.byCategory.some(({ category }) => category === "source") &&
+  if (rustTestScan === "unchanged" && composition.byCategory.some(({ category }) => category === "source") &&
     !composition.byCategory.some(({ category }) => category === "test")) {
     observations.push({
       heading: "😱 No test files changed",
@@ -327,9 +327,11 @@ export function compositionSections(
   badges?: ReportBadgeEvidence,
   credentialFindings = 0,
   testComparison?: TestStatusEvidence,
-  rustTestsChanged = false,
+  rustTestScan: RustTestScan = changes.some(({ path, previousPath }) =>
+    [path, previousPath].some((p) => p !== undefined && /\.rs$/i.test(p) && classify(p) === "source"))
+    ? "unavailable" : "unchanged",
 ): CompositionSections {
-  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings, testComparison, rustTestsChanged);
+  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings, testComparison, rustTestScan);
   const title = first?.heading ?? "🦶 Treads lightly";
   const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
@@ -339,10 +341,13 @@ export function compositionSections(
     partial: "CI test results cover only part of the comparison.",
     unavailable: "Comparable CI test results were unavailable.",
   };
-  const limitations = testComparison === undefined
+  const comparisonNote = testComparison === undefined
     ? merge?.targetMeasured === true ? "Test results were unavailable." : "Test results and target mergeability were unavailable."
     : [testNote[testComparison.availability], merge?.targetMeasured === true ? "" : "Target mergeability was unavailable."]
       .filter(Boolean).join(" ");
+  const limitations = rustTestScan === "unavailable"
+    ? `The Rust test scan was incomplete. ${comparisonNote}`
+    : comparisonNote;
   const badgeLine = badges === undefined ? "" : renderReportBadges(c, badges);
   const headline = changes.length === 0
     ? `No changes in ${codeSpan(range)}.`

@@ -1,4 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
+import { compose } from "../src/footprint.ts";
+import { compositionSections } from "../src/render.ts";
 import { collectTestDeclarations } from "../src/test-declarations.ts";
 import { memoryHunkGit } from "./fakes/git-hunks.ts";
 
@@ -34,10 +36,10 @@ for (const side of ["base", "head"] as const) {
         files: new Map([[`${side}\0${path}`, source.join("\n")]]),
         hunks: new Map([[path, [{ base, head }]]]),
       });
-      const { testDeclarations, rustTestsChanged } = await collectTestDeclarations(
+      const { testDeclarations, rustTestScan } = await collectTestDeclarations(
         [{ path, added: head.count, removed: base.count, binary: false }], range, git, new Set(),
       );
-      if (rustTestsChanged) observed.push(line);
+      if (rustTestScan === "changed") observed.push(line);
       const names = line === 8 ? [{ path, line, name: "returns_one" }]
         : line === 12 ? [{ path, line, name: "standalone" }] : [];
       expect(testDeclarations).toEqual({
@@ -50,3 +52,58 @@ for (const side of ["base", "head"] as const) {
     expect(observed).toEqual([5, 6, 7, 8, 9, 10, 11, 12]);
   });
 }
+
+async function changedLine(text: string | null, line: number) {
+  const range = { base: "base", head: "head" };
+  const git = memoryHunkGit({
+    ...range,
+    files: new Map(text === null ? [] : [[`head\0${path}`, text]]),
+    hunks: new Map([[path, [{ base: { start: line - 1, count: 0 }, head: { start: line, count: 1 } }]]]),
+  });
+  const changes = [{ path, added: 1, removed: 0, binary: false }];
+  const { testDeclarations, rustTestScan } = await collectTestDeclarations(changes, range, git, new Set());
+  const { opening } = compositionSections(compose(changes), changes, "base..head", null,
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    0, undefined, rustTestScan);
+  return { opening, testDeclarations };
+}
+
+test("an unreadable Rust file leaves a visible limitation instead of a negative observation", async () => {
+  const { opening, testDeclarations } = await changedLine(null, 1);
+  expect(testDeclarations.unavailable).toMatchObject([{ path, side: "head", code: "git.hunk_content_missing" }]);
+  expect(opening).not.toContain("No test files changed");
+  expect(opening).toContain("🦶 Treads lightly");
+  expect(opening).toContain("The Rust test scan was incomplete.");
+});
+
+test("Rust test ranges include leading attributes in either order", async () => {
+  for (const attrs of [["#[ignore]", "#[test]"], ["#[test]", "#[ignore]"]]) {
+    const text = ["fn production() {}", "#[allow(dead_code)]", ...attrs, "fn slow() {}"].join("\n");
+    for (const line of [3, 2, 4]) {
+      expect((await changedLine(text, line)).opening).not.toContain("No test files changed");
+    }
+    expect((await changedLine(text, 1)).opening).toContain("No test files changed");
+  }
+});
+
+test("Rust test-only initializers extend through their terminating semicolon", async () => {
+  const text = [
+    "#[cfg(test)]",
+    "pub(crate) const VALUE: i32 = if true { 1 } else {",
+    "    let value = 2;",
+    "    value",
+    "};",
+    "const OTHER: i32 = 3;",
+  ].join("\n");
+  for (const line of [3, 4, 5]) {
+    expect((await changedLine(text, line)).opening).not.toContain("No test files changed");
+  }
+  expect((await changedLine(text, 6)).opening).toContain("No test files changed");
+});
+
+test("a missing scan cannot establish that Rust test items stayed unchanged", () => {
+  const changes = [{ path, added: 1, removed: 0, binary: false }];
+  const { opening } = compositionSections(compose(changes), changes, "base..head");
+  expect(opening).not.toContain("No test files changed");
+  expect(opening).toContain("The Rust test scan was incomplete.");
+});
