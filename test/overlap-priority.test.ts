@@ -441,6 +441,20 @@ test("mixed supplement limits fit individually without displacing comparisons (#
   }
 });
 
+test("a null author makes roles incomplete even with known reviewers (#301)", () => {
+  const overlap = computeOverlap([source], [pull(1, [source])]);
+  const render = (author: string | null) => renderOverlap(overlap, 800, undefined, undefined, undefined, {
+    ownership: { status: "available", base: "a".repeat(40), source: "CODEOWNERS" },
+    pulls: [{ number: 1, relations: ["overlapping"], author, requestedReviewers: [{ kind: "account", name: "reviewer" }],
+      reviewersTruncated: false, declaredOwners: [] }],
+  });
+  const incomplete = render(null);
+  expect(incomplete).toContain("Roles incomplete");
+  expect(incomplete).toContain("author unavailable");
+  expect(incomplete.length).toBeLessThanOrEqual(800);
+  expect(render("author")).not.toContain("Roles incomplete");
+});
+
 test("compact role summaries distinguish truncated reviewer lists at every detail level (#301)", () => {
   const overlap = computeOverlap([source], Array.from({ length: 50 }, (_, i) => pull(i + 1, [source])));
   for (const budget of [4000, 3969, 4054, 6000]) {

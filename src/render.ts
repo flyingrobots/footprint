@@ -1226,9 +1226,13 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       detail: label + causes(failures) + suffix, brief,
       priority: status === "unavailable" ? 0 : status === "partial" || suffix || failures.some(Boolean) ? 1 : 2,
     });
-    const reviewersTruncated = contacts?.pulls.some(p => p.reviewersTruncated);
-    const rolesIncomplete = contacts && (reviewersTruncated || contacts.ownership.status === "unavailable"
-      || contacts.pulls.some(p => p.unavailable || p.requestedReviewers === null));
+    const roleLimits = [
+      contacts?.pulls.some(p => p.author === null) ? "author unavailable" : "",
+      contacts?.pulls.some(p => p.requestedReviewers === null) ? "reviewers unavailable" : "",
+      contacts?.pulls.some(p => p.reviewersTruncated) ? "reviewer list truncated" : "",
+    ].filter(Boolean);
+    const rolesIncomplete = contacts && (roleLimits.length > 0 || contacts.ownership.status === "unavailable"
+      || contacts.pulls.some(p => p.unavailable));
     const roleCount = contacts?.pulls.length ?? 0;
     const timelineStatus = timeline?.unavailable.length ? timeline.pulls.length ? "partial" : "unavailable" : undefined;
     const summaries = [
@@ -1241,7 +1245,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       contacts ? note(rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} pull request${roleCount === 1 ? "" : "s"}`,
         rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} PR${roleCount === 1 ? "" : "s"}`,
         [contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable)],
-        rolesIncomplete ? "partial" : "available", reviewersTruncated ? " (reviewer list truncated)" : "") : undefined,
+        rolesIncomplete ? "partial" : "available", roleLimits.length ? ` (${roleLimits.join(", ")})` : "") : undefined,
       timeline ? note(timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} pull requests`,
         timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} PRs`,
         timeline.unavailable.map(p => p.reason), timelineStatus) : undefined,
@@ -1819,9 +1823,10 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   // Prefer unavailable measurements, then partial ones. Within each group,
   // take the shortest labels first and print them in the usual report order.
   const ranked = [...labels].sort((a, b) => a.priority - b.priority || a.brief.length - b.brief.length);
-  function shortLine(room: number): string {
+  function shortLine(room: number, limitationsOnly = false): string {
     const selected = new Set<typeof labels[number]>();
     for (const label of ranked) {
+      if (limitationsOnly && label.priority > 1) break;
       const cost = label.brief.length + (selected.size ? 2 : 1);
       if (cost > room) continue;
       selected.add(label);
@@ -1848,9 +1853,24 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
     }).filter(Boolean);
     const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
     const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
-    const visible = rows.slice(0, count).join("\n");
-    const room = budget - measure(section("Intersecting work", listing, visible, notice));
-    const stack = stackOptions.find(text => text.length + 2 <= room) ?? "";
+    // Reserve the nearest prerequisite or cycle and incomplete measurements
+    // before optional badges. Expand source paths before pricing any wave detail.
+    const peers = o.overlapping.slice(0, count);
+    const minimum = rows.slice(0, count).join("\n");
+    const room = budget - measure(section("Intersecting work", listing, minimum, notice));
+    if (count && room < 0) continue;
+    const primary = o.stack?.cycleAt != null ? stackOptions[1] : badges[0];
+    const reserved = primary && primary.length + 2 <= room ? primary.length + 2 : 0;
+    const required = shortLine(room - reserved - 2, true);
+    const requiredSize = required ? required.length + 2 : 0;
+    let available = room - reserved - requiredSize;
+    const expanded = peers.map((peer, index) => {
+      const text = row(peer, available);
+      available -= measure(text) - (sizes[index] ?? 0);
+      return text;
+    });
+    const visible = expanded.join("\n");
+    const stack = stackOptions.find(text => text.length + 2 <= available + reserved) ?? "";
     const opening = join(stack, listing);
     // Unfold the comparisons before dropping a peer. The rows themselves then
     // carry the visible paths and the merge and symbol qualifications.
@@ -1867,8 +1887,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
     const bare = (body: string) => section("Intersecting work", opening, body, notice);
     const line = shortLine(budget - measure(bare(visible)) - 2);
     if (line && statuses.length) layouts.push(body => join(bare(body), line));
-    // A fold about other PRs must not displace the missing-list qualification.
-    const foldLayouts = otherWaves && missing ? layouts.slice() : layouts;
+    // Keep incomplete measurements ahead of a fold about other PRs.
+    const foldLayouts = otherWaves && required ? layouts.slice() : layouts;
     if (count > 0) {
       // The short alert can introduce the visible comparisons itself. Keep the
       // ordinary heading as the minimum layout for every nonempty prefix.
@@ -1886,12 +1906,6 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
       const size = measure(report);
       if (size > budget) continue;
       let spare = budget - size;
-      const peers = o.overlapping.slice(0, count);
-      const expanded = peers.map((peer, index) => {
-        const text = row(peer, spare);
-        spare -= measure(text) - (sizes[index] ?? 0);
-        return text;
-      });
       for (const [index, peer] of peers.entries()) {
         if (spare <= 0) break;
         if (peer.sharedFiles.length < 2 || !peer.sharedFiles.some(path => classify(path) !== "source")) continue;

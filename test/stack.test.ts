@@ -433,15 +433,50 @@ test("a fetch destination under local heads identifies its mapped branch", async
   expect(await pullContextFor("cached", ambiguous, rows)).toEqual({ self: null, stack: null });
 });
 
-function crowdedStack(parentBase: string, selfBase: string) {
+function crowdedStack(parentBase: string, selfBase: string, padding?: number) {
   const files = ["src/Writer.ts"];
   const pulls = Array.from({ length: 51 }, (_, i) => {
     const number = i + 1;
     const base = number === 51 ? selfBase : number === 50 ? parentBase : "main";
     return { ...listed(number, "pr-" + number, base), title: "Merge train number " + number, files };
   });
+  if (padding !== undefined) {
+    const missing = { ...listed(52, "pr-52", "main"), files: null };
+    const peers = pulls.map(p => p.number === 1 ? { ...p, title: p.title + "X".repeat(padding) } : p);
+    return computeOverlap(files, [...peers, missing], { self: 51 });
+  }
   return computeOverlap(files, pulls, { self: 51 });
 }
+
+test("a redundant stack badge cannot crowd out missing file coverage (#301)", () => {
+  for (const padding of [10, 12, 0, 1]) {
+    const md = renderOverlap(crowdedStack("main", "pr-50", padding), 4000);
+    expect(md.match(/^- \*\*#/gm)).toHaveLength(37);
+    expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
+    expect(md).toContain("⏳ Waits on #50");
+    expect(md).toContain("1 unknown file list.");
+    if (padding <= 1) expect(md).toContain("🧱 Stacked");
+    expect(md.length).toBeLessThanOrEqual(4000);
+  }
+});
+
+test("the optional wave fold cannot displace shared source paths (#301)", () => {
+  const files = ["src/a.ts", "src/" + "a/".repeat(40) + "z.ts"];
+  const overlap = computeOverlap(files, [
+    { ...listed(1, "child", "parent"), files: null },
+    { ...listed(2, "parent", "main"), files },
+  ], { self: 1 });
+  const clean = { ...overlap, overlapping: overlap.overlapping.map(p => ({ ...p, merge: { result: "clean" } as const })) };
+  for (const budget of [350, 400, 600]) {
+    const md = renderOverlap(clean, budget);
+    const row = md.split("\n").find(line => line.startsWith("- **#2**"));
+    for (const path of files) expect(row).toContain(path);
+    expect(md).toContain("1 unknown file list.");
+    expect(md).toContain("⏳ Waits on #2");
+    if (budget === 600) expect(md).toContain("Overlap among other PRs");
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
 
 test("the compact opening names an omitted prerequisite without displacing comparisons (#301)", () => {
   const overlap = crowdedStack("main", "pr-50");
