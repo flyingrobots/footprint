@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Fixed
+
+- Suppress **No test files changed** when a diff changes a Rust test or test-only item in a source file. Footprint lists test names on changed declaration lines and still counts the file as source (flyingrobots/footprint#267).
+
 ## [0.8.3] — 2026-12-07
 
 ### Fixed
