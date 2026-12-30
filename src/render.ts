@@ -1247,7 +1247,7 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
         newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
         newUses.unavailable) : undefined,
     ].filter(entry => entry !== undefined);
-    return compactOverlap(ordered, budget, summaries, measure, driftOnly);
+    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, driftOnly);
   }
   const open = clamp(full.text, remaining, "the overlap section", true);
   return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
@@ -1706,7 +1706,7 @@ function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
   return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
 }
 
-function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) => number = text => text.length): string {
+function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) => number = text => text.length, expandOther = false): string {
   const source: string[] = [];
   const other: string[] = [];
   for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
@@ -1729,8 +1729,10 @@ function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) 
     values.push(value);
     const size = length + suffix(values.length).length;
     if (values.length === 1 && spare !== undefined) budget = size + spare;
-    // Secondary paths can replace the omission count at no additional cost.
-    if (spare !== undefined && values.length === limit) budget = Math.min(budget, size);
+    // Only replace the secondary count with the whole group. Until all peers
+    // have had a turn at source paths, allow only cost-neutral replacements.
+    if (spare !== undefined && values.length === limit && !expandOther) budget = Math.min(budget, size);
+    if (values.length > limit && values.length < paths.length) continue;
     if (size <= budget) shown = values.length;
   }
   return values.slice(0, shown).join(", ") + suffix(shown);
@@ -1749,21 +1751,28 @@ interface OverlapNote {
   readonly priority: number;
 }
 
+function waveScope(o: OverlapAvailable, includesNameEdges: boolean, hasLinks: boolean, unconfirmed: boolean) {
+  const othersOnly = !includesNameEdges && o.overlapping.length === 0 && !hasLinks && !unconfirmed;
+  const label = includesNameEdges ? "Proposed waves" : othersOnly ? "Overlap among other PRs" : "File-overlap waves";
+  const count = `${o.waves.length} wave${o.waves.length === 1 ? "" : "s"}`;
+  return { othersOnly, count, title: `See ${label} (${count})` };
+}
+
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, supplements: readonly OverlapNote[],
-  measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+  includesNameEdges: boolean, measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
   const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
   const pathSummary = paths.size === 0 ? "" : examples.length === paths.size
     ? `Shared paths: ${examples.map(codeSpan).join(", ")}.` : `${paths.size} shared path${paths.size === 1 ? "" : "s"}.`;
-  function row(p: SharedWith, spare: number): string {
+  function row(p: SharedWith, spare: number, expandOther = false): string {
     const comparison = p.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(p.number))
       : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
     const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
       : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
     const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
-    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare, measure)} · ${comparison} ${symbols}`);
+    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare, measure, expandOther)} · ${comparison} ${symbols}`);
   }
   // Reserve one whole path per comparison before spending spare space on more paths.
   const rows = o.overlapping.map(p => row(p, 0));
@@ -1771,7 +1780,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const badges = o.stack ? stackBadges(o.stack) : [];
   const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
     : badges.length ? [badges.join(" "), ...badges] : [];
-  const summary = [...stackContext(o, 1).lines, humanOverlapSummary(o), listing].filter(Boolean).join("\n\n");
+  const { lines, showsWaves, hasLinks, unconfirmed } = stackContext(o, 1);
+  const summary = [...lines, humanOverlapSummary(o), listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
@@ -1784,8 +1794,10 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const coverage = `${missing} unknown file list${missing === 1 ? "" : "s"}`;
   const summaries = missing === 0 ? supplements :
     [{ status: coverage, detail: coverage, brief: coverage, priority: -1 }, ...supplements];
-  const waves = o.waves.length;
-  const context = waves ? [`${waves} wave${waves === 1 ? "" : "s"}`] : [];
+  const scope = waveScope(o, includesNameEdges, hasLinks, unconfirmed);
+  const otherWaves = showsWaves && scope.othersOnly
+    ? details(scope.title, "The overlap result lists the proposed groups.") : "";
+  const context = showsWaves && !scope.othersOnly ? [scope.count] : [];
   const statuses = summaries.map(entry => entry.status);
   const notes = [...summaries.map(entry => entry.detail), ...context];
   const extra = [...notes, ...limitations].map(note => note + ". ").join("");
@@ -1856,16 +1868,27 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
       if (line && !statuses.length) layouts.push(body => join(bare(body), line));
       layouts.push(bare);
     }
-    for (const layout of layouts) {
+    const candidates = otherWaves
+      ? [...layouts.map(layout => (body: string) => join(layout(body), otherWaves)), ...layouts] : layouts;
+    for (const layout of candidates) {
       const report = noMentions(layout(visible));
       const size = measure(report);
       if (size > budget) continue;
       let spare = budget - size;
-      const expanded = o.overlapping.slice(0, count).map((peer, index) => {
+      const peers = o.overlapping.slice(0, count);
+      const expanded = peers.map((peer, index) => {
         const text = row(peer, spare);
         spare -= measure(text) - (sizes[index] ?? 0);
         return text;
       });
+      for (const [index, peer] of peers.entries()) {
+        if (spare <= 0) break;
+        if (peer.sharedFiles.length < 2 || !peer.sharedFiles.some(path => classify(path) !== "source")) continue;
+        const used = measure(expanded[index] ?? "");
+        const text = row(peer, spare + used - (sizes[index] ?? 0), true);
+        spare -= measure(text) - used;
+        expanded[index] = text;
+      }
       const detailed = noMentions(layout(expanded.join("\n")));
       return measure(detailed) <= budget ? detailed : report;
     }
@@ -1934,8 +1957,8 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>Symbol analysis found disjoint symbols in ${disjoint} shared-file comparison${disjoint === 1 ? "" : "s"}. Wave placement also considers text merges and added-line matches.</sub>`;
-    const label = includesNameEdges ? "Proposed waves" : o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
-    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    const scope = waveScope(o, includesNameEdges, hasLinks, unconfirmed);
+    out.push(details(scope.title, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
   const method = "The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from GitHub’s pull request files API; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +

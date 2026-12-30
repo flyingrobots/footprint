@@ -135,6 +135,30 @@ test("unused report space goes to comparisons after the other sections are measu
   expect(bounds.fitOverlap(exact, budget => "x".repeat(budget), assemble)).toHaveLength(9000);
 });
 
+test("spare room restores the complete secondary path group after source paths (#301)", () => {
+  for (const depth of [170, 177, 180]) {
+    const docs = Array.from({ length: 9 }, (_, i) => `docs/${"a/".repeat(depth)}${i}.md`);
+    const files = [...docs, source];
+    const base = computeOverlap(files, [{ ...pull(12, files), title: "Example" }]);
+    const overlap = { ...base, overlapping: base.overlapping.map(peer => ({ ...peer, merge: { result: "clean" } as const })) };
+    const md = renderOverlap(overlap, 4000);
+    const row = md.split("\n").find(line => line.startsWith("- **#12**"));
+    expect(row).toContain([source, ...docs].map(path => `\`${path}\``).join(", "));
+    expect(md.length).toBeLessThanOrEqual(4000);
+  }
+});
+
+test("secondary paths cannot displace a later peer's source paths (#301)", () => {
+  const other = `docs/${"a/".repeat(1000)}index.md`;
+  const second = `src/${"z/".repeat(1000)}next.ts`;
+  const overlap = computeOverlap([source, other, second], [pull(12, [source, other]), pull(13, [source, second])]);
+  const md = renderOverlap(overlap, 4000);
+  expect(shown(md)).toEqual([12, 13]);
+  expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts` and 1 more file/m);
+  expect(md.split("\n").find(line => line.startsWith("- **#13**"))).toContain(second);
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
 test("long secondary paths and title leave room for the PR and source path (#301)", () => {
   const files = [source, ...Array.from({ length: 9 }, (_, i) => `docs/${"a/".repeat(230)}${i}.md`)];
   const md = renderOverlap(computeOverlap(files, [{ ...pull(12, files), title: "A".repeat(250) }]), 4000);
@@ -224,6 +248,23 @@ test("unreadable file lists take precedence over wave counts and repeated alerts
       expect(shown(md)).toEqual(shown(complete));
       expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
       expect(md).toContain(coverage);
+      expect(md.length).toBeLessThanOrEqual(budget);
+    }
+  }
+});
+
+test("the compact wave fold identifies proposals concerning only other pull requests (#301)", () => {
+  const missing = { ...pull(1, []), files: null };
+  for (const others of [[pull(2, [docs])], [pull(2, [docs]), pull(3, [docs])]]) {
+    const overlap = computeOverlap([source], [missing, ...others]);
+    for (const budget of [400, 8192, 120]) {
+      const md = renderOverlap(overlap, budget);
+      expect(md.split("<details>")[0]).not.toMatch(/\b\d+ waves?\b/i);
+      if (budget >= 400) {
+        const count = others.length === 1 ? "1 wave" : "2 waves";
+        expect(md).toContain(`<details>\n<summary>See Overlap among other PRs (${count}).</summary>`);
+        expect(md).toContain("</details>");
+      }
       expect(md.length).toBeLessThanOrEqual(budget);
     }
   }
