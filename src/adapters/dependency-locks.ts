@@ -74,6 +74,21 @@ export function npmLock(text: string, importer: string, name: string): LockedDep
   return { version: exact.data, ...(info?.integrity === undefined ? {} : { integrity: info.integrity }) };
 }
 
+function memberDirectory(dir: string): boolean {
+  return dir.split("/").every((part) => part !== "" && part !== "." && part !== ".." && part !== "node_modules");
+}
+
+export function npmPackagePaths(text: string): readonly string[] {
+  const decoded = NpmLock.safeParse(json(text));
+  return decoded.success ? Object.keys(decoded.data.packages ?? {}).filter(memberDirectory) : [];
+}
+
+export function pnpmImporters(text: string): readonly string[] {
+  const decoded = PnpmLock.safeParse(yaml(text));
+  if (!decoded.success) return [];
+  return Object.keys(decoded.data.importers).filter(memberDirectory);
+}
+
 export function pnpmLock(text: string, importer: string, name: string): LockedDependency | null {
   const decoded = PnpmLock.safeParse(yaml(text));
   if (!decoded.success) return null;
