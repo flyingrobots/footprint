@@ -107,3 +107,20 @@ test("a missing scan cannot establish that Rust test items stayed unchanged", ()
   expect(opening).not.toContain("No test files changed");
   expect(opening).toContain("The Rust test scan was incomplete.");
 });
+
+test("Rust test ranges reach the body after braced const arguments in return types", async () => {
+  for (const error of [
+    "std::array::IntoIter<u8, { 1 + 1 }>",
+    "Wrapper<fn() -> Value<{ if 2 > 1 { 2 } else { 1 } }>>",
+  ]) {
+    const text = [
+      "#[test]",
+      `fn example() -> Result<(), ${error}> {`,
+      "    Ok(())",
+      "}",
+      "fn production() {}",
+    ].join("\n");
+    expect((await changedLine(text, 3)).opening).not.toContain("No test files changed");
+    expect((await changedLine(text, 5)).opening).toContain("No test files changed");
+  }
+});

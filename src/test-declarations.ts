@@ -162,6 +162,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     terminated.lastIndex = index;
     const needsSemicolon = !inner && terminated.test(code);
     let groups = 0;
+    let typeArguments = 0;
     // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
     let braces = inner ? 1 : 0;
     for (; index < code.length; index += 1) {
@@ -169,10 +170,16 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       if (token === "[" || token === "(") { groups += 1; continue; }
       if (token === "]" || token === ")") { groups -= 1; continue; }
       if (groups > 0) continue;
+      // A braced const argument can close before the function body begins.
+      // Ignore comparisons inside expressions and the arrow of a function type.
+      if (braces === 0 && !needsSemicolon) {
+        if (token === "<") typeArguments += 1;
+        if (token === ">" && typeArguments > 0 && code[index - 1] !== "-") typeArguments -= 1;
+      }
       if (token === "{") braces += 1;
       else if (token === "}") {
         braces -= 1;
-        if (braces < 0 || (braces === 0 && !needsSemicolon)) break;
+        if (braces < 0 || (braces === 0 && typeArguments === 0 && !needsSemicolon)) break;
       } else if (token === ";" && braces === 0) break;
     }
     excluded.push({ start: lineAt(match.index), end: lineAt(index) });
