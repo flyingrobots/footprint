@@ -35,6 +35,33 @@ test("matches GitHub's published root, directory and globstar cases", () => {
   expect(Object.fromEntries(declaredOwners(content, Object.keys(expected)))).toEqual(expected);
 });
 
+test("the root directory owns root and nested files unless a later rule overrides it", () => {
+  const content = [
+    "* @earlier",
+    "/ @team",
+    "/docs/ @writers",
+    "/docs/generated/",
+    "// @invalid",
+    "/docs// @invalid",
+    "/ invalid-owner",
+  ].join("\n");
+  const expected = {
+    "README.md": ["@team"],
+    "src/lib/app.ts": ["@team"],
+    "src/docs/index.md": ["@team"],
+    "docs": ["@team"],
+    "docs/index.md": ["@writers"],
+    "docs/generated/index.md": [],
+  };
+  expect(Object.fromEntries(declaredOwners(content, Object.keys(expected)))).toEqual(expected);
+});
+
+test("a later ownerless root rule clears earlier owners at every depth", () => {
+  const paths = Array.from({ length: 8 }, (_, depth) => "src/".repeat(depth) + "file.ts");
+  const owners = declaredOwners("* @earlier\n/\n", paths);
+  expect([...owners.values()]).toEqual(paths.map(() => []));
+});
+
 test("handles escaped spaces, anchored patterns, owner replacement and invalid rules", () => {
   const content = "* @default\n/src/ @local\n/src/a/**/z?.ts @glob\n" +
     "/src/file\\ name.ts @space @space # inline comment\n" +
