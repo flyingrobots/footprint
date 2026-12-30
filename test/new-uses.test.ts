@@ -46,6 +46,11 @@ test("an added-line name match separates otherwise disjoint pull requests", () =
   expect(report).toContain("consumer.ts:12");
   expect(report).toContain("#10");
   expect(report).toContain("Whole-word");
+  expect(report).toContain("See Proposed waves (2 waves)");
+  const missing = computeOverlap(["export.ts"], prs.map(p => p.number === 7 ? { ...p, files: null } : p), { self: 7, newUses });
+  const unplaced = renderOverlap(missing, 16000, undefined, undefined, undefined, undefined, undefined, newUses);
+  expect(unplaced).toContain("See Overlap among other PRs (1 wave)");
+  expect(unplaced).not.toContain("Added-line export name matches also inform these waves.");
 });
 
 test("many listed peers stay within the request budget with named omissions", async () => {

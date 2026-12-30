@@ -771,7 +771,9 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
               intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
             };
           }
-          human.overlap = fitOverlap(r.maxChars - 1, r.renderMarkdown,
+          // Return only sizes to the renderer. The complete output still passes through assembleReport.
+          human.overlap = fitOverlap(r.maxChars - 1, budget =>
+            r.renderMarkdown(budget, text => boundary.redactText(text).length),
             overlap => assembleReport({ ...human, overlap }, boundary));
           emit(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(human.overlap) });
           return;
