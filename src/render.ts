@@ -1206,13 +1206,22 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const includesNameEdges = newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null;
   const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
   if (ordered.available && ordered.overlapping.length > 0 && full.text.length > remaining) {
+    // Preserve complete values for the output boundary's whole-value redaction.
+    const cause = (failure?: Failure): string => {
+      if (!failure) return "";
+      const reason = failure.reason.length <= 160 ? evidenceText(failure.reason) : codeSpan(failure.code);
+      return " — " + reason;
+    };
     const notes = [
-      showLinked ? `Linked issues (${linked.status})` : "",
-      showMentions ? `Issue mentions (${issueMentions.status})` : "",
-      contacts ? `Roles for ${contacts.pulls.length} pull requests` : "",
-      timeline ? `Timeline for ${timeline.pulls.length} pull requests` : "",
-      showMerged ? `Merged comparisons (${merged.status})` : "",
-      newUses ? `${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable` : "",
+      showLinked ? `Linked issues (${linked.status})` + cause(linked.unavailablePullRequests?.[0]?.reason ??
+        linked.issues.find(issue => issue.unavailable)?.unavailable) + (linked.limitReached ? " (limit reached)" : "") : "",
+      showMentions ? `Issue mentions (${issueMentions.status})` + cause(issueMentions.reason ??
+        issueMentions.terms.find(term => term.reason)?.reason) : "",
+      contacts ? `Roles for ${contacts.pulls.length} pull requests` + cause(contacts.pulls.find(p => p.unavailable)?.unavailable ??
+        contacts.ownership.reason) : "",
+      timeline ? `Timeline for ${timeline.pulls.length} pull requests` + cause(timeline.unavailable[0]?.reason) : "",
+      showMerged ? `Merged comparisons (${merged.status})` + cause(merged.reason) : "",
+      newUses ? `${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable` + cause(newUses.unavailable[0]) : "",
       ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
       ordered.undetermined.length > 0 ? `${ordered.undetermined.length} unknown file lists` : "",
     ].filter(Boolean);
@@ -1649,7 +1658,8 @@ function comparisonPaths(p: SharedWith, compact = false): string {
   const other: string[] = [];
   for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
   const paths = [...source, ...other];
-  const shown = paths.slice(0, compact ? Math.max(1, source.length) : Math.max(SHARED_FILES_SHOWN, source.length)).map(codeSpan);
+  const limit = compact ? Math.min(SHARED_FILES_SHOWN, Math.max(1, source.length)) : Math.max(SHARED_FILES_SHOWN, source.length);
+  const shown = paths.slice(0, limit).map(codeSpan);
   const left = paths.length - shown.length;
   return shown.join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
 }
@@ -1662,7 +1672,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
       : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
     const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
       : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
-    const title = p.title.length > 100 ? `${evidenceText(p.title.slice(0, 100))}…` : evidenceText(p.title);
+    const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
     return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, true)} · ${comparison} ${symbols}`);
   });
   const summary = [evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join(" ");

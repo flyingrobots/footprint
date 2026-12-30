@@ -88,3 +88,27 @@ test("the comparison row lists every shared source path when space permits (#301
   const row = md.split("\n").find(line => line.startsWith("- **#12**"));
   for (const path of files) expect(row).toContain(`\`${path}\``);
 });
+
+test("a comparison counts excess source paths before losing its row (#301)", () => {
+  const files = Array.from({ length: 200 }, (_, i) => `src/${"a".repeat(50)}-${i}.ts`);
+  const md = renderOverlap(computeOverlap(files, [pull(12, files)]), 8192);
+  expect(shown(md)).toEqual([12]);
+  const row = md.split("\n").find(line => line.startsWith("- **#12**")) ?? "";
+  expect((row.match(/\.ts`/g)?.length ?? 0) + Number(/(\d+) more files/.exec(row)?.[1])).toBe(200);
+});
+
+test("compact reports distinguish unavailable issue searches by cause (#301)", () => {
+  const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
+  const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "unavailable", terms: [], reason });
+  expect(md).toContain(reason.reason);
+  expect(shown(md).length).toBeGreaterThan(0);
+});
+
+test("a compact title cannot split a value before whole-value redaction (#301)", () => {
+  const marker = "whole-value-for-testing-only".repeat(2);
+  const title = "a".repeat(80) + marker;
+  const overlap = { ...ranked, overlapping: ranked.overlapping.map(p => ({ ...p, title })) };
+  const md = renderOverlap(overlap, 4000);
+  expect(shown(md).length).toBeGreaterThan(0);
+  expect(md.replaceAll(marker, "[withheld]")).not.toContain("whole-value");
+});
