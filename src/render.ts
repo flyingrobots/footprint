@@ -1207,21 +1207,29 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
   if (ordered.available && ordered.overlapping.length > 0 && full.text.length > remaining) {
     // Preserve complete values for the output boundary's whole-value redaction.
-    const cause = (failure?: Failure): string => {
-      if (!failure) return "";
-      const reason = failure.reason.length <= 160 ? evidenceText(failure.reason) : codeSpan(failure.code);
-      return " — " + reason;
+    const causes = (failures: readonly (Failure | undefined)[]): string => {
+      const distinct = new Map<string, string>();
+      for (const failure of failures) {
+        if (failure) distinct.set(failure.code, failure.reason);
+      }
+      if (!distinct.size) return "";
+      const labels = [...distinct].map(([code, reason]) => distinct.size === 1 && reason.length <= 160
+        ? evidenceText(reason) : codeSpan(code));
+      return " — " + labels.join(", ");
     };
     const notes = [
-      showLinked ? `Linked issues (${linked.status})` + cause(linked.unavailablePullRequests?.[0]?.reason ??
-        linked.issues.find(issue => issue.unavailable)?.unavailable) + (linked.limitReached ? " (limit reached)" : "") : "",
-      showMentions ? `Issue mentions (${issueMentions.status})` + cause(issueMentions.reason ??
-        issueMentions.terms.find(term => term.reason)?.reason) : "",
-      contacts ? `Roles for ${contacts.pulls.length} pull requests` + cause(contacts.pulls.find(p => p.unavailable)?.unavailable ??
-        contacts.ownership.reason) : "",
-      timeline ? `Timeline for ${timeline.pulls.length} pull requests` + cause(timeline.unavailable[0]?.reason) : "",
-      showMerged ? `Merged comparisons (${merged.status})` + cause(merged.reason) : "",
-      newUses ? `${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable` + cause(newUses.unavailable[0]) : "",
+      showLinked ? `Linked issues (${linked.status})` + causes([
+        ...(linked.unavailablePullRequests ?? []).map(p => p.reason), ...linked.issues.map(issue => issue.unavailable),
+      ]) + (linked.limitReached ? " (limit reached)" : "") : "",
+      showMentions ? `Issue mentions (${issueMentions.status})` + causes([
+        issueMentions.reason, ...issueMentions.terms.map(term => term.reason),
+      ]) : "",
+      contacts ? `Roles for ${contacts.pulls.length} pull requests` + causes([
+        contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable),
+      ]) : "",
+      timeline ? `Timeline for ${timeline.pulls.length} pull requests` + causes(timeline.unavailable.map(p => p.reason)) : "",
+      showMerged ? `Merged comparisons (${merged.status})` + causes([merged.reason]) : "",
+      newUses ? `${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable` + causes(newUses.unavailable) : "",
       ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
       ordered.undetermined.length > 0 ? `${ordered.undetermined.length} unknown file lists` : "",
     ].filter(Boolean);
@@ -1676,7 +1684,14 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
     return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, true)} · ${comparison} ${symbols}`);
   });
   const summary = [evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join(" ");
-  const extra = notes.length === 0 ? "" : notes.join(" · ") + ". ";
+  const codes = new Set<string>();
+  for (const peer of o.overlapping) {
+    if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
+    for (const file of peer.symbolLevel.files) if (file.code) codes.add(file.code);
+  }
+  if (o.baseMerge.result === "unavailable") codes.add(o.baseMerge.code);
+  const limitations = codes.size === 0 ? [] : ["Comparison limitations — " + [...codes].map(codeSpan).join(", ")];
+  const extra = [...notes, ...limitations].map(note => note + ". ").join("");
   const footer = extra + "See the overlap result for full comparisons and measurement details.";
   const counts = OVERLAP_KINDS.map(() => 0);
   let rowSize = rows.reduce((total, row) => total + row.length, 0);

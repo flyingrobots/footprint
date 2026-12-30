@@ -112,3 +112,16 @@ test("a compact title cannot split a value before whole-value redaction (#301)",
   expect(shown(md).length).toBeGreaterThan(0);
   expect(md.replaceAll(marker, "[withheld]")).not.toContain("whole-value");
 });
+
+test("compact reporting retains distinct search and peer failure codes (#301)", () => {
+  const terms = ["gh.partial", "gh.budget_spent", "gh.budget_spent"].map((code, index) => ({
+    kind: "path" as const, name: "path" + index, status: "unavailable" as const, candidates: null,
+    issues: [], reason: { code, reason: "Remote evidence incomplete" },
+  }));
+  const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "partial", terms });
+  expect(md).toContain("gh.partial");
+  expect(md.split("gh.budget_spent")).toHaveLength(2);
+  expect(md).toContain("merge.not_run");
+  expect(md).toContain("symbols.not_analysed");
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
