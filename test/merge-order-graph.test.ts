@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { computeOverlap } from "../src/overlap.ts";
 import { numberCaptions } from "../src/report-sources.ts";
 import { renderOverlap } from "../src/render.ts";
+import { edgeKey } from "../src/symbols.ts";
 
 setDefaultTimeout(0);
 
@@ -98,6 +99,42 @@ test("shows proposed waves on independent branches and excludes unrelated peers"
   expect(markdown).toContain("Proposed conflict waves");
 });
 
+test("the graph fold follows plotted conflicts even when the subject shares a clean edge (#301)", () => {
+  const rows = pulls.map(p => p.number === 6 ? { ...p, files: ["subject.ts"] } : p);
+  const unresolved = computeOverlap(["subject.ts"], rows, { self: 3 });
+  const clean = { result: "clean" } as const;
+  const overlap = computeOverlap(["subject.ts"], rows, { self: 3, merges: {
+    edges: new Map([[edgeKey(3, 6), clean]]), overlapping: new Map([[6, clean]]),
+    base: unresolved.baseMerge, analysis: unresolved.mergeAnalysis,
+  } });
+  expect(overlap.waves.map(w => w.pullRequests)).toEqual([[2, 3, 4, 6], [5]]);
+  const report = renderOverlap(overlap);
+  expect(report).toContain("See File-overlap waves (2 waves)");
+  expect(diagrams(report)[1]).toContain("branch pr-4");
+  expect(diagrams(report)[1]).toContain("branch pr-5");
+  expect(diagrams(report)[1]).not.toContain("branch pr-3");
+  expect(report).toContain("See the stack order and proposed waves for other PRs");
+
+  const separating = renderOverlap(unresolved);
+  expect(diagrams(separating)[1]).toContain("branch pr-3");
+  expect(separating).toContain("See how the stack is ordered");
+  expect(separating).not.toContain("proposed waves for other PRs");
+});
+
+test("the graph fold distinguishes added name matches from plotted conflicts (#301)", () => {
+  const newUses = {
+    requestLimit: 8, requestsAttempted: 1, listingTruncated: false, waveSubject: 3, possibleSubjects: [3],
+    maxPatchBytes: 262144, scanned: [6], unavailable: [],
+    hits: [{ number: 6, file: "other.ts", line: 12, symbol: "oldName" }],
+  };
+  const overlap = computeOverlap(["subject.ts"], pulls, { self: 3, newUses });
+  const md = renderOverlap(overlap, 16000, undefined, undefined, undefined, undefined, undefined, newUses);
+  expect(md).toContain("See Proposed waves (2 waves)");
+  expect(diagrams(md)[1]).toContain("branch pr-4");
+  expect(diagrams(md)[1]).not.toContain("branch pr-3");
+  expect(md).toContain("See the stack order and proposed waves for other PRs");
+});
+
 test("draws no order graph when the listing has waves but no verified dependency", () => {
   const own = { ...pulls[1]!, baseBranch: "main" };
   const independent = [own, pulls[3]!, { ...pulls[4]!, files: ["conflict.ts"] }];
@@ -122,4 +159,13 @@ test("samples from multiple proposed waves before counting omitted entries", () 
   expect(figures).toHaveLength(2);
   expect(figures[1]).toContain('commit id:"PR 50" tag:"Wave 2"');
   expect(markdown).toContain("Additional proposed wave entries are in the overlap result.");
+
+  const late = { ...own, number: 49, files: ["file-8"] };
+  const final = { ...lastPeer, files: [...lastPeer.files, ...late.files] };
+  const sampled = renderOverlap(computeOverlap(late.files, [parent, ...peers, late, final], { self: 49 }));
+  expect(sampled).toContain("See File-overlap waves (2 waves)");
+  expect(diagrams(sampled)[0]).toContain("branch pr-49");
+  expect(diagrams(sampled)[1]).toContain("branch pr-50");
+  expect(diagrams(sampled)[1]).not.toContain("branch pr-49");
+  expect(sampled).toContain("See the stack order and proposed waves for other PRs");
 });

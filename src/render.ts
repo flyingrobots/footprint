@@ -1572,7 +1572,7 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   return lines;
 }
 
-function mergeOrderGraphs(o: OverlapAvailable, limit: number, othersOnly: boolean): string {
+function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   const { self, stack } = o;
   if (self === null || stack === null || stack.cycleAt !== null || limit === 0) return "";
   const stackLimit = Math.min(limit, 6);
@@ -1614,7 +1614,8 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number, othersOnly: boolea
     selected.add(number);
   }
   const waveRows = proposed.filter(({ number }) => selected.has(number));
-  if (representatives.size > 1 && waveRows.length > 1) {
+  const showsWaveGraph = representatives.size > 1 && waveRows.length > 1;
+  if (showsWaveGraph) {
     const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
     for (const { number, wave } of waveRows) {
       wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
@@ -1625,7 +1626,8 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number, othersOnly: boolea
   } else if (representatives.size > 1) {
     notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
   }
-  const label = othersOnly && representatives.size > 1
+  // This diagram samples separating file conflicts, a subset of the wave list.
+  const label = showsWaveGraph && !selected.has(self)
     ? "See the stack order and proposed waves for other PRs" : "See how the stack is ordered";
   return details(label, notes.join("\n\n"));
 }
@@ -2014,7 +2016,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);
-  const orderGraphs = mergeOrderGraphs(o, limit, scope.othersOnly);
+  const orderGraphs = mergeOrderGraphs(o, limit);
   if (orderGraphs !== "") out.push(orderGraphs);
   const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
     ? `Shared paths: ${inlinePaths}.`
