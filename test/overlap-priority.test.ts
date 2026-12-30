@@ -60,6 +60,43 @@ test("every budget retains a growing priority prefix and counts each missing row
   expect(previous).toBe(30);
 });
 
+test("a tight budget keeps the comparison and uncertainty ahead of stack advice (#301)", () => {
+  const overlap = computeOverlap([source], [pull(12, [source])]);
+  for (const budget of [600, 550, 500, 400, 350, 250]) {
+    const md = renderOverlap(overlap, budget);
+    expect(shown(md)).toEqual([12]);
+    expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts`.*Text merge unavailable\. Symbol overlap undetermined\./m);
+    if (budget >= 500) expect(md.split("<details>")[0]).toContain("[!IMPORTANT]");
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("all complete comparisons survive when they fit without a repeated alert (#301)", () => {
+  const overlap = computeOverlap([source], [pull(12, [source]), pull(13, [source])]);
+  for (const budget of [300, 350, 400]) {
+    const md = renderOverlap(overlap, budget);
+    expect(shown(md)).toEqual([12, 13]);
+    expect(md.match(/Text merge unavailable\. Symbol overlap undetermined\./g)).toHaveLength(2);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("a clean text merge exposes shared paths before folded comparisons (#301)", () => {
+  for (const path of ["src/audit.ts", `src/${"a/".repeat(100)}audit.ts`]) {
+    const overlap = computeOverlap([path], [pull(12, [path])]);
+    const clean = { ...overlap, overlapping: overlap.overlapping.map(p => ({ ...p, merge: { result: "clean" } as const })) };
+    for (const budget of [1000, 800, 600]) {
+      const md = renderOverlap(clean, budget);
+      const opening = md.split("<details>")[0] ?? "";
+      expect(shown(md)).toEqual([12]);
+      expect(md).not.toContain("[!IMPORTANT]");
+      if (path.length < 100) expect(opening).toContain(`\`${path}\``);
+      else expect(opening.includes(path) || opening.includes("1 shared path")).toBe(true);
+      expect(md.length).toBeLessThanOrEqual(budget);
+    }
+  }
+});
+
 test("a roomy comparison still orders conflicts before symbols and source files (#301)", () => {
   expect(shown(renderOverlap(ranked))).toEqual(order);
 });

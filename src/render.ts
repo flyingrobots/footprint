@@ -1611,7 +1611,7 @@ function textConflictReason(outside: readonly string[] | undefined): string {
   return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
 }
 
-function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>, includeAdvice = true): string {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
@@ -1648,8 +1648,10 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
     ">",
     ...examples,
     ...(omitted > 0 ? [`> - ${omitted} more intersecting pull requests in the overlap result.`] : []),
-    ">",
-    "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+    ...(includeAdvice ? [
+      ">",
+      "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+    ] : []),
   ].join("\n");
 }
 
@@ -1710,7 +1712,11 @@ function comparisonPaths(p: SharedWith, spare?: number): string {
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
-  const alert = overlapCallout(o, 1, driftOnly);
+  const alert = overlapCallout(o, 1, driftOnly, false);
+  const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
+  const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
+  const pathSummary = paths.size === 0 ? "" : examples.length === paths.size
+    ? `Shared paths: ${examples.map(codeSpan).join(", ")}.` : `${paths.size} shared path${paths.size === 1 ? "" : "s"}.`;
   function row(p: SharedWith, spare: number): string {
     const comparison = p.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(p.number))
       : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
@@ -1721,7 +1727,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
   }
   // Reserve one whole path per comparison before spending spare space on more paths.
   const rows = o.overlapping.map(p => row(p, 0));
-  const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join("\n\n");
+  const listing = o.truncated ? "Listing truncated." : "";
+  const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
@@ -1747,20 +1754,31 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
       return n === 0 ? "" : `${n} with ${label}`;
     }).filter(Boolean);
     const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
-    const renderRows = (visible: string[]) => {
-      const body = [visible.join("\n"), notice, footer].filter(Boolean).join("\n\n");
-      const open = section("Intersecting work", summary, details("See shared paths and the corresponding comparisons", body));
-      return noMentions([alert, open].filter(Boolean).join("\n\n"));
-    };
-    const report = renderRows(rows.slice(0, count));
-    if (report.length <= budget) {
+    const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
+    const visible = rows.slice(0, count).join("\n");
+    // Unfold the comparisons before dropping a peer. The rows themselves then
+    // carry the visible paths and the merge and symbol qualifications.
+    const layouts = [
+      (body: string) => join(alert, section("Intersecting work", summary, pathSummary,
+        details("See shared paths and the corresponding comparisons", join(body, notice, footer)))),
+      (body: string) => join(alert, section("Intersecting work", summary, body, notice, extra.trim())),
+      (body: string) => join(alert, section("Intersecting work", listing, body, notice, extra.trim())),
+    ];
+    // Keep the alert for partial lists unless doing so would cost the last row.
+    if (count === 1 || omitted === 0) layouts.push(
+      body => section("Intersecting work", listing, body, notice, extra.trim()),
+      body => section("Intersecting work", listing, body, notice),
+    );
+    for (const layout of layouts) {
+      const report = noMentions(layout(visible));
+      if (report.length > budget) continue;
       let spare = budget - report.length;
       const expanded = o.overlapping.slice(0, count).map((peer, index) => {
         const text = row(peer, spare);
         spare -= text.length - (rows[index]?.length ?? 0);
         return text;
       });
-      return renderRows(expanded);
+      return noMentions(layout(expanded.join("\n")));
     }
     if (count === 0) {
       const plain = noMentions(section("Intersecting work", summary, notice, footer));
