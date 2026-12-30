@@ -305,8 +305,8 @@ export function gitDependencyInputs(
 
       // Inspect direct changes on both trees. For members discovered solely
       // through a shared lock, reuse that root within the manifest budget.
-      async function npmOwner(
-        commit: CommitId, path: string, discovered: string | undefined,
+      async function workspaceOwner(
+        commit: CommitId, path: string, registry: RegistryName, discovered: string | undefined,
       ): Promise<string | undefined | null> {
         const directory = posix.dirname(path);
         let root = directory;
@@ -314,12 +314,21 @@ export function gitDependencyInputs(
           root = posix.dirname(root);
           if (discovered !== undefined && root !== discovered) continue;
           const relative = posix.relative(root, directory);
-          const rootPath = posix.join(root, "package.json");
+          const rootPath = posix.join(root, registry === "npm" ? "package.json" : "Cargo.toml");
           if (ambiguous.has(rootPath) || !reserve(commit, rootPath)) return null;
           const text = await read(commit, rootPath);
           if (text === null) continue;
-          const owner = typeof text === "string" ? readManifest("npm", text) : null;
+          const owner = typeof text === "string" ? readManifest(registry, text) : null;
           if (owner === null) return null;
+          if (registry === "crates.io") {
+            if (owner.cargo?.workspace === undefined) continue;
+            const members = await memberPaths(commit, rootPath, owner);
+            if (members === null) return null;
+            if (members.paths.includes(path)) return root;
+            // Missing a path in an incomplete traversal cannot prove independence.
+            if (!members.complete) return null;
+            continue;
+          }
           const patterns = workspacePatterns(owner);
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
@@ -327,9 +336,27 @@ export function gitDependencyInputs(
         return root !== "." ? null : undefined;
       }
 
+      interface Membership {
+        readonly paths: readonly string[];
+        readonly complete: boolean;
+      }
+      const cargoMembership = new Map<string, Membership | null>();
       async function memberPaths(
         commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
-      ): Promise<readonly string[] | null> {
+      ): Promise<Membership | null> {
+        if (manifest.cargo === undefined) return discoverMembers(commit, path, manifest, npmLockText);
+        const key = commit + "\0" + path;
+        const cached = cargoMembership.get(key);
+        if (cached !== undefined) return cached;
+        const result = await discoverMembers(commit, path, manifest);
+        cargoMembership.set(key, result);
+        return result;
+      }
+
+      async function discoverMembers(
+        commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
+      ): Promise<Membership | null> {
+        let complete = true;
         const file = posix.basename(path);
         const patterns = workspacePatterns(manifest);
         if (patterns === null) return null;
@@ -364,19 +391,23 @@ export function gitDependencyInputs(
           follow(".", manifest.cargo);
           for (const member of eligible) {
             const memberPath = posix.join(directory, member, file);
-            if (!reserve(commit, memberPath)) continue;
+            if (ambiguous.has(memberPath) || !reserve(commit, memberPath)) {
+              complete = false;
+              continue;
+            }
             const text = await read(commit, memberPath);
             const cargo = typeof text === "string" ? readManifest("crates.io", text)?.cargo : undefined;
-            if (cargo !== undefined) follow(member, cargo);
+            if (cargo === undefined) complete = false;
+            else follow(member, cargo);
           }
         }
-        return eligible.map((member) => posix.join(directory, member, file));
+        return { paths: eligible.map((member) => posix.join(directory, member, file)), complete };
       }
 
       async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
-        const paths = await memberPaths(commit, path, manifest);
-        if (paths === null || !paths.every((member) => reserve(commit, member))) return [];
-        const results = await Promise.all(paths.map(async (member) => {
+        const members = await memberPaths(commit, path, manifest);
+        if (!members?.complete) return [];
+        const results = await Promise.all(members.paths.map(async (member) => {
           const text = await read(commit, member);
           return typeof text === "string" ? readManifest("crates.io", text) : null;
         }));
@@ -393,21 +424,6 @@ export function gitDependencyInputs(
       }
 
       const cargoRoots = new Map<string, string>();
-      const baseCargoMembers = new Map<string, readonly string[] | null>();
-      async function previousCargoOwner(root: string, member: string): Promise<string | null | undefined> {
-        const path = posix.join(root, "Cargo.toml");
-        if (!reserve(base, path)) return null;
-        let members = baseCargoMembers.get(root);
-        if (members === undefined) {
-          const text = await read(base, path);
-          const manifest = typeof text === "string" ? readManifest("crates.io", text) : null;
-          members = text === null ? [] : manifest === null ? null : await memberPaths(base, path, manifest);
-          baseCargoMembers.set(root, members);
-        }
-        if (members === null) return null;
-        return members.includes(member) ? root : undefined;
-      }
-
       for (const { path } of changes) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
@@ -419,7 +435,7 @@ export function gitDependencyInputs(
         const manifest = typeof text === "string" ? readManifest(registry, text) : null;
         const members = posix.basename(path) === "pnpm-lock.yaml"
           ? pnpmImporters(lock.text).map((dir) => posix.join(posix.dirname(path), dir, "package.json"))
-          : manifest === null ? [] : await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined);
+          : manifest === null ? [] : (await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined))?.paths ?? null;
         if (members === null) {
           unavailableManifests.push(root);
           continue;
@@ -462,12 +478,10 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const directInput = direct.includes(manifest);
-        const discovered = directInput ? undefined : npmRoots.get(manifest);
-        const inspectNpm = registry === "npm" && (directInput || discovered !== undefined);
-        const cargoRoot = cargoRoots.get(manifest);
-        const nextRoot = inspectNpm ? await npmOwner(head, manifest, discovered) : cargoRoot;
-        const prevRoot = inspectNpm ? await npmOwner(base, previousPath, discovered)
-          : cargoRoot === undefined ? undefined : await previousCargoOwner(cargoRoot, previousPath);
+        const discovered = directInput ? undefined : npmRoots.get(manifest) ?? cargoRoots.get(manifest);
+        const inspect = (registry === "npm" || registry === "crates.io") && (directInput || discovered !== undefined);
+        const nextRoot = inspect ? await workspaceOwner(head, manifest, registry, discovered) : undefined;
+        const prevRoot = inspect ? await workspaceOwner(base, previousPath, registry, discovered) : undefined;
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);
           continue;

@@ -824,3 +824,68 @@ for (const [disable, version] of [[true, "1.2.0"], [true, "1.1.0"], [false, "1.2
     });
   });
 }
+
+function cargoSamplePin(version: string) {
+  return [
+    "[[package]]", 'name = "lib"', 'version = "0.1.0"', 'dependencies = ["sample"]',
+    "[[package]]", 'name = "sample"', 'version = "' + version + '"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+  ].join("\n");
+}
+
+for (const failure of ["unreadable", "budget", "complete"] as const) {
+  test("Cargo base membership via an implicit chain with traversal " + failure, async () => {
+    const manifest = "lib/Cargo.toml";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "Cargo.toml") return commit === "base" ? '[workspace]\nmembers = ["lib0"]' : '[workspace]\nmembers = ["lib"]';
+        if (path === manifest) return '[package]\nname = "lib"\n[dependencies]\nsample = "1"';
+        if (path === "Cargo.lock") return cargoSamplePin(commit === "base" ? "1.1.0" : "1.2.0");
+        if (path === "lib/Cargo.lock") return cargoSamplePin("1.0.0");
+        const index = /^lib(\d+)\/Cargo.toml$/.exec(path)?.[1];
+        if (index === undefined) return null;
+        if (failure === "unreadable") return { code: "git.read_failed", reason: "unavailable" };
+        if (Number(index) >= 22) throw new Error("exceeded manifest budget");
+        const target = failure === "complete" ? "lib" : "lib" + (Number(index) + 1);
+        return '[package]\nname = "lib' + index + '"\n[dependencies]\nnext = { path = "../' + target + '" }';
+      },
+    };
+    const changes = ["Cargo.toml", "Cargo.lock"].map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies.map(({ previousVersion }) => previousVersion)).toEqual(failure === "complete" ? ["1.1.0"] : []);
+    expect(result.unavailableManifests).toEqual(failure === "complete" ? [] : [manifest]);
+  });
+}
+
+for (const changedLocks of [true, false]) {
+  test("moving a crate resolves both Cargo roots, changed locks " + changedLocks, async () => {
+    const path = "b/crates/lib/Cargo.toml";
+    const previousPath = "a/crates/lib/Cargo.toml";
+    const reader = {
+      async targetCandidatePaths(commit: string) { return [commit === "base" ? previousPath : path]; },
+      async readFile(commit: string, file: string) {
+        if (file === "a/Cargo.toml" || file === "b/Cargo.toml") return '[workspace]\nmembers = ["crates/*"]';
+        if (file === (commit === "base" ? previousPath : path)) return '[package]\nname = "lib"\n[dependencies]\nsample = "1"';
+        if (file === "a/Cargo.lock" || file === "b/Cargo.lock") {
+          if (changedLocks && (commit === "base") !== file.startsWith("a/")) return "";
+          return cargoSamplePin(file.startsWith("a/") ? "1.1.0" : "1.2.0");
+        }
+        if (file.endsWith("/lib/Cargo.lock")) return cargoSamplePin("1.0.0");
+        return null;
+      },
+    };
+    const counts = { added: 1, removed: 1, binary: false };
+    const changes = [
+      { path, previousPath, ...counts },
+      ...(changedLocks ? ["a/Cargo.lock", "b/Cargo.lock"].map((path) => ({ path, ...counts })) : []),
+    ];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: [{
+        name: "sample", registry: "crates.io", requested: "1", manifest: path, lockfile: "b/Cargo.lock",
+        previousVersion: "1.1.0", locked: { version: "1.2.0" },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
