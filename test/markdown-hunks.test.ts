@@ -414,3 +414,26 @@ test("an unindented list continuation cannot become a document Setext heading", 
     [{ kind: "heading", path: ["Next section"], line: 6, newHeading: false }],
   ]);
 });
+
+test.each(["- > ## Quoted", "- - ## Nested", "- > 1. > ## Deep"])(
+  "a contained heading in %s leaves the next Setext heading at document level",
+  async (item) => {
+    const text = ["## Old", "", item, "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+    ]);
+  },
+);
+
+test.each(["- > Prose", "- - Prose", "- > 1. > Prose"])(
+  "contained prose in %s permits lazy text until a thematic break",
+  async (item) => {
+    const text = ["## Old", "", item, "continued", "---", "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(4), insertion(8)]);
+    expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+      [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+      [{ kind: "heading", path: ["Real section"], line: 6, newHeading: false }],
+    ]);
+  },
+);

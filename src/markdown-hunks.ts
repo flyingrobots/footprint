@@ -204,6 +204,25 @@ function paragraphBody(body: string, continues: boolean): boolean {
   return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
 }
 
+/** Only the innermost block on the item line can admit lazy continuations. */
+function listParagraphBody(body: string, continues: boolean, indent: number): boolean {
+  while (true) {
+    const quote = QUOTE_MARKER.exec(body);
+    if (quote !== null) {
+      body = body.slice(quote[0].length);
+      for (const character of quote[0]) indent = advanceColumn(indent, character);
+    } else {
+      if (THEMATIC_BREAK.test(body)) return false;
+      const item = listItem(body, continues, indent);
+      if (item === null) return paragraphBody(body, continues);
+      body = item.body;
+      indent = item.indent;
+    }
+    continues = false;
+    if (openingFence(body) !== null || htmlEnd(body, false) !== null) return false;
+  }
+}
+
 function interruptsParagraph(line: string, atListBoundary = false): boolean {
   // At a dedent the marker can start a sibling, including an ordered item after 1.
   return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
@@ -327,7 +346,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
     if (listIndent > 0) {
-      listParagraph = paragraphBody(body, continues);
+      listParagraph = listParagraphBody(body, continues, listIndent);
       paragraph = null;
       continue;
     }
