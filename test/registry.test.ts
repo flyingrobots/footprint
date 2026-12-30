@@ -526,3 +526,31 @@ for (const extra of [0, 1]) {
     expect(result.unavailableManifests).toEqual(["lib" + (23 - extra) + "/Cargo.toml"]);
   });
 }
+
+for (const rootVersion of ["1.1.0", "1.2.0"]) {
+  test("joining an npm workspace compares the standalone pin with root " + rootVersion, async () => {
+    const member = "apps/demo/package.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === "package.json") return JSON.stringify({
+          workspaces: commit === "base" ? ["apps/*", "!apps/demo"] : ["apps/*"],
+        });
+        if (path === "apps/demo/package-lock.json") {
+          return JSON.stringify({ packages: { "node_modules/sample": { version: "1.0.0" } } });
+        }
+        if (path === "package-lock.json") return JSON.stringify({ packages: {
+          ...(commit === "head" ? { "apps/demo": {} } : {}),
+          "node_modules/sample": { version: commit === "base" ? "1.1.0" : rootVersion },
+        } });
+        return null;
+      },
+    };
+    const changes = ["package.json", "package-lock.json"].map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies).toEqual([{
+      name: "sample", registry: "npm", requested: "^1", manifest: member,
+      lockfile: "package-lock.json", previousVersion: "1.0.0", locked: { version: rootVersion },
+    }]);
+  });
+}
