@@ -19,7 +19,7 @@ import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { NewUses } from "./new-uses.ts";
-import type { Overlap } from "./overlap.ts";
+import type { Overlap, SharedWith } from "./overlap.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { MoveEvidence } from "./moved-blocks.ts";
@@ -1201,7 +1201,24 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   );
   const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, sectionBudget - occupied);
-  const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls, newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null), remaining).text, remaining, "the overlap section", true);
+  const ordered = o.available ? { ...o, overlapping: [...o.overlapping].sort((a, b) =>
+    overlapPriority(a) - overlapPriority(b) || a.number - b.number) } : o;
+  const includesNameEdges = newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null;
+  const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
+  if (ordered.available && ordered.overlapping.length > 0 && full.text.length > remaining) {
+    const notes = [
+      showLinked ? `Linked issues (${linked.status})` : "",
+      showMentions ? `Issue mentions (${issueMentions.status})` : "",
+      contacts ? `Roles for ${contacts.pulls.length} pull requests` : "",
+      timeline ? `Timeline for ${timeline.pulls.length} pull requests` : "",
+      showMerged ? `Merged comparisons (${merged.status})` : "",
+      newUses ? `${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable` : "",
+      ordered.waves.length > 0 ? `${ordered.waves.length} waves` : "",
+      ordered.undetermined.length > 0 ? `${ordered.undetermined.length} unknown file lists` : "",
+    ].filter(Boolean);
+    return compactOverlap(ordered, budget, notes, driftOnly);
+  }
+  const open = clamp(full.text, remaining, "the overlap section", true);
   return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
 }
 
@@ -1619,6 +1636,61 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
   ].join("\n");
 }
 
+const OVERLAP_KINDS = ["text conflicts", "shared symbols", "shared source files", "other files"] as const;
+
+function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
+  if (p.merge.result === "conflicted") return 0;
+  if (p.symbolLevel.level === "symbol-overlapping") return 1;
+  return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
+}
+
+function comparisonPaths(p: SharedWith): string {
+  const paths = [...p.sharedFiles].sort((a, b) => Number(classify(b) === "source") - Number(classify(a) === "source"));
+  const shown = paths.slice(0, SHARED_FILES_SHOWN).map(codeSpan);
+  const left = paths.length - shown.length;
+  return shown.join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
+}
+
+/** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
+function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+  const alert = overlapCallout(o, 1, driftOnly);
+  const rows = o.overlapping.map(p => {
+    const comparison = p.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(p.number))
+      : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
+    const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
+      : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
+    return noMentions(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p)} · ${comparison} ${symbols}`);
+  });
+  const summary = [evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join(" ");
+  const extra = notes.length === 0 ? "" : notes.join(" · ") + ". ";
+  const footer = extra + "See the overlap result for full comparisons and measurement details.";
+  const counts = OVERLAP_KINDS.map(() => 0);
+  let rowSize = rows.reduce((total, row) => total + row.length, 0);
+  for (let count = rows.length; count >= 0; count--) {
+    const dropped = o.overlapping[count];
+    if (dropped) {
+      const rank = overlapPriority(dropped);
+      counts[rank] = (counts[rank] ?? 0) + 1;
+      rowSize -= rows[count]?.length ?? 0;
+    }
+    if (rowSize > budget) continue;
+    const omitted = rows.length - count;
+    const reasons = OVERLAP_KINDS.map((label, rank) => {
+      const n = counts[rank];
+      return n === 0 ? "" : `${n} with ${label}`;
+    }).filter(Boolean);
+    const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
+    const body = [rows.slice(0, count).join("\n"), notice, footer].filter(Boolean).join("\n\n");
+    const open = section("Intersecting work", summary, details("See shared paths and the corresponding comparisons", body));
+    const report = noMentions([alert, open].filter(Boolean).join("\n\n"));
+    if (report.length <= budget) return report;
+    if (count === 0) {
+      return clamp(section("Intersecting work", summary, notice, footer), budget, "the overlap section", true);
+    }
+  }
+  return "";
+}
+
 function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
@@ -1646,11 +1718,12 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     const paths = shown.map((f) => codeSpan(f)).join(", ");
     return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
-  for (const p of o.overlapping.slice(0, limit)) {
-    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
+  // Trim wave, graph and symbol detail independently of the comparison rows.
+  for (const p of o.overlapping) {
+    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p)} · ${mergeText(p.merge, Math.max(1, limit))}`);
     out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  "));
   }
-  if (o.overlapping.length > limit) out.push("", omitted(o.overlapping.length - limit, `pull request${o.overlapping.length - limit === 1 ? "" : "s"}`));
+
   if (o.overlapping.length > 0) out.push("");
 
   for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${evidenceText(u.title)} — files unknown: ${evidenceText(u.reason)}`);

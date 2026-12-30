@@ -7,9 +7,21 @@ team wants to preserve an ordering across branches in the same repository, it ca
 stack. Auto-merge for a stacked pull request waits for every pull request below it to meet the
 merge requirements. [GitHub stack auto-merge](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests#auto-merge)
 
-Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. The overlap result follows the composition, landing plan, blast radius and any
-applicable additional results. It answers four questions:
+In **Intersecting work**, comparisons appear in this order.
+
+1. Text conflicts recorded by Git.
+2. Changes to the same symbol.
+3. Other changes to the same source file.
+4. Changes that share only other files.
+
+Ties go by ascending pull request number. Each comparison lists source paths first.
+The report uses space left by the other sections. When space runs short, the report
+condenses the issue lists, roles, timeline and graphs before dropping comparisons
+from the end of the list. The omission notice counts missing comparisons by kind.
+The `footprint.overlap` result retains every comparison.
+
+The overlap result follows the composition, landing plan, blast radius and any
+applicable additional results. It answers four questions.
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge

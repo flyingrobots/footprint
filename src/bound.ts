@@ -27,11 +27,7 @@ export const COMMENT_REPORT_LIMIT = 57344;
 /** What the composition section may take: its Files list is the only part that grows. */
 export const COMPOSITION_BUDGET = 16384;
 
-/**
- * What the overlap section is held to. It is rendered last, after the blast radius has already
- * been written, so its room is reserved rather than measured. A report with no overlapping pull
- * request wastes most of it; that is the price of not reordering the run.
- */
+/** Reserve this much for overlap while sizing the blast radius. */
 export const OVERLAP_BUDGET = 8192;
 
 /** What the landing section may take: the steps it reads out of the repository's own documents. */
@@ -39,6 +35,11 @@ export const LANDING_BUDGET = 8192;
 
 /** Newlines the output protocol puts between the four sections, with margin. */
 const JOIN_SLACK = 16;
+
+/** Overlap is rendered last. Keep every earlier section and spend only the remaining space. */
+export function overlapBudget(limit: number, used: number): number {
+  return Math.max(0, limit - used - JOIN_SLACK);
+}
 
 /**
  * The room left for the blast-radius section once composition and landing have been rendered,

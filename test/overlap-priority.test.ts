@@ -1,0 +1,74 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { computeOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
+import * as bounds from "../src/bound.ts";
+
+setDefaultTimeout(0);
+
+const pull = (number: number, files: string[]) => ({ number, title: `Merge train number ${number}`, isDraft: false, files });
+const shown = (text: string) => [...text.matchAll(/^- \*\*#(\d+)\*\*/gm)].map(match => Number(match[1]));
+
+test("a comparison survives competing issue lists at 4000 characters (#301)", () => {
+  const files = ["SECURITY.md", "docs/api.md", "error-codes.txt", "src/Writer.ts"];
+  const overlap = computeOverlap(files, [
+    pull(10, files), pull(11, ["SECURITY.md"]), pull(12, ["docs/api.md", "src/Writer.ts"]), pull(13, ["error-codes.txt"]),
+  ], { self: 10 });
+  const spent = { code: "gh.budget_spent", reason: "the run's budget of 32 remote reads was spent before this read" } as const;
+  const md = renderOverlap(overlap, 4000, undefined, {
+    status: "partial", issues: Array.from({ length: 38 }, (_, i) => ({
+      repository: "o/r", number: 100 + i, pullRequests: [10], state: i < 28 ? "open" : null, blockedBy: [],
+      ...(i < 28 ? {} : { unavailable: spent }),
+    })),
+  }, {
+    status: "unavailable", repository: "o/r", terms: Array.from({ length: 116 }, (_, i) => ({
+      kind: "path", name: `src/file${i}.ts`, status: "unavailable", candidates: null, issues: [], reason: spent,
+    })),
+  });
+  expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts`/m);
+  expect(shown(md)).toEqual([12, 11, 13]);
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
+const docs = "docs/guide.md";
+const source = "src/Writer.ts";
+const comparison = computeOverlap([docs, source], Array.from({ length: 30 }, (_, i) =>
+  pull(i + 1, [i >= 27 ? source : docs])));
+const ranked = {
+  ...comparison,
+  overlapping: comparison.overlapping.map(p => p.number === 27 ? {
+    ...p, merge: { result: "conflicted", paths: [docs] } as const,
+  } : p.number === 30 ? {
+    ...p, symbolLevel: { level: "symbol-overlapping", files: [{ path: source, level: "symbol-overlapping", shared: ["write"] }] } as const,
+  } : p),
+};
+const order = [27, 30, 28, 29, ...Array.from({ length: 26 }, (_, i) => i + 1)];
+
+test("every budget retains a growing priority prefix and counts each missing row (#301)", () => {
+  let previous = 0;
+  for (let budget = 1000; budget <= 9000; budget += 100) {
+    const md = renderOverlap(ranked, budget);
+    const rows = shown(md);
+    const omitted = Number(/(\d+) more pull requests? omitted/.exec(md)?.[1] ?? 0);
+    expect(rows.length + omitted).toBe(30);
+    expect(rows).toEqual(order.slice(0, rows.length));
+    expect(rows.length).toBeGreaterThanOrEqual(previous);
+    expect(md.length).toBeLessThanOrEqual(budget);
+    if (omitted > 0) expect(md).toContain("other files");
+    previous = rows.length;
+  }
+  expect(previous).toBe(30);
+});
+
+test("a roomy comparison still orders conflicts before symbols and source files (#301)", () => {
+  expect(shown(renderOverlap(ranked))).toEqual(order);
+});
+
+test("unused report space goes to comparisons after the other sections are measured (#301)", () => {
+  const limit = 40960;
+  const used = 24000;
+  const budget = bounds.overlapBudget(limit, used);
+  expect(budget).toBeGreaterThan(bounds.OVERLAP_BUDGET);
+  expect(budget + used).toBeLessThanOrEqual(limit);
+  expect(bounds.overlapBudget(limit, limit + 1)).toBe(0);
+  expect(shown(renderOverlap(ranked, budget))).toEqual(order);
+});

@@ -31,7 +31,7 @@ import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from ".
 import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
-import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { measureReverts, renderRevertScenarios, type RevertScenarios } from "./revert-scenarios.ts";
 import { conflictOfChange, driftOnlyConflicts, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
@@ -56,7 +56,7 @@ import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRo
 import { unsupportedLanguages } from "./languages.ts";
 import { readLinkedIssues } from "./linked-issues.ts";
 import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
-import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
+import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, REPORT_LIMIT, blastBudget, overlapBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { REPORT_SUMMARY_BUDGET } from "./report-summary.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -449,8 +449,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
     baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
   const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(range, testEvidence);
+  const testMarkdown = testEvidence === undefined ? "" : renderTestResults(testEvidence, testBudget, redactTests);
   if (testEvidence !== undefined) {
-    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
+    out.result({ kind: "test_results", range, evidence: testEvidence, markdown: testMarkdown });
   }
   const departingNames = graftSurface.available
     ? [...graftSurface.surface.removed, ...graftSurface.surface.signatureChanged].map(({ symbol }) => symbol) : [];
@@ -499,16 +500,20 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       };
     }
   }
+  let registryMarkdown = "";
   if (hasRegistryEvidence) {
     const registry = parsed.flags["--no-registry"] === undefined ? dependencyRegistry(allowance) : null;
     const evidence = await readDependencyRegistry(dependencyInputs, registry);
-    out.result({ kind: "dependency_registry", range, evidence, markdown: renderDependencyRegistry(evidence, registryBudget) });
+    registryMarkdown = renderDependencyRegistry(evidence, registryBudget);
+    out.result({ kind: "dependency_registry", range, evidence, markdown: registryMarkdown });
   }
+  const configurationMarkdown = configuration === undefined ? "" : renderConfigurationEvidence(configuration, configurationBudget);
+  const revertMarkdown = revertScenarios === undefined ? "" : renderRevertScenarios(revertScenarios);
   if (configuration !== undefined) out.result({
-    kind: "configuration_names", range, evidence: configuration, markdown: renderConfigurationEvidence(configuration, configurationBudget),
+    kind: "configuration_names", range, evidence: configuration, markdown: configurationMarkdown,
   });
   if (revertScenarios !== undefined) {
-    out.result({ kind: "revert_scenarios", range, scenarios: revertScenarios, markdown: renderRevertScenarios(revertScenarios) });
+    out.result({ kind: "revert_scenarios", range, scenarios: revertScenarios, markdown: revertMarkdown });
   }
   if (persistedFormats !== undefined) {
     out.result({ kind: "persisted_formats", range, evidence: persistedFormats, markdown: persistedMarkdown });
@@ -528,14 +533,17 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
       ...(draft === undefined ? {} : { draft }),
     }, credentials.findings.length, testStatus);
+  const used = [finalComposition.opening, finalComposition.evidence, finalComposition.changedFiles,
+    landingMarkdown, blastMarkdown, testMarkdown, registryMarkdown, configurationMarkdown, revertMarkdown,
+    persistedMarkdown, credentialMarkdown, patchMarkdown, cochangeMarkdown]
+    .reduce((size, part) => size + (part === "" ? 0 : part.length + 2), REPORT_SUMMARY_BUDGET + SOURCES_FRAME_BUDGET);
   out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
     ...(newUses === undefined ? {} : { newUses }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
-      (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
+    markdown: renderOverlap(overlap, overlapBudget(maxChars, used),
       merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
