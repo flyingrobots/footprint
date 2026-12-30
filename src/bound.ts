@@ -36,9 +36,17 @@ export const LANDING_BUDGET = 8192;
 /** Newlines the output protocol puts between the four sections, with margin. */
 const JOIN_SLACK = 16;
 
-/** Overlap is rendered last. Keep every earlier section and spend only the remaining space. */
-export function overlapBudget(limit: number, used: number): number {
-  return Math.max(0, limit - used - JOIN_SLACK);
+/** Measure the actual summary, escaping and Sources appendix. Adding a graph can
+ * introduce the first caption, so check the assembled result before retaining it. */
+export function fitOverlap(limit: number, render: (budget: number) => string, assemble: (part: string) => string): string {
+  let budget = limit - assemble("").length - 2;
+  while (budget > 0) {
+    const part = render(budget);
+    const excess = assemble(part).length - limit;
+    if (excess <= 0) return part;
+    budget -= excess;
+  }
+  return "";
 }
 
 /**

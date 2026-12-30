@@ -1644,9 +1644,12 @@ function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
   return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
 }
 
-function comparisonPaths(p: SharedWith): string {
-  const paths = [...p.sharedFiles].sort((a, b) => Number(classify(b) === "source") - Number(classify(a) === "source"));
-  const shown = paths.slice(0, SHARED_FILES_SHOWN).map(codeSpan);
+function comparisonPaths(p: SharedWith, compact = false): string {
+  const source: string[] = [];
+  const other: string[] = [];
+  for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
+  const paths = [...source, ...other];
+  const shown = paths.slice(0, compact ? Math.max(1, source.length) : Math.max(SHARED_FILES_SHOWN, source.length)).map(codeSpan);
   const left = paths.length - shown.length;
   return shown.join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
 }
@@ -1659,7 +1662,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
       : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
     const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
       : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
-    return noMentions(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p)} · ${comparison} ${symbols}`);
+    const title = p.title.length > 100 ? `${evidenceText(p.title.slice(0, 100))}…` : evidenceText(p.title);
+    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, true)} · ${comparison} ${symbols}`);
   });
   const summary = [evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join(" ");
   const extra = notes.length === 0 ? "" : notes.join(" · ") + ". ";

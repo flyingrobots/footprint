@@ -11,6 +11,7 @@ import { canonical, defineTool, main, sha256, type MainOptions, type Run } from 
 import pkg from "../../package.json" with { type: "json" };
 import { SCAN_METHOD, type CallSiteScan } from "../callsites.ts";
 import { noMentions } from "../cell.ts";
+import { fitOverlap } from "../bound.ts";
 import { encodeSummary } from "./report-summary.ts";
 import type { ReportSummary } from "../report-summary.ts";
 import { GRAFT_EXPORTS_CONTRACT, addedExportMentions, callSiteCounts, surfaceCallSiteRows, surfaceSymbols, type ExportedSymbol, type ExportSurface, type Exports } from "../exports.ts";
@@ -670,6 +671,22 @@ interface Human {
   summary?: ReportSummary;
 }
 
+function assembleReport(human: Human, boundary: ReturnType<typeof credentialBoundary>): string {
+  const { opening, evidence, changedFiles } = human.composition;
+  const visibleId = (value: string | null) => value !== null && boundary.redactText(value) !== value ? null : value;
+  const summary = human.summary === undefined ? "" : encodeSummary({
+    ...human.summary,
+    subject: visibleId(human.summary.subject), base: visibleId(human.summary.base),
+    target: visibleId(human.summary.target), receipt: visibleId(human.summary.receipt),
+  });
+  const evaluation = boundary.hasMatches() ? readEvaluation(opening) : undefined;
+  const visibleOpening = evaluation?.head != null && visibleId(evaluation.head) === null
+    ? opening.replace(renderEvaluation(evaluation), renderEvaluation({ ...evaluation, head: null }))
+    : opening;
+  const report = numberCaptions([visibleOpening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.testResults, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
+  return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
+}
+
 /** An OutputPort over a parley Run. */
 export function parleyOutput(run: Run, human: Human, boundary = credentialBoundary(), validate?: ResultValidator): OutputPort {
   function withheld(schemaId: string): number {
@@ -743,7 +760,8 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
           return;
         case "overlap":
           if (r.finalComposition !== undefined) human.composition = r.finalComposition;
-          human.overlap = r.markdown;
+          // Cochanges follow overlap on the wire but already have their final Markdown.
+          human.cochanges = r.cochangeMarkdown;
           if (human.summary !== undefined) {
             const complete = r.overlap.available && !r.overlap.truncated;
             human.summary = {
@@ -753,7 +771,9 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
               intersecting: complete && r.overlap.undetermined.length === 0 ? r.overlap.overlapping.length : null,
             };
           }
-          emit(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(r.markdown) });
+          human.overlap = fitOverlap(r.maxChars - 1, r.renderMarkdown,
+            overlap => assembleReport({ ...human, overlap }, boundary));
+          emit(overlapRecord(r.range, r.overlap, r.merged, r.linked, r.issueMentions, r.contacts, r.timeline, r.newUses), OVERLAP_TYPE, { markdown: numberCaptions(human.overlap) });
           return;
         case "patch_comparisons":
           human.patchComparisons = r.markdown;
@@ -909,19 +929,7 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
         return human.comment === null ? "" : noMentions(commentProse(human.comment));
       }
       if (line.event !== "end" || line.status !== 0 || named !== "footprint" || human.composition.opening === "") return null;
-      const { opening, evidence, changedFiles } = human.composition;
-      const visibleId = (value: string | null) => value !== null && boundary.redactText(value) !== value ? null : value;
-      const summary = human.summary === undefined ? "" : encodeSummary({
-        ...human.summary,
-        subject: visibleId(human.summary.subject), base: visibleId(human.summary.base),
-        target: visibleId(human.summary.target), receipt: visibleId(human.summary.receipt),
-      });
-      const evaluation = boundary.hasMatches() ? readEvaluation(opening) : undefined;
-      const visibleOpening = evaluation?.head != null && visibleId(evaluation.head) === null
-        ? opening.replace(renderEvaluation(evaluation), renderEvaluation({ ...evaluation, head: null }))
-        : opening;
-      const report = numberCaptions([visibleOpening, human.overlap, human.patchComparisons, human.reverts, human.blast, evidence, human.credentials, human.testResults, human.registry, human.configuration, human.persistedFormats, human.cochanges, changedFiles, human.landing].filter(Boolean).join("\n\n"), true);
-      return noMentions(boundary.redactText(summary === "" ? report : report + "\n\n" + summary));
+      return assembleReport(human, boundary);
     },
   });
   const context = (run: Run): CommandContext => ({

@@ -2,6 +2,7 @@ import { expect, setDefaultTimeout, test } from "bun:test";
 import { computeOverlap } from "../src/overlap.ts";
 import { renderOverlap } from "../src/render.ts";
 import * as bounds from "../src/bound.ts";
+import { caption, numberCaptions } from "../src/report-sources.ts";
 
 setDefaultTimeout(0);
 
@@ -65,10 +66,25 @@ test("a roomy comparison still orders conflicts before symbols and source files 
 
 test("unused report space goes to comparisons after the other sections are measured (#301)", () => {
   const limit = 40960;
-  const used = 24000;
-  const budget = bounds.overlapBudget(limit, used);
-  expect(budget).toBeGreaterThan(bounds.OVERLAP_BUDGET);
-  expect(budget + used).toBeLessThanOrEqual(limit);
-  expect(bounds.overlapBudget(limit, limit + 1)).toBe(0);
-  expect(shown(renderOverlap(ranked, budget))).toEqual(order);
+  const frame = caption("Table", "Changed files.", "Git diff.") + "\n" + "a".repeat(24000);
+  const assemble = (part: string) => numberCaptions([frame, part].filter(Boolean).join("\n\n"), true);
+  const result = bounds.fitOverlap(limit, budget => renderOverlap(ranked, budget), assemble);
+  expect(assemble(result).length).toBeLessThanOrEqual(limit);
+  expect(shown(result)).toEqual(order);
+  const exact = assemble("x".repeat(9000)).length;
+  expect(bounds.fitOverlap(exact, budget => "x".repeat(budget), assemble)).toHaveLength(9000);
+});
+
+test("long secondary paths and title leave room for the PR and source path (#301)", () => {
+  const files = [source, ...Array.from({ length: 9 }, (_, i) => `docs/${"a/".repeat(230)}${i}.md`)];
+  const md = renderOverlap(computeOverlap(files, [{ ...pull(12, files), title: "A".repeat(250) }]), 4000);
+  expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts`.*9 more files/m);
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
+test("the comparison row lists every shared source path when space permits (#301)", () => {
+  const files = Array.from({ length: 11 }, (_, i) => `src/file-${i}.ts`);
+  const md = renderOverlap(computeOverlap(files, [pull(12, files)]));
+  const row = md.split("\n").find(line => line.startsWith("- **#12**"));
+  for (const path of files) expect(row).toContain(`\`${path}\``);
 });
