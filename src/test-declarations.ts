@@ -16,9 +16,10 @@ export interface TestDeclarations {
 }
 
 function languageOf(path: string): Language | undefined {
-  if (classify(path) !== "test") return;
+  const category = classify(path);
+  if ((category === "test" || category === "source") && /\.rs$/i.test(path)) return "rust";
+  if (category !== "test") return;
   if (/\.[cm]?[jt]sx?$/i.test(path)) return "javascript";
-  if (/\.rs$/i.test(path)) return "rust";
   if (/\.py$/i.test(path)) return "python";
 }
 
@@ -230,7 +231,8 @@ export async function collectTestDeclarations(
   range: { readonly base: CommitId; readonly head: CommitId } | Failure,
   git: HunkGitPort,
   ambiguous: ReadonlySet<string>,
-): Promise<TestDeclarations> {
+): Promise<{ readonly testDeclarations: TestDeclarations; readonly rustTestsChanged: boolean }> {
+  let rustTestsChanged = false;
   const added: LocatedDeclaration[] = [];
   const removed: LocatedDeclaration[] = [];
   const unavailable: TestDeclarations["unavailable"][number][] = [];
@@ -262,15 +264,20 @@ export async function collectTestDeclarations(
         unavailable.push({ path: sidePath, side, ...(text ?? { code: "git.hunk_content_missing", reason: "The selected commit does not contain the file." }) });
         continue;
       }
+      // A body edit can touch a test without changing the declaration line.
+      if (language === "rust" && !rustTestsChanged) {
+        rustTestsChanged = rustTestItemLines(text).some(({ start, end }) => overlapsLines(ranges, start, end));
+      }
       const output = side === "base" ? removed : added;
       const candidates = language === "javascript" ? await javascriptDeclarations(text, sidePath) : declarations(text, language);
       for (const { name, line, endLine = line } of candidates) {
         if (overlapsLines(ranges, line, endLine)) {
+          if (language === "rust") rustTestsChanged = true;
           output.push({ path: sidePath, name, line });
         }
       }
     }
   }
 
-  return { added, removed, unavailable };
+  return { testDeclarations: { added, removed, unavailable }, rustTestsChanged };
 }

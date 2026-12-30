@@ -234,6 +234,7 @@ function reportStatuses(
   target: TargetContainment | undefined, merge: MergeStatusEvidence | undefined,
   credentialFindings: number,
   tests: TestStatusEvidence | undefined,
+  rustTestsChanged: boolean,
 ): readonly StatusObservation[] {
   const observations: StatusObservation[] = [];
   if (hasTargetAdditions(target)) {
@@ -283,11 +284,11 @@ function reportStatuses(
     heading: "🐘 Extra large",
     explanation: `Git numstat counted ${composition.files} changed files.`,
   });
-  if (composition.byCategory.some(({ category }) => category === "source") &&
+  if (!rustTestsChanged && composition.byCategory.some(({ category }) => category === "source") &&
     !composition.byCategory.some(({ category }) => category === "test")) {
     observations.push({
       heading: "😱 No test files changed",
-      explanation: "The diff includes source changes and zero changed test-classified files under Footprint’s path rules.",
+      explanation: "The diff includes source changes and zero changed test-classified files under Footprint’s path rules. Changed lines in recognized Rust test items also count.",
     });
   }
   return observations;
@@ -326,8 +327,9 @@ export function compositionSections(
   badges?: ReportBadgeEvidence,
   credentialFindings = 0,
   testComparison?: TestStatusEvidence,
+  rustTestsChanged = false,
 ): CompositionSections {
-  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings, testComparison);
+  const [first, ...also] = reportStatuses(c, review, containment, merge, credentialFindings, testComparison, rustTestsChanged);
   const title = first?.heading ?? "🦶 Treads lightly";
   const scope = first?.explanation ?? "The available evidence surfaced no higher-priority status.";
   const otherStatuses = also.length === 0 ? "" : `**Also found** · ${also.map(({ heading }) => heading).join(" · ")}`;
@@ -464,13 +466,13 @@ function renderTestDeclarations(tests: TestDeclarations | undefined, limit: numb
   const shownRemoved = removed.filter(fitsRow).slice(0, limit - shownAdded.length);
   const lines = [
     `**Test declarations on changed lines** · ${added.length} on added lines, ${removed.length} on removed lines.`,
-    "Footprint quotes names from Git's zero-context diff in supported test files. A declaration can appear on both sides.",
+    "Footprint quotes names from Git's zero-context diff in supported test files and Rust source files. A declaration can appear on both sides.",
     ...shownAdded.map(({ name, path, line }) => `- Added line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
     ...shownRemoved.map(({ name, path, line }) => `- Removed line ${codeSpan(`${path}:${line}`)} names ${codeSpan(name || '""')}.`),
   ];
   const omitted = total - shownAdded.length - shownRemoved.length;
   if (omitted > 0) lines.push(`The receipt lists ${omitted} more declaration${omitted === 1 ? "" : "s"}.`);
-  if (unavailable.length > 0) lines.push("Some changed test paths could not be assessed. The receipt records the affected paths and reasons.");
+  if (unavailable.length > 0) lines.push("Some changed paths could not be assessed for tests. The receipt records the affected paths and reasons.");
   return lines.join("\n");
 }
 
