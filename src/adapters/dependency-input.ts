@@ -214,9 +214,13 @@ export function gitDependencyInputs(
         return result;
       }
       const npmRoots = new Map<string, string>();
-      async function lockAt(commit: CommitId, manifest: string, registry: RegistryName, npmRoot = npmRoots.get(manifest)) {
+      async function lockAt(
+        commit: CommitId, manifest: string, registry: RegistryName,
+        npmRoot = commit === head ? npmRoots.get(manifest) : undefined, stopBefore?: string,
+      ) {
         let dir = posix.dirname(manifest);
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
+          if (dir === stopBefore) return null;
           for (const name of LOCKS[registry]) {
             // npm ignores package-lock.json outside the root project.
             if (name === "package-lock.json" && npmRoot !== undefined && dir !== npmRoot) continue;
@@ -274,6 +278,25 @@ export function gitDependencyInputs(
         if (slots.size >= MAX_MANIFESTS) return false;
         slots.add(path);
         return true;
+      }
+
+      async function previousLock(manifest: string, previousPath: string, registry: RegistryName) {
+        const root = npmRoots.get(manifest);
+        if (root === undefined) return lockAt(base, previousPath, registry);
+        // A newly admitted workspace member may have used its own lock at base.
+        const rootPath = posix.join(root, "package.json");
+        if (!reserve(base, rootPath)) return null;
+        const text = await read(base, rootPath);
+        if (text === null) return lockAt(base, previousPath, registry, undefined, root);
+        const previous = typeof text === "string" ? readManifest("npm", text) : null;
+        if (previous === null) return null;
+        const patterns = workspacePatterns(previous);
+        if (patterns === null) return null;
+        const relative = posix.relative(root, posix.dirname(previousPath));
+        if (workspaceChild(relative) && patterns.included(relative) && !patterns.excluded(relative)) {
+          return lockAt(base, previousPath, registry, root);
+        }
+        return lockAt(base, previousPath, registry, undefined, root);
       }
 
       async function memberPaths(
@@ -394,7 +417,7 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const nextLock = await lockAt(head, manifest, registry);
-        const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry, npmRoots.get(manifest));
+        const prevLock = previous.declarations.length === 0 ? null : await previousLock(manifest, previousPath, registry);
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
