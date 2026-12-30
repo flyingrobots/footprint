@@ -30,7 +30,9 @@ async function target(count: number, scanLimited: boolean) {
   const merged = await mergedTarget({
     async history() { return { entries, scanLimited }; },
     async hasIntegrationCommit() { throw new Error("No integration to verify"); },
-  }, gh, "a".repeat(40), "b".repeat(40), "main", paths, async () => "main");
+  },
+    gh, "a".repeat(40), "b".repeat(40), "main", paths, async () => "main",
+  );
   return { merged, usage: allowance.usage() };
 }
 
@@ -77,7 +79,9 @@ test("multiple registry refusals retain field status and independent failures", 
     dependencies: ["first", "second", "third", "fourth"].map(name => ({
       name, registry: "npm" as const, manifest: "package.json", requested: "1", locked: { version: "1.0.0" },
     })), unavailableManifests: [],
-  }, registry);
+  },
+    registry,
+  );
   const md = renderDependencyRegistry(evidence, 4096) + renderOverlap(comparison(1), 8192, undefined,
     undefined, undefined, undefined, undefined, undefined, undefined, undefined, allowance.usage());
   expect(md.match(/Exact npm release unavailable/g)).toHaveLength(4);
