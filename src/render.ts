@@ -1685,20 +1685,27 @@ function comparisonPaths(p: SharedWith, spare?: number): string {
   const other: string[] = [];
   for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
   const paths = [...source, ...other];
-  const limit = spare === undefined ? Math.max(SHARED_FILES_SHOWN, source.length)
-    : Math.min(SHARED_FILES_SHOWN, Math.max(1, source.length));
-  const values = paths.slice(0, limit).map(path => noMentions(codeSpan(path)));
-  function list(count: number): string {
+  const limit = spare === undefined ? Math.max(SHARED_FILES_SHOWN, source.length) : Math.max(1, source.length);
+  function suffix(count: number): string {
     const left = paths.length - count;
-    return values.slice(0, count).join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
+    return left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`;
   }
-  if (spare === undefined || values.length <= 1) return list(values.length);
-  const first = list(1);
-  for (let count = values.length; count > 1; count--) {
-    const expanded = list(count);
-    if (expanded.length <= first.length + spare) return expanded;
+  // Measure each prefix once. The last path can cost less than the suffix it replaces.
+  const values: string[] = [];
+  let budget = Infinity;
+  let length = 0;
+  let shown = 0;
+  for (const path of paths) {
+    if (values.length === limit) break;
+    const value = noMentions(codeSpan(path));
+    length += value.length + (values.length ? 2 : 0);
+    if (length > budget) break;
+    values.push(value);
+    const size = length + suffix(values.length).length;
+    if (values.length === 1 && spare !== undefined) budget = size + spare;
+    if (size <= budget) shown = values.length;
   }
-  return first;
+  return values.slice(0, shown).join(", ") + suffix(shown);
 }
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */

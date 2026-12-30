@@ -89,6 +89,20 @@ test("the comparison row lists every shared source path when space permits (#301
   for (const path of files) expect(row).toContain(`\`${path}\``);
 });
 
+test("compact comparisons use spare space for source paths beyond ten (#301)", () => {
+  for (const count of [11, 24, 40]) {
+    const files = Array.from({ length: count }, (_, i) => String.fromCharCode(97 + i % 26) + (i < 26 ? "" : "2") + ".ts");
+    const peers = Array.from({ length: 17 }, (_, i) => ({
+      ...pull(i + 1, i === 0 ? files : ["a.ts"]), title: "A".repeat(250),
+    }));
+    const md = renderOverlap(computeOverlap(files, peers), 4000);
+    expect(shown(md)).toEqual(peers.map(peer => peer.number));
+    const row = md.split("\n").find(line => line.startsWith("- **#1**"));
+    for (const path of files) expect(row).toContain(`\`${path}\``);
+    expect(md.length).toBeLessThanOrEqual(4000);
+  }
+});
+
 test("a comparison counts excess source paths before losing its row (#301)", () => {
   const files = Array.from({ length: 200 }, (_, i) => `src/${"a".repeat(50)}-${i}.ts`);
   const md = renderOverlap(computeOverlap(files, [pull(12, files)]), 8192);
