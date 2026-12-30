@@ -195,6 +195,57 @@ test("omissions by kind survive when only the notice fits (#301)", () => {
   }
 });
 
+test("short secondary paths replace longer omission counts to keep all comparisons (#301)", () => {
+  for (const files of [["b.md", source], ["a.md", "b.md"], ["a.md", "b.md", source]]) {
+    const peers = Array.from({ length: 35 }, (_, i) => pull(i + 1, files));
+    const budget = files.length === 3 ? 4238 : 4000;
+    const md = renderOverlap(computeOverlap(files, peers), budget);
+    expect(shown(md)).toEqual(peers.map(peer => peer.number));
+    for (const row of md.split("\n").filter(line => line.startsWith("- **#"))) {
+      for (const path of files) expect(row).toContain(`\`${path}\``);
+    }
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("compact supplement status survives when comparison codes do not fit (#301)", () => {
+  const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
+  const overlap = computeOverlap([source], peers);
+  for (const budget of [4000, 4010, 4020]) {
+    const md = renderOverlap(overlap, budget, undefined, undefined, {
+      status: "unavailable", terms: [], reason: { code: "gh.budget_spent", reason: "The remote read budget was spent." },
+    });
+    expect(shown(md)).toEqual(peers.slice(0, 37).map(peer => peer.number));
+    expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
+    expect(md).toContain("Issue mentions (unavailable)");
+    expect(md).toContain("50 waves.");
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("the compact supplement line reports unavailable searches even without a cause (#301)", () => {
+  const peers = Array.from({ length: 50 }, (_, i) => pull(i + 1, [source]));
+  const md = renderOverlap(computeOverlap([source], peers), 4000, undefined, undefined, { status: "unavailable", terms: [] });
+  expect(shown(md)).toEqual(peers.slice(0, 37).map(peer => peer.number));
+  expect(md).toContain("13 more pull requests omitted (13 with shared source files).");
+  expect(md).toContain("Issue mentions (unavailable). 50 waves.");
+  expect(md.length).toBeLessThanOrEqual(4000);
+  const tiny = renderOverlap(computeOverlap([source], peers), 150, undefined, undefined, { status: "unavailable", terms: [] });
+  expect(tiny).toContain("50 more pull requests omitted (50 with shared source files).");
+  expect(tiny).toContain("Issue mentions (unavailable). 50 waves.");
+  expect(tiny.length).toBeLessThanOrEqual(150);
+});
+
+test("the full alert selects conflicts before lower-numbered unresolved peers (#301)", () => {
+  const base = computeOverlap([source], Array.from({ length: 5 }, (_, i) => pull(i + 1, [source])));
+  const overlap = { ...base, overlapping: base.overlapping.map(p => p.number === 5
+    ? { ...p, merge: { result: "conflicted", paths: [source] } as const } : p) };
+  const md = renderOverlap(overlap);
+  const alert = md.split("## Intersecting work")[0] ?? "";
+  expect([...alert.matchAll(/^> - #(\d+)/gm)].map(match => Number(match[1]))).toEqual([5, 1, 2, 3]);
+  expect(shown(md)).toEqual([5, 1, 2, 3, 4]);
+});
+
 test("compact reports distinguish unavailable issue searches by cause (#301)", () => {
   const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
   const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "unavailable", terms: [], reason });
