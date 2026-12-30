@@ -230,7 +230,7 @@ export function gitDependencyInputs(
         reads.set(key, result);
         return result;
       }
-      const npmRoots = new Map<string, string>();
+      const workspaceMembersToInspect = new Set<string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
         workspaceRoot?: string,
@@ -309,24 +309,36 @@ export function gitDependencyInputs(
         return true;
       }
 
-      // A shared lock suggests a candidate, never an owner on the other tree.
-      // Check it first to avoid charging ancestors against a full member budget.
-      // If it does not cover the package, search the remaining ancestors.
+      // At capacity, a pinned search can rule out an ancestor without reading
+      // another manifest. JSON objects require "{". A TOML workspace uses
+      // a table header or an assignment, even with escaped keys.
+      const candidatePaths = new Map<CommitId, ReadonlySet<string> | null>();
+      async function ruledOut(commit: CommitId, path: string) {
+        let candidates = candidatePaths.get(commit);
+        if (candidates === undefined) {
+          const result = await git.targetCandidatePaths?.(commit, ["{", "[", "="]);
+          candidates = Array.isArray(result) ? new Set<string>(result) : null;
+          candidatePaths.set(commit, candidates);
+        }
+        return candidates !== null && !candidates.has(path);
+      }
+
+      // Discovery selects manifests to inspect. Ownership always starts at
+      // the nearest ancestor, independently on each pinned tree.
       async function workspaceOwner(
-        commit: CommitId, path: string, registry: RegistryName, discovered: string | undefined,
+        commit: CommitId, path: string, registry: RegistryName,
       ): Promise<string | undefined | null> {
         const directory = posix.dirname(path);
-        const ancestors: string[] = [];
-        let ancestor = directory;
-        while (ancestor !== "." && ancestors.length < MAX_PARENT_DEPTH) {
-          ancestor = posix.dirname(ancestor);
-          if (ancestor === discovered) ancestors.unshift(ancestor);
-          else ancestors.push(ancestor);
-        }
-        for (const root of ancestors) {
+        let root = directory;
+        for (let depth = 0; root !== "." && depth < MAX_PARENT_DEPTH; depth += 1) {
+          root = posix.dirname(root);
           const relative = posix.relative(root, directory);
           const rootPath = posix.join(root, registry === "npm" ? "package.json" : "Cargo.toml");
-          if (ambiguous.has(rootPath) || !reserve(commit, rootPath)) return null;
+          if (ambiguous.has(rootPath)) return null;
+          if (!reserve(commit, rootPath)) {
+            if (await ruledOut(commit, rootPath)) continue;
+            return null;
+          }
           const text = await read(commit, rootPath);
           if (text === null) continue;
           const owner = typeof text === "string" ? readManifest(registry, text) : null;
@@ -344,7 +356,7 @@ export function gitDependencyInputs(
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
-        return ancestor !== "." ? null : undefined;
+        return root !== "." ? null : undefined;
       }
 
       interface Membership {
@@ -434,7 +446,6 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
-      const cargoRoots = new Map<string, string>();
       for (const { path } of changes) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
@@ -454,8 +465,7 @@ export function gitDependencyInputs(
         const npmRoot = registry === "npm" && posix.basename(path) !== "pnpm-lock.yaml" ? posix.dirname(root) : undefined;
         const cargoRoot = registry === "crates.io" ? posix.dirname(root) : undefined;
         for (const member of members) {
-          if (npmRoot !== undefined) npmRoots.set(member, npmRoot);
-          if (cargoRoot !== undefined) cargoRoots.set(member, cargoRoot);
+          if (npmRoot !== undefined || cargoRoot !== undefined) workspaceMembersToInspect.add(member);
           if (paths.has(member)) continue;
           if (!reserve(head, member)) {
             unavailableManifests.push(member);
@@ -489,10 +499,9 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const directInput = direct.includes(manifest);
-        const discovered = directInput ? undefined : npmRoots.get(manifest) ?? cargoRoots.get(manifest);
-        const inspect = (registry === "npm" || registry === "crates.io") && (directInput || discovered !== undefined);
-        const nextRoot = inspect ? await workspaceOwner(head, manifest, registry, discovered) : undefined;
-        const prevRoot = inspect ? await workspaceOwner(base, previousPath, registry, discovered) : undefined;
+        const inspect = (registry === "npm" || registry === "crates.io") && (directInput || workspaceMembersToInspect.has(manifest));
+        const nextRoot = inspect ? await workspaceOwner(head, manifest, registry) : undefined;
+        const prevRoot = inspect ? await workspaceOwner(base, previousPath, registry) : undefined;
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);
           continue;

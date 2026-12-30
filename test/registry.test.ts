@@ -365,10 +365,31 @@ for (const fixture of [
   });
 }
 
-async function npmWorkspaceChange(workspaces: readonly string[]) {
+async function npmWorkspaceChange(
+  workspaces: readonly string[], lookup: "absent" | "present" | "failed" | "missing" = "absent",
+) {
+  const searched = new Set<string>();
+  const manifests = new Map<string, Set<string>>();
   const reader = {
+    ...(lookup === "missing" ? {} : {
+      async targetCandidatePaths(commit: string) {
+        if (searched.has(commit)) throw new Error("repeated ancestor search");
+        searched.add(commit);
+        if (lookup === "failed") return { code: "git.read_failed", reason: "fixture failure" };
+        return ["package.json", "apps/demo/package.json", "apps/other/package.json", "apps/.hidden/package.json",
+          "vendor/other/package.json", ...Array.from({ length: 22 }, (_, index) => "apps/lib" + index + "/package.json"),
+          ...(lookup === "present" ? ["apps/package.json"] : [])];
+      },
+    }),
     async readFile(commit: string, path: string) {
+      if (path.endsWith("package.json")) {
+        const seen = manifests.get(commit) ?? new Set<string>();
+        seen.add(path);
+        if (seen.size > 24) throw new Error("exceeded manifest budget");
+        manifests.set(commit, seen);
+      }
       if (path === "package.json") return JSON.stringify({ workspaces });
+      if (path === "apps/package.json" && lookup === "present") return JSON.stringify({ workspaces: ["demo"] });
       if (path.startsWith("apps/lib") && path.endsWith("/package.json")) return "{}";
       if (path === "package-lock.json") return JSON.stringify({ packages: {
         "apps/demo": {}, "apps/other": {}, "apps/.hidden": {}, "vendor/other": {},
@@ -1012,3 +1033,51 @@ test("pnpm importer still identifies the owner past an unrelated package lock", 
   expect(result.dependencies.map(({ lockfile, previousVersion, locked }) => [lockfile, previousVersion, locked?.version]))
     .toEqual([["pnpm-lock.yaml", "1.1.0", "1.2.0"]]);
 });
+
+for (const edit of ["none", "inner", "member", "both locks", "inner lock"] as const) {
+  test("nearest npm workspace supplies the pin for overlapping declarations with edit " + edit, async () => {
+    const member = "apps/demo/package.json";
+    const innerChanges = edit === "both locks" || edit === "inner lock";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "package.json") return JSON.stringify({ workspaces: ["apps/demo"] });
+        if (path === "apps/package.json") return JSON.stringify({
+          workspaces: ["demo"], description: edit === "inner" ? commit : "inner",
+        });
+        if (path === member) return JSON.stringify({
+          dependencies: { sample: "^1" }, description: edit === "member" ? commit : "member",
+        });
+        if (path === "package-lock.json" || path === "apps/package-lock.json") {
+          const outer = commit === "head" && edit !== "inner lock" ? "1.1.0" : "1.0.0";
+          const inner = commit === "head" && innerChanges ? "1.6.0" : "1.5.0";
+          return JSON.stringify({ packages: { "node_modules/sample": { version: path === "package-lock.json" ? outer : inner } } });
+        }
+        return null;
+      },
+    };
+    const files = [
+      ...(innerChanges ? ["apps/package-lock.json"] : []),
+      ...(edit !== "inner lock" ? ["package-lock.json"] : []),
+      ...(edit === "inner" ? ["apps/package.json"] : []),
+      ...(edit === "member" ? [member] : []),
+    ];
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: innerChanges ? [{
+        name: "sample", registry: "npm", requested: "^1", manifest: member, lockfile: "apps/package-lock.json",
+        previousVersion: "1.5.0", locked: { version: "1.6.0" },
+      }] : [],
+      unavailableManifests: [],
+    });
+  });
+}
+
+for (const lookup of ["present", "failed", "missing"] as const) {
+  test("nearest npm owner stays unknown at capacity with ancestor lookup " + lookup, async () => {
+    const members = [...Array.from({ length: 22 }, (_, index) => "apps/lib" + index), "apps/demo"];
+    const result = await npmWorkspaceChange(members, lookup);
+    expect(result.dependencies).toEqual([]);
+    expect(result.unavailableManifests).toContain("apps/demo/package.json");
+  });
+}
