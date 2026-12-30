@@ -17,6 +17,50 @@ function diagrams(markdown: string): string[] {
   return [...markdown.matchAll(/```mermaid\n([\s\S]*?gitGraph\n[\s\S]*?)\n```/g)].map((match) => match[1] ?? "");
 }
 
+for (const stacked of [true, false]) {
+  for (const narrower of [true, false]) {
+    test(`wave scope follows listed edges for a ${narrower ? "narrower" : "wider"} local range (stack ${stacked}, #301)`, () => {
+      const rows = narrower ? pulls.slice(0, 3).map(p => p.number === 3
+        ? { ...p, files: ["subject.ts", "conflict.ts"] } : p) : pulls.slice(0, 4);
+      const local = narrower ? ["subject.ts"] : ["subject.ts", "conflict.ts"];
+      const o = computeOverlap(local, rows, stacked ? { self: 3 } : { self: 3, stack: null });
+      expect(o.conflicts.map(c => [c.a, c.b])).toEqual(narrower ? [[3, 4]] : [[4, 5]]);
+      expect(o.overlapping.map(p => p.number)).toEqual(narrower ? [] : [4, 5]);
+      for (const budget of [8192, 900]) {
+        const md = renderOverlap(o, budget);
+        expect(md.length).toBeLessThanOrEqual(budget);
+        if (narrower) {
+          expect(md).not.toContain("other PRs");
+          expect(md).not.toContain("None of the");
+          expect(md).toContain("local range");
+          expect(md).toContain("2 waves");
+          if (budget === 8192) expect(md).toContain("See File-overlap waves");
+        } else {
+          expect(md).toContain("See Overlap among other PRs");
+          expect(md).toContain("local range");
+          expect(md).toContain("`conflict.ts`");
+        }
+        if (budget === 8192 && stacked) expect(md).toContain(narrower
+          ? "See how the stack is ordered" : "See the stack order and proposed waves for other PRs");
+      }
+    });
+  }
+}
+
+test("different local and listed counts cover only readable file lists (#301)", () => {
+  const rows = pulls.slice(0, 4).map(p => p.number === 3
+    ? { ...p, files: ["subject.ts", "conflict.ts"] } : p.number === 5 ? { ...p, files: null } : p);
+  const overlap = computeOverlap(["subject.ts"], rows, { self: 3 });
+  for (const budget of [900, 8192]) {
+    const md = renderOverlap(overlap, budget);
+    expect(md).toContain("Among readable file lists");
+    expect(md).toContain("local range");
+    expect(md).toContain("#3 shares paths with 1 other PR.");
+    expect(md).toContain("1 pull request's files could not be read.");
+    expect(md).not.toContain("See Overlap among other PRs");
+  }
+});
+
 test("draws the stack order and highlights the evaluated PR", () => {
   const markdown = numberCaptions(renderOverlap(computeOverlap(["subject.ts"], pulls.slice(0, 3), { self: 3 })), true);
   expect(diagrams(markdown)).toEqual([[

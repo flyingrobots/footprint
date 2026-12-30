@@ -1208,7 +1208,8 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const includesNameEdges = o.available && o.self !== null && newUses?.waveSubject === o.self &&
     placed.has(o.self) && newUses.hits.some(hit => hit.number !== o.self && placed.has(hit.number));
   const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
-  if (ordered.available && (ordered.overlapping.length > 0 || ordered.undetermined.length > 0) && full.text.length > remaining) {
+  if (ordered.available && full.text.length > remaining && (ordered.overlapping.length > 0 ||
+    ordered.undetermined.length > 0 || includesNameEdges || subjectPeers(ordered).size > 0)) {
     // Preserve complete values for the output boundary's whole-value redaction.
     const causes = (failures: readonly (Failure | undefined)[]): string => {
       const distinct = new Map<string, string>();
@@ -1748,10 +1749,28 @@ function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) 
   return values.slice(0, shown).join(", ") + suffix(shown);
 }
 
-function humanOverlapSummary(o: OverlapAvailable): string {
+// The local diff and GitHub's file list for the evaluated PR may cover different ranges.
+function subjectPeers(o: OverlapAvailable): Set<number> {
+  const peers = new Set<number>();
+  if (o.self === null) return peers;
+  for (const { a, b } of o.conflicts) {
+    if (a === o.self) peers.add(b);
+    if (b === o.self) peers.add(a);
+  }
+  return peers;
+}
+
+function humanOverlapSummary(o: OverlapAvailable, peers: ReadonlySet<number> | undefined): string {
   const missing = o.undetermined.length;
+  const unreadable = missing ? `${missing} pull ${missing === 1 ? "request's" : "requests'"} files could not be read.` : "";
+  if (peers && (peers.size !== o.overlapping.length || o.overlapping.some(p => !peers.has(p.number)))) {
+    const count = (n: number) => n === 0 ? "no other PR" : `${n} other PR${n === 1 ? "" : "s"}`;
+    const local = `Among readable file lists, the local range shares paths with ${count(o.overlapping.length)}.`;
+    const listed = `GitHub’s file list for #${o.self} shares paths with ${count(peers.size)}.`;
+    return [local, listed, unreadable].filter(Boolean).join(" ");
+  }
   if (missing === 0 || o.overlapping.length > 0) return evidenceText(o.summary);
-  return `File overlap is unconfirmed. ${missing} pull ${missing === 1 ? "request's" : "requests'"} files could not be read.`;
+  return `File overlap is unconfirmed. ${unreadable}`;
 }
 
 interface OverlapNote {
@@ -1762,14 +1781,13 @@ interface OverlapNote {
 }
 
 function waveScope(o: OverlapAvailable, includesNameEdges: boolean) {
-  // A local path match survives an unreadable subject file list, but the
-  // subject cannot participate in the proposed order without a placement.
   const self = o.self;
-  const unplaced = self !== null && !o.waves.some(wave => wave.pullRequests.includes(self));
-  const othersOnly = unplaced || (!includesNameEdges && o.overlapping.length === 0);
+  const peers = self !== null && o.waves.some(wave => wave.pullRequests.includes(self)) ? subjectPeers(o) : undefined;
+  const involved = self === null ? o.overlapping.length > 0 : !!peers?.size;
+  const othersOnly = !includesNameEdges && !involved;
   const label = includesNameEdges ? "Proposed waves" : othersOnly ? "Overlap among other PRs" : "File-overlap waves";
   const count = `${o.waves.length} wave${o.waves.length === 1 ? "" : "s"}`;
-  return { othersOnly, count, title: `See ${label} (${count})` };
+  return { othersOnly, count, title: `See ${label} (${count})`, summary: humanOverlapSummary(o, peers) };
 }
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
@@ -1795,7 +1813,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
     : badges.length ? [badges.join(" "), ...badges] : [];
   const { lines, showsWaves, scope } = stackContext(o, 1, includesNameEdges);
-  const summary = [...lines, humanOverlapSummary(o), listing].filter(Boolean).join("\n\n");
+  const summary = [...lines, scope.summary, listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
@@ -2003,7 +2021,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
     ...lines,
-    `**${humanOverlapSummary(o)}**`,
+    `**${scope.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");
