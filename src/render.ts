@@ -1680,28 +1680,40 @@ function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
   return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
 }
 
-function comparisonPaths(p: SharedWith, compact = false): string {
+function comparisonPaths(p: SharedWith, spare?: number): string {
   const source: string[] = [];
   const other: string[] = [];
   for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
   const paths = [...source, ...other];
-  const limit = compact ? Math.min(SHARED_FILES_SHOWN, Math.max(1, source.length)) : Math.max(SHARED_FILES_SHOWN, source.length);
-  const shown = paths.slice(0, limit).map(codeSpan);
-  const left = paths.length - shown.length;
-  return shown.join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
+  const limit = spare === undefined ? Math.max(SHARED_FILES_SHOWN, source.length)
+    : Math.min(SHARED_FILES_SHOWN, Math.max(1, source.length));
+  const values = paths.slice(0, limit).map(path => noMentions(codeSpan(path)));
+  function list(count: number): string {
+    const left = paths.length - count;
+    return values.slice(0, count).join(", ") + (left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`);
+  }
+  if (spare === undefined || values.length <= 1) return list(values.length);
+  const first = list(1);
+  for (let count = values.length; count > 1; count--) {
+    const expanded = list(count);
+    if (expanded.length <= first.length + spare) return expanded;
+  }
+  return first;
 }
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly string[], driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const alert = overlapCallout(o, 1, driftOnly);
-  const rows = o.overlapping.map(p => {
+  function row(p: SharedWith, spare: number): string {
     const comparison = p.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(p.number))
       : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
     const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
       : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
     const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
-    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, true)} · ${comparison} ${symbols}`);
-  });
+    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare)} · ${comparison} ${symbols}`);
+  }
+  // Reserve one whole path per comparison before spending spare space on more paths.
+  const rows = o.overlapping.map(p => row(p, 0));
   const summary = [...stackContext(o, 1).lines, evidenceText(o.summary), o.truncated ? "Listing truncated." : ""].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
@@ -1728,12 +1740,28 @@ function compactOverlap(o: OverlapAvailable, budget: number, notes: readonly str
       return n === 0 ? "" : `${n} with ${label}`;
     }).filter(Boolean);
     const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
-    const body = [rows.slice(0, count).join("\n"), notice, footer].filter(Boolean).join("\n\n");
-    const open = section("Intersecting work", summary, details("See shared paths and the corresponding comparisons", body));
-    const report = noMentions([alert, open].filter(Boolean).join("\n\n"));
-    if (report.length <= budget) return report;
+    const renderRows = (visible: string[]) => {
+      const body = [visible.join("\n"), notice, footer].filter(Boolean).join("\n\n");
+      const open = section("Intersecting work", summary, details("See shared paths and the corresponding comparisons", body));
+      return noMentions([alert, open].filter(Boolean).join("\n\n"));
+    };
+    const report = renderRows(rows.slice(0, count));
+    if (report.length <= budget) {
+      let spare = budget - report.length;
+      const expanded = o.overlapping.slice(0, count).map((peer, index) => {
+        const text = row(peer, spare);
+        spare -= text.length - (rows[index]?.length ?? 0);
+        return text;
+      });
+      return renderRows(expanded);
+    }
     if (count === 0) {
-      return clamp(section("Intersecting work", summary, notice, footer), budget, "the overlap section", true);
+      const plain = noMentions(section("Intersecting work", summary, notice, footer));
+      if (plain.length <= budget) return plain;
+      const headed = section("Intersecting work", notice);
+      if (headed.length <= budget) return headed;
+      if (notice.length <= budget) return notice;
+      return clamp(plain, budget, "the overlap section", true);
     }
   }
   return "";

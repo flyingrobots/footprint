@@ -97,6 +97,30 @@ test("a comparison counts excess source paths before losing its row (#301)", () 
   expect((row.match(/\.ts`/g)?.length ?? 0) + Number(/(\d+) more files/.exec(row)?.[1])).toBe(200);
 });
 
+test("long source paths yield to the comparison before the row is dropped (#301)", () => {
+  const files = Array.from({ length: 10 }, (_, i) => `src/${"a/".repeat(450)}${i}.ts`);
+  const overlap = computeOverlap(files, [pull(12, files)]);
+  for (const budget of [8192, 4000, 2000]) {
+    const md = renderOverlap(overlap, budget);
+    expect(shown(md)).toEqual([12]);
+    const row = md.split("\n").find(line => line.startsWith("- **#12**")) ?? "";
+    const paths = [...row.matchAll(/`([^`]+)`/g)].map(match => match[1]);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths).toEqual(files.slice(0, paths.length));
+    expect(row).toContain(`and ${files.length - paths.length} more files`);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("omissions by kind survive when only the notice fits (#301)", () => {
+  const notice = "30 more pull requests omitted (1 with text conflicts, 1 with shared symbols, 2 with shared source files, 26 with other files).";
+  for (const budget of [200, notice.length + 1, notice.length]) {
+    const md = renderOverlap(ranked, budget);
+    expect(md).toContain(notice);
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
 test("compact reports distinguish unavailable issue searches by cause (#301)", () => {
   const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
   const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "unavailable", terms: [], reason });
