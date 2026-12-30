@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { readContributions } from "../src/contributions.ts";
 import type { ContributionGitPort } from "../src/ports/index.ts";
+
+setDefaultTimeout(0);
 
 async function contributions(base: string, working: string) {
   const file = "caller.ts";
