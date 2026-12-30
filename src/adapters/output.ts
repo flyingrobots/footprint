@@ -467,7 +467,7 @@ export function registryRecord(range: string, evidence: DependencyRegistryResult
     ...(lockfile === undefined ? {} : { lockfile }),
     ...(locked === undefined ? {} : { locked_version: locked.version }),
     ...(previousVersion === undefined ? {} : { previous_version: previousVersion }),
-    facts, limitations,
+    facts, limitations: limitations.map(({ sharedAllowance: _shared, ...limitation }) => limitation),
   }));
   const semantic = { range, packages, unavailable_manifests: evidence.unavailableManifests };
   return { event: "result", ...semantic, digest: sha256(canonical(semantic)) } satisfies WirePayload<DependencyRegistryWire>;

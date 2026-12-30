@@ -32,7 +32,7 @@ import type { TestDeclarations } from "./test-declarations.ts";
 import type { TestStatusEvidence } from "./test-results.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
-import type { Failure, SymbolLevel } from "./symbols.ts";
+import { localSymbolDiagnostic, type Failure, type SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
@@ -1168,6 +1168,9 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       budget -= size;
     }
   }
+  const summarized = reads !== "" && usage?.refused === true;
+  const mergedReasons = summarized && merged?.reason?.code === "gh.budget_spent"
+    ? merged.otherLimitations ?? [] : merged?.reason ? [merged.reason] : [];
   const ordered = o.available ? { ...o, overlapping: [...o.overlapping].sort((a, b) =>
     overlapPriority(a) - overlapPriority(b) || a.number - b.number) } : o;
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
@@ -1191,12 +1194,12 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = !showMentions ? "" : clamp(
-    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues, reads !== ""), supplementBudget).text,
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues, summarized), supplementBudget).text,
     supplementBudget, "open issue mentions", true,
   );
   const linkedBudget = supplementBudget;
   const linkedText = !showLinked ? "" : clamp(
-    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues, reads !== ""), linkedBudget).text,
+    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues, summarized), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
   );
   const contactText = contacts === undefined ? "" : clamp(
@@ -1205,13 +1208,13 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   );
   const mergedBudget = supplementBudget;
   const mergedText = !showMerged ? "" : clamp(
-    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
+    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits, mergedReasons), mergedBudget).text,
     mergedBudget,
     "merged pull requests on the target",
     true,
   );
   const newUsesText = newUses === undefined ? "" : clamp(
-    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits), supplementBudget).text,
+    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits, summarized), supplementBudget).text,
     supplementBudget, "added-line export name matches", true,
   );
   const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
@@ -1220,14 +1223,14 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const placed = new Set(o.available && newUses ? o.waves.flatMap(wave => wave.pullRequests) : []);
   const includesNameEdges = o.available && o.self !== null && newUses?.waveSubject === o.self &&
     placed.has(o.self) && newUses.hits.some(hit => hit.number !== o.self && placed.has(hit.number));
-  const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
+  const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges, summarized), remaining);
   if (ordered.available && full.text.length > remaining && (ordered.overlapping.length > 0 ||
     ordered.undetermined.length > 0 || includesNameEdges || subjectPeers(ordered).size > 0)) {
     // Preserve complete values for the output boundary's whole-value redaction.
     const causes = (failures: readonly (Failure | undefined)[]): string => {
       const distinct = new Map<string, string>();
       for (const failure of failures) {
-        if (failure && !(reads && failure.code === "gh.budget_spent")) distinct.set(failure.code, failure.reason);
+        if (failure && !(summarized && sharedRefusal(failure.code))) distinct.set(failure.code, failure.reason);
       }
       if (!distinct.size) return "";
       const labels = [...distinct].map(([code, reason]) => distinct.size === 1 && reason.length <= 160
@@ -1263,22 +1266,26 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
       timeline ? note(timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} pull requests`,
         timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} PRs`,
         timeline.unavailable.map(p => p.reason), timelineStatus) : undefined,
-      showMerged ? note(`Merged comparisons (${merged.status})`, `Merged ${merged.status}`, [merged.reason], merged.status) : undefined,
+      showMerged ? note(`Merged comparisons (${merged.status})`, `Merged ${merged.status}`, mergedReasons, merged.status) : undefined,
       newUses ? note(`${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable`,
         newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
         newUses.unavailable) : undefined,
     ].filter(entry => entry !== undefined);
-    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, driftOnly) + reads;
+    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, summarized, driftOnly) + reads;
   }
   const open = clamp(full.text, remaining, "the overlap section", true);
   return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n") + reads;
 }
 
-function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }): Rendered<"hits" | "unavailable"> {
+function sharedRefusal(code: string): boolean {
+  return code === "gh.budget_spent" || code === "gh.remote_budget_spent";
+}
+
+function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }, summarized: boolean): Rendered<"hits" | "unavailable"> {
   const hits = result.hits.slice(0, limits.hits).map(({ number, file, line, symbol }) =>
     `- #${number} · ${codeSpan(file + ":" + line)} · ${codeSpan(symbol)}`);
-  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, reason }) =>
-    `- #${number} · ${evidenceText(reason)}`);
+  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, code, reason }) =>
+    `- #${number} · ${summarized && sharedRefusal(code) ? "Patch unavailable" : evidenceText(reason)}`);
   const omittedHits = result.hits.length - hits.length;
   const omittedPulls = result.unavailable.length - unavailable.length;
   const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
@@ -1363,8 +1370,8 @@ export function renderDependencyRegistry(result: DependencyRegistryResult, budge
       const version = row.locked === undefined ? "Unavailable" : codeSpan(row.locked.version);
       const details = group.flatMap(({ facts }) => facts.map(({ label, value, url, field }) =>
         pipes(evidenceText(label) + " " + evidenceText(String(value)) + " ([registry](" + url + ") " + codeSpan(field) + ")")));
-      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url }) =>
-        pipes(evidenceText(field) + " unavailable: " + evidenceText(reason) + (url === undefined ? "" : " ([registry](" + url + "))"))));
+      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url, sharedAllowance }) =>
+        pipes(evidenceText(field) + " unavailable" + (sharedAllowance ? "" : ": " + evidenceText(reason)) + (url === undefined ? "" : " ([registry](" + url + "))"))));
       return ["| " + pipes(codeSpan(row.name)) + " (" + row.registry + ") | " + version + " | " +
         [...new Set([...details, ...limitations])].join("<br>") + " |"];
     });
@@ -1482,7 +1489,7 @@ function renderLinkedIssues(linked: LinkedIssues, limit: number, summarized: boo
   return { text: details("See linked issues", body.join("\n\n")), sizes: { issues: rows.join("\n").length } };
 }
 
-function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
+function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }, reasons: readonly Failure[]): Rendered<"paths" | "pulls"> {
   let pathSize = 0;
   const rows = merged.pullRequests.slice(0, limits.pulls).map(({ number, baseBranch, sharedFiles }) => {
     const shown = sharedFiles.slice(0, limits.paths);
@@ -1497,7 +1504,8 @@ function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: numb
   const omitted = merged.pullRequests.length - rows.length;
   if (omitted > 0) rows.push(`- ${omitted} more merged pull request${omitted === 1 ? " is" : "s are"} in the result line.`);
   if (merged.reason !== undefined) {
-    rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
+    const detail = reasons.map(failure => cellText(failure.reason)).join(" ");
+    rows.unshift(`Coverage ${merged.status}${detail ? ": " + detail : "."}`);
   }
   const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
   const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
@@ -1521,7 +1529,7 @@ const SHARED_PATH_SUMMARY_CHARS = 1024;
  * side changes when disjoint, the shared ones when overlapping, the reason when undetermined.
  * Bounded like the file list it sits under, and each cut says how many it left out.
  */
-function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, indent: string): string[] {
+function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, indent: string, summarized: boolean): string[] {
   const cap = Math.min(limit, SHARED_FILES_SHOWN);
   const names = (xs: readonly string[]): string => {
     if (xs.length === 0) return "no symbol";
@@ -1533,7 +1541,13 @@ function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, in
     const via = f.github === undefined ? "" : ` <sub>(${f.github.map((x) => (x === "a" ? a : b)).join(" and ")} read over the GitHub API)</sub>`;
     if (f.level === "symbol-disjoint") return `${indent}- ${codeSpan(f.path)}: different symbols — ${a} ${names(f.a!.symbols)}; ${b} ${names(f.b!.symbols)}${via}`;
     if (f.level === "symbol-overlapping") return `${indent}- ${codeSpan(f.path)}: the same symbols — ${names(f.shared!)}${via}`;
-    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${evidenceText(f.reason ?? "no reason given")}`;
+    const status = `${indent}- ${codeSpan(f.path)}: symbol level undetermined`;
+    if (summarized && f.code === "gh.budget_spent") {
+      // A failed compare also carries the local reason for attempting a remote read.
+      const local = localSymbolDiagnostic(f);
+      return local ? status + " — " + evidenceText(local) : status;
+    }
+    return status + " — " + evidenceText(f.reason ?? "no reason given");
   });
   const left = level.files.length - Math.min(level.files.length, cap);
   if (left > 0) out.push(`${indent}- <sub>${left} more shared file${left === 1 ? "" : "s"} at the symbol level omitted; the overlap result line carries every one.</sub>`);
@@ -1808,7 +1822,7 @@ function waveScope(o: OverlapAvailable, includesNameEdges: boolean) {
 
 /** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
 function compactOverlap(o: OverlapAvailable, budget: number, supplements: readonly OverlapNote[],
-  includesNameEdges: boolean, measure: (text: string) => number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+  includesNameEdges: boolean, measure: (text: string) => number, summarized: boolean, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
   const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
   const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
   const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
@@ -1833,7 +1847,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
     if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
-    for (const file of peer.symbolLevel.files) if (file.code) codes.add(file.code);
+    for (const file of peer.symbolLevel.files) if (file.code && !(summarized && sharedRefusal(file.code))) codes.add(file.code);
   }
   if (o.baseMerge.result === "unavailable") codes.add(o.baseMerge.code);
   const limitations = codes.size === 0 ? [] : ["Comparison limitations — " + [...codes].map(codeSpan).join(", ")];
@@ -1969,7 +1983,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   return "";
 }
 
-function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): Rendered<"pulls"> {
+function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean, summarized: boolean): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
@@ -1990,7 +2004,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   // Trim wave, graph and symbol detail independently of the comparison rows.
   for (const p of o.overlapping) {
     out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p)} · ${mergeText(p.merge, Math.max(1, limit))}`);
-    out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  "));
+    out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  ", summarized));
   }
 
   if (o.overlapping.length > 0) out.push("");
@@ -2014,7 +2028,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
       : "No two open pull requests change the same file.";
     const edges = o.conflicts.length === 0
       ? noEdges
-      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
+      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ", summarized)].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
       ...(o.conflicts.length > limit ? [omitted(o.conflicts.length - limit, `conflict${o.conflicts.length - limit === 1 ? "" : "s"}`)] : []),

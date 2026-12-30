@@ -160,7 +160,11 @@ export function dependencyRegistry(allowance: RemoteAllowance, transport: ReadRe
         }
       }
       function unavailable(label: string, url: string, evidence: string | Failure): void {
-        limitations.push({ field: label, reason: typeof evidence === "string" ? "The registry response did not match the expected release fields." : evidence.reason, url });
+        limitations.push({ field: label,
+          reason: typeof evidence === "string" ? "The registry response did not match the expected release fields." : evidence.reason,
+          url,
+          ...(typeof evidence !== "string" && evidence.code === "registry.budget_spent" ? { sharedAllowance: true } : {}),
+        });
       }
       const escapedName = encodeURIComponent(name);
       const version = encodeURIComponent(locked.version);
