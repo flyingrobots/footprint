@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { z } from "zod";
 import picomatch from "picomatch";
-import { normalizePattern, npmWorkspacePatterns } from "./workspaces.ts";
+import { cargoPaths, normalizePattern, npmWorkspacePatterns } from "./workspaces.ts";
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
@@ -56,6 +56,7 @@ interface Declaration {
 }
 
 interface Manifest {
+  readonly cargo?: z.infer<typeof CargoManifest>;
   readonly declarations: readonly Declaration[];
   readonly owner?: string;
   readonly members?: readonly string[];
@@ -123,6 +124,7 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
     const workspace = declarations(parsed.data.workspace?.dependencies ?? {}, true);
     const owner = parsed.data.package?.name;
     return {
+      cargo: parsed.data,
       declarations: [...direct, ...workspace],
       ...(owner === undefined ? {} : { owner }),
       members: parsed.data.workspace?.members ?? [],
@@ -211,10 +213,13 @@ export function gitDependencyInputs(
         reads.set(key, result);
         return result;
       }
-      async function lockAt(commit: CommitId, manifest: string, registry: RegistryName) {
+      const npmRoots = new Map<string, string>();
+      async function lockAt(commit: CommitId, manifest: string, registry: RegistryName, npmRoot = npmRoots.get(manifest)) {
         let dir = posix.dirname(manifest);
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
           for (const name of LOCKS[registry]) {
+            // npm ignores package-lock.json outside the root project.
+            if (name === "package-lock.json" && npmRoot !== undefined && dir !== npmRoot) continue;
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (typeof text === "string") return { path, text };
@@ -257,6 +262,20 @@ export function gitDependencyInputs(
         return settings;
       }
 
+      const direct = dependencyManifestPaths(changes);
+      const paths = new Set(direct.slice(0, MAX_MANIFESTS));
+      const unavailableManifests = direct.slice(MAX_MANIFESTS);
+      // Reserve the same slots for discovery and Cargo inheritance on each pinned tree.
+      const headSlots = new Set(paths);
+      const baseSlots = new Set([...paths].map((path) => changes.find((change) => change.path === path)?.previousPath ?? path));
+      function reserve(commit: CommitId, path: string) {
+        const slots = commit === head ? headSlots : baseSlots;
+        if (slots.has(path)) return true;
+        if (slots.size >= MAX_MANIFESTS) return false;
+        slots.add(path);
+        return true;
+      }
+
       async function memberPaths(
         commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
       ): Promise<readonly string[] | null> {
@@ -279,12 +298,33 @@ export function gitDependencyInputs(
           }
         }
         const eligible = [...members].filter((member) => workspaceChild(member) && !patterns.excluded(member));
+        const workspace = manifest.cargo?.workspace;
+        if (manifest.cargo !== undefined && workspace !== undefined) {
+          const seen = new Set(eligible);
+          const follow = (parent: string, cargo: z.infer<typeof CargoManifest>) => {
+            for (const dependency of cargoPaths(cargo, workspace)) {
+              if (posix.isAbsolute(dependency.path)) continue;
+              const member = normalizePattern(posix.join(dependency.inherited ? "." : parent, dependency.path));
+              if (!workspaceChild(member) || seen.has(member) || patterns.excluded(member)) continue;
+              seen.add(member);
+              eligible.push(member);
+            }
+          };
+          follow(".", manifest.cargo);
+          for (const member of eligible) {
+            const memberPath = posix.join(directory, member, file);
+            if (!reserve(commit, memberPath)) continue;
+            const text = await read(commit, memberPath);
+            const cargo = typeof text === "string" ? readManifest("crates.io", text)?.cargo : undefined;
+            if (cargo !== undefined) follow(member, cargo);
+          }
+        }
         return eligible.map((member) => posix.join(directory, member, file));
       }
 
       async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
         const paths = await memberPaths(commit, path, manifest);
-        if (paths === null || paths.length > MAX_MANIFESTS) return [];
+        if (paths === null || !paths.every((member) => reserve(commit, member))) return [];
         const results = await Promise.all(paths.map(async (member) => {
           const text = await read(commit, member);
           return typeof text === "string" ? readManifest("crates.io", text) : null;
@@ -301,10 +341,6 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
-      const direct = dependencyManifestPaths(changes);
-      const paths = new Set(direct.slice(0, MAX_MANIFESTS));
-      const unavailableManifests = direct.slice(MAX_MANIFESTS);
-      let remaining = MAX_MANIFESTS - paths.size;
       for (const { path } of changes) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
@@ -321,19 +357,21 @@ export function gitDependencyInputs(
           unavailableManifests.push(root);
           continue;
         }
+        const npmRoot = registry === "npm" && posix.basename(path) !== "pnpm-lock.yaml" ? posix.dirname(root) : undefined;
         for (const member of members) {
+          if (npmRoot !== undefined) npmRoots.set(member, npmRoot);
           if (paths.has(member)) continue;
-          if (remaining === 0) {
+          if (!reserve(head, member)) {
             unavailableManifests.push(member);
             continue;
           }
-          remaining -= 1;
           // A nearer lockfile owns its own subtree.
           const owner = await lockAt(head, member, registry);
           if (owner === null) unavailableManifests.push(member);
           else if (owner.path === path) paths.add(member);
         }
       }
+      for (const path of paths) if (!direct.includes(path)) reserve(base, path);
       const dependencies: ChangedDependency[] = [];
       for (const manifest of paths) {
         const registry = typeOfManifest(manifest);
@@ -356,7 +394,7 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const nextLock = await lockAt(head, manifest, registry);
-        const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry);
+        const prevLock = previous.declarations.length === 0 ? null : await lockAt(base, previousPath, registry, npmRoots.get(manifest));
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)

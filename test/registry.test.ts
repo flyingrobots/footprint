@@ -445,9 +445,15 @@ test("workspace pins at seven and eight levels respect nearer locks and disclose
   const eight = seven + "/h";
   const nested = seven + "/nested";
   const deeper = eight + "/i";
-  const members = [seven, eight, nested, deeper];
-  const result = await memberPins(members, members, new Map([[nested + "/package-lock.json", "{}"]]));
-  expect(result.dependencies.map(({ manifest }) => manifest)).toEqual([seven + "/package.json", eight + "/package.json"]);
+  const independent = seven + "/independent";
+  const members = [seven, eight, nested, independent, deeper];
+  const result = await memberPins(members, members, new Map([
+    [nested + "/package-lock.json", "{}"],
+    [independent + "/npm-shrinkwrap.json", "{}"],
+  ]));
+  expect(result.dependencies.map(({ manifest }) => manifest)).toEqual([
+    seven + "/package.json", eight + "/package.json", nested + "/package.json",
+  ]);
   expect(result.unavailableManifests).toEqual([deeper + "/package.json"]);
 });
 
@@ -465,3 +471,58 @@ test("a workspace member discloses unavailable registry settings at the lock roo
   const result = await memberPins(members, members, new Map([[".npmrc", "registry="]]));
   expect(result).toEqual({ dependencies: [], unavailableManifests: ["a/b/c/d/e/f/g/h/package.json"] });
 });
+
+test("npm workspace pins use the root lock at both commits despite stale member locks", async () => {
+  const member = "apps/demo";
+  const stale = JSON.stringify({ packages: { "node_modules/sample": { version: "0.9.0" } } });
+  const result = await memberPins([member], [member], new Map([[member + "/package-lock.json", stale]]));
+  expect(result.dependencies).toEqual([{
+    name: "sample", registry: "npm", requested: "^1", manifest: member + "/package.json",
+    lockfile: "package-lock.json", previousVersion: "1.0.0", locked: { version: "1.1.0" },
+  }]);
+});
+
+test("implicit Cargo members follow in-tree paths through cycles, inheritance and exclusions", async () => {
+  const manifests = new Map([
+    ["repo/Cargo.toml", '[workspace]\nmembers = ["apps/main"]\nexclude = ["skip/*"]\n[workspace.dependencies]\nbridge = { path = "lib/bridge" }'],
+    ["repo/apps/main/Cargo.toml", '[package]\nname = "app"\n[dependencies]\nbridge = { workspace = true }'],
+    ["repo/lib/bridge/Cargo.toml", '[package]\nname = "bridge"\n[build-dependencies]\ncore = { path = "../core" }\nskip = { path = "../../skip/one" }\nout = { path = "../../../outside" }'],
+    ["repo/lib/core/Cargo.toml", '[package]\nname = "core"\n[dependencies]\nsample = "1"\napp = { path = "../../apps/main" }'],
+    ["repo/skip/one/Cargo.toml", '[package]\nname = "skip"\n[dependencies]\nsample = "1"'],
+    ["outside/Cargo.toml", '[package]\nname = "out"\n[dependencies]\nsample = "1"'],
+  ]);
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path !== "repo/Cargo.lock") return manifests.get(path) ?? null;
+      return [
+        ...["core", "skip", "out"].flatMap((name) => ["[[package]]", 'name = "' + name + '"', 'version = "0.1.0"', 'dependencies = ["sample"]']),
+        "[[package]]", 'name = "sample"', 'version = "' + (commit === "base" ? "1.0.0" : "1.1.0") + '"',
+        'source = "registry+https://github.com/rust-lang/crates.io-index"',
+      ].join("\n");
+    },
+  };
+  const changes = [{ path: "repo/Cargo.lock", added: 1, removed: 1, binary: false }];
+  const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+  expect(result.dependencies.map(({ manifest, name, locked }) => [manifest, name, locked?.version]))
+    .toEqual([["repo/lib/core/Cargo.toml", "sample", "1.1.0"]]);
+  expect(result.unavailableManifests).toEqual([]);
+});
+
+for (const extra of [0, 1]) {
+  test("implicit Cargo members respect the manifest budget with extra manifests: " + extra, async () => {
+    const reader = {
+      async readFile(_commit: string, path: string) {
+        if (path === "Cargo.lock") return "";
+        if (path === "Cargo.toml") return '[workspace]\nmembers = ["lib0"]\n[workspace.dependencies]\nserde = "1"';
+        const index = /^lib(\d+)\/Cargo.toml$/.exec(path)?.[1];
+        if (index === undefined) return null;
+        if (Number(index) >= 23 - extra) throw new Error("read beyond the 24 manifest budget");
+        return '[package]\nname = "lib' + index + '"\n[dependencies]\nnext = { path = "../lib' + (Number(index) + 1) + '" }';
+      },
+    };
+    const changes = [{ path: "Cargo.lock", added: 1, removed: 1, binary: false }];
+    if (extra) changes.push({ path: "other/package.json", added: 1, removed: 1, binary: false });
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.unavailableManifests).toEqual(["lib" + (23 - extra) + "/Cargo.toml"]);
+  });
+}
