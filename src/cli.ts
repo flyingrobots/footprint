@@ -31,7 +31,7 @@ import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from ".
 import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
-import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { measureReverts, renderRevertScenarios, type RevertScenarios } from "./revert-scenarios.ts";
 import { conflictOfChange, driftOnlyConflicts, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
@@ -56,7 +56,7 @@ import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRo
 import { unsupportedLanguages } from "./languages.ts";
 import { readLinkedIssues } from "./linked-issues.ts";
 import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
-import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
+import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { REPORT_SUMMARY_BUDGET } from "./report-summary.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -534,8 +534,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
     ...(newUses === undefined ? {} : { newUses }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
-      (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
+    maxChars, cochangeMarkdown,
+    renderMarkdown: budget => renderOverlap(overlap, budget,
       merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }

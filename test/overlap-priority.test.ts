@@ -1,0 +1,127 @@
+import { expect, setDefaultTimeout, test } from "bun:test";
+import { computeOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
+import * as bounds from "../src/bound.ts";
+import { caption, numberCaptions } from "../src/report-sources.ts";
+
+setDefaultTimeout(0);
+
+const pull = (number: number, files: string[]) => ({ number, title: `Merge train number ${number}`, isDraft: false, files });
+const shown = (text: string) => [...text.matchAll(/^- \*\*#(\d+)\*\*/gm)].map(match => Number(match[1]));
+
+test("a comparison survives competing issue lists at 4000 characters (#301)", () => {
+  const files = ["SECURITY.md", "docs/api.md", "error-codes.txt", "src/Writer.ts"];
+  const overlap = computeOverlap(files, [
+    pull(10, files), pull(11, ["SECURITY.md"]), pull(12, ["docs/api.md", "src/Writer.ts"]), pull(13, ["error-codes.txt"]),
+  ], { self: 10 });
+  const spent = { code: "gh.budget_spent", reason: "the run's budget of 32 remote reads was spent before this read" } as const;
+  const md = renderOverlap(overlap, 4000, undefined, {
+    status: "partial", issues: Array.from({ length: 38 }, (_, i) => ({
+      repository: "o/r", number: 100 + i, pullRequests: [10], state: i < 28 ? "open" : null, blockedBy: [],
+      ...(i < 28 ? {} : { unavailable: spent }),
+    })),
+  }, {
+    status: "unavailable", repository: "o/r", terms: Array.from({ length: 116 }, (_, i) => ({
+      kind: "path", name: `src/file${i}.ts`, status: "unavailable", candidates: null, issues: [], reason: spent,
+    })),
+  });
+  expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts`/m);
+  expect(shown(md)).toEqual([12, 11, 13]);
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
+const docs = "docs/guide.md";
+const source = "src/Writer.ts";
+const comparison = computeOverlap([docs, source], Array.from({ length: 30 }, (_, i) =>
+  pull(i + 1, [i >= 27 ? source : docs])));
+const ranked = {
+  ...comparison,
+  overlapping: comparison.overlapping.map(p => p.number === 27 ? {
+    ...p, merge: { result: "conflicted", paths: [docs] } as const,
+  } : p.number === 30 ? {
+    ...p, symbolLevel: { level: "symbol-overlapping", files: [{ path: source, level: "symbol-overlapping", shared: ["write"] }] } as const,
+  } : p),
+};
+const order = [27, 30, 28, 29, ...Array.from({ length: 26 }, (_, i) => i + 1)];
+
+test("every budget retains a growing priority prefix and counts each missing row (#301)", () => {
+  let previous = 0;
+  for (let budget = 1000; budget <= 9000; budget += 100) {
+    const md = renderOverlap(ranked, budget);
+    const rows = shown(md);
+    const omitted = Number(/(\d+) more pull requests? omitted/.exec(md)?.[1] ?? 0);
+    expect(rows.length + omitted).toBe(30);
+    expect(rows).toEqual(order.slice(0, rows.length));
+    expect(rows.length).toBeGreaterThanOrEqual(previous);
+    expect(md.length).toBeLessThanOrEqual(budget);
+    if (omitted > 0) expect(md).toContain("other files");
+    previous = rows.length;
+  }
+  expect(previous).toBe(30);
+});
+
+test("a roomy comparison still orders conflicts before symbols and source files (#301)", () => {
+  expect(shown(renderOverlap(ranked))).toEqual(order);
+});
+
+test("unused report space goes to comparisons after the other sections are measured (#301)", () => {
+  const limit = 40960;
+  const frame = caption("Table", "Changed files.", "Git diff.") + "\n" + "a".repeat(24000);
+  const assemble = (part: string) => numberCaptions([frame, part].filter(Boolean).join("\n\n"), true);
+  const result = bounds.fitOverlap(limit, budget => renderOverlap(ranked, budget), assemble);
+  expect(assemble(result).length).toBeLessThanOrEqual(limit);
+  expect(shown(result)).toEqual(order);
+  const exact = assemble("x".repeat(9000)).length;
+  expect(bounds.fitOverlap(exact, budget => "x".repeat(budget), assemble)).toHaveLength(9000);
+});
+
+test("long secondary paths and title leave room for the PR and source path (#301)", () => {
+  const files = [source, ...Array.from({ length: 9 }, (_, i) => `docs/${"a/".repeat(230)}${i}.md`)];
+  const md = renderOverlap(computeOverlap(files, [{ ...pull(12, files), title: "A".repeat(250) }]), 4000);
+  expect(md).toMatch(/^- \*\*#12\*\*.*`src\/Writer.ts`.*9 more files/m);
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
+
+test("the comparison row lists every shared source path when space permits (#301)", () => {
+  const files = Array.from({ length: 11 }, (_, i) => `src/file-${i}.ts`);
+  const md = renderOverlap(computeOverlap(files, [pull(12, files)]));
+  const row = md.split("\n").find(line => line.startsWith("- **#12**"));
+  for (const path of files) expect(row).toContain(`\`${path}\``);
+});
+
+test("a comparison counts excess source paths before losing its row (#301)", () => {
+  const files = Array.from({ length: 200 }, (_, i) => `src/${"a".repeat(50)}-${i}.ts`);
+  const md = renderOverlap(computeOverlap(files, [pull(12, files)]), 8192);
+  expect(shown(md)).toEqual([12]);
+  const row = md.split("\n").find(line => line.startsWith("- **#12**")) ?? "";
+  expect((row.match(/\.ts`/g)?.length ?? 0) + Number(/(\d+) more files/.exec(row)?.[1])).toBe(200);
+});
+
+test("compact reports distinguish unavailable issue searches by cause (#301)", () => {
+  const reason = { code: "gh.budget_spent", reason: "The remote read budget was spent." };
+  const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "unavailable", terms: [], reason });
+  expect(md).toContain(reason.reason);
+  expect(shown(md).length).toBeGreaterThan(0);
+});
+
+test("a compact title cannot split a value before whole-value redaction (#301)", () => {
+  const marker = "whole-value-for-testing-only".repeat(2);
+  const title = "a".repeat(80) + marker;
+  const overlap = { ...ranked, overlapping: ranked.overlapping.map(p => ({ ...p, title })) };
+  const md = renderOverlap(overlap, 4000);
+  expect(shown(md).length).toBeGreaterThan(0);
+  expect(md.replaceAll(marker, "[withheld]")).not.toContain("whole-value");
+});
+
+test("compact reporting retains distinct search and peer failure codes (#301)", () => {
+  const terms = ["gh.partial", "gh.budget_spent", "gh.budget_spent"].map((code, index) => ({
+    kind: "path" as const, name: "path" + index, status: "unavailable" as const, candidates: null,
+    issues: [], reason: { code, reason: "Remote evidence incomplete" },
+  }));
+  const md = renderOverlap(ranked, 4000, undefined, undefined, { status: "partial", terms });
+  expect(md).toContain("gh.partial");
+  expect(md.split("gh.budget_spent")).toHaveLength(2);
+  expect(md).toContain("merge.not_run");
+  expect(md).toContain("symbols.not_analysed");
+  expect(md.length).toBeLessThanOrEqual(4000);
+});
