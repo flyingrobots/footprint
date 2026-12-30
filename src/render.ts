@@ -1203,7 +1203,10 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   );
   const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, sectionBudget - occupied);
-  const includesNameEdges = newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null;
+  // A name match can separate two PRs only when both entered the wave plan.
+  const placed = new Set(o.available && newUses ? o.waves.flatMap(wave => wave.pullRequests) : []);
+  const includesNameEdges = o.available && o.self !== null && newUses?.waveSubject === o.self &&
+    placed.has(o.self) && newUses.hits.some(hit => hit.number !== o.self && placed.has(hit.number));
   const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges), remaining);
   if (ordered.available && (ordered.overlapping.length > 0 || ordered.undetermined.length > 0) && full.text.length > remaining) {
     // Preserve complete values for the output boundary's whole-value redaction.
@@ -1564,7 +1567,7 @@ function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   return lines;
 }
 
-function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
+function mergeOrderGraphs(o: OverlapAvailable, limit: number, othersOnly: boolean): string {
   const { self, stack } = o;
   if (self === null || stack === null || stack.cycleAt !== null || limit === 0) return "";
   const stackLimit = Math.min(limit, 6);
@@ -1617,7 +1620,9 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   } else if (representatives.size > 1) {
     notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
   }
-  return details("See how the stack is ordered", notes.join("\n\n"));
+  const label = othersOnly && representatives.size > 1
+    ? "See the stack order and proposed waves for other PRs" : "See how the stack is ordered";
+  return details(label, notes.join("\n\n"));
 }
 
 // A peer whose conflict with this change's head is wholly target drift (flyingrobots/footprint#291):
@@ -1679,15 +1684,16 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
   return { text, brief };
 }
 
-function stackContext(o: OverlapAvailable, limit: number) {
+function stackContext(o: OverlapAvailable, limit: number, includesNameEdges: boolean) {
   const stack = o.stack;
   const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
   const cyclic = stack?.cycleAt != null;
   const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
   // A wave listing that names only the pull request under review orders nothing against it.
   const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
+  const scope = waveScope(o, includesNameEdges);
   const stackNote = cyclic ? "The cycle leaves stack order unresolved."
-    : hasLinks ? (showsWaves ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
+    : hasLinks ? (showsWaves && !scope.othersOnly ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
     : unconfirmed ? "Stack order is unconfirmed."
     : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
   const lines = [
@@ -1695,7 +1701,7 @@ function stackContext(o: OverlapAvailable, limit: number) {
     stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
     stackNote,
   ];
-  return { hasLinks, unconfirmed, showsWaves, lines };
+  return { scope, showsWaves, lines };
 }
 
 const OVERLAP_KINDS = ["text conflicts", "shared symbols", "shared source files", "other files"] as const;
@@ -1751,8 +1757,8 @@ interface OverlapNote {
   readonly priority: number;
 }
 
-function waveScope(o: OverlapAvailable, includesNameEdges: boolean, hasLinks: boolean, unconfirmed: boolean) {
-  const othersOnly = !includesNameEdges && o.overlapping.length === 0 && !hasLinks && !unconfirmed;
+function waveScope(o: OverlapAvailable, includesNameEdges: boolean) {
+  const othersOnly = !includesNameEdges && o.overlapping.length === 0;
   const label = includesNameEdges ? "Proposed waves" : othersOnly ? "Overlap among other PRs" : "File-overlap waves";
   const count = `${o.waves.length} wave${o.waves.length === 1 ? "" : "s"}`;
   return { othersOnly, count, title: `See ${label} (${count})` };
@@ -1780,7 +1786,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const badges = o.stack ? stackBadges(o.stack) : [];
   const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
     : badges.length ? [badges.join(" "), ...badges] : [];
-  const { lines, showsWaves, hasLinks, unconfirmed } = stackContext(o, 1);
+  const { lines, showsWaves, scope } = stackContext(o, 1, includesNameEdges);
   const summary = [...lines, humanOverlapSummary(o), listing].filter(Boolean).join("\n\n");
   const codes = new Set<string>();
   for (const peer of o.overlapping) {
@@ -1794,7 +1800,6 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
   const coverage = `${missing} unknown file list${missing === 1 ? "" : "s"}`;
   const summaries = missing === 0 ? supplements :
     [{ status: coverage, detail: coverage, brief: coverage, priority: -1 }, ...supplements];
-  const scope = waveScope(o, includesNameEdges, hasLinks, unconfirmed);
   const otherWaves = showsWaves && scope.othersOnly
     ? details(scope.title, "The overlap result lists the proposed groups.") : "";
   const context = showsWaves && !scope.othersOnly ? [scope.count] : [];
@@ -1921,7 +1926,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
 
 
 
-  const { hasLinks, unconfirmed, showsWaves, lines } = stackContext(o, limit);
+  const { scope, showsWaves, lines } = stackContext(o, limit, includesNameEdges);
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
@@ -1948,8 +1953,13 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
       .slice(0, limit)
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
       .join("\n\n");
+    const noEdges = o.undetermined.length || o.truncated
+      ? o.openPullRequests - o.undetermined.length < 2
+        ? "Fewer than two listed pull requests have readable file lists."
+        : "No shared files were found among the listed pull requests with readable file lists."
+      : "No two open pull requests change the same file.";
     const edges = o.conflicts.length === 0
-      ? "No two open pull requests change the same file."
+      ? noEdges
       : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
@@ -1957,7 +1967,6 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>Symbol analysis found disjoint symbols in ${disjoint} shared-file comparison${disjoint === 1 ? "" : "s"}. Wave placement also considers text merges and added-line matches.</sub>`;
-    const scope = waveScope(o, includesNameEdges, hasLinks, unconfirmed);
     out.push(details(scope.title, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
@@ -1967,7 +1976,7 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
   out.push(details("See how the overlaps and waves were measured", method));
   const sharedPaths = [...new Set(o.overlapping.flatMap((pull) => pull.sharedFiles))].sort();
   const inlinePaths = files(sharedPaths);
-  const orderGraphs = mergeOrderGraphs(o, limit);
+  const orderGraphs = mergeOrderGraphs(o, limit, scope.othersOnly);
   if (orderGraphs !== "") out.push(orderGraphs);
   const pathSummary = sharedPaths.length === 0 ? "" : inlinePaths.length <= SHARED_PATH_SUMMARY_CHARS
     ? `Shared paths: ${inlinePaths}.`

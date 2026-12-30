@@ -36,6 +36,8 @@ test("draws the stack order and highlights the evaluated PR", () => {
 
 test("shows proposed waves on independent branches and excludes unrelated peers", () => {
   const markdown = renderOverlap(computeOverlap(["subject.ts"], pulls, { self: 3 }));
+  const graphFold = markdown.split("mainBranchName: wave-proposal")[0]?.split("<summary>").at(-1)?.split("</summary>")[0];
+  expect(graphFold).toContain("other PRs");
   const figures = diagrams(markdown);
   expect(figures).toHaveLength(2);
   expect(figures[1]).toBe([

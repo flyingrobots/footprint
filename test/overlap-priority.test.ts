@@ -270,6 +270,39 @@ test("the compact wave fold identifies proposals concerning only other pull requ
   }
 });
 
+test("stack metadata cannot turn unrelated waves into a subject proposal (#301)", () => {
+  const parent = { ...pull(2, [docs]), headBranch: "parent", baseBranch: "main", crossRepository: false };
+  const peer = { ...pull(3, [docs]), headBranch: "peer", baseBranch: "main", crossRepository: false };
+  const subject = { ...pull(1, [source]), headBranch: "child", baseBranch: "parent", crossRepository: false };
+  const missing = { ...subject, files: null };
+  const rows = [missing, parent, peer];
+  const known = computeOverlap([source], rows, { self: 1 });
+  const unknown = computeOverlap([source], rows, { self: 1, stack: null });
+  const disjoint = computeOverlap([source], [subject, parent, peer], { self: 1 });
+  for (const [overlap, stackNote] of [[known, "⏳ Waits on #2"], [unknown, "Stack order is unconfirmed."]] as const) {
+    expect(overlap.waves.map(w => w.pullRequests)).toEqual([[2], [3]]);
+    for (const budget of [600, 8192]) {
+      const md = renderOverlap(overlap, budget);
+      expect(md.split("<details>")[0]).not.toMatch(/\b2 waves\b/);
+      expect(md).toContain("<summary>See Overlap among other PRs (2 waves).</summary>");
+      expect(md).toContain(stackNote);
+      expect(md.length).toBeLessThanOrEqual(budget);
+    }
+  }
+  expect(renderOverlap(disjoint)).toContain("Overlap among other PRs");
+});
+
+test("wave evidence qualifies empty comparisons when file lists are missing (#301)", () => {
+  const missing = { ...pull(1, []), files: null };
+  const peers = [pull(2, [docs]), pull(3, ["other.md"])];
+  for (const readable of [peers.slice(0, 1), peers]) {
+    const md = renderOverlap(computeOverlap([source], [missing, ...readable]), 8192);
+    expect(md).not.toContain("No two open pull requests change the same file.");
+    expect(md).toContain("readable file lists");
+  }
+  expect(renderOverlap(computeOverlap([source], peers))).toContain("No two open pull requests change the same file.");
+});
+
 test("compact and roomy overlap summaries qualify zero matches when file lists are unreadable (#301)", () => {
   const missing = { ...pull(1, []), files: null };
   const disjoint = pull(2, [docs]);
