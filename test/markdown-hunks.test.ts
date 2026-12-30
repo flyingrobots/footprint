@@ -393,3 +393,24 @@ test("TOML metadata can begin with dotted quoted keys or an array of tables", as
     ]);
   }
 });
+
+test.each(["- Item", "1. Item", "- Parent\n  - Child"])(
+  "a lazy continuation of %s stays in the list until a document heading interrupts it",
+  async (item) => {
+    const lines = ["## Old", "", ...item.split("\n"), "continued", "more prose", "   ## Example", "## Real", "Changed"];
+    const result = await places(lines.join("\n"), [insertion(lines.length - 2), insertion(lines.length)]);
+    expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+      [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+      [{ kind: "heading", path: ["Real"], line: lines.length - 1, newHeading: false }],
+    ]);
+  },
+);
+
+test("an unindented list continuation cannot become a document Setext heading", async () => {
+  const text = ["## Old", "", "- Item", "continued", "---", "Next section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Next section"], line: 6, newHeading: false }],
+  ]);
+});
