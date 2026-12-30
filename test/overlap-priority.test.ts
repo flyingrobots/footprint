@@ -292,6 +292,56 @@ test("stack metadata cannot turn unrelated waves into a subject proposal (#301)"
   expect(renderOverlap(disjoint)).toContain("Overlap among other PRs");
 });
 
+test("local comparisons survive when the evaluated PR is missing from the wave plan (#301)", () => {
+  const rows = [1, 2, 3].map(number => ({
+    ...pull(number, [source]), files: number === 1 ? null : [source],
+    headBranch: "pr-" + number, baseBranch: number === 1 ? "pr-2" : "main", crossRepository: false,
+  }));
+  const overlap = computeOverlap([source], rows, { self: 1 });
+  expect(overlap.waves.map(wave => wave.pullRequests)).toEqual([[2], [3]]);
+  for (const budget of [350, 385, 400, 410]) {
+    const md = renderOverlap(overlap, budget);
+    expect(shown(md)).toEqual([2, 3]);
+    expect(md).toContain("⏳ Waits on #2");
+    expect(md).toContain("1 unknown file list.");
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+  for (const budget of [600, 8192]) {
+    const md = renderOverlap(overlap, budget);
+    expect(md).toContain("⏳ Waits on #2");
+    expect(md).not.toContain("before applying the file-overlap waves");
+    expect(md.split("<details>")[0]).not.toMatch(/\b2 waves\b/);
+    expect(md).toContain("See Overlap among other PRs (2 waves)");
+    for (const number of [2, 3]) {
+      const row = md.split("\n").find(line => line.startsWith(`- **#${number}**`));
+      expect(row).toContain("`src/Writer.ts`");
+    }
+    if (budget === 8192) expect(md).toContain("See the stack order and proposed waves for other PRs");
+    expect(md.length).toBeLessThanOrEqual(budget);
+  }
+});
+
+test("wave scope distinguishes an unidentified subject from a known unplaced one (#301)", () => {
+  for (const self of [1, null]) {
+    for (const listing of ["readable", "unreadable", "absent"]) {
+      for (const shares of [true, false]) {
+        const path = shares ? source : docs;
+        const first = { ...pull(1, []), files: listing === "readable" ? [self === null ? "elsewhere.ts" : source] : null };
+        const peers = [pull(2, [path]), pull(3, [path])];
+        const overlap = computeOverlap([source], listing === "absent" ? peers : [first, ...peers], { self, stack: null });
+        const involved = shares && (self === null || listing === "readable");
+        const md = renderOverlap(overlap, 8192);
+        expect(md).toContain(involved ? "See File-overlap waves" : "See Overlap among other PRs");
+        const compact = renderOverlap(overlap, 600);
+        if (!involved) expect(compact.split("<details>")[0]).not.toMatch(/\b\d+ waves\b/);
+        if (shares) expect(shown(compact)).toEqual([2, 3]);
+        expect(compact.length).toBeLessThanOrEqual(600);
+        expect(overlap.overlapping.map(peer => peer.number)).toEqual(shares ? [2, 3] : []);
+      }
+    }
+  }
+});
+
 test("wave evidence qualifies empty comparisons when file lists are missing (#301)", () => {
   const missing = { ...pull(1, []), files: null };
   const peers = [pull(2, [docs]), pull(3, ["other.md"])];

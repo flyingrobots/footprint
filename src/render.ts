@@ -1758,7 +1758,11 @@ interface OverlapNote {
 }
 
 function waveScope(o: OverlapAvailable, includesNameEdges: boolean) {
-  const othersOnly = !includesNameEdges && o.overlapping.length === 0;
+  // A local path match survives an unreadable subject file list, but the
+  // subject cannot participate in the proposed order without a placement.
+  const self = o.self;
+  const unplaced = self !== null && !o.waves.some(wave => wave.pullRequests.includes(self));
+  const othersOnly = unplaced || (!includesNameEdges && o.overlapping.length === 0);
   const label = includesNameEdges ? "Proposed waves" : othersOnly ? "Overlap among other PRs" : "File-overlap waves";
   const count = `${o.waves.length} wave${o.waves.length === 1 ? "" : "s"}`;
   return { othersOnly, count, title: `See ${label} (${count})` };
@@ -1863,6 +1867,8 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
     const bare = (body: string) => section("Intersecting work", opening, body, notice);
     const line = shortLine(budget - measure(bare(visible)) - 2);
     if (line && statuses.length) layouts.push(body => join(bare(body), line));
+    // A fold about other PRs must not displace the missing-list qualification.
+    const foldLayouts = otherWaves && missing ? layouts.slice() : layouts;
     if (count > 0) {
       // The short alert can introduce the visible comparisons itself. Keep the
       // ordinary heading as the minimum layout for every nonempty prefix.
@@ -1874,7 +1880,7 @@ function compactOverlap(o: OverlapAvailable, budget: number, supplements: readon
       layouts.push(bare);
     }
     const candidates = otherWaves
-      ? [...layouts.map(layout => (body: string) => join(layout(body), otherWaves)), ...layouts] : layouts;
+      ? [...foldLayouts.map(layout => (body: string) => join(layout(body), otherWaves)), ...layouts] : layouts;
     for (const layout of candidates) {
       const report = noMentions(layout(visible));
       const size = measure(report);
