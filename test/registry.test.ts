@@ -301,3 +301,104 @@ test("npm workspace configuration cannot override an observed private route", as
   expect(result.dependencies).toMatchObject([{ name: "@example/private-fixture", reason: "exact_version_unavailable" }]);
   expect(result.dependencies[0]?.locked).toBeUndefined();
 });
+
+for (const fixture of [
+  {
+    lock: "package-lock.json", file: "package.json", registry: "npm",
+    root: JSON.stringify({ workspaces: ["apps/*", "!apps/excluded/*"] }),
+    member: JSON.stringify({ dependencies: { sample: "^1" } }), requested: "^1",
+    pin: (version: string) => JSON.stringify({ packages: {
+      "apps/demo": {}, "node_modules/sample": { version },
+      "node_modules/other": {}, "vendor/other": {},
+    } }),
+  },
+  {
+    lock: "pnpm-lock.yaml", file: "package.json", registry: "npm",
+    root: "{}", member: JSON.stringify({ dependencies: { sample: "^1" } }), requested: "^1",
+    pin: (version: string) => "importers:\n  apps/demo:\n    dependencies:\n      sample: " + version,
+  },
+  {
+    lock: "Cargo.lock", file: "Cargo.toml", registry: "crates.io",
+    root: '[workspace]\nmembers = ["apps/*", "vendor/*"]\nexclude = ["vendor/other"]',
+    member: '[package]\nname = "demo"\n[dependencies]\nsample = "1"', requested: "1",
+    pin: (version: string) => [
+      "[[package]]", 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["sample"]',
+      "[[package]]", 'name = "sample"', 'version = "' + version + '"',
+      'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    ].join("\n"),
+  },
+  {
+    lock: "uv.lock", file: "pyproject.toml", registry: "PyPI",
+    root: '[tool.uv.workspace]\nmembers = ["apps/demo"]',
+    member: '[project]\nname = "demo"\ndependencies = ["sample>=1"]', requested: "sample>=1",
+    pin: (version: string) => [
+      "[[package]]", 'name = "sample"', 'version = "' + version + '"',
+      'source = { registry = "https://pypi.org/simple" }',
+    ].join("\n"),
+  },
+] as const) {
+  test("shared lockfile reports only the covered member pin for " + fixture.lock, async () => {
+    const root = "repo/" + fixture.file;
+    const manifest = "repo/apps/demo/" + fixture.file;
+    const unrelated = "repo/vendor/other/" + fixture.file;
+    const lockfile = "repo/" + fixture.lock;
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === lockfile) return fixture.pin(commit === "head" ? "1.1.0" : "1.0.0");
+        if (path === root) return fixture.root;
+        if (path === manifest || path === unrelated) return fixture.member;
+        return null;
+      },
+      async targetCandidatePaths() { return [manifest, unrelated]; },
+    };
+    const changes = [{ path: lockfile, added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: [{
+        manifest, lockfile, name: "sample", requested: fixture.requested, registry: fixture.registry,
+        previousVersion: "1.0.0", locked: {
+          version: "1.1.0", ...(fixture.registry === "PyPI" ? { artifacts: [] } : {}),
+        },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
+
+async function npmWorkspaceChange(workspaces: readonly string[]) {
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "package.json") return JSON.stringify({ workspaces });
+      if (path.startsWith("apps/lib") && path.endsWith("/package.json")) return "{}";
+      if (path === "package-lock.json") return JSON.stringify({ packages: {
+        "apps/demo": {}, "apps/other": {},
+        "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" },
+      } });
+      if (path === "apps/demo/package.json" || path === "apps/other/package.json") {
+        return JSON.stringify({ dependencies: { sample: "^1" } });
+      }
+      return null;
+    },
+  };
+  const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+  return gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+}
+
+for (const workspaces of [
+  ["apps/*/", "!apps/other"],
+  ["apps/*", "!apps/other/"],
+  [...Array.from({ length: 22 }, (_, index) => "apps/lib" + index), "apps/lib0/", "apps/demo"],
+]) {
+  test("workspace directory slashes preserve membership and budget for " + workspaces[0], async () => {
+    const result = await npmWorkspaceChange(workspaces);
+    expect(result.dependencies.map(({ manifest }) => manifest)).toEqual(["apps/demo/package.json"]);
+    expect(result.unavailableManifests).toEqual([]);
+  });
+}
+
+for (const malformed of ["!", "apps/[", "!" + "*".repeat(65537)]) {
+  test("workspace pattern failure leaves visible limitations for " + malformed.slice(0, 8), async () => {
+    const result = await npmWorkspaceChange(["apps/*", malformed]);
+    expect(result).toEqual({ dependencies: [], unavailableManifests: ["package.json"] });
+  });
+}

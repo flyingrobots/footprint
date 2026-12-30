@@ -4,13 +4,14 @@ import picomatch from "picomatch";
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
-import { cargoLock, npmLock, pnpmLock, pypiLock, pythonName, readToml } from "./dependency-locks.ts";
+import { cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pypiLock, pythonName, readToml } from "./dependency-locks.ts";
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFESTS = 24;
 const Strings = z.array(z.string());
 const Specifiers = z.record(z.string(), z.string());
 const NpmManifest = z.object({
+  workspaces: z.union([Strings, z.object({ packages: Strings })]).optional(),
   dependencies: Specifiers.optional(), devDependencies: Specifiers.optional(),
   optionalDependencies: Specifiers.optional(), peerDependencies: Specifiers.optional(),
 });
@@ -32,8 +33,11 @@ const CargoManifest = CargoTables.extend({
 const PythonManifest = z.object({
   project: z.object({
     dependencies: Strings.optional(), "optional-dependencies": z.record(z.string(), Strings).optional(),
-  }),
-  tool: z.object({ uv: z.object({ sources: z.record(z.string(), z.unknown()).optional() }).optional() }).optional(),
+  }).optional(),
+  tool: z.object({ uv: z.object({
+    sources: z.record(z.string(), z.unknown()).optional(),
+    workspace: z.object({ members: Strings, exclude: Strings.optional() }).optional(),
+  }).optional() }).optional(),
   "dependency-groups": z.record(z.string(), z.array(z.union([z.string(), z.object({ "include-group": z.string() })]))).optional(),
 });
 
@@ -82,9 +86,15 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
       if (!parsed.success) return null;
       const sections = [parsed.data.peerDependencies, parsed.data.devDependencies, parsed.data.dependencies, parsed.data.optionalDependencies];
       const dependencies = new Map(sections.flatMap((section) => Object.entries(section ?? {})));
-      return { declarations: [...dependencies].map(([name, requested]) => ({
-        name, requested, external: /^(?:[a-z][\w+.-]*:|[\w.-]+\/[\w.-]+(?:#|$))/i.test(requested),
-      })) };
+      const workspaces = parsed.data.workspaces;
+      const patterns = Array.isArray(workspaces) ? workspaces : workspaces?.packages ?? [];
+      return {
+        members: patterns.filter((pattern) => !pattern.startsWith("!")),
+        exclude: patterns.filter((pattern) => pattern.startsWith("!")).map((pattern) => pattern.slice(1)),
+        declarations: [...dependencies].map(([name, requested]) => ({
+          name, requested, external: /^(?:[a-z][\w+.-]*:|[\w.-]+\/[\w.-]+(?:#|$))/i.test(requested),
+        })),
+      };
     } catch {
       return null;
     }
@@ -117,11 +127,13 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
   const parsed = PythonManifest.safeParse(readToml(text));
   if (!parsed.success) return null;
   const { project, tool } = parsed.data;
+  const workspace = tool?.uv?.workspace;
+  if (project === undefined && workspace === undefined) return null;
   const groups = Object.values(parsed.data["dependency-groups"] ?? {}).flatMap((group) =>
     group.filter((item) => typeof item === "string"));
-  const specs = [...(project.dependencies ?? []), ...Object.values(project["optional-dependencies"] ?? {}).flat(), ...groups];
+  const specs = [...(project?.dependencies ?? []), ...Object.values(project?.["optional-dependencies"] ?? {}).flat(), ...groups];
   const localSources = new Set(Object.keys(tool?.uv?.sources ?? {}).map(pythonName));
-  return { declarations: specs.flatMap((requested) => {
+  return { members: workspace?.members ?? [], exclude: workspace?.exclude ?? [], declarations: specs.flatMap((requested) => {
     const name = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(requested)?.[1];
     if (name === undefined) return [];
     const key = pythonName(name);
@@ -162,6 +174,23 @@ function unquote(value: string): string {
     return value.slice(1, -1);
   }
   return value;
+}
+
+function workspacePatterns(manifest: Manifest) {
+  const normalize = (value: string) => posix.normalize(value).replace(/\/$/, "");
+  const members = manifest.members ?? [];
+  const exclude = manifest.exclude ?? [];
+  if (members.includes("") || exclude.includes("")) return null;
+  try {
+    const patterns = members.map(normalize);
+    const included = picomatch(patterns, { strictBrackets: true });
+    const excluded = picomatch(exclude.map(normalize), { strictBrackets: true });
+    const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
+    return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
+  } catch {
+    // Invalid or oversized patterns leave membership unmeasured.
+    return null;
+  }
 }
 
 export function gitDependencyInputs(
@@ -224,27 +253,37 @@ export function gitDependencyInputs(
         return settings;
       }
 
-      async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
-        const patterns = manifest.members ?? [];
+      async function memberPaths(
+        commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
+      ): Promise<readonly string[] | null> {
+        const file = posix.basename(path);
+        const patterns = workspacePatterns(manifest);
+        if (patterns === null) return null;
         const directory = posix.dirname(path);
-        const excluded = picomatch([...(manifest.exclude ?? [])]);
-        const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
-        const members = new Set(exact.map((member) => posix.normalize(member)));
-        if (exact.length !== patterns.length) {
-          const candidates = await git.targetCandidatePaths?.(commit, ["workspace"]);
-          if (!Array.isArray(candidates)) return [];
-          const included = picomatch([...patterns]);
+        const members = new Set(patterns.exact);
+        if (patterns.hasGlobs) {
+          const literal = file === "Cargo.toml" ? "package" : file === "package.json" ? "{" : "project";
+          const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
+          const candidates = packages.length > 0
+            ? packages.map((dir) => posix.join(directory, dir, file))
+            : await git.targetCandidatePaths?.(commit, [literal]);
+          if (!Array.isArray(candidates)) return null;
           for (const candidate of candidates) {
-            if (posix.basename(candidate) !== "Cargo.toml") continue;
+            if (posix.basename(candidate) !== file) continue;
             const relative = posix.relative(directory, posix.dirname(candidate));
-            if (relative !== "" && !relative.startsWith("..") && included(relative)) members.add(relative);
+            if (relative !== "" && !relative.startsWith("..") && patterns.included(relative)) members.add(relative);
           }
         }
         const eligible = [...members].filter((member) => member !== "." && !member.startsWith("..") &&
-          !posix.isAbsolute(member) && !excluded(member));
-        if (eligible.length > MAX_MANIFESTS) return [];
-        const results = await Promise.all(eligible.map(async (member) => {
-          const text = await read(commit, posix.join(directory, member, "Cargo.toml"));
+          !posix.isAbsolute(member) && !patterns.excluded(member));
+        return eligible.map((member) => posix.join(directory, member, file));
+      }
+
+      async function workspaceMembers(commit: CommitId, path: string, manifest: Manifest): Promise<readonly Manifest[]> {
+        const paths = await memberPaths(commit, path, manifest);
+        if (paths === null || paths.length > MAX_MANIFESTS) return [];
+        const results = await Promise.all(paths.map(async (member) => {
+          const text = await read(commit, member);
           return typeof text === "string" ? readManifest("crates.io", text) : null;
         }));
         if (results.includes(null)) return [];
@@ -259,10 +298,39 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
-      const paths = dependencyManifestPaths(changes);
-      const unavailableManifests = paths.slice(MAX_MANIFESTS);
+      const direct = dependencyManifestPaths(changes);
+      const paths = new Set(direct.slice(0, MAX_MANIFESTS));
+      const unavailableManifests = direct.slice(MAX_MANIFESTS);
+      let remaining = MAX_MANIFESTS - paths.size;
+      for (const { path } of changes) {
+        const root = manifestOfLock(path);
+        if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
+        const registry = typeOfManifest(root);
+        if (registry === null) continue;
+        const lock = await lockAt(head, root, registry);
+        if (lock?.path !== path) continue;
+        const text = await read(head, root);
+        const manifest = typeof text === "string" ? readManifest(registry, text) : null;
+        const members = posix.basename(path) === "pnpm-lock.yaml"
+          ? pnpmImporters(lock.text).map((dir) => posix.join(posix.dirname(path), dir, "package.json"))
+          : manifest === null ? [] : await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined);
+        if (members === null) {
+          unavailableManifests.push(root);
+          continue;
+        }
+        for (const member of members) {
+          if (paths.has(member)) continue;
+          if (remaining === 0) {
+            unavailableManifests.push(member);
+            continue;
+          }
+          remaining -= 1;
+          // A nearer lockfile owns its own subtree.
+          if ((await lockAt(head, member, registry))?.path === path) paths.add(member);
+        }
+      }
       const dependencies: ChangedDependency[] = [];
-      for (const manifest of paths.slice(0, MAX_MANIFESTS)) {
+      for (const manifest of paths) {
         const registry = typeOfManifest(manifest);
         if (registry === null) continue;
         if (ambiguous.has(manifest)) {
@@ -290,6 +358,8 @@ export function gitDependencyInputs(
         const old = new Map(previous.declarations.map((declaration) => [declaration.name, declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
+          // Inherited Cargo pins are already attributed to the workspace declaration.
+          if (declaration.inheritedKey !== undefined && !direct.includes(manifest)) continue;
           const { name, requested } = declaration;
           const scope = name.startsWith("@") ? name.split("/", 1)[0] : undefined;
           // npm can ignore workspace-local configuration. A public route is safe to use only
