@@ -38,7 +38,7 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 const LIST_MARKER = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
+const QUOTE_MARKER = /^ {0,3}>/;
 const BLANK = /^[ \t]*$/;
 const YAML_FIELD = /^[\w"'-][^:]*:(?:[ \t]|$)/;
 const TOML_KEY_SEGMENT = /(?:[A-Za-z0-9_-]+|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*')/;
@@ -79,6 +79,24 @@ function htmlEnd(line: string, inParagraph: boolean): HtmlEnd | null {
 
 function advanceColumn(column: number, character: string): number {
   return character === "\t" ? column + 4 - (column % 4) : column + 1;
+}
+
+/** Only leading whitespace uses tab stops. Preserve the rest of the line. */
+function expandIndent(body: string, column: number): string {
+  const whitespace = /^[ \t]+/.exec(body)?.[0];
+  if (!whitespace?.includes("\t")) return body;
+  let end = column;
+  for (const character of whitespace) end = advanceColumn(end, character);
+  return " ".repeat(end - column) + body.slice(whitespace.length);
+}
+
+function quotePrefix(line: string, column: number) {
+  const marker = QUOTE_MARKER.exec(line)?.[0];
+  if (marker === undefined) return null;
+  const indent = column + marker.length;
+  // The optional space after > consumes just one column, even inside a tab.
+  const body = expandIndent(line.slice(marker.length), indent);
+  return body.startsWith(" ") ? { body: body.slice(1), indent: indent + 1 } : { body, indent };
 }
 
 function listItem(line: string, inParagraph: boolean, parentIndent = 0): { readonly indent: number; readonly body: string } | null {
@@ -172,22 +190,23 @@ type QuoteLeaf =
   | { readonly kind: "fence"; readonly marker: string }
   | { readonly kind: "html"; readonly end: HtmlEnd };
 
-function quoteLine(line: string): { readonly depth: number; readonly body: string } {
+function quoteLine(line: string) {
   let depth = 0;
+  let indent = 0;
   let body = line;
-  for (let match = QUOTE_MARKER.exec(body); match !== null; match = QUOTE_MARKER.exec(body)) {
+  for (let match = quotePrefix(body, indent); match !== null; match = quotePrefix(body, indent)) {
     depth += 1;
-    body = body.slice(match[0].length);
+    ({ body, indent } = match);
   }
-  return { depth, body };
+  return { depth, body, indent };
 }
 
-function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
+function quoteLeaf(line: string, indent: number, previous: QuoteLeaf | null): QuoteLeaf | null {
   if (previous?.kind === "fence") return closesFence(line, previous.marker) ? null : previous;
   if (previous?.kind === "html") return closesHtml(line, previous.end) ? null : previous;
 
   const inParagraph = previous?.kind === "paragraph";
-  const item = listItem(line, inParagraph);
+  const item = listItem(line, inParagraph, indent);
   const body = item?.body ?? line;
   const continues = inParagraph && item === null;
   const fence = openingFence(body);
@@ -209,15 +228,15 @@ type BlockPrefix = "quote" | number;
 
 // A blank line can stay in a list without repeating its indentation, except
 // immediately after an empty marker. Quote markers are always explicit here.
-function matchPrefixes(body: string, prefixes: readonly BlockPrefix[], emptyItem: boolean) {
+function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem: boolean) {
+  let body = expandIndent(line, 0);
   let indent = 0;
   let depth = 0;
   for (const prefix of prefixes) {
     if (prefix === "quote") {
-      const marker = QUOTE_MARKER.exec(body)?.[0];
-      if (marker === undefined) break;
-      for (const character of marker) indent = advanceColumn(indent, character);
-      body = body.slice(marker.length);
+      const quote = quotePrefix(body, indent);
+      if (quote === null) break;
+      ({ body, indent } = quote);
     } else {
       if (emptyItem && depth === prefixes.length - 1 && BLANK.test(body)) break;
       const remainder = withoutIndent(body, indent + prefix, indent);
@@ -234,11 +253,10 @@ function matchPrefixes(body: string, prefixes: readonly BlockPrefix[], emptyItem
 function openListContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
   const start = prefixes.length;
   while (!THEMATIC_BREAK.test(body)) {
-    const quote = prefixes.length > 0 ? QUOTE_MARKER.exec(body) : null;
+    const quote = prefixes.length > 0 ? quotePrefix(body, indent) : null;
     if (quote !== null) {
       prefixes.push("quote");
-      body = body.slice(quote[0].length);
-      for (const character of quote[0]) indent = advanceColumn(indent, character);
+      ({ body, indent } = quote);
     } else {
       const item = listItem(body, continues, indent);
       if (item === null) break;
@@ -324,7 +342,7 @@ function headingsOf(text: string): readonly Heading[] {
 
     const quote = prefixes.length === 0 ? quoteLine(line) : null;
     if (quote !== null && quote.depth > 0) {
-      quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
+      quoted = quoteLeaf(quote.body, quote.indent, quoteDepth === quote.depth ? quoted : null);
       quoteDepth = quote.depth;
       paragraph = null;
       continue;

@@ -137,6 +137,49 @@ test("a tab-indented list fence does not hide the next heading", async () => {
   ]);
 });
 
+test.each([
+  ["  \t", "continued"],
+  ["\t", "continued"],
+  ["  \t", ""],
+  ["\t", ""],
+])("column four via %j ends list prose after %j", async (indent, lazy) => {
+  const lines = [
+    "## Old", "", "- Item", ...(lazy ? [lazy] : []), indent + "## Child", "Real section", "===", "Body",
+  ];
+  const result = await places(lines.join("\n"), [insertion(4), insertion(lines.length)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: lines.length - 2, newHeading: false }],
+  ]);
+});
+
+test.each([
+  "-  >\t prose",
+  "-  > ## Heading\n   >\t prose",
+  "-  > > ## Heading\n   >\t > prose",
+  ">\t  prose",
+])("a quote tab preserves enough indentation for code in %j", async (prefix) => {
+  const lines = [...prefix.split("\n"), "Real section", "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(lines.length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: lines.length - 2, newHeading: false },
+  ]);
+});
+
+test("a quote tab at column three takes one column and leaves the following prose lazy", async () => {
+  const text = ["- >\t prose", "continued", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
+test("heading content retains tabs after a mixed-indentation list interrupt", async () => {
+  const text = ["- Item", "  \t## Child", "Real\tsection", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real\tsection"], line: 3, newHeading: false },
+  ]);
+});
+
 test("a space after a single-character Setext underline retains its heading", async () => {
   const text = ["Release notes", "- ", "", "Body"].join("\n");
   const result = await places(text, [insertion(4)]);
