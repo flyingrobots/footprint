@@ -1810,23 +1810,31 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(stdout.split("## Intersecting work")[0]).toContain("zero changed test-classified files");
     });
 
-    test("opens with a recorded text conflict and identifies the tested heads and path", async () => {
-      const { dir, partial, head } = await (fixture ??= targetHistory());
-      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "status-gh-"));
+    async function conflictReport(stacked: boolean) {
+      const { dir, partial, head, comparisonBase } = await (fixture ??= targetHistory());
+      const tools = mkdtempSync(join(OUTLINE_SCRATCH, "stack-gh-"));
       for (const tool of ["git", "node"]) symlinkSync(join(BIN, tool), join(tools, tool));
       symlinkSync(process.execPath, join(tools, "bun"));
       symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
       const state = join(tools, "state.json");
       writeFileSync(state, JSON.stringify({
         login: "fixture", head, pr: 100, comments: [], calls: [],
-        pulls: [{ number: 100, title: "candidate", isDraft: true, headRefOid: head, headRefName: "candidate", baseRefName: "partial", baseRefOid: partial, isCrossRepository: false }],
-        files: { 100: ["a.txt", "b.txt"] },
+        pulls: [
+          ...(stacked ? [{ number: 99, title: "parent", isDraft: false, headRefOid: partial, headRefName: "partial", baseRefName: "base", baseRefOid: comparisonBase, isCrossRepository: false }] : []),
+          { number: 100, title: "candidate", isDraft: true, headRefOid: head, headRefName: "candidate", baseRefName: "partial", baseRefOid: partial, isCrossRepository: false },
+        ],
+        files: { 99: ["b.txt"], 100: ["a.txt", "b.txt"] },
         repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
       }));
       const { status, stdout } = await cli(["partial...candidate", "--target", "partial", "--no-fetch", "--human"], dir, {
         PATH: tools, FAKE_GH_STATE: state,
       });
       expect(status).toBe(0);
+      return { stdout, dir, partial, head };
+    }
+
+    test("opens with a recorded text conflict and identifies the tested heads and path", async () => {
+      const { stdout, partial, head } = await conflictReport(false);
       expect(stdout.trimStart()).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
       const opening = stdout.split("## Intersecting work")[0];
       expect(opening).toContain(partial);
@@ -1834,6 +1842,27 @@ describe("the CLI speaks the Parley output protocol", () => {
       expect(opening).toContain("`b.txt`");
       expect(opening).toMatch(/^📚 Docs only · 🐣 Draft$/m);
     });
+
+    for (const stacked of [false, true]) {
+      test(`retains the final composition for a target conflict (stacked=${stacked}, #274)`, async () => {
+        const { stdout, dir } = await conflictReport(stacked);
+        if (stacked) expect(stdout).toContain("⏳ Waits on #99");
+        const opening = stdout.split(/\n\n(?:> \[!IMPORTANT\]|## Intersecting work)/)[0];
+        expect(opening).toStartWith("# Footprint\n\n## 🥊 Conflicts\n\n");
+        expect(opening).toContain("🐣 Draft");
+        const receipt = join(dir, ".parley", "receipts", decodeSummary(stdout)?.receipt + ".jsonl");
+        const results = resultsInBundle(validateAll(readFileSync(receipt, "utf8"), "receipt"), receipt);
+        const recorded = results.find(line => line._schema.id === "footprint.composition")?.markdown;
+        const evidence = stdout.match(/^## Evidence\n[\s\S]*?(?=\n\n## )/m)?.[0];
+        const files = stdout.match(/^## Where it changed\n[\s\S]*?(?=\n\n## )/m)?.[0];
+        expect(evidence).toBeDefined();
+        expect(files).toBeDefined();
+        // Standalone receipt tables start at one. The report counts intervening sections too.
+        let table = 0;
+        const expected = [opening, evidence, files].join("\n\n").replace(/^_Table \d+\./gm, () => `_Table ${++table}.`);
+        expect(recorded).toBe(expected);
+      });
+    }
 
     // flyingrobots/footprint#291: a peer that branched from an older main conflicts with this
     // change's head on a path main changed in between. The change never modified that path.

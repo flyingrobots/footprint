@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Keep the final composition in the receipt, including conflict headings and draft badges shown in the human report (flyingrobots/footprint#274).
 - Batch linked issues by repository and reserve reads for open issue search and other evidence within the existing 32-read allowance. The human report shows how many reads each used when evidence is missing (flyingrobots/footprint#302).
 - Report direct dependency version changes in workspace members when only the shared lockfile changes. The registry check follows npm, Cargo and uv workspace declarations and pnpm lockfile importers (flyingrobots/footprint#270).
 
