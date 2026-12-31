@@ -353,7 +353,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const configuration = await readConfigurationEvidence(hunkGit, hunkRange, changes, ambiguous);
   const configurationBudget = configuration === undefined ? 0 : 2048;
   const testBudget = testSelection === null ? 0 : Math.min(4096, Math.floor(maxChars / 8));
-  const testDeclarations = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
+  const { testDeclarations, rustTestScan } = await collectTestDeclarations(changes, hunkRange, hunkGit, ambiguous);
   const containment = await targetContainment(
     hunkGit, "code" in hunkRange ? null : hunkRange, targetRef, targetCommit, changes, ambiguous,
   );
@@ -361,7 +361,8 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const placements = { source: hunkPlacements, markdown: markdownPlacements, config: configPlacements };
   const identity = { head: headId, evaluatedAt };
   const sections = compositionSections(composition, changes, range, review, COMPOSITION_BUDGET, gut, containment,
-    placements, whitespace, moves, identity, undefined, undefined, credentials.findings.length, testSelection === null ? undefined : { availability: "pending" });
+    placements, whitespace, moves, identity, undefined, undefined, credentials.findings.length,
+    testSelection === null ? undefined : { availability: "pending" }, rustTestScan);
   out.result({ kind: "composition", range, composition, gut, review, hunkPlacements, markdownPlacements, configPlacements, testDeclarations, containment, moves, whitespace, files: changes, sections });
 
   // The landing plan is a second result in the same run: what the diff puts in front of a reviewer
@@ -532,7 +533,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       landing,
       ...(surface.available ? { exportAdditions: surface.surface.added } : {}),
       ...(draft === undefined ? {} : { draft }),
-    }, credentials.findings.length, testStatus);
+    }, credentials.findings.length, testStatus, rustTestScan);
   out.result({ kind: "overlap", range, overlap, merged, finalComposition,
     ...(linked === undefined ? {} : { linked }),
     ...(issueMentions === undefined ? {} : { issueMentions }),

@@ -876,6 +876,39 @@ describe("declarations named by composition (#131)", () => {
     };
   }
 
+  test("reports inline Rust tests in a changed source file", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "rust-inline-"));
+    const production = "pub fn value() -> u32 { 1 }\n";
+    await importHistory(dir, { "src/lib.rs": production }, {
+      inline: { files: { "src/lib.rs": production + [
+        "#[cfg(test)]",
+        "mod tests {",
+        "    #[test]",
+        "    fn returns_one() { assert_eq!(super::value(), 1); }",
+        "}",
+        "",
+      ].join("\n") } },
+    });
+    const { status, stdout } = await cli(["main...inline", "--no-fetch", "--human"], dir);
+    expect(status).toBe(0);
+    expect(stdout).not.toContain("😱 No test files changed");
+    expect(stdout).toContain("## What it adds");
+    expect(stdout).toContain("Added line `src/lib.rs:5` names `returns_one`.");
+  });
+
+  test("reports a Rust production edit beside unchanged inline tests", async () => {
+    const dir = mkdtempSync(join(OUTLINE_SCRATCH, "rust-production-"));
+    const checks = "#[cfg(test)] mod tests { #[test] fn existing() {} }\n";
+    await importHistory(dir, { "src/lib.rs": "fn value() -> u32 { 1 }\n" + checks }, {
+      production: { files: { "src/lib.rs": "fn value() -> u32 { 2 }\n" + checks } },
+    });
+    const { status, stdout } = await cli(["main...production", "--no-fetch", "--human"], dir);
+    expect(status).toBe(0);
+    expect(stdout).toContain("## 😱 No test files changed");
+    expect(stdout).toContain("Changed lines in recognized Rust test items also count.");
+    expect(stdout).not.toContain("names `existing`");
+  });
+
   test("quotes literal declarations from changed lines of classified test files", async () => {
     expect((await declarations()).result?.test_declarations).toMatchObject({
       added: [

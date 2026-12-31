@@ -45,7 +45,7 @@ What the change touches, schema `schemas/footprint.composition.schema.json`:
 | `hunk_placements` | Source-file hunks and their top-level symbol placements, with the outline calls used and the call limit |
 | `markdown_placements` | Head-side heading paths for hunks in `.md` and `.markdown` files |
 | `config_placements` | JSON and YAML hunk ranges and the typed values that changed under each key path |
-| `test_declarations` | Literal names found on changed lines of supported test files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
+| `test_declarations` | Literal names found on changed lines of supported test files and Rust source files, listed under `added` or `removed` with a path and line number. Reads that failed appear under `unavailable`. |
 | `whitespace` | Per-file and total differences between raw and whitespace-filtered numstat. Git compares the same range with `-w --ignore-blank-lines`. Binary files are inapplicable. Path changes, increased counts, and command failures leave the affected comparison unavailable. |
 | `moved_blocks` | Exact-text matches between removed and added hunk lines. Counts include each position once per side and list possible source paths with matching removals. Binaries, renames and copies are outside this comparison. The result records unavailable paths. |
 | `target_containment` | The pinned target, the status, contained and unavailable paths, and introducing pull requests found in local history |
