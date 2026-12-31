@@ -1191,3 +1191,103 @@ for (const local of ["malformed", "valid", "updated"] as const) {
     });
   });
 }
+
+function uvSamplePin(version: string) {
+  return '[[package]]\nname = "sample"\nversion = "' + version + '"\nsource = { registry = "https://pypi.org/simple" }';
+}
+
+const uvMember = '[project]\nname = "demo"\ndependencies = ["sample>=1"]';
+
+for (const exclude of [false, true]) {
+  test("uv matches dot-prefixed directories in " + (exclude ? "exclusions" : "inclusions"), async () => {
+    const member = "apps/.hidden/pyproject.toml";
+    const reader = {
+      async targetCandidatePaths() { return [member]; },
+      async readFile(commit: string, path: string) {
+        if (path === member) return uvMember;
+        if (path === "pyproject.toml") return '[tool.uv.workspace]\nmembers = ' +
+          (exclude ? '["apps/.hidden"]\nexclude = ["apps/*hidden"]' : '["apps/*"]');
+        if (path === "uv.lock") return uvSamplePin(commit === "base" ? "1.0.0" : "1.1.0");
+        return null;
+      },
+    };
+    const changes = [{ path: "uv.lock", added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies.map(({ manifest, previousVersion, locked }) => [manifest, previousVersion, locked?.version]))
+      .toEqual(exclude ? [] : [[member, "1.0.0", "1.1.0"]]);
+    expect(result.unavailableManifests).toEqual([]);
+  });
+}
+
+for (const [before, after] of [
+  ["", ""], ["", "apps/"], ["apps/", ""], ["apps/", "apps/demo/"], ["apps/demo/", "apps/"],
+] as const) {
+  for (const direct of [true, false]) {
+    test("uv workspace ownership " + (before || "root") + " to " + (after || "root") + ", direct " + direct, async () => {
+      const member = "apps/demo/pyproject.toml";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          const owner = commit === "base" ? before : after;
+          if (path === member) return uvMember + (direct ? '\ndescription = "' + commit + '"' : "");
+          if (path === "pyproject.toml" || path === "apps/pyproject.toml") {
+            const pattern = path === "pyproject.toml" ? "apps/demo" : "demo";
+            return "[tool.uv.workspace]\nmembers = " + JSON.stringify(path === owner + "pyproject.toml" ? [pattern] : []);
+          }
+          if (path === owner + "uv.lock") return uvSamplePin(commit === "base" ? "1.1.0" : "1.2.0");
+          if (path === "apps/demo/uv.lock") return uvSamplePin("1.0.0");
+          return null;
+        },
+      };
+      const files = new Set([before + "uv.lock", after + "uv.lock"]);
+      if (direct) files.add(member);
+      if (before !== after) {
+        files.add("pyproject.toml");
+        files.add("apps/pyproject.toml");
+      }
+      const changes = [...files].map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result).toEqual({
+        dependencies: [{
+          name: "sample", registry: "PyPI", requested: "sample>=1", manifest: member,
+          lockfile: after + "uv.lock", previousVersion: "1.1.0", locked: { version: "1.2.0", artifacts: [] },
+        }],
+        unavailableManifests: [],
+      });
+    });
+  }
+}
+
+for (const toPnpm of [false, true]) {
+  for (const edit of ["untouched", "description", "stale lock"] as const) {
+    test("shared npm and pnpm lock transition to pnpm " + toPnpm + ", member " + edit, async () => {
+      const member = "apps/demo/package.json";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          const head = commit === "head";
+          const pnpm = head === toPnpm;
+          const version = head ? "1.1.0" : "1.0.0";
+          if (path === "package.json") return JSON.stringify({ workspaces: ["apps/*"] });
+          if (path === member) return JSON.stringify({ description: edit === "description" ? commit : "demo", dependencies: { sample: "^1" } });
+          if (edit === "stale lock" && path === "apps/demo/package-lock.json") {
+            return JSON.stringify({ packages: { "node_modules/sample": { version: "0.9.0" } } });
+          }
+          if (pnpm && path === "pnpm-lock.yaml") return "importers:\n  apps/demo:\n    dependencies:\n      sample: " + version;
+          if (!pnpm && path === "package-lock.json") return JSON.stringify({ packages: {
+            "apps/demo": {}, "node_modules/sample": { version },
+          } });
+          return null;
+        },
+      };
+      const files = ["package-lock.json", "pnpm-lock.yaml", ...(edit === "description" ? [member] : [])];
+      const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result).toEqual({
+        dependencies: [{
+          name: "sample", registry: "npm", requested: "^1", manifest: member,
+          lockfile: toPnpm ? "pnpm-lock.yaml" : "package-lock.json", previousVersion: "1.0.0", locked: { version: "1.1.0" },
+        }],
+        unavailableManifests: [],
+      });
+    });
+  }
+}

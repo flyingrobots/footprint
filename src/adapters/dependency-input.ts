@@ -198,17 +198,17 @@ function cargoExclusions(members: readonly string[], exclude: readonly string[])
   };
 }
 
-function workspacePatterns(manifest: Manifest) {
+function workspacePatterns(manifest: Manifest, registry: RegistryName) {
   const members = manifest.members ?? [];
   const exclude = manifest.exclude ?? [];
   if (members.includes("") || exclude.includes("")) return null;
   try {
     const patterns = members.map(normalizePattern);
-    const cargo = manifest.cargo !== undefined;
-    const included = picomatch(patterns, { dot: cargo, strictBrackets: true });
+    const options = { dot: registry !== "npm", strictBrackets: true };
+    const included = picomatch(patterns, options);
     const exact = patterns.filter((pattern) => !picomatch.scan(pattern).isGlob);
-    const excluded = cargo ? cargoExclusions(exact, exclude)
-      : picomatch(exclude.map(normalizePattern), { dot: false, strictBrackets: true });
+    const excluded = registry === "crates.io" ? cargoExclusions(exact, exclude)
+      : picomatch(exclude.map(normalizePattern), options);
     return { included, excluded, exact, hasGlobs: exact.length !== patterns.length };
   } catch {
     // Invalid or oversized patterns leave membership unmeasured.
@@ -230,17 +230,16 @@ export function gitDependencyInputs(
         reads.set(key, result);
         return result;
       }
-      const workspaceMembersToInspect = new Set<string>();
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
         workspaceRoot?: string,
       ) {
         const directory = posix.dirname(manifest);
         const owner = workspaceRoot ?? directory;
-        // Cargo uses exactly one lock, even when a standalone crate sits
-        // below another project or a workspace member retains a local lock.
-        if (registry === "crates.io") {
-          const path = posix.join(owner, "Cargo.lock");
+        // Cargo and uv use the verified workspace lock even when a
+        // member retains a lock from standalone development.
+        if (registry !== "npm") {
+          const path = posix.join(owner, LOCKS[registry][0]);
           const text = await read(commit, path);
           return typeof text === "string" ? { path, text } : null;
         }
@@ -339,7 +338,7 @@ export function gitDependencyInputs(
         for (let depth = 0; root !== "." && depth < MAX_PARENT_DEPTH; depth += 1) {
           root = posix.dirname(root);
           const relative = posix.relative(root, directory);
-          const rootPath = posix.join(root, registry === "npm" ? "package.json" : "Cargo.toml");
+          const rootPath = posix.join(root, posix.basename(path));
           if (ambiguous.has(rootPath)) return null;
           if (!reserve(commit, rootPath)) {
             const candidates = await manifestCandidates(commit);
@@ -359,7 +358,7 @@ export function gitDependencyInputs(
             if (!members.complete) return null;
             continue;
           }
-          const patterns = workspacePatterns(owner);
+          const patterns = workspacePatterns(owner, registry);
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
         }
@@ -388,7 +387,9 @@ export function gitDependencyInputs(
       ): Promise<Membership | null> {
         let complete = true;
         const file = posix.basename(path);
-        const patterns = workspacePatterns(manifest);
+        const registry = typeOfManifest(path);
+        if (registry === null) return null;
+        const patterns = workspacePatterns(manifest, registry);
         if (patterns === null) return null;
         const directory = posix.dirname(path);
         const members = new Set(patterns.exact);
@@ -468,16 +469,17 @@ export function gitDependencyInputs(
           unavailableManifests.push(root);
           continue;
         }
-        const npmRoot = registry === "npm" && posix.basename(path) !== "pnpm-lock.yaml" ? posix.dirname(root) : undefined;
-        const cargoRoot = registry === "crates.io" ? posix.dirname(root) : undefined;
+        const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         for (const member of members) {
-          if (npmRoot !== undefined || cargoRoot !== undefined) workspaceMembersToInspect.add(member);
           if (paths.has(member)) continue;
           if (!reserve(head, member)) {
             unavailableManifests.push(member);
             continue;
           }
-          const owner = await lockAt(head, member, registry, npmRoot ?? cargoRoot);
+          // A pnpm importer can also belong to a declared npm workspace.
+          // Ignore a stale package-lock.json there just as in the final comparison.
+          const workspaceRoot = pnpm ? await workspaceOwner(head, member, registry) : posix.dirname(root);
+          const owner = workspaceRoot === null ? null : await lockAt(head, member, registry, workspaceRoot);
           if (owner === null) unavailableManifests.push(member);
           else if (owner.path === path) paths.add(member);
         }
@@ -504,10 +506,8 @@ export function gitDependencyInputs(
         }
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
-        const directInput = direct.includes(manifest);
-        const inspect = (registry === "npm" || registry === "crates.io") && (directInput || workspaceMembersToInspect.has(manifest));
-        const nextRoot = inspect ? await workspaceOwner(head, manifest, registry) : undefined;
-        const prevRoot = inspect ? await workspaceOwner(base, previousPath, registry) : undefined;
+        const nextRoot = await workspaceOwner(head, manifest, registry);
+        const prevRoot = await workspaceOwner(base, previousPath, registry);
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);
           continue;
