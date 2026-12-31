@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ### Fixed
 
+- Keep multiline Markdown link reference definitions out of heading names when locating changed lines. Prose immediately after a definition can still form a heading (flyingrobots/footprint#273).
 - Batch linked issues by repository and reserve reads for open issue search and other evidence within the existing 32-read allowance. The human report shows how many reads each used when evidence is missing (flyingrobots/footprint#302).
 - Report direct dependency version changes in workspace members when only the shared lockfile changes. The registry check follows npm, Cargo and uv workspace declarations and pnpm lockfile importers (flyingrobots/footprint#270).
 

@@ -328,6 +328,26 @@ test.each([
   ]);
 });
 
+test.each([
+  '- > [ref]: /url "first\n  > second\n  > third\n  > fourth"',
+  "- > [long\n  > label]:\n  > /url\n  > (title)",
+  "- > [first]: /one\n  > [long\nlabel]:\n===\n  > 'a title\ncontinued'\n  > [last]: /end",
+  "- > [first]: /one\n  >     [next]: /two\n  >     [third]:\n  > /three\n  > (a long\n  > title)",
+])("a quoted definition in %j leaves only adjacent prose for Setext", async (definitions) => {
+  // A quoted heading closes the paragraph, letting the next title escape the list.
+  const suffix = ["  > ===", "Real section", "===", "Body"];
+  const lines = definitions.split("\n");
+  const withProse = [...lines, "  > Independent prose", ...suffix];
+  const heading = await places(withProse.join("\n"), [insertion(withProse.length)]);
+  expect(heading.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: withProse.length - 2, newHeading: false },
+  ]);
+
+  const alone = [...lines, ...suffix];
+  const lazy = await places(alone.join("\n"), [insertion(alone.length)]);
+  expect(lazy.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
 test.each(["===", "/url"])("a lazy reference destination %j supplies no quoted title", async (destination) => {
   const text = ["- > [a]:", destination, "  > ===", "Real section", "===", "Body"].join("\n");
   const result = await places(text, [insertion(6)]);
@@ -485,6 +505,78 @@ test("a link reference title on its own line stays out of the heading outline", 
   const result = await places(text, [insertion(7)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
     { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a multiline reference title before a break stays out of the heading outline", async () => {
+  const text = ["## Real", "", '[ref]: /url "first', "second", "third", 'fourth"', "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(9)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a multiline reference leaves adjacent prose as an independent Setext heading", async () => {
+  const text = [
+    "## Real", "", "[first]: /one", "[long", "label]:", "  /two", "  'a title", "continued'",
+    "Independent", "prose", "---", "", "Changed",
+  ].join("\n");
+  const result = await places(text, [insertion(13)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Independent prose"], line: 9, newHeading: false },
+  ]);
+});
+
+test.each(["[\n]: /two", "[ \t ]: /two"])("a whitespace-only label in %j remains heading prose", async (title) => {
+  const lines = ["[one]: /one", ...title.split("\n"), "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(lines.length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [title.replace("\n", " ")], line: 2, newHeading: false },
+  ]);
+});
+
+test.each(["    Independent", "2. Item", "<span>"])("after a definition %j still belongs to the paragraph", async (first) => {
+  const lines = ['[ref]: /url "first', 'second"', first, "prose", "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [first.trim() + " prose"], line: 3, newHeading: false },
+  ]);
+});
+
+test("a blank after a definition lets indentation start code", async () => {
+  const text = '[ref]: /url "first\nsecond"\n\n    Independent\nprose\n===\nBody';
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["prose"], line: 5, newHeading: false },
+  ]);
+});
+
+test("label content and length follow CommonMark characters", async () => {
+  for (const label of ["\u00a0", "🦶".repeat(999)]) {
+    const result = await places(`[${label}]: /url\n===\nBody`, [insertion(3)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  }
+});
+
+test("a thousand characters across two lines cannot form a label", async () => {
+  const first = "[" + "x".repeat(998);
+  const result = await places(first + "\ny]: /url\n===\nBody", [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [first + " y]: /url"], line: 1, newHeading: false },
+  ]);
+});
+
+test("indented definitions after the first leave the document heading intact", async () => {
+  const wrapped = ["[first]: /one", "    [next]: /two", "\t[last]:", "/three", "Section", "===", "Body"].join("\n");
+  const wrappedResult = await places(wrapped, [insertion(7)]);
+  expect(wrappedResult.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Section"], line: 5, newHeading: false },
+  ]);
+
+  const text = ["[first]: /one", "    [next]: /two", "\t[last]: /three", "Section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Section"], line: 4, newHeading: false },
   ]);
 });
 
