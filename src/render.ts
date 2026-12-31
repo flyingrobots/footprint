@@ -1158,7 +1158,7 @@ function cell(signature: string | undefined): string {
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length, usage?: RemoteUsage): string {
   let reads = "";
   if (usage && (usage.refused || linked?.status === "partial" || linked?.status === "unavailable" ||
-    issueMentions?.terms.some(term => term.status === "unavailable"))) {
+    issueMentions?.status === "partial" || issueMentions?.status === "unavailable")) {
     const counts = Object.entries(usage.counts).map(([name, count]) => name + " " + count).join(", ");
     const note = `\n\n**Remote reads** · ${usage.used} of ${usage.limit} used. ${counts}. ` +
       (usage.refused ? "Some reads were skipped to stay within the allowance." : "Some issue evidence was unavailable.");

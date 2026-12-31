@@ -14,7 +14,9 @@
 
 import { z } from "zod";
 import { killGroup, type ByteReader } from "./bounded.ts";
-import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel, type CommitPullRequest, type Remote, type RemoteAllowance, type RemoteApi, type RemoteCompare } from "../remote.ts";
+import { FULL_COMMIT, MAX_CONTENT_BYTES, REMOTE_TIMEOUT_MS, boundedRemote, compareLabel, contentLabel,
+  type CommitPullRequest, type LinkedIssueBatch, type PullIssueLinks, type Remote, type RemoteAllowance,
+  type RemoteApi, type RemoteCompare } from "../remote.ts";
 import type { Failure, SymbolFailure } from "../symbols.ts";
 import type { TestPort, TestSide } from "../ports/tests.ts";
 import { classifyFailure } from "./gh.ts";
@@ -158,7 +160,9 @@ function decodeCommitPulls(text: string): readonly CommitPullRequest[] | Failure
 }
 
 export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOUT_MS): RemoteApi {
-  const read = async (args: string[], what: string, maxBytes: number, acceptsPartial?: (out: string) => boolean): Promise<string | SymbolFailure> => {
+  const read = async (args: string[], what: string, maxBytes: number,
+    decodePartial?: (out: string) => LinkedIssueBatch | PullIssueLinks | Failure,
+  ): Promise<string | SymbolFailure> => {
     const r = await runGh(gh, cwd, args, timeoutMs, maxBytes);
     if (r === "timeout") return { code: "gh.timeout", reason: `gh api for ${what} did not answer within ${timeoutMs} ms and was stopped` };
     if (r === "interrupted") return { code: "gh.remote_failed", reason: `gh api for ${what} was interrupted by a signal` };
@@ -166,7 +170,11 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
     if (r.code !== 0) {
       const f = classifyFailure(r.err, r.code);
       if (f.code === "gh.rate_limited") return { ...f, code: f.code };
-      if (acceptsPartial?.(r.out)) return r.out;
+      const partial = decodePartial?.(r.out);
+      if (partial !== undefined) {
+        if (!("code" in partial)) return r.out;
+        if (partial.code === "gh.rate_limited") return { code: partial.code, reason: partial.reason };
+      }
       return { code: "gh.remote_failed", reason: `gh api for ${what} failed: ${f.reason}` };
     }
     return r.out;
@@ -185,7 +193,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       const out = await read([
         "api", "graphql", "-f", "query=" + LINKED_PULL_QUERY, "-F", "owner={owner}", "-F", "name={repo}",
         "-F", "number=" + number,
-      ], "links on pull request #" + number, MAX_CONTENT_BYTES, (text) => !("code" in decodePullIssueLinks(text)));
+      ], "links on pull request #" + number, MAX_CONTENT_BYTES, decodePullIssueLinks);
       return typeof out === "string" ? decodePullIssueLinks(out) : out;
     },
     async linkedIssues(repository, numbers) {
@@ -195,7 +203,7 @@ export function ghApi(gh: string, cwd: string, timeoutMs: number = REMOTE_TIMEOU
       const out = await read([
         "api", "graphql", "-f", "query=" + query, "-f", "owner=" + owner, "-f", "name=" + name,
       ], "linked issues in " + repository, 8 * MAX_CONTENT_BYTES,
-      text => !("code" in decodeLinkedIssues(text, numbers)));
+      text => decodeLinkedIssues(text, numbers));
       return typeof out === "string" ? decodeLinkedIssues(out, numbers) : out;
     },
     async searchOpenIssues(repository, term) {

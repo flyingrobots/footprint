@@ -147,6 +147,23 @@ const PORTS: Array<[string, (s: Scenario) => GhPort]> = [
   ["the real adapter over the stand-in gh", real],
 ];
 
+test.each([
+  { code: 1, data: { repository: { i1: null } }, pull: false },
+  { code: 0, data: { repository: { i1: null } }, pull: false },
+  { code: 1, data: null, pull: true },
+])("structured GraphQL rate limit stops subsequent reads with generic stderr %j", async ({ code, data, pull }) => {
+  const port = real({ api: { raw: {
+    [pull ? "graphql:7" : "issueOrPullRequest(number: 1)"]: {
+      out: JSON.stringify({ data, errors: [{ type: "RATE_LIMITED" }] }), err: "gh: GraphQL error", code,
+    },
+  } } });
+  const first = pull ? await port.remote.pullIssueLinks(7) : await port.remote.linkedIssues("o/r", [1]);
+  const second = await port.remote.linkedIssues("o/r", [2]);
+  const search = await port.remote.searchOpenIssues("o/r", "file");
+  expect(port.remote.stats().calls).toBe(1);
+  for (const result of [first, second, search]) expect(result).toMatchObject({ code: "gh.rate_limited" });
+});
+
 for (const [name, make] of PORTS) {
   describe(`GhPort: ${name}`, () => {
     test("a rate-limited batch stops later batches and searches", async () => {

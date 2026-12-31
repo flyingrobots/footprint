@@ -56,6 +56,18 @@ test("one linked issue retains the existing row", async () => {
   expect(md).toContain("| [o/a#1](https://github.com/o/a/issues/1) | open | #1 | — |");
 });
 
+test("a partial search alone adds one breakdown and a complete search adds none", async () => {
+  for (const incomplete of [false, true]) {
+    const allowance = remoteAllowance();
+    const gh = memoryGh({ allowance, searchPage: { candidates: 0, incomplete, issues: [] } });
+    const search = await searchIssueMentions(gh.remote, "o/a", ["src/file.ts"], []);
+    const md = renderOverlap(computeOverlap(["src/file.ts"], []), 8192, undefined, undefined, search,
+      undefined, undefined, undefined, undefined, undefined, allowance.usage());
+    expect(md.match(/Remote reads/g) ?? []).toHaveLength(incomplete ? 1 : 0);
+    if (incomplete) expect(md).toContain("issues 0, search 1, registry 0");
+  }
+});
+
 test("a rate limit on the second call stops issue reads and search", async () => {
   const gh = memoryGh({ pullIssueLinks: {
     1: { references: [{ repository: "o/a", number: 1 }], closing: [] },
