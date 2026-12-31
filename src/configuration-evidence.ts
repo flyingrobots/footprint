@@ -1,6 +1,6 @@
 import { classify } from "./classify.ts";
 import { matchLines } from "./callsites.ts";
-import { configurationNames, supportsConfigurationNames, type ConfigurationName } from "./configuration-names.ts";
+import { AssignmentDepthError, configurationNames, supportsConfigurationNames, type ConfigurationName } from "./configuration-names.ts";
 import type { FileChange } from "./footprint.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "./ports/index.ts";
 import type { Failure } from "./symbols.ts";
@@ -45,6 +45,15 @@ export async function readConfigurationEvidence(
     return { base: null, head: null, names: [], limitations: [{ stage: "added", reason: range.reason }] };
   }
   const limitations: ConfigurationEvidence["limitations"][number][] = [];
+  function scan(stage: "added" | "base", path: string, text: string): readonly ConfigurationName[] | undefined {
+    try {
+      return configurationNames(path, text);
+    } catch (error) {
+      if (!(error instanceof AssignmentDepthError)) throw error;
+      limitations.push({ stage, path, reason: error.message });
+      return undefined;
+    }
+  }
   const found = new Map<string, { kind: ConfigurationName["kind"]; reads: NameRead[] }>();
   if (sources.length > MAX_CHANGED_FILES) limitations.push({
     stage: "added", reason: "The changed-source scan reached its file limit of " + MAX_CHANGED_FILES + ".",
@@ -67,7 +76,7 @@ export async function readConfigurationEvidence(
       limitations.push({ stage: "added", path, reason: hunks.reason });
       continue;
     }
-    for (const { name, kind, line } of configurationNames(path, text)) {
+    for (const { name, kind, line } of scan("added", path, text) ?? []) {
       if (!hunks.some(({ head }) => head.start <= line && line < head.start + head.count)) continue;
       if (readCount >= MAX_READS) {
         limitations.push({ stage: "added", reason: "The added-line scan reached its read and definition limit of " + MAX_READS + "." });
@@ -92,7 +101,11 @@ export async function readConfigurationEvidence(
 
   let baseStatus: ObservationState = "available";
   const known = new Set<string>();
-  const baseCandidates = await git.targetCandidatePaths(range.base, [...found.keys()]);
+  // Clap stores --name as "name", including inside Rust raw strings. Keep the
+  // quotes so common words do not flood the bounded scan with unrelated files.
+  const baseLiterals = [...found].flatMap(([name, { kind }]) =>
+    kind === "flag" ? [name, `"${name.slice(2)}"`] : [name]);
+  const baseCandidates = await git.targetCandidatePaths(range.base, baseLiterals);
   if ("code" in baseCandidates) {
     baseStatus = "unavailable";
     limitations.push({ stage: "base", reason: baseCandidates.reason });
@@ -111,7 +124,9 @@ export async function readConfigurationEvidence(
         }
         continue;
       }
-      for (const { name } of configurationNames(path, text)) if (found.has(name)) known.add(name);
+      const names = scan("base", path, text);
+      if (names === undefined) baseStatus = "partial";
+      else for (const { name } of names) if (found.has(name)) known.add(name);
     }
   }
 

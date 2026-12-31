@@ -31,7 +31,7 @@ import { computeOverlap, unavailableOverlap, type Merges, type Overlap } from ".
 import { isPartialClone, mergeRunner } from "./adapters/git/merge-runner.ts";
 import { notRun, pullSide, type MergeResult, type Side } from "./merge.ts";
 import type { MergePair } from "./ports/merge-batch.ts";
-import { measureReverts, renderRevertScenarios, REVERT_MARKDOWN_BUDGET, type RevertScenarios } from "./revert-scenarios.ts";
+import { measureReverts, renderRevertScenarios, type RevertScenarios } from "./revert-scenarios.ts";
 import { conflictOfChange, driftOnlyConflicts, type MergeAttempt } from "./merge-status.ts";
 import { collectTestDeclarations } from "./test-declarations.ts";
 import { sourceHunkPlacements } from "./hunks.ts";
@@ -56,7 +56,7 @@ import { attachCallSites, exportSurface, rangeBase, rangeEnds, surfaceCallSiteRo
 import { unsupportedLanguages } from "./languages.ts";
 import { readLinkedIssues } from "./linked-issues.ts";
 import { searchIssueMentions, type IssueMentionSearch } from "./open-issue-mentions.ts";
-import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, OVERLAP_BUDGET, REPORT_LIMIT, blastBudget } from "./bound.ts";
+import { BLAST_LIMITS, COMPOSITION_BUDGET, LANDING_BUDGET, MIN_REPORT_CHARS, REPORT_LIMIT, blastBudget } from "./bound.ts";
 import { SOURCES_FRAME_BUDGET } from "./report-sources.ts";
 import { REPORT_SUMMARY_BUDGET } from "./report-summary.ts";
 import { readCodeowners } from "./codeowners.ts";
@@ -449,6 +449,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
   const gh = ghFor(ctx.cwd, allowance);
   const testEvidence = testSelection === null ? undefined : await collectTestEvidence(ctx.cwd, gh, allowance, testSelection,
     baseId !== null && baseRef.ok ? baseRef.ref : null, headId);
+  allowance.finish("tests");
   const redactTests = testEvidence === undefined ? undefined : ctx.redactTestEvidence(range, testEvidence);
   if (testEvidence !== undefined) {
     out.result({ kind: "test_results", range, evidence: testEvidence, markdown: renderTestResults(testEvidence, testBudget, redactTests) });
@@ -460,6 +461,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     new Set(changes.flatMap((c) => c.previousPath === undefined ? [c.path] : [c.path, c.previousPath])),
     { baseTip: baseId, targetTip: targetCommit, explicitTarget: parsed.flags["--target"] !== undefined, fetch: fetchHeads },
   );
+  allowance.finish("symbols", "patches");
   const targetBase = targetCommit === null || headId === null ? null : await rangeBase(readGit, `${targetCommit}...${headId}`);
   const paths = [...new Set(changes.filter(({ path }) => !ambiguous.has(path))
     .flatMap(({ path, previousPath }) => previousPath === undefined ? [path] : [previousPath, path]))];
@@ -474,6 +476,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     },
     ambiguous.size === 0 ? undefined : { code: "git.target_path_unreadable", reason: "Some changed paths do not have unambiguous UTF-8 names." },
   );
+  allowance.finish("merged");
   const pullNumbers = overlap.available ? overlap.overlapping.map(({ number }) => number) : [];
   if (overlap.available && overlap.self !== null) pullNumbers.unshift(overlap.self);
   const linked = gh !== null && pullNumbers.length > 0 ? await readLinkedIssues(gh, pullNumbers) : undefined;
@@ -486,6 +489,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       return metadata.roles ?? { code: "gh.pull_roles_unavailable", reason: "GitHub did not supply pull request authorship and review requests." };
     },
   }, await readCodeowners(hunkGit, baseId, contactInputs.flatMap(({ sharedPaths }) => sharedPaths)), contactInputs);
+  allowance.finish("pulls", "issues");
   let issueMentions: IssueMentionSearch | undefined;
   if (gh !== null && changes.length > 0) {
     const repo = await gh.repository();
@@ -500,6 +504,7 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
       };
     }
   }
+  allowance.finish("search");
   if (hasRegistryEvidence) {
     const registry = parsed.flags["--no-registry"] === undefined ? dependencyRegistry(allowance) : null;
     const evidence = await readDependencyRegistry(dependencyInputs, registry);
@@ -535,9 +540,9 @@ async function footprint(ctx: CommandContext, args: string[]): Promise<void> {
     ...(timeline === undefined ? {} : { timeline }),
     ...(contacts === undefined ? {} : { contacts }),
     ...(newUses === undefined ? {} : { newUses }),
-    markdown: renderOverlap(overlap, OVERLAP_BUDGET - (revertScenarios === undefined ? 0 : REVERT_MARKDOWN_BUDGET + 2) -
-      (patchMarkdown === "" ? 0 : patchMarkdown.length + 2),
-      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly) });
+    maxChars, cochangeMarkdown,
+    renderMarkdown: (budget, measure) => renderOverlap(overlap, budget,
+      merged, linked, issueMentions, contacts, timeline, newUses, mergeStatus?.driftOnly, measure, allowance.usage()) });
   if (cochanges !== undefined) out.result({ kind: "cochanges", range, evidence: cochanges, markdown: cochangeMarkdown });
 }
 

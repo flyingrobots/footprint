@@ -76,6 +76,16 @@ export interface FileSymbols {
   readonly reason?: string;
 }
 
+// Keep the local diagnostic alongside a failed remote comparison in the wire reason.
+const LOCAL_DIAGNOSTIC = "; locally: ";
+
+export function localSymbolDiagnostic(file: FileSymbols): string | undefined {
+  const reason = file.reason;
+  if (!reason) return undefined;
+  const index = reason.indexOf(LOCAL_DIAGNOSTIC);
+  return index < 0 ? undefined : reason.slice(index + LOCAL_DIAGNOSTIC.length);
+}
+
 /** An edge at the symbol level: overlapping if any shared file is, disjoint only if every one is. */
 export interface SymbolLevel {
   readonly level: Level;
@@ -446,7 +456,7 @@ async function resolvePullSide(git: SymbolGitPort, p: PullRequest | undefined, r
   const viaGitHub = async (local: SymbolFailure): Promise<Side> => {
     if (remote === null || base === undefined) return { ok: false, ...local };
     const c = await remote.compare(base, head);
-    if ("code" in c) return { ok: false, code: c.code, reason: `${c.reason}; locally: ${local.reason}` };
+    if ("code" in c) return { ok: false, code: c.code, reason: c.reason + LOCAL_DIAGNOSTIC + local.reason };
     return { ok: true, base: c.mergeBase, head, label: `#${p.number}`, compare: c };
   };
   const present = await commits();

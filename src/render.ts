@@ -19,7 +19,8 @@ import { MITIGATION_RULE, NONE_NEEDED, SYSTEM_RULE_DETAIL, WORKSPACE_SYSTEM_RULE
 import { extensionOf, type UnsupportedLanguage } from "./languages.ts";
 import type { MergedTarget } from "./merged-target.ts";
 import type { NewUses } from "./new-uses.ts";
-import type { Overlap } from "./overlap.ts";
+import type { Overlap, SharedWith } from "./overlap.ts";
+import type { RemoteUsage } from "./remote.ts";
 import type { LinkedIssues } from "./linked-issues.ts";
 import type { IssueMentionSearch } from "./open-issue-mentions.ts";
 import type { MoveEvidence } from "./moved-blocks.ts";
@@ -31,7 +32,7 @@ import type { RustTestScan, TestDeclarations } from "./test-declarations.ts";
 import type { TestStatusEvidence } from "./test-results.ts";
 import { hasTargetAdditions, type TargetContainment } from "./target-containment.ts";
 import type { TargetIdentifierMatches } from "./target-identifiers.ts";
-import type { Failure, SymbolLevel } from "./symbols.ts";
+import { localSymbolDiagnostic, type Failure, type SymbolLevel } from "./symbols.ts";
 import { IMPACT_COLUMNS, IMPACT_FIELDS, IMPACT_NOTE, NOT_ASSESSED, type ImpactIndex } from "./impact.ts";
 import { cellText, codeSpan, noMentions } from "./cell.ts";
 import { caption, numberCaptions } from "./report-sources.ts";
@@ -1161,10 +1162,27 @@ function cell(signature: string | undefined): string {
  * `footprint.overlap` result carries. It is its own section with its own provenance note, so the
  * composition section above stays exactly what it was.
  */
-export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length, usage?: RemoteUsage): string {
+  let reads = "";
+  if (usage && (usage.refused || usage.failed || linked?.status === "partial" || linked?.status === "unavailable" ||
+    issueMentions?.status === "partial" || issueMentions?.status === "unavailable")) {
+    const counts = Object.entries(usage.counts).map(([name, count]) => name + " " + count).join(", ");
+    const note = `\n\n**Remote reads** · ${usage.used} of ${usage.limit} used. ${counts}. ` +
+      (usage.refused ? "Some reads were skipped to stay within the allowance." : "Some remote evidence was unavailable.");
+    const size = Math.max(note.length, measure(note));
+    if (size < budget / 2) {
+      reads = note;
+      budget -= size;
+    }
+  }
+  const summarized = reads !== "" && usage?.refused === true;
+  const mergedReasons = summarized && merged?.reason?.code === "gh.budget_spent"
+    ? merged.otherLimitations ?? [] : merged?.reason ? [merged.reason] : [];
+  const ordered = o.available ? { ...o, overlapping: [...o.overlapping].sort((a, b) =>
+    overlapPriority(a) - overlapPriority(b) || a.number - b.number) } : o;
   const alertBudget = Math.min(1100, Math.floor(budget / 2));
-  const alert = !o.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
-    const text = overlapCallout(o, peers, driftOnly);
+  const alert = !ordered.available ? "" : clamp(shrinkToFit({ peers: 4 }, ({ peers }) => {
+    const { text } = overlapCallout(ordered, peers, driftOnly);
     return { text, sizes: { peers: text.length } };
   }, alertBudget).text, alertBudget, "the intersecting pull request alert", true);
   const sectionBudget = Math.max(0, budget - (alert === "" ? 0 : alert.length + 2));
@@ -1183,12 +1201,12 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   const supplementBudget = Math.floor((sectionBudget - timelineSize) / Math.max(3, supplements * 2));
   const issueBudget = supplementBudget;
   const issueText = !showMentions ? "" : clamp(
-    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues), supplementBudget).text,
+    shrinkToFit({ terms: 12, issues: 6 }, ({ terms, issues }) => renderIssueMentions(issueMentions, terms, issues, summarized), supplementBudget).text,
     supplementBudget, "open issue mentions", true,
   );
   const linkedBudget = supplementBudget;
   const linkedText = !showLinked ? "" : clamp(
-    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues), linkedBudget).text,
+    shrinkToFit({ issues: 12 }, ({ issues }) => renderLinkedIssues(linked, issues, summarized), linkedBudget).text,
     linkedBudget, "issues linked by pull requests", true,
   );
   const contactText = contacts === undefined ? "" : clamp(
@@ -1197,29 +1215,87 @@ export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?
   );
   const mergedBudget = supplementBudget;
   const mergedText = !showMerged ? "" : clamp(
-    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits), mergedBudget).text,
+    shrinkToFit({ paths: 5, pulls: 12 }, (limits) => renderMergedTarget(merged, limits, mergedReasons), mergedBudget).text,
     mergedBudget,
     "merged pull requests on the target",
     true,
   );
   const newUsesText = newUses === undefined ? "" : clamp(
-    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits), supplementBudget).text,
+    shrinkToFit({ hits: 12, unavailable: 8 }, (limits) => renderNewUses(newUses, limits, summarized), supplementBudget).text,
     supplementBudget, "added-line export name matches", true,
   );
   const occupied = [mergedText, issueText, linkedText, contactText, timelineText, newUsesText].filter(Boolean).reduce((total, part) => total + part.length + 2, 0);
   const remaining = Math.max(0, sectionBudget - occupied);
-  const open = clamp(shrinkToFit({ pulls: PULLS_SHOWN }, (l) => overlapSection(o, l.pulls, newUses !== undefined && newUses.hits.length > 0 && newUses.waveSubject !== null), remaining).text, remaining, "the overlap section", true);
-  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n");
+  // A name match can separate two PRs only when both entered the wave plan.
+  const placed = new Set(o.available && newUses ? o.waves.flatMap(wave => wave.pullRequests) : []);
+  const includesNameEdges = o.available && o.self !== null && newUses?.waveSubject === o.self &&
+    placed.has(o.self) && newUses.hits.some(hit => hit.number !== o.self && placed.has(hit.number));
+  const full = shrinkToFit({ pulls: PULLS_SHOWN }, ({ pulls }) => overlapSection(ordered, pulls, includesNameEdges, summarized), remaining);
+  if (ordered.available && full.text.length > remaining && (ordered.overlapping.length > 0 ||
+    ordered.undetermined.length > 0 || includesNameEdges || subjectPeers(ordered).size > 0)) {
+    // Preserve complete values for the output boundary's whole-value redaction.
+    const causes = (failures: readonly (Failure | undefined)[]): string => {
+      const distinct = new Map<string, string>();
+      for (const failure of failures) {
+        if (failure && !(summarized && sharedRefusal(failure.code))) distinct.set(failure.code, failure.reason);
+      }
+      if (!distinct.size) return "";
+      const labels = [...distinct].map(([code, reason]) => distinct.size === 1 && reason.length <= 160
+        ? evidenceText(reason) : codeSpan(code));
+      return " — " + labels.join(", ");
+    };
+    const note = (label: string, brief: string, failures: readonly (Failure | undefined)[],
+      status?: "available" | "complete" | "partial" | "unavailable", suffix = ""): OverlapNote => ({
+      status: !status && failures.some(Boolean) ? brief : label + suffix,
+      detail: label + causes(failures) + suffix, brief,
+      priority: status === "unavailable" ? 0 : status === "partial" || suffix || failures.some(Boolean) ? 1 : 2,
+    });
+    const roleLimits = [
+      contacts?.pulls.some(p => p.author === null) ? "author unavailable" : "",
+      contacts?.pulls.some(p => p.requestedReviewers === null) ? "reviewers unavailable" : "",
+      contacts?.pulls.some(p => p.reviewersTruncated) ? "reviewer list truncated" : "",
+    ].filter(Boolean);
+    const rolesIncomplete = contacts && (roleLimits.length > 0 || contacts.ownership.status === "unavailable"
+      || contacts.pulls.some(p => p.unavailable));
+    const roleCount = contacts?.pulls.length ?? 0;
+    const timelineStatus = timeline?.unavailable.length ? timeline.pulls.length ? "partial" : "unavailable" : undefined;
+    const summaries = [
+      showLinked ? note(`Linked issues (${linked.status})`, `Issues ${linked.limitReached && linked.status === "available" ? "limited" : linked.status}`, [
+        ...(linked.unavailablePullRequests ?? []).map(p => p.reason), ...linked.issues.map(issue => issue.unavailable),
+      ], linked.status, linked.limitReached ? " (limit reached)" : "") : undefined,
+      showMentions ? note(`Issue mentions (${issueMentions.status})`, `Mentions ${issueMentions.status}`, [
+        issueMentions.reason, ...issueMentions.terms.map(term => term.reason),
+      ], issueMentions.status) : undefined,
+      contacts ? note(rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} pull request${roleCount === 1 ? "" : "s"}`,
+        rolesIncomplete ? "Roles incomplete" : `Roles for ${roleCount} PR${roleCount === 1 ? "" : "s"}`,
+        [contacts.ownership.reason, ...contacts.pulls.map(p => p.unavailable)],
+        rolesIncomplete ? "partial" : "available", roleLimits.length ? ` (${roleLimits.join(", ")})` : "") : undefined,
+      timeline ? note(timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} pull requests`,
+        timelineStatus ? `Timeline ${timelineStatus}` : `Timeline for ${timeline.pulls.length} PRs`,
+        timeline.unavailable.map(p => p.reason), timelineStatus) : undefined,
+      showMerged ? note(`Merged comparisons (${merged.status})`, `Merged ${merged.status}`, mergedReasons, merged.status) : undefined,
+      newUses ? note(`${newUses.hits.length} added-line matches, ${newUses.unavailable.length} unavailable`,
+        newUses.unavailable.length ? `${newUses.unavailable.length} match checks unavailable` : `${newUses.hits.length} matches`,
+        newUses.unavailable) : undefined,
+    ].filter(entry => entry !== undefined);
+    return compactOverlap(ordered, budget, summaries, includesNameEdges, measure, summarized, driftOnly) + reads;
+  }
+  const open = clamp(full.text, remaining, "the overlap section", true);
+  return [alert, open, newUsesText, timelineText, linkedText, issueText, contactText, mergedText].filter((part) => part !== "").join("\n\n") + reads;
 }
 
-function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }): Rendered<"hits" | "unavailable"> {
+function sharedRefusal(code: string): boolean {
+  return code === "gh.budget_spent" || code === "gh.remote_budget_spent";
+}
+
+function renderNewUses(result: NewUses, limits: { readonly hits: number; readonly unavailable: number }, summarized: boolean): Rendered<"hits" | "unavailable"> {
   const hits = result.hits.slice(0, limits.hits).map(({ number, file, line, symbol }) =>
     `- #${number} · ${codeSpan(file + ":" + line)} · ${codeSpan(symbol)}`);
-  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, reason }) =>
-    `- #${number} · ${evidenceText(reason)}`);
+  const unavailable = result.unavailable.slice(0, limits.unavailable).map(({ number, code, reason }) =>
+    `- #${number} · ${summarized && sharedRefusal(code) ? "Patch unavailable" : evidenceText(reason)}`);
   const omittedHits = result.hits.length - hits.length;
   const omittedPulls = result.unavailable.length - unavailable.length;
-  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
+  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests attempted. The scan accepts up to ${result.maxPatchBytes} bytes per diff.`;
   const text = [
     scope,
     "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",
@@ -1301,8 +1377,8 @@ export function renderDependencyRegistry(result: DependencyRegistryResult, budge
       const version = row.locked === undefined ? "Unavailable" : codeSpan(row.locked.version);
       const details = group.flatMap(({ facts }) => facts.map(({ label, value, url, field }) =>
         pipes(evidenceText(label) + " " + evidenceText(String(value)) + " ([registry](" + url + ") " + codeSpan(field) + ")")));
-      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url }) =>
-        pipes(evidenceText(field) + " unavailable: " + evidenceText(reason) + (url === undefined ? "" : " ([registry](" + url + "))"))));
+      const limitations = group.flatMap(({ limitations }) => limitations.map(({ field, reason, url, sharedAllowance }) =>
+        pipes(evidenceText(field) + " unavailable" + (sharedAllowance ? "" : ": " + evidenceText(reason)) + (url === undefined ? "" : " ([registry](" + url + "))"))));
       return ["| " + pipes(codeSpan(row.name)) + " (" + row.registry + ") | " + version + " | " +
         [...new Set([...details, ...limitations])].join("<br>") + " |"];
     });
@@ -1356,7 +1432,7 @@ function renderPullContacts(contacts: PullContacts, pullLimit: number, pathLimit
   };
 }
 
-function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number): Rendered<"terms" | "issues"> {
+function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issueLimit: number, summarized: boolean): Rendered<"terms" | "issues"> {
   const shown = search.terms.filter((term) => term.issues.length > 0 || term.status === "common");
   let issueSize = 0;
   const rows = shown.slice(0, termLimit).map((term) => {
@@ -1372,6 +1448,7 @@ function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issu
   if (search.status !== "available") {
     const reasons = new Map<string, string>();
     for (const reason of [search.reason, ...search.terms.map((term) => term.reason)]) {
+      if (summarized && reason?.code === "gh.budget_spent") continue;
       if (reason !== undefined && !reasons.has(reason.code)) reasons.set(reason.code, reason.reason);
     }
     text.push(search.status === "partial" ? "The open issue search was partial." : "The open issue search was unavailable.");
@@ -1391,11 +1468,11 @@ function renderIssueMentions(search: IssueMentionSearch, termLimit: number, issu
   return { text: details("See open issue mentions", text.join("\n\n")), sizes: { terms: tableSize - issueSize, issues: issueSize } };
 }
 
-function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issues"> {
+function renderLinkedIssues(linked: LinkedIssues, limit: number, summarized: boolean): Rendered<"issues"> {
   const body: string[] = [];
   if (linked.status !== "available") {
     body.push(linked.status === "partial" ? "Some linked issue evidence is unavailable." : "Linked issue evidence is unavailable.");
-    const firstFailure = linked.unavailablePullRequests?.[0];
+    const firstFailure = linked.unavailablePullRequests?.find(p => !summarized || p.reason.code !== "gh.budget_spent");
     if (firstFailure !== undefined) body.push("Pull request #" + firstFailure.number + " · " + evidenceText(firstFailure.reason.reason));
     if (linked.limitReached) body.push("The reference limit was reached.");
   }
@@ -1419,7 +1496,7 @@ function renderLinkedIssues(linked: LinkedIssues, limit: number): Rendered<"issu
   return { text: details("See linked issues", body.join("\n\n")), sizes: { issues: rows.join("\n").length } };
 }
 
-function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }): Rendered<"paths" | "pulls"> {
+function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: number; readonly pulls: number }, reasons: readonly Failure[]): Rendered<"paths" | "pulls"> {
   let pathSize = 0;
   const rows = merged.pullRequests.slice(0, limits.pulls).map(({ number, baseBranch, sharedFiles }) => {
     const shown = sharedFiles.slice(0, limits.paths);
@@ -1434,7 +1511,8 @@ function renderMergedTarget(merged: MergedTarget, limits: { readonly paths: numb
   const omitted = merged.pullRequests.length - rows.length;
   if (omitted > 0) rows.push(`- ${omitted} more merged pull request${omitted === 1 ? " is" : "s are"} in the result line.`);
   if (merged.reason !== undefined) {
-    rows.unshift(`Coverage ${merged.status}: ${cellText(merged.reason.reason)}`);
+    const detail = reasons.map(failure => cellText(failure.reason)).join(" ");
+    rows.unshift(`Coverage ${merged.status}${detail ? ": " + detail : "."}`);
   }
   const target = `Target ${codeSpan(merged.targetRef)}${merged.targetCommit === null ? "" : ` at ${codeSpan(merged.targetCommit)}`}.`;
   const destination = merged.targetBranch === null ? "" : ` GitHub destination ${codeSpan(merged.repository + ":" + merged.targetBranch)}.`;
@@ -1458,7 +1536,7 @@ const SHARED_PATH_SUMMARY_CHARS = 1024;
  * side changes when disjoint, the shared ones when overlapping, the reason when undetermined.
  * Bounded like the file list it sits under, and each cut says how many it left out.
  */
-function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, indent: string): string[] {
+function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, indent: string, summarized: boolean): string[] {
   const cap = Math.min(limit, SHARED_FILES_SHOWN);
   const names = (xs: readonly string[]): string => {
     if (xs.length === 0) return "no symbol";
@@ -1470,7 +1548,13 @@ function symbolLines(level: SymbolLevel, a: string, b: string, limit: number, in
     const via = f.github === undefined ? "" : ` <sub>(${f.github.map((x) => (x === "a" ? a : b)).join(" and ")} read over the GitHub API)</sub>`;
     if (f.level === "symbol-disjoint") return `${indent}- ${codeSpan(f.path)}: different symbols — ${a} ${names(f.a!.symbols)}; ${b} ${names(f.b!.symbols)}${via}`;
     if (f.level === "symbol-overlapping") return `${indent}- ${codeSpan(f.path)}: the same symbols — ${names(f.shared!)}${via}`;
-    return `${indent}- ${codeSpan(f.path)}: symbol level undetermined — ${evidenceText(f.reason ?? "no reason given")}`;
+    const status = `${indent}- ${codeSpan(f.path)}: symbol level undetermined`;
+    if (summarized && f.code === "gh.budget_spent") {
+      // A failed compare also carries the local reason for attempting a remote read.
+      const local = localSymbolDiagnostic(f);
+      return local ? status + " — " + evidenceText(local) : status;
+    }
+    return status + " — " + evidenceText(f.reason ?? "no reason given");
   });
   const left = level.files.length - Math.min(level.files.length, cap);
   if (left > 0) out.push(`${indent}- <sub>${left} more shared file${left === 1 ? "" : "s"} at the symbol level omitted; the overlap result line carries every one.</sub>`);
@@ -1489,14 +1573,19 @@ function mergeText(m: MergeResult, limit: number): string {
   return `merge result unavailable (\`${m.code}\`): ${evidenceText(m.reason)}`;
 }
 
+function stackBadges(stack: PullStack): string[] {
+  if (stack.cycleAt !== null) return [];
+  const parent = stack.below[0];
+  const tags: string[] = [];
+  if (parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
+  if (parent !== undefined || stack.above.length > 0) tags.push("🧱 Stacked");
+  return tags;
+}
+
 function stackLines(stack: PullStack | null, limit: number): readonly string[] {
   if (stack === null) return [];
   const related = stack.below.length + stack.above.length;
-  const parent = stack.below[0];
-  const tags: string[] = [];
-  if (stack.cycleAt === null && parent !== undefined) tags.push(`⏳ Waits on #${parent}`);
-  if (stack.cycleAt === null && related > 0) tags.push("🧱 Stacked");
-
+  const tags = stackBadges(stack);
   const lines = tags.length === 0 ? [] : [`**${tags.join(" · ")}**`];
   const below = stack.below.slice(0, limit).map((number) => `#${number}`);
   const above = stack.above.slice(0, limit).map(({ number, parent }) => `#${number} (based on #${parent})`);
@@ -1560,7 +1649,8 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
     selected.add(number);
   }
   const waveRows = proposed.filter(({ number }) => selected.has(number));
-  if (representatives.size > 1 && waveRows.length > 1) {
+  const showsWaveGraph = representatives.size > 1 && waveRows.length > 1;
+  if (showsWaveGraph) {
     const wavesGraph = ["gitGraph", '    commit id:"Wave proposal"'];
     for (const { number, wave } of waveRows) {
       wavesGraph.push("    checkout wave-proposal", "    branch pr-" + number, '    commit id:"PR ' + number + '" tag:"Wave ' + wave + '"');
@@ -1571,7 +1661,10 @@ function mergeOrderGraphs(o: OverlapAvailable, limit: number): string {
   } else if (representatives.size > 1) {
     notes.push("The proposed-wave graph was omitted for space. The overlap result lists each wave.");
   }
-  return details("See how the stack is ordered", notes.join("\n\n"));
+  // This diagram samples separating file conflicts, a subset of the wave list.
+  const label = showsWaveGraph && !selected.has(self)
+    ? "See the stack order and proposed waves for other PRs" : "See how the stack is ordered";
+  return details(label, notes.join("\n\n"));
 }
 
 // A peer whose conflict with this change's head is wholly target drift (flyingrobots/footprint#291):
@@ -1584,7 +1677,7 @@ function textConflictReason(outside: readonly string[] | undefined): string {
   return `Text merge conflicts only outside this change: ${named.join(", ")}.`;
 }
 
-function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: ReadonlyMap<number, readonly string[]>, includeAdvice = true) {
   const peers = new Map<number, { paths: readonly string[]; reason: string }>();
   for (const peer of o.overlapping) {
     if (!separatesWaves(peer.symbolLevel, peer.merge)) continue;
@@ -1606,7 +1699,11 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
       peers.set(peer, { paths, reason });
     }
   }
-  if (peers.size === 0) return "";
+  const first = peers.keys().next().value;
+  if (first === undefined) return { text: "", brief: "" };
+  const others = peers.size - 1;
+  const brief = `> [!IMPORTANT]\n> Inspect #${first}` + (others
+    ? ` and ${others} more intersecting pull request${others === 1 ? "" : "s"}.` : " for overlap.");
   const visible = [...peers].slice(0, Math.max(1, Math.min(limit, 4)));
   const examples = visible.map(([number, { paths, reason }]) => {
     const shown = paths.filter((path) => path.length <= 100).slice(0, 2).map(codeSpan);
@@ -1615,18 +1712,285 @@ function overlapCallout(o: OverlapAvailable, limit: number, driftOnly?: Readonly
     return `> - #${number}${location === "" ? "" : " · " + location} · ${reason}`;
   });
   const omitted = peers.size - visible.length;
-  return [
+  const text = [
     "> [!IMPORTANT]",
     "> **Intersecting pull requests to inspect**",
     ">",
     ...examples,
     ...(omitted > 0 ? [`> - ${omitted} more intersecting pull requests in the overlap result.`] : []),
-    ">",
-    "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+    ...(includeAdvice ? [
+      ">",
+      "> For branches in the same repository, a GitHub stack can put the later pull request on the earlier branch. If auto-merge is enabled for the later request, it and every pull request below it must meet the merge requirements.",
+    ] : []),
   ].join("\n");
+  return { text, brief };
 }
 
-function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): Rendered<"pulls"> {
+function stackContext(o: OverlapAvailable, limit: number, includesNameEdges: boolean) {
+  const stack = o.stack;
+  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
+  const cyclic = stack?.cycleAt != null;
+  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
+  // A wave listing that names only the pull request under review orders nothing against it.
+  const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
+  const scope = waveScope(o, includesNameEdges);
+  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
+    : hasLinks ? (showsWaves && !scope.othersOnly ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
+    : unconfirmed ? "Stack order is unconfirmed."
+    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
+  const lines = [
+    ...stackLines(stack, limit),
+    stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
+    stackNote,
+  ];
+  return { scope, showsWaves, lines };
+}
+
+const OVERLAP_KINDS = ["text conflicts", "shared symbols", "shared source files", "other files"] as const;
+
+function overlapPriority(p: SharedWith): 0 | 1 | 2 | 3 {
+  if (p.merge.result === "conflicted") return 0;
+  if (p.symbolLevel.level === "symbol-overlapping") return 1;
+  return p.sharedFiles.some(path => classify(path) === "source") ? 2 : 3;
+}
+
+function comparisonPaths(p: SharedWith, spare?: number, measure: (text: string) => number = text => text.length, expandOther = false): string {
+  const source: string[] = [];
+  const other: string[] = [];
+  for (const path of p.sharedFiles) (classify(path) === "source" ? source : other).push(path);
+  const paths = [...source, ...other];
+  const limit = spare === undefined ? Math.max(SHARED_FILES_SHOWN, source.length) : Math.max(1, source.length);
+  function suffix(count: number): string {
+    const left = paths.length - count;
+    return left === 0 ? "" : ` and ${left} more file${left === 1 ? "" : "s"}`;
+  }
+  // Measure each prefix once. The last path can cost less than the suffix it replaces.
+  const values: string[] = [];
+  let budget = Infinity;
+  let length = 0;
+  let shown = 0;
+  for (const path of paths) {
+    if (spare === undefined && values.length === limit) break;
+    const value = noMentions(codeSpan(path));
+    length += measure(value) + (values.length ? 2 : 0);
+    if (length > budget) break;
+    values.push(value);
+    const size = length + suffix(values.length).length;
+    if (values.length === 1 && spare !== undefined) budget = size + spare;
+    // Only replace the secondary count with the whole group. Until all peers
+    // have had a turn at source paths, allow only cost-neutral replacements.
+    if (spare !== undefined && values.length === limit && !expandOther) budget = Math.min(budget, size);
+    if (values.length > limit && values.length < paths.length) continue;
+    if (size <= budget) shown = values.length;
+  }
+  return values.slice(0, shown).join(", ") + suffix(shown);
+}
+
+// The local diff and GitHub's file list for the evaluated PR may cover different ranges.
+function subjectPeers(o: OverlapAvailable): Set<number> {
+  const peers = new Set<number>();
+  if (o.self === null) return peers;
+  for (const { a, b } of o.conflicts) {
+    if (a === o.self) peers.add(b);
+    if (b === o.self) peers.add(a);
+  }
+  return peers;
+}
+
+function humanOverlapSummary(o: OverlapAvailable, peers: ReadonlySet<number> | undefined): string {
+  const missing = o.undetermined.length;
+  const unreadable = missing ? `${missing} pull ${missing === 1 ? "request's" : "requests'"} files could not be read.` : "";
+  if (peers && (peers.size !== o.overlapping.length || o.overlapping.some(p => !peers.has(p.number)))) {
+    const count = (n: number) => n === 0 ? "no other PR" : `${n} other PR${n === 1 ? "" : "s"}`;
+    const local = `Among readable file lists, the local range shares paths with ${count(o.overlapping.length)}.`;
+    const listed = `GitHub’s file list for #${o.self} shares paths with ${count(peers.size)}.`;
+    return [local, listed, unreadable].filter(Boolean).join(" ");
+  }
+  if (missing === 0 || o.overlapping.length > 0) return evidenceText(o.summary);
+  return `File overlap is unconfirmed. ${unreadable}`;
+}
+
+interface OverlapNote {
+  readonly status: string;
+  readonly detail: string;
+  readonly brief: string;
+  readonly priority: number;
+}
+
+function waveScope(o: OverlapAvailable, includesNameEdges: boolean) {
+  const self = o.self;
+  const peers = self !== null && o.waves.some(wave => wave.pullRequests.includes(self)) ? subjectPeers(o) : undefined;
+  const involved = self === null ? o.overlapping.length > 0 : !!peers?.size;
+  const othersOnly = !includesNameEdges && !involved;
+  const label = includesNameEdges ? "Proposed waves" : othersOnly ? "Overlap among other PRs" : "File-overlap waves";
+  const count = `${o.waves.length} wave${o.waves.length === 1 ? "" : "s"}`;
+  return { othersOnly, count, title: `See ${label} (${count})`, summary: humanOverlapSummary(o, peers) };
+}
+
+/** Keep the alert and comparisons together. Measure whole prefixes including their omission notices. */
+function compactOverlap(o: OverlapAvailable, budget: number, supplements: readonly OverlapNote[],
+  includesNameEdges: boolean, measure: (text: string) => number, summarized: boolean, driftOnly?: ReadonlyMap<number, readonly string[]>): string {
+  const { text: alert, brief } = overlapCallout(o, 1, driftOnly, false);
+  const paths = new Set(alert ? [] : o.overlapping.flatMap(peer => peer.sharedFiles));
+  const examples = [...paths].slice(0, 2).filter(path => path.length <= 100);
+  const pathSummary = paths.size === 0 ? "" : examples.length === paths.size
+    ? `Shared paths: ${examples.map(codeSpan).join(", ")}.` : `${paths.size} shared path${paths.size === 1 ? "" : "s"}.`;
+  function row(p: SharedWith, spare: number, expandOther = false): string {
+    const comparison = p.merge.result === "conflicted" ? textConflictReason(driftOnly?.get(p.number))
+      : p.merge.result === "clean" ? "Clean text merge." : "Text merge unavailable.";
+    const symbols = p.symbolLevel.level === "symbol-overlapping" ? "Shared symbols."
+      : p.symbolLevel.level === "symbol-disjoint" ? "Disjoint symbols." : "Symbol overlap undetermined.";
+    const title = p.title.length > 100 ? "(title omitted)" : evidenceText(p.title);
+    return noMentions(`- **#${p.number}** ${title}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p, spare, measure, expandOther)} · ${comparison} ${symbols}`);
+  }
+  // Reserve one whole path per comparison before spending spare space on more paths.
+  const rows = o.overlapping.map(p => row(p, 0));
+  const listing = o.truncated ? "Listing truncated." : "";
+  const badges = o.stack ? stackBadges(o.stack) : [];
+  const stackOptions = o.stack?.cycleAt != null ? [`Stack cycle at #${o.stack.cycleAt}.`, `Cycle at #${o.stack.cycleAt}`]
+    : badges.length ? [badges.join(" "), ...badges] : [];
+  const { lines, showsWaves, scope } = stackContext(o, 1, includesNameEdges);
+  const summary = [...lines, scope.summary, listing].filter(Boolean).join("\n\n");
+  const codes = new Set<string>();
+  for (const peer of o.overlapping) {
+    if (peer.merge.result === "unavailable") codes.add(peer.merge.code);
+    for (const file of peer.symbolLevel.files) if (file.code && !(summarized && sharedRefusal(file.code))) codes.add(file.code);
+  }
+  if (o.baseMerge.result === "unavailable") codes.add(o.baseMerge.code);
+  const limitations = codes.size === 0 ? [] : ["Comparison limitations — " + [...codes].map(codeSpan).join(", ")];
+  // Unreadable lists limit the comparison set itself, ahead of any supplement.
+  const missing = o.undetermined.length;
+  const coverage = `${missing} unknown file list${missing === 1 ? "" : "s"}`;
+  const summaries = missing === 0 ? supplements :
+    [{ status: coverage, detail: coverage, brief: coverage, priority: -1 }, ...supplements];
+  const otherWaves = showsWaves && scope.othersOnly
+    ? details(scope.title, "The overlap result lists the proposed groups.") : "";
+  const context = showsWaves && !scope.othersOnly ? [scope.count] : [];
+  const statuses = summaries.map(entry => entry.status);
+  const notes = [...summaries.map(entry => entry.detail), ...context];
+  const extra = [...notes, ...limitations].map(note => note + ". ").join("");
+  const summariesByLength = new Set([extra.trim()]);
+  if (statuses.length) {
+    summariesByLength.add(notes.join(". ") + ".");
+    summariesByLength.add([...statuses, ...context].join(". ") + ".");
+  }
+  const labels = [...summaries, ...context.map(brief => ({ brief, priority: 3 }))];
+  // Prefer unavailable measurements, then partial ones. Within each group,
+  // take the shortest labels first and print them in the usual report order.
+  const ranked = [...labels].sort((a, b) => a.priority - b.priority || a.brief.length - b.brief.length);
+  function shortLine(room: number, limitationsOnly = false): string {
+    const selected = new Set<typeof labels[number]>();
+    for (const label of ranked) {
+      if (limitationsOnly && label.priority > 1) break;
+      const cost = label.brief.length + (selected.size ? 2 : 1);
+      if (cost > room) continue;
+      selected.add(label);
+      room -= cost;
+    }
+    return labels.filter(label => selected.has(label)).map(label => label.brief + ".").join(" ");
+  }
+  const footer = extra + "See the overlap result for full comparisons and measurement details.";
+  const counts = OVERLAP_KINDS.map(() => 0);
+  const sizes = rows.map(text => measure(text));
+  let rowSize = sizes.reduce((total, size) => total + size, 0);
+  for (let count = rows.length; count >= 0; count--) {
+    const dropped = o.overlapping[count];
+    if (dropped) {
+      const rank = overlapPriority(dropped);
+      counts[rank] = (counts[rank] ?? 0) + 1;
+      rowSize -= sizes[count] ?? 0;
+    }
+    if (rowSize > budget) continue;
+    const omitted = rows.length - count;
+    const reasons = OVERLAP_KINDS.map((label, rank) => {
+      const n = counts[rank];
+      return n === 0 ? "" : `${n} with ${label}`;
+    }).filter(Boolean);
+    const notice = omitted === 0 ? "" : `${omitted} more pull request${omitted === 1 ? "" : "s"} omitted (${reasons.join(", ")}).`;
+    const join = (...parts: string[]) => parts.filter(Boolean).join("\n\n");
+    // Reserve the nearest prerequisite or cycle and incomplete measurements
+    // before optional badges. Expand source paths before pricing any wave detail.
+    const peers = o.overlapping.slice(0, count);
+    const minimum = rows.slice(0, count).join("\n");
+    const room = budget - measure(section("Intersecting work", listing, minimum, notice));
+    if (count && room < 0) continue;
+    const primary = o.stack?.cycleAt != null ? stackOptions[1] : badges[0];
+    const reserved = primary && primary.length + 2 <= room ? primary.length + 2 : 0;
+    const required = shortLine(room - reserved - 2, true);
+    const requiredSize = required ? required.length + 2 : 0;
+    let available = room - reserved - requiredSize;
+    const expanded = peers.map((peer, index) => {
+      const text = row(peer, available);
+      available -= measure(text) - (sizes[index] ?? 0);
+      return text;
+    });
+    const visible = expanded.join("\n");
+    const stack = stackOptions.find(text => text.length + 2 <= available + reserved) ?? "";
+    const opening = join(stack, listing);
+    // Unfold the comparisons before dropping a peer. The rows themselves then
+    // carry the visible paths and the merge and symbol qualifications.
+    const layouts = [
+      (body: string) => join(alert, section("Intersecting work", summary, pathSummary,
+        count ? details("See shared paths and the corresponding comparisons", join(body, notice, footer))
+          : join(notice, footer))),
+      (body: string) => join(alert, section("Intersecting work", summary, body, notice, extra.trim())),
+      (body: string) => join(alert, section("Intersecting work", opening, body, notice, extra.trim())),
+    ];
+    for (const line of summariesByLength) {
+      layouts.push(body => section("Intersecting work", opening, body, notice, line));
+    }
+    const bare = (body: string) => section("Intersecting work", opening, body, notice);
+    const line = shortLine(budget - measure(bare(visible)) - 2);
+    if (line && statuses.length) layouts.push(body => join(bare(body), line));
+    // Keep incomplete measurements ahead of a fold about other PRs.
+    const foldLayouts = otherWaves && required ? layouts.slice() : layouts;
+    if (count > 0) {
+      // The short alert can introduce the visible comparisons itself. Keep the
+      // ordinary heading as the minimum layout for every nonempty prefix.
+      if (brief) layouts.push(
+        body => join(brief, bare(body)),
+        body => join(brief, opening, body, notice),
+      );
+      if (line && !statuses.length) layouts.push(body => join(bare(body), line));
+      layouts.push(bare);
+    }
+    const candidates = otherWaves
+      ? [...foldLayouts.map(layout => (body: string) => join(layout(body), otherWaves)), ...layouts] : layouts;
+    for (const layout of candidates) {
+      const report = noMentions(layout(visible));
+      const size = measure(report);
+      if (size > budget) continue;
+      let spare = budget - size;
+      for (const [index, peer] of peers.entries()) {
+        if (spare <= 0) break;
+        if (peer.sharedFiles.length < 2 || !peer.sharedFiles.some(path => classify(path) !== "source")) continue;
+        const used = measure(expanded[index] ?? "");
+        const text = row(peer, spare + used - (sizes[index] ?? 0), true);
+        spare -= measure(text) - used;
+        expanded[index] = text;
+      }
+      const detailed = noMentions(layout(expanded.join("\n")));
+      return measure(detailed) <= budget ? detailed : report;
+    }
+    if (count === 0) {
+      const plain = noMentions(section("Intersecting work", summary, notice, footer));
+      if (measure(plain) <= budget) return plain;
+      if (missing > 0) {
+        const unheaded = join(opening, notice, coverage + ".");
+        if (unheaded.length <= budget) return unheaded;
+        const minimum = join(notice, coverage + ".");
+        if (minimum.length <= budget) return minimum;
+      }
+      const headed = section("Intersecting work", stack, notice);
+      if (headed.length <= budget) return headed;
+      if (notice.length <= budget) return notice;
+      return clamp(plain, budget, "the overlap section", true);
+    }
+  }
+  return "";
+}
+
+function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean, summarized: boolean): Rendered<"pulls"> {
   const out: string[] = [];
   const omitted = (n: number, what: string): string =>
     `<sub>${n} more ${what} omitted to keep the comment under GitHub's ${REPORT_LIMIT}-character limit; the overlap result line carries every one.</sub>`;
@@ -1637,27 +2001,19 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
 
 
 
-  const stack = o.stack;
-  const hasLinks = stack !== null && stack.below.length + stack.above.length > 0;
-  const cyclic = stack?.cycleAt != null;
-  const unconfirmed = o.self !== null && (stack?.base?.match !== "none" || stack.aboveUnconfirmed || stack.truncated);
-  // A wave listing that names only the pull request under review orders nothing against it.
-  const showsWaves = o.waves.some(({ pullRequests }) => pullRequests.some((number) => number !== o.self));
-  const stackNote = cyclic ? "The cycle leaves stack order unresolved."
-    : hasLinks ? (showsWaves ? "Follow the stack prerequisites before applying the file-overlap waves." : "Follow the stack prerequisites.")
-    : unconfirmed ? "Stack order is unconfirmed."
-    : o.self !== null && stack !== null ? "The listing shows no required stack order for this pull request." : "";
+  const { scope, showsWaves, lines } = stackContext(o, limit, includesNameEdges);
   const files = (fs: readonly string[]): string => {
     const shown = fs.slice(0, Math.min(limit, SHARED_FILES_SHOWN));
     const left = fs.length - shown.length;
     const paths = shown.map((f) => codeSpan(f)).join(", ");
     return paths + (left === 0 ? "" : `${paths === "" ? "" : " and "}${left} more file${left === 1 ? "" : "s"}`);
   };
-  for (const p of o.overlapping.slice(0, limit)) {
-    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${files(p.sharedFiles)} · ${mergeText(p.merge, limit)}`);
-    out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  "));
+  // Trim wave, graph and symbol detail independently of the comparison rows.
+  for (const p of o.overlapping) {
+    out.push(`- **#${p.number}** ${evidenceText(p.title)}${p.isDraft ? " _(draft)_" : ""} — ${comparisonPaths(p)} · ${mergeText(p.merge, Math.max(1, limit))}`);
+    out.push(...symbolLines(p.symbolLevel, "this change", `#${p.number}`, limit, "  ", summarized));
   }
-  if (o.overlapping.length > limit) out.push("", omitted(o.overlapping.length - limit, `pull request${o.overlapping.length - limit === 1 ? "" : "s"}`));
+
   if (o.overlapping.length > 0) out.push("");
 
   for (const u of o.undetermined.slice(0, limit)) out.push(`- **#${u.number}** ${evidenceText(u.title)} — files unknown: ${evidenceText(u.reason)}`);
@@ -1672,17 +2028,21 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
       .slice(0, limit)
       .map((w) => `**Wave ${w.wave}** — ${w.pullRequests.map((n) => `#${n}`).join(", ")}${w.wave === 1 ? "" : `, after wave ${w.wave - 1}`}`)
       .join("\n\n");
+    const noEdges = o.undetermined.length || o.truncated
+      ? o.openPullRequests - o.undetermined.length < 2
+        ? "Fewer than two listed pull requests have readable file lists."
+        : "No shared files were found among the listed pull requests with readable file lists."
+      : "No two open pull requests change the same file.";
     const edges = o.conflicts.length === 0
-      ? "No two open pull requests change the same file."
-      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ")].join("\n")).join("\n");
+      ? noEdges
+      : o.conflicts.slice(0, limit).map((c) => [`- ${evidenceText(c.reason)}`, ...(c.merge.result === "unavailable" ? [`  - ${mergeText(c.merge, limit)}`] : []), ...symbolLines(c.symbolLevel, `#${c.a}`, `#${c.b}`, limit, "  ", summarized)].join("\n")).join("\n");
     const notes = [
       ...(o.waves.length > limit ? [omitted(o.waves.length - limit, `wave${o.waves.length - limit === 1 ? "" : "s"}`)] : []),
       ...(o.conflicts.length > limit ? [omitted(o.conflicts.length - limit, `conflict${o.conflicts.length - limit === 1 ? "" : "s"}`)] : []),
     ];
     const disjoint = o.conflicts.filter((c) => c.symbolLevel.level === "symbol-disjoint").length;
     const rule = disjoint === 0 ? "" : `<sub>Symbol analysis found disjoint symbols in ${disjoint} shared-file comparison${disjoint === 1 ? "" : "s"}. Wave placement also considers text merges and added-line matches.</sub>`;
-    const label = includesNameEdges ? "Proposed waves" : o.overlapping.length === 0 && !hasLinks && !unconfirmed ? "Overlap among other PRs" : "File-overlap waves";
-    out.push(details(`See ${label} (${o.waves.length} wave${o.waves.length === 1 ? "" : "s"})`, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
+    out.push(details(scope.title, [waves, edges, includesNameEdges ? "Added-line export name matches also inform these waves." : "", rule, ...notes].filter((x) => x !== "").join("\n\n")), "");
   }
 
   const method = "The first `gh pr list` supplies the file-overlap counts, and the second supplies stack branches. Files come from GitHub’s pull request files API; the symbols of a shared file come from `git diff -U0` against each side's merge base and the top-level symbols of `graft read outline` at both ends" +
@@ -1697,10 +2057,8 @@ function overlapSection(o: Overlap, limit: number, includesNameEdges: boolean): 
     ? `Shared paths: ${inlinePaths}.`
     : `${sharedPaths.length} shared paths. See the folded comparisons for details.`;
   const opening = [
-    ...stackLines(o.stack, limit),
-    o.stack === null && o.self !== null ? "The listing evidence could not identify a unique open pull request for the stack." : "",
-    stackNote,
-    `**${evidenceText(o.summary)}**`,
+    ...lines,
+    `**${scope.summary}**`,
     pathSummary,
     o.truncated ? `The pull-request list reached its limit of ${o.limit}. There may be more open pull requests.` : "",
   ].filter((part) => part !== "").join("\n\n");

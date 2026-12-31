@@ -7,9 +7,21 @@ team wants to preserve an ordering across branches in the same repository, it ca
 stack. Auto-merge for a stacked pull request waits for every pull request below it to meet the
 merge requirements. [GitHub stack auto-merge](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests#auto-merge)
 
-Two open pull requests that change the same file conflict, and nothing says so until the second
-merge fails. The overlap result follows the composition, landing plan, blast radius and any
-applicable additional results. It answers four questions:
+In **Intersecting work**, comparisons appear in this order.
+
+1. Text conflicts recorded by Git.
+2. Changes to the same symbol.
+3. Other changes to the same source file.
+4. Changes that share only other files.
+
+Ties go by ascending pull request number. Each comparison lists source paths first.
+The report uses space left by the other sections. When space runs short, the report
+condenses the issue lists, roles, timeline and graphs before dropping comparisons
+from the end of the list. The omission notice counts missing comparisons by kind.
+The `footprint.overlap` result retains every comparison.
+
+The overlap result follows the composition, landing plan, blast radius and any
+applicable additional results. It answers four questions.
 
 1. **Which open pull requests touch a file this change touches?** Named by number and title.
 2. **In what order could the open pull requests land?** As waves, with a reason for every edge
@@ -182,7 +194,7 @@ symbol. Two pull requests that change different methods of one class are reporte
 | `gh.remote_failed` | a `gh api` call for a commit the clone lacks failed; the reason carries gh's message and the local `git fetch` remedy |
 | `gh.rate_limited` | a `gh api` call hit the rate limit; no further call is made that run |
 | `gh.timeout` | a `gh api` call did not answer within its timeout and was stopped |
-| `gh.budget_spent` | the run's budget of `gh api` calls was used up before this file was reached |
+| `gh.budget_spent` | no read remained for this file after reserving reads for other evidence |
 | `gh.compare_unpinned` | the compare did not state its merge base as a commit id, or was unreadable, so the comparison is not pinned to exact commits |
 | `gh.compare_incomplete` | the compare did not list the shared file (its file list is capped) |
 | `gh.patch_unavailable` | the compare lists the file without a patch (binary, very large) or as renamed |
@@ -476,6 +488,33 @@ per message, one ledger for the messages.
 
 ## Reading it
 
+### Remote reads
+
+A report shares at most 32 evidence requests across GitHub and dependency registries
+(`remoteAllowance` in `src/remote.ts`). This count excludes repository discovery,
+open pull request listings, changed-file listings and Git fetches. Cache hits cost nothing.
+Each reader has a minimum reservation. It can spend extra reads from the unreserved pool.
+When a stage finishes, later stages can use its unused reservation.
+
+| Report label | Evidence | Reserved reads |
+| --- | --- | ---: |
+| tests | Base and head check runs | 2 |
+| symbols | Commit comparisons and file contents | 3 |
+| patches | Added lines on other pull requests | 1 |
+| merged | Pull requests associated with commits on the target | 1 |
+| pulls | Pull request links, dates and reviewers | 4 |
+| issues | Linked issue states and dependencies | 4 |
+| search | Open issue mentions | 4 |
+| registry | Dependency metadata | 2 |
+
+_Table. Minimum reservations within the shared allowance, tested in `test/remote-budget.test.ts`._
+
+If the allowance blocks a read, the human report shows **Remote reads** once with the
+number used by each reader. A reader can run out before the total reaches 32. GitHub
+rate limits still stop GitHub reads even if reservations remain.
+
+### Issue search and linked issues
+
 The open issue search looks for changed paths and changed exported names in GitHub Search.
 Footprint checks each returned candidate's title and body for the literal path or the whole-word
 identifier. Common symbols show GitHub's candidate count. The scan uses at most 12 searches
@@ -483,7 +522,9 @@ and shares the run's remote budget. Search rate limits and incomplete results re
 
 The linked issues fold lists issues mentioned by the evaluated pull request or a pull request
 that shares a changed path. Footprint combines GitHub's closing references and issue links in
-the body HTML rendered by GitHub, then merges references that resolve to the same issue. Each row shows its source pull requests,
+the body HTML rendered by GitHub. It looks up at most 128 distinct references in GraphQL
+batches of up to 32 per repository. An unavailable issue leaves the other answers intact.
+References that resolve to the same issue share one row. Each row shows its source pull requests,
 issue state, and dependencies declared in the issue's `issue-dag/2` frontmatter. GitHub read
 failures and budget limits appear as unavailable evidence.
 

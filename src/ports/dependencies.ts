@@ -39,7 +39,7 @@ export interface DependencyInputPort {
 }
 
 export type RegistryFact = Readonly<Shape_fact>;
-export type RegistryLimitation = Readonly<Shape_limitation>;
+export type RegistryLimitation = Readonly<Shape_limitation & { sharedAllowance?: true }>;
 
 export interface PackageRegistryEvidence {
   readonly facts: readonly RegistryFact[];
