@@ -43,6 +43,16 @@ export function readToml(text: string): unknown {
   try { return Bun.TOML.parse(text); } catch { return null; }
 }
 
+// An empty TOML lock can omit the package array. If records are
+// present they must decode with the same schema used for pin lookup.
+const CargoDiscovery = CargoLock.partial();
+const PyPIDiscovery = PypiLock.partial();
+
+export function readableTomlLock(registry: "crates.io" | "PyPI", text: string): boolean {
+  const schema = registry === "crates.io" ? CargoDiscovery : PyPIDiscovery;
+  return schema.safeParse(readToml(text)).success;
+}
+
 function yaml(text: string): unknown {
   try {
     const doc = parseDocument(text);
@@ -85,9 +95,9 @@ function memberDirectory(dir: string): boolean {
   return dir.split("/").every((part) => part !== "" && part !== "." && part !== ".." && part !== "node_modules");
 }
 
-export function npmPackagePaths(text: string): readonly string[] {
+export function npmPackagePaths(text: string): readonly string[] | null {
   const decoded = NpmLock.safeParse(json(text));
-  return decoded.success ? Object.keys(decoded.data.packages ?? {}).filter(memberDirectory) : [];
+  return decoded.success ? Object.keys(decoded.data.packages ?? {}).filter(memberDirectory) : null;
 }
 
 export function pnpmImporters(text: string): readonly string[] | null {

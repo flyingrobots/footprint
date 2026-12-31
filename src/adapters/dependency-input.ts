@@ -5,7 +5,7 @@ import { cargoPaths, normalizePattern, npmWorkspacePatterns } from "./workspaces
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
-import { cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pypiLock, pythonName, readToml } from "./dependency-locks.ts";
+import { cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pypiLock, pythonName, readableTomlLock, readToml } from "./dependency-locks.ts";
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFESTS = 24;
@@ -421,8 +421,9 @@ export function gitDependencyInputs(
         if (patterns === null) return null;
         const directory = posix.dirname(path);
         const members = new Set(patterns.exact);
+        const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
+        if (packages === null) return null;
         if (patterns.hasGlobs) {
-          const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
           const candidates = packages.length > 0
             ? packages.map((dir) => posix.join(directory, dir, file))
             : await manifestCandidates(commit);
@@ -489,31 +490,26 @@ export function gitDependencyInputs(
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) return;
         const registry = typeOfManifest(root);
         if (registry === null) return;
-        if (registry !== "npm") {
-          const text = await read(commit, path);
-          if (text === null) return;
-          if (typeof text !== "string") {
-            invalidLocks.add(path);
-            unavailableManifests.push(root);
-            return;
-          }
-        }
+        // A sibling shrinkwrap takes precedence even if the changed
+        // package-lock cannot be read. pnpm coverage depends on importers.
+        if (posix.basename(path) === "package-lock.json" &&
+          await read(commit, posix.join(posix.dirname(path), "npm-shrinkwrap.json")) !== null) return;
+        const lock = await read(commit, path);
+        if (lock === null) return;
         const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         let members: readonly string[] | null;
         if (pnpm) {
           // A sibling npm lock may own the root without owning these importers.
           // Read the changed lock directly and check precedence for each member.
-          const text = await read(commit, path);
-          if (text === null) return;
-          const importers = typeof text === "string" ? pnpmImporters(text) : null;
+          const importers = typeof lock === "string" ? pnpmImporters(lock) : null;
           members = importers?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null;
         } else {
-          const lock = await lockAt(commit, root, registry);
-          if (lock?.path !== path) return;
           const text = await read(commit, root);
           const manifest = typeof text === "string" ? readManifest(registry, text) : null;
           if (manifest === null) return;
-          const discovery = await memberPaths(commit, root, manifest, registry === "npm" ? lock.text : undefined);
+          if (!manifest.members?.length && !manifest.exclude?.length && manifest.cargo?.workspace === undefined) return;
+          const discovery = typeof lock !== "string" || (registry !== "npm" && !readableTomlLock(registry, lock))
+            ? null : await memberPaths(commit, root, manifest, registry === "npm" ? lock : undefined);
           members = discovery?.paths ?? null;
         }
         if (members === null) {

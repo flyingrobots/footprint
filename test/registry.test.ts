@@ -1556,9 +1556,10 @@ for (const cargo of [true, false]) {
   const lock = cargo ? "Cargo.lock" : "uv.lock";
   const pin = cargo ? cargoSamplePin : uvSamplePin;
   const member = "apps/lib/" + root;
-  for (const scenario of ["departure", "equal", "deleted", "over limit", "readable"] as const) {
+  for (const scenario of ["departure", "equal", "deleted", "over limit", "malformed", "wrong shape", "readable"] as const) {
     test(lock + " surviving shared lock with " + scenario, async () => {
-      const leaves = scenario !== "over limit" && scenario !== "readable";
+      const unavailable = scenario === "over limit" || scenario === "malformed" || scenario === "wrong shape";
+      const leaves = !unavailable && scenario !== "readable";
       const reader = {
         async targetCandidatePaths() { return [member]; },
         async readFile(commit: string, path: string) {
@@ -1571,6 +1572,8 @@ for (const cargo of [true, false]) {
           if (path === lock) {
             if (commit === "base") return pin("1.0.0");
             if (scenario === "over limit") return { code: "git.hunk_content_too_large", reason: "Read limit exceeded." };
+            if (scenario === "malformed") return "[[package";
+            if (scenario === "wrong shape") return "package = 3";
             return pin("1.1.0");
           }
           if (leaves && path === "apps/lib/" + lock) return pin(scenario === "equal" ? "1.0.0" : "1.2.0");
@@ -1584,7 +1587,7 @@ for (const cargo of [true, false]) {
           lockfile: leaves ? "apps/lib/" + lock : lock, previousVersion: "1.0.0",
           locked: { version: leaves ? "1.2.0" : "1.1.0", ...(cargo ? {} : { artifacts: [] }) },
         }] : [],
-        unavailableManifests: scenario === "over limit" ? [root] : [],
+        unavailableManifests: unavailable ? [root] : [],
       });
     });
   }
@@ -1610,6 +1613,31 @@ for (const inherit of [false, true]) {
         lockfile: "Cargo.lock", previousVersion: "1.0.0", locked: { version: "1.1.0" },
       }] : []);
       expect(result.unavailableManifests).toEqual([]);
+    });
+  }
+}
+
+for (const lock of ["package-lock.json", "npm-shrinkwrap.json"]) {
+  for (const failure of ["both oversized", "malformed head", "wrong shape", "shadowed", "unrelated"] as const) {
+    if (lock === "npm-shrinkwrap.json" && failure === "shadowed") continue;
+    test("changed shared npm lock disclosure for " + lock + " " + failure, async () => {
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === "package.json") return failure === "unrelated" ? "{}" : '{"workspaces":["apps/demo"]}';
+          if (path === "apps/demo/package.json") return '{"dependencies":{"sample":"^1"}}';
+          if (failure === "shadowed" && path === "npm-shrinkwrap.json") return "{}";
+          if (path !== lock) return null;
+          if (failure === "both oversized" || failure === "shadowed") {
+            return { code: "git.hunk_content_too_large", reason: "File exceeds 2097152 bytes." };
+          }
+          if (commit === "base") return '{"packages":{"node_modules/sample":{"version":"1.0.0"}}}';
+          return failure === "wrong shape" ? '{"packages":[]}' : "{";
+        },
+      };
+      const changes = [{ path: lock, added: 1, removed: 1, binary: false }];
+      expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+        dependencies: [], unavailableManifests: failure === "shadowed" || failure === "unrelated" ? [] : ["package.json"],
+      });
     });
   }
 }
