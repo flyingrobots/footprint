@@ -1889,3 +1889,55 @@ for (const cargo of [true, false]) {
     });
   }
 }
+
+for (const scenario of ["alias only", "bump", "second alias", "direct switch", "new consumer"] as const) {
+  test("verified Cargo workspace alias rename with " + scenario, async () => {
+    const directory = scenario === "second alias" ? "A-demo" : "demo";
+    const member = directory + "/Cargo.toml";
+    const bump = scenario === "bump" || scenario === "second alias" || scenario === "direct switch";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        const head = commit === "head";
+        const alias = head || scenario === "direct switch" ? "newAlias" : "oldAlias";
+        if (path === "Cargo.toml") return [
+          '[workspace]', 'members = ["' + directory + '", "sibling"]', '[workspace.dependencies]',
+          alias + ' = { package = "sample", version = "1" }',
+          ...(scenario === "second alias" ? ['stable = { package = "sample", version = "1" }'] : []),
+        ].join("\n");
+        if (path === member) return [
+          '[package]', 'name = "demo"', '[dependencies]',
+          scenario === "direct switch" && !head ? 'sample = "1"' : alias + '.workspace = true',
+        ].join("\n");
+        if (path === "sibling/Cargo.toml") return '[package]\nname = "sibling"\n[dependencies]\n' +
+          (scenario === "second alias" ? 'stable.workspace = true' : scenario === "new consumer"
+            ? head ? alias + '.workspace = true' : 'sample = "1"' : "");
+        if (path !== "Cargo.lock") return null;
+        const version = head && bump ? "1.1.0" : "1.0.0";
+        return [
+          '[[package]]', 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["sample ' + version + '"]',
+          '[[package]]', 'name = "sibling"', 'version = "0.1.0"',
+          ...(scenario === "second alias" ? ['dependencies = ["sample 1.2.0"]'] : []),
+          ...(scenario === "new consumer" ? ['dependencies = ["sample 1.0.0"]'] : []),
+          ...(scenario === "second alias" ? [version, "1.2.0"] : [version]).flatMap((pin) => [
+            '[[package]]', 'name = "sample"', 'version = "' + pin + '"',
+            'source = "registry+https://github.com/rust-lang/crates.io-index"',
+          ]),
+        ].join("\n");
+      },
+    };
+    const files = [member, ...(scenario === "direct switch" ? [] : ["Cargo.toml"]),
+      ...(bump ? ["Cargo.lock"] : []), ...(scenario === "new consumer" ? ["sibling/Cargo.toml"] : [])];
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: scenario === "alias only" ? [] : [{
+        name: "sample", registry: "crates.io", lockfile: "Cargo.lock",
+        manifest: scenario === "direct switch" ? member : "Cargo.toml",
+        requested: scenario === "direct switch" ? "workspace" : "1",
+        ...(bump ? { previousVersion: "1.0.0" } : {}),
+        locked: { version: bump ? "1.1.0" : "1.0.0" },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}

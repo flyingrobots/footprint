@@ -423,6 +423,7 @@ export function gitDependencyInputs(
         return candidates;
       }
 
+      const cargoOwners = new Map<string, Manifest>();
       // Discovery selects manifests to inspect. Ownership always starts at
       // the nearest ancestor, independently on each pinned tree.
       async function workspaceOwner(
@@ -448,7 +449,10 @@ export function gitDependencyInputs(
             if (owner.cargo?.workspace === undefined) continue;
             const members = await memberPaths(commit, rootPath, owner);
             if (members === null) return null;
-            if (members.paths.includes(path)) return root;
+            if (members.paths.includes(path)) {
+              cargoOwners.set(commit + "\0" + root, owner);
+              return root;
+            }
             // Missing a path in an incomplete traversal cannot prove independence.
             if (!members.complete) return null;
             continue;
@@ -548,6 +552,33 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
+      function resolveInheritance(commit: CommitId, manifest: Manifest, root: string | undefined) {
+        if (!manifest.declarations.some((entry) => entry.inheritedKey !== undefined)) return manifest.declarations;
+        const owner = root === undefined ? manifest : cargoOwners.get(commit + "\0" + root);
+        if (owner === undefined) return manifest.declarations;
+        const aliases = new Map(owner.declarations.flatMap((entry) =>
+          entry.workspaceKey === undefined ? [] : [[entry.workspaceKey, entry] as const]));
+        return manifest.declarations.map((entry) => {
+          const source = entry.inheritedKey === undefined ? undefined : aliases.get(entry.inheritedKey);
+          return source === undefined ? entry : { ...entry, name: source.name, external: source.external };
+        });
+      }
+
+      function unmatchedAliases(members: readonly Manifest[], other: Manifest) {
+        const aliases = new Map<string, Declaration | null>();
+        const root = members[0];
+        if (root === undefined) return aliases;
+        const retained = new Set(other.declarations.map((entry) => entry.workspaceKey));
+        for (const entry of root.declarations) {
+          if (entry.workspaceKey === undefined || retained.has(entry.workspaceKey) || entry.external) continue;
+          const consumers = [...owners(root, entry, members)].sort();
+          if (consumers.length === 0) continue;
+          const signature = [entry.name, entry.requested, ...consumers].join("\0");
+          aliases.set(signature, aliases.has(signature) ? null : entry);
+        }
+        return aliases;
+      }
+
       const invalidLocks = new Set<string>();
       const priorCandidates = new Set<string>();
       const renamed = new Set(changes.flatMap(({ previousPath }) => previousPath ?? []));
@@ -629,6 +660,8 @@ export function gitDependencyInputs(
         if (!invalidLocks.has(prior)) await discoverLock(base, prior);
       }
       const dependencies: ChangedDependency[] = [];
+      const workspacePins = new Set<string>();
+      const inheritedPins = new Map<ChangedDependency, string>();
       for (const manifest of paths) {
         const registry = typeOfManifest(manifest);
         if (registry === null) continue;
@@ -671,14 +704,23 @@ export function gitDependencyInputs(
         // Cargo aliases and Python markers can request several releases of
         // one package. Only infer a switch when the prior request is unique.
         const old = new Map<string, Map<string, Declaration>>();
-        for (const declaration of previous.declarations) {
+        for (const declaration of resolveInheritance(base, previous, prevRoot)) {
           const id = declarationId(declaration);
           const requests = old.get(id) ?? new Map<string, Declaration>();
           requests.set(declaration.requested, declaration);
           old.set(id, requests);
         }
+        // Pair only one-to-one workspace key renames with the same resolved
+        // crate, requirement and consumers on two complete traversals.
+        if (prevMembers.length && nextMembers.length) {
+          const removed = unmatchedAliases(prevMembers, next);
+          for (const [signature, added] of unmatchedAliases(nextMembers, previous)) {
+            const prior = removed.get(signature);
+            if (added && prior) old.set(declarationId(added), new Map([[prior.requested, prior]]));
+          }
+        }
         const seen = new Set<string>();
-        for (const declaration of next.declarations) {
+        for (const declaration of resolveInheritance(head, next, nextRoot)) {
           // Inherited Cargo pins are already attributed to the workspace declaration.
           if (declaration.inheritedKey !== undefined && !direct.includes(manifest)) continue;
           const { name, requested } = declaration;
@@ -720,15 +762,30 @@ export function gitDependencyInputs(
             if (seen.has(edge)) continue;
             seen.add(edge);
           }
-          dependencies.push({
+          const dependency: ChangedDependency = {
             name, requested, manifest, registry,
             ...(nextLock === null ? {} : { lockfile: nextLock.path }),
             ...(locked === null ? { reason: external ? "non_registry_source" : "exact_version_unavailable" } : { locked }),
             ...(prior === null ? {} : { previousVersion: prior.version }),
-          });
+          };
+          if (locked !== null && prior !== null && nextLock !== null && prevLock !== null) {
+            const key = declaration.workspaceKey ?? declaration.inheritedKey;
+            const priorKey = before?.workspaceKey ?? before?.inheritedKey;
+            if (key !== undefined && priorKey !== undefined) {
+              const pin = [prevLock.path, nextLock.path, priorKey, key, name, prior.version, locked.version].join("\0");
+              if (declaration.workspaceKey !== undefined) workspacePins.add(pin);
+              else if (before?.inheritedKey !== undefined) inheritedPins.set(dependency, pin);
+            }
+          }
+          dependencies.push(dependency);
         }
       }
-      return { dependencies, unavailableManifests: [...new Set(unavailableManifests)].sort() };
+      // The workspace row covers the same measured inherited transition
+      // even if the member sorted before its workspace root.
+      return {
+        dependencies: dependencies.filter((entry) => !workspacePins.has(inheritedPins.get(entry) ?? "")),
+        unavailableManifests: [...new Set(unavailableManifests)].sort(),
+      };
     },
   };
 }
