@@ -535,6 +535,37 @@ test.each(["[\n]: /two", "[ \t ]: /two"])("a whitespace-only label in %j remains
   ]);
 });
 
+test.each(["    Independent", "2. Item", "<span>"])("after a definition %j still belongs to the paragraph", async (first) => {
+  const lines = ['[ref]: /url "first', 'second"', first, "prose", "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [first.trim() + " prose"], line: 3, newHeading: false },
+  ]);
+});
+
+test("a blank after a definition lets indentation start code", async () => {
+  const text = '[ref]: /url "first\nsecond"\n\n    Independent\nprose\n===\nBody';
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["prose"], line: 5, newHeading: false },
+  ]);
+});
+
+test("label content and length follow CommonMark characters", async () => {
+  for (const label of ["\u00a0", "🦶".repeat(999)]) {
+    const result = await places(`[${label}]: /url\n===\nBody`, [insertion(3)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  }
+});
+
+test("a thousand characters across two lines cannot form a label", async () => {
+  const first = "[" + "x".repeat(998);
+  const result = await places(first + "\ny]: /url\n===\nBody", [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [first + " y]: /url"], line: 1, newHeading: false },
+  ]);
+});
+
 test("indented definitions after the first leave the document heading intact", async () => {
   const wrapped = ["[first]: /one", "    [next]: /two", "\t[last]:", "/three", "Section", "===", "Body"].join("\n");
   const wrappedResult = await places(wrapped, [insertion(7)]);
