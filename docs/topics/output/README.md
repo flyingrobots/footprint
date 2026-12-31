@@ -111,7 +111,9 @@ heading declaration. Nested paths omit the document title when its first heading
 The `new` field is true when the hunk includes added lines from the heading declaration,
 including a Setext underline. A deletion with no head lines uses Git's head anchor.
 
-The scanner recognizes document-level ATX and Setext headings. It skips fenced code, HTML
+The scanner recognizes document-level ATX and Setext headings. An unindented line of prose
+can continue a list item. Headings inside that item stay out of the document outline.
+The scanner skips fenced code, HTML
 blocks and leading YAML or TOML front matter with a recognizable field and closing delimiter.
 It retains the heading text as written in Markdown. A hunk can reach multiple heading paths.
 The part before any heading is `outside`. Unavailable head text leaves the Git ranges and an
@@ -261,7 +263,7 @@ URL and response field. The digest covers the range, package records and unavail
 The supported lockfiles are `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`,
 `Cargo.lock`, and `uv.lock`. The report follows a dependency to the public registry only when the
 lock identifies an exact release. Pinned private npm routing prevents a public lookup.
-An npm shrinkwrap takes precedence over a package lock in the same directory. The registry and GitHub reads share a 32-request budget.
+An npm shrinkwrap takes precedence over a package lock in the same directory. Registry requests share the [32-read allowance for remote evidence](../overlap/README.md#remote-reads).
 `--no-registry` preserves the pinned dependency comparison and skips public registry requests.
 
 ### `footprint.configuration_names` 1.0.0

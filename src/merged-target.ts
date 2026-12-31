@@ -19,6 +19,8 @@ export interface MergedTarget {
   readonly repository: string | null;
   readonly pullRequests: readonly MergedPull[];
   readonly reason?: Failure;
+  /** Independent limits retained when a shared read refusal is the primary reason. */
+  readonly otherLimitations?: readonly Failure[];
 }
 
 /** Join the paths changed on the target with their verified GitHub pull requests. */
@@ -103,5 +105,6 @@ export async function mergedTarget(
   }));
   const reason = coverageReason(stopped ?? limitations.values().next().value);
   return { ...scoped, targetBranch: branch, pullRequests, status: reason === undefined ? "complete" : "partial",
+    ...(stopped?.code === "gh.budget_spent" && limitations.size ? { otherLimitations: [...limitations.values()] } : {}),
     ...(reason === undefined ? {} : { reason }) };
 }

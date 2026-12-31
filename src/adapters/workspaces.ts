@@ -31,7 +31,16 @@ const cargo = cargoDependencies.extend({
 });
 type CargoManifest = z.infer<typeof cargo>;
 
-function normalizePattern(value: string): string {
+export function npmWorkspacePatterns(patterns: readonly string[]) {
+  // A leading !(...) is an extglob within an include pattern.
+  const negative = (value: string): boolean => value.startsWith("!") && !value.startsWith("!(");
+  return {
+    members: patterns.filter((value) => !negative(value)),
+    exclude: patterns.filter(negative).map((value) => value.slice(1)),
+  };
+}
+
+export function normalizePattern(value: string): string {
   return posix.normalize(value).replace(/\/$/, "");
 }
 
@@ -51,7 +60,7 @@ function insideRepo(parent: string, path: string): string | undefined {
   return resolved === "." ? "" : resolved;
 }
 
-function cargoPaths(manifest: CargoManifest, inherited: CargoManifest["workspace"]): readonly { path: string; inherited: boolean }[] {
+export function cargoPaths(manifest: CargoManifest, inherited: CargoManifest["workspace"]): readonly { path: string; inherited: boolean }[] {
   const groups = [manifest, ...Object.values(manifest.target ?? {})];
   const found: { path: string; inherited: boolean }[] = [];
   for (const group of groups) {
@@ -136,9 +145,9 @@ export async function readWorkspaces(
     javascript = pnpmManifest === undefined ? undefined : pnpmManifest.packages ?? [];
   }
   if (javascript !== undefined) {
-    const negative = (value: string): boolean => value.startsWith("!") && !value.startsWith("!(");
-    const include = picomatch(javascript.filter((value) => !negative(value)).map(normalizePattern), { dot: false });
-    const exclude = picomatch(javascript.filter(negative).map((value) => normalizePattern(value.slice(1))), { dot: false });
+    const patterns = npmWorkspacePatterns(javascript);
+    const include = picomatch(patterns.members.map(normalizePattern), { dot: false });
+    const exclude = picomatch(patterns.exclude.map(normalizePattern), { dot: false });
     if (npmRoot?.name !== undefined && !packages.has("")) packages.set("", { directory: "", name: npmRoot.name });
     for (const path of tracked) {
       if (!path.endsWith("/package.json")) continue;

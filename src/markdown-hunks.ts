@@ -38,13 +38,12 @@ const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/;
 const LIST_MARKER = /^ {0,3}([-+*]|[0-9]{1,9}[.)])(?=[ \t]|$)/;
 const ATX = /^ {0,3}(#{1,6})(?:[ \t]+([^\r\n]*)|$)/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
-const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
+const QUOTE_MARKER = /^ {0,3}>/;
 const BLANK = /^[ \t]*$/;
 const YAML_FIELD = /^[\w"'-][^:]*:(?:[ \t]|$)/;
 const TOML_KEY_SEGMENT = /(?:[A-Za-z0-9_-]+|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*')/;
 const TOML_KEY = String.raw`${TOML_KEY_SEGMENT.source}(?:[ \t]*\.[ \t]*${TOML_KEY_SEGMENT.source})*`;
 const TOML_FIELD = new RegExp(String.raw`^(?:${TOML_KEY}[ \t]*=[ \t]*[^# \t]|\[[ \t]*${TOML_KEY}[ \t]*\][ \t]*(?:#.*)?$|\[\[[ \t]*${TOML_KEY}[ \t]*\]\][ \t]*(?:#.*)?$)`);
-const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r\n])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
@@ -81,6 +80,24 @@ function advanceColumn(column: number, character: string): number {
   return character === "\t" ? column + 4 - (column % 4) : column + 1;
 }
 
+/** Only leading whitespace uses tab stops. Preserve the rest of the line. */
+function expandIndent(body: string, column: number): string {
+  const whitespace = /^[ \t]+/.exec(body)?.[0];
+  if (!whitespace?.includes("\t")) return body;
+  let end = column;
+  for (const character of whitespace) end = advanceColumn(end, character);
+  return " ".repeat(end - column) + body.slice(whitespace.length);
+}
+
+function quotePrefix(line: string, column: number) {
+  const marker = QUOTE_MARKER.exec(line)?.[0];
+  if (marker === undefined) return null;
+  const indent = column + marker.length;
+  // The optional space after > consumes just one column, even inside a tab.
+  const body = expandIndent(line.slice(marker.length), indent);
+  return body.startsWith(" ") ? { body: body.slice(1), indent: indent + 1 } : { body, indent };
+}
+
 function listItem(line: string, inParagraph: boolean, parentIndent = 0): { readonly indent: number; readonly body: string } | null {
   const match = LIST_MARKER.exec(line);
   const marker = match?.[1];
@@ -102,9 +119,13 @@ function listItem(line: string, inParagraph: boolean, parentIndent = 0): { reado
   return { indent: column, body: line.slice(index) };
 }
 
+function emptyListMarker(line: string): boolean {
+  const marker = LIST_MARKER.exec(line);
+  return marker !== null && BLANK.test(line.slice(marker[0].length));
+}
+
 /** Remove indentation by columns, using Markdown's four-column tab stops. */
-function withoutIndent(line: string, indent: number): string | null {
-  let column = 0;
+function withoutIndent(line: string, indent: number, column = 0): string | null {
   let index = 0;
   while (column < indent) {
     const character = line[index];
@@ -115,10 +136,7 @@ function withoutIndent(line: string, indent: number): string | null {
   return " ".repeat(column - indent) + line.slice(index);
 }
 
-function linkReference(text: string): boolean {
-  const match = LINK_REFERENCE.exec(text);
-  const destination = match?.[1];
-  if (destination === undefined || match?.[0].length !== text.length) return false;
+function validDestination(destination: string): boolean {
   if (destination.startsWith("<")) return true;
 
   let depth = 0;
@@ -136,19 +154,33 @@ function linkReference(text: string): boolean {
   return depth === 0;
 }
 
-/** The destination and title may each start on the next physical line. */
+/** Match consecutive definitions only at the current line. Labels and titles can span lines. */
+function referencePrefix(text: string): number {
+  // Callers check the initial indentation. Later definitions continue the
+  // paragraph even when indented by four or more columns.
+  const definition = /[ \t]*\[((?:\\[^\r\n]|[^\[\]\\\r])+)\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
+  let count = 0;
+  while (definition.lastIndex < text.length) {
+    const match = definition.exec(text);
+    if (!match || match[1] === undefined || match[2] === undefined) break;
+    const label = match[1];
+    if (!/[^ \t\n]/.test(label) || Array.from(label).length > 999 || !validDestination(match[2])) break;
+    count += match[0].split("\n").length;
+    definition.lastIndex += 1; // Step over the line ending after the definition.
+  }
+  return count;
+}
+
+/** Collect the candidate paragraph once, even for a long run of definitions. */
 function referenceLines(lines: readonly string[], index: number, line: string): number {
   if (!/^ {0,3}\[/.test(line)) return 0;
   let count = 1;
-  while (count < 3) {
+  while (index + count < lines.length) {
     const next = lines[index + count];
     if (next === undefined || SETEXT.test(next) || QUOTE_MARKER.test(next) || interruptsParagraph(next)) break;
     count += 1;
   }
-  for (; count > 0; count -= 1) {
-    if (linkReference(lines.slice(index, index + count).join("\n"))) return count;
-  }
-  return 0;
+  return referencePrefix(lines.slice(index, index + count).join("\n"));
 }
 
 function openingFence(line: string): string | null {
@@ -168,41 +200,114 @@ function closesHtml(line: string, end: HtmlEnd): boolean {
   return end === "blank" ? BLANK.test(line) : end.test(line);
 }
 
-type QuoteLeaf =
-  | { readonly kind: "paragraph" }
-  | { readonly kind: "fence"; readonly marker: string }
-  | { readonly kind: "html"; readonly end: HtmlEnd };
+// References can accept lazy prose but supply no Setext title themselves.
+interface ContainerParagraph {
+  readonly inList: boolean;
+  readonly referenceOnly: boolean;
+}
 
-function quoteLine(line: string): { readonly depth: number; readonly body: string } {
+/** Called after excluding fences and HTML blocks in the container. */
+function paragraphBody(body: string, continues: boolean, inList: boolean, afterReference: boolean): ContainerParagraph | null {
+  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return null;
+  if (continues && SETEXT.test(body)) return null;
+  // A reference has no Setext title, but indentation alone cannot break its paragraph.
+  if (!continues && !afterReference && withoutIndent(body, 4) !== null) return null;
+  return { inList, referenceOnly: false };
+}
+
+// Each list item contributes its width in columns. Nested quotes contribute
+// an explicit marker that can appear between any two list levels.
+type BlockPrefix = "quote" | number;
+
+// A blank line can stay in a list without repeating its indentation, except
+// immediately after an empty marker. Quote markers are always explicit here.
+function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem: boolean) {
+  let body = expandIndent(line, 0);
+  let indent = 0;
   let depth = 0;
-  let body = line;
-  for (let match = QUOTE_MARKER.exec(body); match !== null; match = QUOTE_MARKER.exec(body)) {
+  for (const prefix of prefixes) {
+    if (prefix === "quote") {
+      const quote = quotePrefix(body, indent);
+      if (quote === null) break;
+      ({ body, indent } = quote);
+    } else {
+      if (emptyItem && depth === prefixes.length - 1 && BLANK.test(body)) break;
+      const remainder = withoutIndent(body, indent + prefix, indent);
+      if (remainder === null && !BLANK.test(body)) break;
+      body = remainder ?? "";
+      indent += prefix;
+    }
     depth += 1;
-    body = body.slice(match[0].length);
   }
-  return { depth, body };
+  return { body, indent, depth };
 }
 
-function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
-  if (previous?.kind === "fence") return closesFence(line, previous.marker) ? null : previous;
-  if (previous?.kind === "html") return closesHtml(line, previous.end) ? null : previous;
-
-  const inParagraph = previous?.kind === "paragraph";
-  const item = listItem(line, inParagraph);
-  const body = item?.body ?? line;
-  const continues = inParagraph && item === null;
-  const fence = openingFence(body);
-  if (fence !== null) return { kind: "fence", marker: fence };
-  const html = htmlEnd(body, continues);
-  if (html !== null) return closesHtml(body, html) ? null : { kind: "html", end: html };
-  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body) ||
-      (continues ? SETEXT.test(body) : linkReference(body))) return null;
-  return continues || withoutIndent(body, 4) === null ? { kind: "paragraph" } : null;
+/**
+ * Strip container markers once for the candidate paragraph. Consume the
+ * entire run of definitions so adjacent prose remains available to Setext.
+ */
+function containerReferenceLines(
+  lines: readonly string[], index: number, body: string, prefixes: readonly BlockPrefix[],
+): number {
+  if (!/^ {0,3}\[/.test(body)) return 0;
+  const bodies = [body];
+  while (index + bodies.length < lines.length) {
+    const next = lines[index + bodies.length];
+    if (next === undefined) break;
+    const match = matchPrefixes(next, prefixes, false);
+    // An underline needs matching containers. On a lazy line, === can be a URL.
+    const lazy = match.depth < prefixes.length;
+    if ((!lazy && SETEXT.test(match.body)) || QUOTE_MARKER.test(match.body) ||
+        interruptsParagraph(match.body, lazy)) break;
+    bodies.push(match.body);
+  }
+  return referencePrefix(bodies.join("\n"));
 }
 
-function interruptsParagraph(line: string): boolean {
+// A break can only occupy a suffix made of one marker and whitespace.
+// Bound it once so "- - ... - Item" never rescans every remaining marker.
+function possibleBreakLength(line: string): number {
+  let marker: string | undefined;
+  let end = line.length;
+  while (end > 0) {
+    const char = line[end - 1];
+    if (char !== " " && char !== "\t") {
+      if (char !== "-" && char !== "*" && char !== "_") break;
+      marker ??= char;
+      if (char !== marker) break;
+    }
+    end -= 1;
+  }
+  // Expanding a tab after a container may leave up to three leading spaces.
+  return line.length - end + 3;
+}
+
+/** Open children at the column reached by the surviving parent containers. */
+function openContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
+  const start = prefixes.length;
+  const breakLength = possibleBreakLength(body);
+  while (body.length > breakLength || !THEMATIC_BREAK.test(body)) {
+    const quote = quotePrefix(body, indent);
+    if (quote !== null) {
+      prefixes.push("quote");
+      ({ body, indent } = quote);
+    } else {
+      const item = listItem(body, continues, indent);
+      if (item === null) break;
+      prefixes.push(item.indent - indent);
+      body = item.body;
+      indent = item.indent;
+    }
+    continues = false;
+  }
+  const emptyItem = prefixes.length > start && typeof prefixes.at(-1) === "number" && BLANK.test(body);
+  return { body, continues, emptyItem };
+}
+
+function interruptsParagraph(line: string, atListBoundary = false): boolean {
+  // Leaving a container allows a new list, including an ordered item after 1.
   return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
-    openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, true) !== null;
+    openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, !atListBoundary) !== null;
 }
 
 /** Skip a closed leading YAML or TOML metadata block when its first field identifies the format. */
@@ -225,11 +330,12 @@ function frontMatterEnd(lines: readonly string[]): number {
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
   const stack: Heading[] = [];
-  let fence: { readonly marker: string; readonly indent: number } | null = null;
-  const listIndents: number[] = [];
-  let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
-  let quoted: QuoteLeaf | null = null;
-  let quoteDepth = 0;
+  const prefixes: BlockPrefix[] = [];
+  let emptyItem = false;
+  let containerParagraph: ContainerParagraph | null = null;
+  let afterDefinition = -1;
+  let fence: string | null = null;
+  let html: HtmlEnd | null = null;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -246,71 +352,76 @@ function headingsOf(text: string): readonly Heading[] {
     const line = lines[index] ?? "";
     const lineNo = index + 1;
     const blank = BLANK.test(line);
-    if (fence !== null) {
-      if (blank) continue;
-      const body = withoutIndent(line, fence.indent);
-      if (body !== null) {
-        if (closesFence(body, fence.marker)) fence = null;
+    // A list can stay open after its paragraph ends or a contained block closes.
+    // Only discard unmatched containers after checking for lazy prose.
+    const match = matchPrefixes(line, prefixes, emptyItem);
+    const leftContainer = match.depth < prefixes.length;
+    if (leftContainer) {
+      // Inside a surviving parent a new item can start at any number.
+      // An empty item can also leave a quote, even after prose. Keep nonempty
+      // ordered items after 1 eligible for lazy continuation of quoted prose.
+      const listBoundary = match.depth > 0 || containerParagraph?.inList === true ||
+        containerParagraph?.referenceOnly === true || emptyListMarker(match.body);
+      if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
+          !interruptsParagraph(match.body, listBoundary)) {
+        if (containerParagraph.referenceOnly) {
+          // Consecutive definitions were already consumed together.
+          containerParagraph = { inList: containerParagraph.inList, referenceOnly: false };
+        }
         continue;
       }
-      // A fenced block in a list ends when the list item's indentation ends.
+      prefixes.length = match.depth;
+      containerParagraph = null;
       fence = null;
-    }
-    if (html !== null) {
-      const body = withoutIndent(line, html.indent);
-      if (blank || body !== null) {
-        if (closesHtml(body ?? "", html.end)) html = null;
-        continue;
-      }
       html = null;
     }
-
-    let listIndent = listIndents.at(-1) ?? 0;
-    let listBody = withoutIndent(line, listIndent);
-    while (!blank && listBody === null) {
-      listIndents.pop();
-      listIndent = listIndents.at(-1) ?? 0;
-      listBody = withoutIndent(line, listIndent);
-    }
-    const quote = quoteLine(line);
-    if (quote.depth > 0) {
-      quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
-      quoteDepth = quote.depth;
-      paragraph = null;
+    emptyItem = false;
+    if (fence !== null) {
+      if (closesFence(match.body, fence)) fence = null;
       continue;
     }
-    if (quoted?.kind === "paragraph" && !interruptsParagraph(line)) continue;
-    quoted = null;
-    quoteDepth = 0;
+    if (html !== null) {
+      if (closesHtml(match.body, html)) html = null;
+      continue;
+    }
 
     const underline = SETEXT.exec(line)?.[1];
-    if (listIndent === 0 && underline !== undefined && paragraph !== null) {
+    if (prefixes.length === 0 && underline !== undefined && paragraph !== null) {
       add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
       paragraph = null;
       continue;
     }
 
-    const thematicBreak = THEMATIC_BREAK.test(listBody ?? "");
-    const item = thematicBreak ? null : listItem(listBody ?? "", paragraph !== null, listIndent);
-    if (item !== null) {
-      listIndent = item.indent;
-      listIndents.push(listIndent);
-      paragraph = null;
-    }
-    const body = item?.body ?? listBody ?? "";
+    // A reference paragraph restricts list and HTML interruptions, but
+    // supplies no Setext text and can still accept another definition.
+    const inParagraph = paragraph !== null || containerParagraph !== null || index === afterDefinition;
+    const content = openContainers(match.body, match.indent, prefixes, inParagraph);
+    const { body, continues } = content;
+    const continuedReference = continues && containerParagraph?.referenceOnly === true;
+    emptyItem = content.emptyItem;
+    containerParagraph = null;
     const marker = openingFence(body);
     if (marker !== null) {
-      fence = { marker, indent: listIndent };
+      fence = marker;
       paragraph = null;
       continue;
     }
-    const closingHtml = htmlEnd(body, paragraph !== null);
+    const closingHtml = htmlEnd(body, continues);
     if (closingHtml !== null) {
-      if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent };
+      if (!closesHtml(body, closingHtml)) html = closingHtml;
       paragraph = null;
       continue;
     }
-    if (listIndent > 0) {
+    if (prefixes.length > 0) {
+      const inList = prefixes.some((prefix) => typeof prefix === "number");
+      const continuesProse = continues && !continuedReference;
+      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes);
+      if (reference > 0) {
+        index += reference - 1;
+        containerParagraph = { inList, referenceOnly: true };
+      } else {
+        containerParagraph = paragraphBody(body, continuesProse, inList, continuedReference);
+      }
       paragraph = null;
       continue;
     }
@@ -325,11 +436,14 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const reference = paragraph === null ? referenceLines(lines, index, line) : 0;
-    if (reference > 0) index += reference - 1;
-    if (blank || underline !== undefined || thematicBreak || reference > 0) {
+    const reference = !inParagraph ? referenceLines(lines, index, line) : 0;
+    if (reference > 0) {
+      index += reference - 1;
+      afterDefinition = index + 1;
+    }
+    if (blank || underline !== undefined || THEMATIC_BREAK.test(line) || reference > 0) {
       paragraph = null;
-    } else if (paragraph !== null || withoutIndent(line, 4) === null) {
+    } else if (inParagraph || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };
       paragraph.lines.push(line.trim());
     }
