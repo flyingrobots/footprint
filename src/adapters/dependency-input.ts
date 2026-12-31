@@ -580,7 +580,6 @@ export function gitDependencyInputs(
           continue;
         }
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
-        if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const nextRoot = await workspaceOwner(head, manifest, registry);
         const hasPriorDeclarations = previous.declarations.length > 0;
         const prevRoot = hasPriorDeclarations ? await workspaceOwner(base, previousPath, registry) : undefined;
@@ -634,6 +633,9 @@ export function gitDependencyInputs(
           const prior = prevLock === null || before === undefined || before.external ? null :
             locate(prevLock.text, prevLock.path, previousPath, before, priorOwners);
           if (before?.requested === requested) {
+            // An unchanged request yields no dependency row when the registry
+            // route is unknown, regardless of which lock selected the manifest.
+            if (routingUnknown && !external) unavailableManifests.push(manifest);
             // A complete traversal includes the root. With no prior consumers
             // there was no inherited pin to measure before the package switch.
             const unused = before.workspaceKey !== undefined && prevMembers.length > 0 && priorOwners.length === 0;

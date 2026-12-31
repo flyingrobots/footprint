@@ -493,6 +493,39 @@ test("a workspace member discloses unavailable registry settings at the lock roo
   expect(result).toEqual({ dependencies: [], unavailableManifests: ["a/b/c/d/e/f/g/h/package.json"] });
 });
 
+for (const edit of ["root only", "stale lock", "description", "standalone", "public", "equal"] as const) {
+  test("registry disclosure for unchanged npm requirements with " + edit, async () => {
+    const dir = "a/b/c/d/e/f/g/h";
+    const manifest = edit === "standalone" ? "package.json" : dir + "/package.json";
+    const local = dir + "/package-lock.json";
+    const pin = (version: string) => JSON.stringify({ packages: { "node_modules/sample": { version } } });
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === ".npmrc") return edit === "public" || edit === "equal" ? "registry=https://registry.npmjs.org/" : "registry=";
+        if (path === manifest) return JSON.stringify({
+          dependencies: { sample: "^1" }, ...(edit === "description" ? { description: commit } : {}),
+        });
+        if (path === "package.json") return JSON.stringify({ workspaces: [dir] });
+        if (path === "package-lock.json") return pin(commit === "head" && edit !== "equal" ? "1.1.0" : "1.0.0");
+        if (path === local) return pin(commit === "head" && edit === "stale lock" ? "0.9.0" : "0.8.0");
+        return null;
+      },
+    };
+    const paths = ["package-lock.json"];
+    if (edit === "stale lock") paths.push(local);
+    if (edit === "description") paths.push(manifest);
+    const changes = paths.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: edit === "public" ? [{
+        name: "sample", registry: "npm", requested: "^1", manifest, lockfile: "package-lock.json",
+        previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }] : [],
+      unavailableManifests: edit === "public" || edit === "equal" ? [] : [manifest],
+    });
+  });
+}
+
 test("npm workspace pins use the root lock at both commits despite stale member locks", async () => {
   const member = "apps/demo";
   const stale = JSON.stringify({ packages: { "node_modules/sample": { version: "0.9.0" } } });
