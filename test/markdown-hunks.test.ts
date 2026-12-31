@@ -415,6 +415,17 @@ test("an unindented list continuation cannot become a document Setext heading", 
   ]);
 });
 
+test.each(["- - ~~~", "- - <div>"])(
+  "dedenting from a nested block opened by %s leaves the next Setext heading visible",
+  async (opener) => {
+    const text = ["## Old", "", opener, "    code", "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(7)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Real section"], line: 5, newHeading: false },
+    ]);
+  },
+);
+
 test.each(["- > ## Quoted", "- - ## Nested", "- > 1. > ## Deep"])(
   "a contained heading in %s leaves the next Setext heading at document level",
   async (item) => {

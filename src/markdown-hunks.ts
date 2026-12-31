@@ -324,21 +324,25 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const thematicBreak = THEMATIC_BREAK.test(listBody ?? "");
-    const item = thematicBreak ? null : listItem(listBody ?? "", paragraph !== null || continuesList, listIndent);
-    if (item !== null) {
+    // Open every list level on this line so a fence or HTML block keeps
+    // the indentation of the item that owns it until it closes or dedents.
+    let body = listBody ?? "";
+    let continues = continuesList;
+    while (!THEMATIC_BREAK.test(body)) {
+      const item = listItem(body, paragraph !== null || continues, listIndent);
+      if (item === null) break;
       listIndent = item.indent;
       listIndents.push(listIndent);
+      body = item.body;
+      continues = false;
       paragraph = null;
     }
-    const body = item?.body ?? listBody ?? "";
     const marker = openingFence(body);
     if (marker !== null) {
       fence = { marker, indent: listIndent };
       paragraph = null;
       continue;
     }
-    const continues = continuesList && item === null;
     const closingHtml = htmlEnd(body, paragraph !== null || continues);
     if (closingHtml !== null) {
       if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent };
@@ -363,7 +367,7 @@ function headingsOf(text: string): readonly Heading[] {
 
     const reference = paragraph === null ? referenceLines(lines, index, line) : 0;
     if (reference > 0) index += reference - 1;
-    if (blank || underline !== undefined || thematicBreak || reference > 0) {
+    if (blank || underline !== undefined || THEMATIC_BREAK.test(line) || reference > 0) {
       paragraph = null;
     } else if (paragraph !== null || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };
