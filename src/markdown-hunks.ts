@@ -210,6 +210,9 @@ type BlockPrefix = "quote" | number;
 function quotedListBody(line: string, column: number, previous: readonly BlockPrefix[]) {
   // A new child or sibling starts after the parent markers that still match.
   let { body, indent, depth } = matchPrefixes(line, column, previous);
+  // Lazy prose can omit several inner markers without closing their paragraph.
+  const omitted = previous[depth];
+  if (omitted !== undefined && lazyContinuation(body, typeof omitted === "number")) return null;
   const prefixes = previous.slice(0, depth);
   let continues = depth > 0 && depth === previous.length;
   while (true) {
@@ -260,6 +263,10 @@ function blockBody(line: string, { indent, prefixes }: BlockContainer): string |
   if (body === null || prefixes.length === 0) return body;
   const match = matchPrefixes(body, indent, prefixes);
   return match.depth === prefixes.length ? match.body : null;
+}
+
+function lazyContinuation(body: string, atListBoundary: boolean): boolean {
+  return !QUOTE_MARKER.test(body) && !interruptsParagraph(body, atListBoundary);
 }
 
 function interruptsParagraph(line: string, atListBoundary = false): boolean {
@@ -341,7 +348,7 @@ function headingsOf(text: string): readonly Heading[] {
     }
     const dedented = depth < listIndents.length;
     if (listParagraph !== null && (dedented || listParagraph.prefixes.length > 0) &&
-        listBody !== null && !QUOTE_MARKER.test(listBody) && !interruptsParagraph(listBody, dedented)) continue;
+        listBody !== null && lazyContinuation(listBody, dedented)) continue;
     listIndents.length = depth;
     const previous = dedented ? null : listParagraph;
     listParagraph = null;
@@ -378,8 +385,13 @@ function headingsOf(text: string): readonly Heading[] {
     }
     let prefixes: readonly BlockPrefix[] = [];
     if (listIndent > 0 && QUOTE_MARKER.test(body)) {
-      const parents = continues && previous !== null ? previous.prefixes : [];
-      ({ body, prefixes, continues } = quotedListBody(body, listIndent, parents));
+      const parents: readonly BlockPrefix[] = continues && previous !== null ? previous.prefixes : [];
+      const content = quotedListBody(body, listIndent, parents);
+      if (content === null) {
+        listParagraph = { indent: listIndent, prefixes: parents };
+        continue;
+      }
+      ({ body, prefixes, continues } = content);
     }
     const marker = openingFence(body);
     if (marker !== null) {

@@ -493,6 +493,33 @@ test.each([
   ]);
 });
 
+test.each([
+  ["10. > 10. Parent", "    > continued", "    >     ## Child"],
+  ["10. > 10. Parent", "    > continued", "    >     > ## Child"],
+  ["10. > 10. Parent", "    > continued", "    > 11. ## Sibling"],
+  ["10. > > 10. Parent", "    > continued", "    > >     ## Child"],
+  ["10. > 10. Parent", "    > ===", "    >     ## Child"],
+])("lazy line %s / %s keeps list ownership until %s", async (parent, lazy, interrupt) => {
+  const text = ["## Old", "", parent, lazy, interrupt, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: 6, newHeading: false }],
+  ]);
+});
+
+test("a lazy line can omit both a nested quote and its ordered list indentation", async () => {
+  const text = [
+    "## Old", "", "10. > > 10. Parent", "    > continued", "    > >     - Child",
+    "continued again", "---", "Real section", "===", "Body",
+  ].join("\n");
+  const result = await places(text, [insertion(6), insertion(10)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: 8, newHeading: false }],
+  ]);
+});
+
 test.each(["- > Prose", "- - Prose", "- > 1. > Prose"])(
   "contained prose in %s permits lazy text until a thematic break",
   async (item) => {
