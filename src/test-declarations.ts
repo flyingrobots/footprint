@@ -121,10 +121,12 @@ function codeLines(text: string, language: Exclude<Language, "javascript">, lite
 /** Follow enclosing declarations once, in attribute order. A colon alone cannot
  * distinguish a field type from a struct literal's initializer expression. */
 function rustFieldContext(code: string) {
-  const tokens = /\b(struct|enum|union)\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*|[<>{}()[\];#]/gu;
+  const tokens = /\b(struct|enum|union)\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*|\bwhere\b|[<>{}()[\];#]/gu;
   const scopes: ("fields" | "variants" | "other")[] = [];
   let declaration: "fields" | "variants" | undefined;
   let parameters = 0;
+  let whereClause = false;
+  let boundGroups = 0;
   return (attribute: number): boolean => {
     while (tokens.lastIndex < attribute) {
       const match = tokens.exec(code);
@@ -135,8 +137,16 @@ function rustFieldContext(code: string) {
         parameters += 1;
       } else if (parameters > 0) {
         if (token === ">" && code[match.index - 1] !== "-") parameters -= 1;
+      } else if (declaration && token === "where") {
+        whereClause = true;
+      } else if (declaration && whereClause && (token === "(" || token === "[")) {
+        // A tuple struct's fields precede its where clause. These groups belong to bounds.
+        boundGroups += 1;
+      } else if (boundGroups > 0) {
+        if (token === ")" || token === "]") boundGroups -= 1;
       } else if (match[1]) {
         declaration = match[1] === "enum" ? "variants" : "fields";
+        whereClause = false;
       } else if (token === "(" || token === "{") {
         scopes.push(declaration ?? (scopes.at(-1) === "variants" ? "fields" : "other"));
         declaration = undefined;
