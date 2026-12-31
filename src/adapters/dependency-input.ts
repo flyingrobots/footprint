@@ -254,13 +254,13 @@ export function gitDependencyInputs(
             const text = await read(commit, path);
             if (text === null) continue;
             if (typeof text !== "string") return null;
-            if (name === "pnpm-lock.yaml" && dir !== directory) {
+            if (name === "pnpm-lock.yaml") {
               const importers = pnpmImporters(text);
               if (importers === null) {
                 unavailableManifests.push(manifest);
                 return null;
               }
-              if (!importers.includes(posix.relative(dir, directory))) continue;
+              if (dir !== directory && !importers.includes(posix.relative(dir, directory))) continue;
             }
             return { path, text };
           }

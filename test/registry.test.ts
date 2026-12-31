@@ -1161,3 +1161,33 @@ for (const layout of ["intermediate", "local", "root", "relocated"] as const) {
     expect(result.unavailableManifests).toEqual([]);
   });
 }
+
+for (const local of ["malformed", "valid", "updated"] as const) {
+  test("outer pnpm lock respects a member-local lock that is " + local, async () => {
+    const member = "apps/demo/package.json";
+    const lockfile = "apps/demo/pnpm-lock.yaml";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === lockfile) {
+          if (local === "malformed") return "importers: [";
+          const version = local === "updated" && commit === "head" ? "1.4.0" : "1.3.0";
+          return "importers:\n  .:\n    dependencies:\n      sample: " + version;
+        }
+        if (path === "pnpm-lock.yaml") return "importers:\n  apps/demo:\n    dependencies:\n      sample: " +
+          (commit === "base" ? "1.0.0" : "1.1.0");
+        return null;
+      },
+    };
+    const files = local === "updated" ? ["pnpm-lock.yaml", lockfile] : ["pnpm-lock.yaml"];
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: local === "updated" ? [{
+        name: "sample", requested: "^1", registry: "npm", manifest: member, lockfile,
+        previousVersion: "1.3.0", locked: { version: "1.4.0" },
+      }] : [],
+      unavailableManifests: local === "malformed" ? [member] : [],
+    });
+  });
+}
