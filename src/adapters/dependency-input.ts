@@ -5,7 +5,9 @@ import { cargoPaths, normalizePattern, npmWorkspacePatterns } from "./workspaces
 import type { FileChange } from "../footprint.ts";
 import type { ChangedDependency, DependencyInputPort, LockedDependency, RegistryName } from "../ports/dependencies.ts";
 import type { CommitId, HunkGitPort, TargetIdentifierGitPort } from "../ports/git.ts";
-import { cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pypiLock, pythonName, readableTomlLock, readToml } from "./dependency-locks.ts";
+import {
+  cargoLock, npmLock, npmPackagePaths, pnpmImporters, pnpmLock, pnpmWorkspace, pypiLock, pythonName, readableTomlLock, readToml,
+} from "./dependency-locks.ts";
 
 const MAX_INPUT_BYTES = 2 * 1024 * 1024;
 const MAX_MANIFESTS = 24;
@@ -55,22 +57,15 @@ interface Declaration {
   readonly inheritedKey?: string;
 }
 
-function ambiguousPackages(declarations: readonly Declaration[], ambiguous: Set<string>): void {
-  const seen = new Set<string>();
-  for (const { name, workspaceKey } of declarations) {
-    if (workspaceKey !== undefined) continue;
-    if (seen.has(name)) ambiguous.add(name);
-    seen.add(name);
-  }
-}
-
-function declarationId({ name, workspaceKey, inheritedKey }: Declaration, ambiguous: ReadonlySet<string>): string {
+// The same crate can appear in multiple dependency tables. Inheritance
+// and aliases preserve the package owner and its resolved crate name.
+function declarationId({ name, workspaceKey }: Declaration): string {
   if (workspaceKey !== undefined) return "workspace\0" + workspaceKey + "\0" + name;
-  if (inheritedKey !== undefined && ambiguous.has(name)) return "inherited\0" + inheritedKey + "\0" + name;
   return "direct\0" + name;
 }
 
 interface Manifest {
+  readonly uvProject?: boolean;
   readonly cargo?: z.infer<typeof CargoManifest>;
   readonly declarations: readonly Declaration[];
   readonly owner?: string;
@@ -159,7 +154,7 @@ function readManifest(registry: RegistryName, text: string, role: "input" | "anc
     group.filter((item) => typeof item === "string"));
   const specs = [...(project?.dependencies ?? []), ...Object.values(project?.["optional-dependencies"] ?? {}).flat(), ...groups];
   const localSources = new Set(Object.keys(tool?.uv?.sources ?? {}).map(pythonName));
-  return { members: workspace?.members ?? [], exclude: workspace?.exclude ?? [], declarations: specs.flatMap((requested) => {
+  return { uvProject: project !== undefined, members: workspace?.members ?? [], exclude: workspace?.exclude ?? [], declarations: specs.flatMap((requested) => {
     const name = /^\s*([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(requested)?.[1];
     if (name === undefined) return [];
     const key = pythonName(name);
@@ -268,6 +263,52 @@ export function gitDependencyInputs(
         directories.set(key, result);
         return result;
       }
+      type PnpmRule = (directory: string) => string | null;
+      const pnpmRules = new Map<string, PnpmRule>();
+      async function pnpmRule(commit: CommitId, root: string, text: string): Promise<PnpmRule> {
+        const config = pnpmWorkspace(text);
+        if (config === null) return () => null;
+        const sharing = config.sharedWorkspaceLockfile;
+        if (sharing === false || sharing === "false") return (directory) => directory;
+        const patterns = npmWorkspacePatterns(config.packages ?? []);
+        const rules = workspacePatterns({ declarations: [], ...patterns }, "npm");
+        if (rules === null) return () => null;
+        let shared: string | null = root;
+        if (sharing === undefined) {
+          // Versions differ on whether .npmrc can disable the default.
+          // Only covered members depend on this setting.
+          const settings = await read(commit, posix.join(root, ".npmrc"));
+          if (settings !== null && (typeof settings !== "string" || settings.split("\n").some((line) => {
+            const entry = /^\s*["']?shared-workspace-lockfile["']?\s*=\s*([^;#]*)/i.exec(line);
+            return entry !== null && unquote(entry[1]?.trim() ?? "").toLowerCase() !== "true";
+          }))) shared = null;
+        }
+        return (directory) => {
+          const relative = posix.relative(root, directory);
+          return rules.included(relative) && !rules.excluded(relative) ? shared : directory;
+        };
+      }
+      // Undefined preserves importer-based discovery without a workspace
+      // file. Null means the workspace owner could not be established.
+      async function pnpmOwner(commit: CommitId, directory: string): Promise<string | null | undefined> {
+        let root = directory;
+        for (let depth = 0; depth <= MAX_PARENT_DEPTH; depth += 1) {
+          const path = posix.join(root, "pnpm-workspace.yaml");
+          if (ambiguous.has(path)) return null;
+          const text = await read(commit, path);
+          if (text !== null) {
+            if (typeof text !== "string") return null;
+            if (root === directory) return root;
+            const key = commit + "\0" + path;
+            const rule = pnpmRules.get(key) ?? await pnpmRule(commit, root, text);
+            pnpmRules.set(key, rule);
+            return rule(directory);
+          }
+          if (root === ".") return undefined;
+          root = posix.dirname(root);
+        }
+        return null;
+      }
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
         workspaceRoot?: string, requiredBy?: string,
@@ -298,7 +339,14 @@ export function gitDependencyInputs(
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (text === null) continue;
-            if (name === "pnpm-lock.yaml" && typeof text === "string") {
+            if (name === "pnpm-lock.yaml") {
+              const shared = await pnpmOwner(commit, directory);
+              if (shared === null) {
+                unavailableManifests.push(requiredBy ?? manifest);
+                return null;
+              }
+              if (shared !== undefined && shared !== dir) continue;
+              if (typeof text !== "string") return selected(path, text);
               const importers = lockDirectories(commit, path, registry, text);
               if (importers === null) {
                 unavailableManifests.push(manifest);
@@ -408,6 +456,7 @@ export function gitDependencyInputs(
           const patterns = workspacePatterns(owner, registry);
           if (patterns === null) return null;
           if (patterns.included(relative) && !patterns.excluded(relative)) return root;
+          if (owner.uvProject) return undefined;
         }
         return root !== "." ? null : undefined;
       }
@@ -516,6 +565,8 @@ export function gitDependencyInputs(
         const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         let members: readonly string[] | null;
         if (pnpm) {
+          const owner = await pnpmOwner(commit, posix.dirname(root));
+          if (owner !== null && owner !== undefined && owner !== posix.dirname(root)) return;
           // A sibling npm lock may own the root without owning these importers.
           // Read the changed lock directly and check precedence for each member.
           const importers = typeof lock === "string" ? lockDirectories(commit, path, registry, lock) : null;
@@ -551,6 +602,10 @@ export function gitDependencyInputs(
           if (!reserve(commit, member)) {
             unavailableManifests.push(member);
             continue;
+          }
+          if (pnpm) {
+            const owner = await pnpmOwner(commit, posix.dirname(member));
+            if (owner !== null && owner !== undefined && owner !== posix.dirname(root)) continue;
           }
           // A pnpm importer can also belong to a declared npm workspace.
           // Ignore a stale package-lock.json there just as in the final comparison.
@@ -613,14 +668,7 @@ export function gitDependencyInputs(
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(base, previousPath, previous) : [];
-        // A package edge can switch between a direct and an inherited
-        // requirement. Pair by name only if unique on both sides.
-        const duplicates = new Set<string>();
-        if (registry === "crates.io") {
-          ambiguousPackages(previous.declarations, duplicates);
-          ambiguousPackages(next.declarations, duplicates);
-        }
-        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration, duplicates), declaration]));
+        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration), declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
           // Inherited Cargo pins are already attributed to the workspace declaration.
@@ -637,7 +685,7 @@ export function gitDependencyInputs(
             .some((setting) => setting.toLowerCase() !== "false");
           const external = declaration.external || (privateRoute && !publicRoute);
           const routingUnknown = registry === "npm" && (settings === null || (privateRoute && publicRoute) || (omitted && !publicRoute));
-          const id = declarationId(declaration, duplicates);
+          const id = declarationId(declaration);
           const request = id + "\0" + requested;
           if (seen.has(request)) continue;
           seen.add(request);
@@ -657,6 +705,11 @@ export function gitDependencyInputs(
             if (locked === null || prior === null || locked.version === prior.version) continue;
           }
           if (before !== undefined && locked !== null && locked.version === prior?.version) continue;
+          if (registry === "crates.io" && locked !== null) {
+            const edge = "pin\0" + id + "\0" + locked.version;
+            if (seen.has(edge)) continue;
+            seen.add(edge);
+          }
           dependencies.push({
             name, requested, manifest, registry,
             ...(nextLock === null ? {} : { lockfile: nextLock.path }),

@@ -1689,3 +1689,159 @@ for (const failure of ["oversized", "malformed", "empty project"] as const) {
     });
   });
 }
+
+for (const scenario of ["outer only", "local only", "tools", "new boundary", "removed boundary"] as const) {
+  test("uv intervening project with " + scenario, async () => {
+    const member = "apps/demo/pyproject.toml";
+    const local = "apps/demo/uv.lock";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return uvMember;
+        if (path === "pyproject.toml") return '[tool.uv.workspace]\nmembers = ["apps/demo"]';
+        if (path === "apps/pyproject.toml") {
+          if (scenario === "tools") return "[tool.ruff]\nline-length = 88";
+          if (scenario === "new boundary" && commit === "base" || scenario === "removed boundary" && commit === "head") return null;
+          return '[project]\nname = "apps"\nversion = "0.1.0"';
+        }
+        if (path === "uv.lock") return uvSamplePin(commit === "base" || scenario === "local only" ? "1.0.0" : "1.1.0");
+        if (path === local) return uvSamplePin(commit === "head" && scenario === "local only" ? "1.3.0" : "1.2.0");
+        return null;
+      },
+    };
+    const files = [scenario === "local only" ? local : "uv.lock"];
+    if (scenario.endsWith("boundary")) files.push("apps/pyproject.toml");
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const shared = scenario === "tools" || scenario === "removed boundary";
+    expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+      dependencies: scenario === "outer only" ? [] : [{
+        name: "sample", requested: "sample>=1", manifest: member, registry: "PyPI", lockfile: shared ? "uv.lock" : local,
+        previousVersion: scenario === "removed boundary" || scenario === "local only" ? "1.2.0" : "1.0.0",
+        locked: { version: shared ? "1.1.0" : scenario === "local only" ? "1.3.0" : "1.2.0", artifacts: [] },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
+
+for (const inherit of [true, false]) {
+  for (const bump of [true, false]) {
+    test("Cargo repeated build dependency switches inheritance " + inherit + " with bump " + bump, async () => {
+      const member = "demo/Cargo.toml";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === "Cargo.toml") return '[workspace]\nmembers = ["demo"]\n[workspace.dependencies]\nsample = "1"';
+          if (path === member) return [
+            '[package]', 'name = "demo"', '[dependencies]',
+            (commit === "head") === inherit ? 'sample.workspace = true' : 'sample = "1"',
+            '[build-dependencies]', 'sample = "1"',
+          ].join("\n");
+          if (path === "Cargo.lock") return cargoSamplePin(commit === "head" && bump ? "1.1.0" : "1.0.0", "demo");
+          return null;
+        },
+      };
+      const changes = (bump ? [member, "Cargo.lock"] : [member]).map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+        dependencies: bump ? [{
+          name: "sample", requested: inherit ? "workspace" : "1", manifest: member, registry: "crates.io",
+          lockfile: "Cargo.lock", previousVersion: "1.0.0", locked: { version: "1.1.0" },
+        }] : [],
+        unavailableManifests: [],
+      });
+    });
+  }
+}
+
+for (const scenario of [
+  "default", "malformed local", "direct", "local only", "yaml off", "npmrc off", "npmrc on", "invalid config",
+  "excluded", "absent local", "nested", "enable", "disable", "versioned npmrc", "quoted on", "excluded conflict",
+  "yaml on", "broken stale edit",
+] as const) {
+  test("pnpm verified workspace ownership with " + scenario, async () => {
+    const member = "apps/demo/package.json";
+    const local = "apps/demo/pnpm-lock.yaml";
+    const root = "pnpm-lock.yaml";
+    const workspace = "pnpm-workspace.yaml";
+    const excluded = scenario === "excluded" || scenario === "excluded conflict";
+    const localChange = scenario === "local only" || scenario === "yaml off" || excluded;
+    const pin = (dir: string, version: string) => "importers:\n  " + dir + ":\n    dependencies:\n      sample: " + version;
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" },
+          ...(scenario === "direct" ? { description: commit } : {}) });
+        if (path === "package.json" && scenario === "versioned npmrc") return '{"packageManager":"pnpm@12.26.0"}';
+        if (path === workspace) {
+          if (scenario === "invalid config") return "packages: [";
+          if (scenario === "yaml on") return 'packages: ["apps/*"]\nsharedWorkspaceLockfile: true';
+          if (excluded) return 'packages: ["apps/*", "!apps/demo"]';
+          const disabled = scenario === "yaml off" || scenario === "absent local" ||
+            (scenario === "enable" && commit === "base") || (scenario === "disable" && commit === "head");
+          return 'packages: ["apps/*"]' + (disabled ? "\nsharedWorkspaceLockfile: false" : "");
+        }
+        if (path === ".npmrc") {
+          if (scenario === "npmrc on") return "shared-workspace-lockfile=true";
+          if (scenario === "quoted on") return 'shared-workspace-lockfile = "true" ; comment';
+          if (scenario === "npmrc off" || scenario === "versioned npmrc" || scenario === "excluded conflict" || scenario === "yaml on") {
+            return "shared-workspace-lockfile=false";
+          }
+        }
+        if (path === "apps/" + workspace && scenario === "nested") return 'packages: ["demo"]';
+        if (path === "apps/" + root && scenario === "nested") return pin("demo", "1.4.0");
+        if (path === root) return pin("apps/demo", commit === "head" && scenario !== "local only" ? "1.1.0" : "1.0.0");
+        if (path === local) {
+          if (scenario === "malformed local" || (scenario === "broken stale edit" && commit === "head")) return "importers: [";
+          if (scenario === "absent local") return null;
+          return pin(".", localChange && commit === "head" ? "1.3.0" : "1.2.0");
+        }
+        return null;
+      },
+    };
+    const files = scenario === "local only" ? [] : [root];
+    if (localChange || scenario === "broken stale edit") files.push(local);
+    if (scenario === "direct") files.push(member);
+    if (scenario === "enable" || scenario === "disable") files.push(workspace);
+    const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const unknown = scenario === "invalid config" || scenario === "npmrc off" || scenario === "versioned npmrc";
+    const ignored = scenario === "nested" || scenario === "local only" || scenario === "absent local";
+    const standalone = scenario === "yaml off" || excluded || scenario === "disable";
+    expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+      dependencies: unknown || ignored ? [] : [{
+        name: "sample", requested: "^1", manifest: member, registry: "npm", lockfile: standalone ? local : root,
+        previousVersion: scenario === "enable" || localChange ? "1.2.0" : "1.0.0",
+        locked: { version: standalone ? localChange ? "1.3.0" : "1.2.0" : "1.1.0" },
+      }],
+      unavailableManifests: unknown ? [member] : [],
+    });
+  });
+}
+
+test("pnpm workspace ownership probes stop at the manifest budget", async () => {
+  const importers = Array.from({ length: 25 }, (_, index) => "  lib" + index + ": {}");
+  const reader = {
+    async readFile(_commit: string, path: string) {
+      if (path === "pnpm-lock.yaml") return ["importers:", ...importers].join("\n");
+      if (path === "pnpm-workspace.yaml") return 'packages: ["lib*"]';
+      if (/^lib2[34]\//.test(path)) throw new Error("probed a member past the manifest budget");
+      if (path.endsWith("package.json")) return "{}";
+      return null;
+    },
+  };
+  const changes = [{ path: "pnpm-lock.yaml", added: 1, removed: 1, binary: false }];
+  expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+    dependencies: [], unavailableManifests: ["lib23/package.json", "lib24/package.json"],
+  });
+});
+
+test("Cargo package alias alone preserves the same resolved crate", async () => {
+  const reader = {
+    async readFile(commit: string, path: string) {
+      if (path === "Cargo.toml") return '[package]\nname = "lib"\n[dependencies]\n' +
+        (commit === "base" ? 'alias = { package = "sample", version = "1" }' : 'sample = "1"');
+      if (path === "Cargo.lock") return cargoSamplePin("1.0.0");
+      return null;
+    },
+  };
+  const changes = [{ path: "Cargo.toml", added: 1, removed: 1, binary: false }];
+  expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+    dependencies: [], unavailableManifests: [],
+  });
+});

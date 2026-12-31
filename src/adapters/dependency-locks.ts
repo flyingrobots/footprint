@@ -22,6 +22,10 @@ const PnpmLock = z.object({
   importers: z.record(z.string(), PnpmImporter),
   packages: z.record(z.string(), PnpmRelease).optional(),
 });
+const PnpmWorkspace = z.object({
+  packages: z.array(z.string()).optional(),
+  sharedWorkspaceLockfile: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
+});
 const CargoPackage = z.object({
   name: z.string(), version: ExactNode, source: z.string().optional(), checksum: z.string().optional(),
   dependencies: z.array(z.string()).optional(),
@@ -104,6 +108,11 @@ export function pnpmImporters(text: string): readonly string[] | null {
   const decoded = PnpmLock.safeParse(yaml(text));
   if (!decoded.success) return null;
   return Object.keys(decoded.data.importers).filter(memberDirectory);
+}
+
+export function pnpmWorkspace(text: string) {
+  const decoded = PnpmWorkspace.safeParse(text.trim() === "" ? {} : yaml(text));
+  return decoded.success ? decoded.data : null;
 }
 
 export function pnpmLock(text: string, importer: string, name: string): LockedDependency | null {
