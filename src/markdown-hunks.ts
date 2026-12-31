@@ -195,14 +195,38 @@ function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
   if (fence !== null) return { kind: "fence", marker: fence };
   const html = htmlEnd(body, continues);
   if (html !== null) return closesHtml(body, html) ? null : { kind: "html", end: html };
-  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body) ||
-      (continues ? SETEXT.test(body) : linkReference(body))) return null;
-  return continues || withoutIndent(body, 4) === null ? { kind: "paragraph" } : null;
+  return paragraphBody(body, continues) ? { kind: "paragraph" } : null;
 }
 
-function interruptsParagraph(line: string): boolean {
+/** Called after excluding fences and HTML blocks in the container. */
+function paragraphBody(body: string, continues: boolean): boolean {
+  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return false;
+  return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
+}
+
+/** Only the innermost block on the item line can admit lazy continuations. */
+function listParagraphBody(body: string, continues: boolean, indent: number): boolean {
+  while (true) {
+    const quote = QUOTE_MARKER.exec(body);
+    if (quote !== null) {
+      body = body.slice(quote[0].length);
+      for (const character of quote[0]) indent = advanceColumn(indent, character);
+    } else {
+      if (THEMATIC_BREAK.test(body)) return false;
+      const item = listItem(body, continues, indent);
+      if (item === null) return paragraphBody(body, continues);
+      body = item.body;
+      indent = item.indent;
+    }
+    continues = false;
+    if (openingFence(body) !== null || htmlEnd(body, false) !== null) return false;
+  }
+}
+
+function interruptsParagraph(line: string, atListBoundary = false): boolean {
+  // At a dedent the marker can start a sibling, including an ordered item after 1.
   return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
-    openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, true) !== null;
+    openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, !atListBoundary) !== null;
 }
 
 /** Skip a closed leading YAML or TOML metadata block when its first field identifies the format. */
@@ -227,6 +251,7 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   let fence: { readonly marker: string; readonly indent: number } | null = null;
   const listIndents: number[] = [];
+  let listParagraph = false;
   let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
   let quoted: QuoteLeaf | null = null;
   let quoteDepth = 0;
@@ -265,13 +290,22 @@ function headingsOf(text: string): readonly Heading[] {
       html = null;
     }
 
-    let listIndent = listIndents.at(-1) ?? 0;
+    // Find the enclosing container before discarding any list levels. Lazy
+    // prose still belongs to the deepest open paragraph, even at column zero.
+    let depth = listIndents.length;
+    let listIndent = listIndents[depth - 1] ?? 0;
     let listBody = withoutIndent(line, listIndent);
     while (!blank && listBody === null) {
-      listIndents.pop();
-      listIndent = listIndents.at(-1) ?? 0;
+      depth -= 1;
+      listIndent = listIndents[depth - 1] ?? 0;
       listBody = withoutIndent(line, listIndent);
     }
+    const dedented = depth < listIndents.length;
+    if (dedented && listParagraph && listBody !== null &&
+        !QUOTE_MARKER.test(listBody) && !interruptsParagraph(listBody, true)) continue;
+    listIndents.length = depth;
+    const continuesList = listParagraph && !dedented;
+    listParagraph = false;
     const quote = quoteLine(line);
     if (quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
@@ -291,7 +325,7 @@ function headingsOf(text: string): readonly Heading[] {
     }
 
     const thematicBreak = THEMATIC_BREAK.test(listBody ?? "");
-    const item = thematicBreak ? null : listItem(listBody ?? "", paragraph !== null, listIndent);
+    const item = thematicBreak ? null : listItem(listBody ?? "", paragraph !== null || continuesList, listIndent);
     if (item !== null) {
       listIndent = item.indent;
       listIndents.push(listIndent);
@@ -304,13 +338,15 @@ function headingsOf(text: string): readonly Heading[] {
       paragraph = null;
       continue;
     }
-    const closingHtml = htmlEnd(body, paragraph !== null);
+    const continues = continuesList && item === null;
+    const closingHtml = htmlEnd(body, paragraph !== null || continues);
     if (closingHtml !== null) {
       if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent };
       paragraph = null;
       continue;
     }
     if (listIndent > 0) {
+      listParagraph = listParagraphBody(body, continues, listIndent);
       paragraph = null;
       continue;
     }
