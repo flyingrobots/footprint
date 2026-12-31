@@ -834,6 +834,45 @@ export function parleyOutput(run: Run, human: Human, boundary = credentialBounda
   };
 }
 
+// Parley writes each receipt record once. Keep composition first and preserve the
+// intervening steps, warnings and results until overlap supplies the final opening.
+// A partial run without overlap still records the evidence it collected.
+async function runFootprint(handler: Handler, ctx: CommandContext, args: string[]) {
+  const output = ctx.out;
+  let composition: Extract<FootprintResult, { kind: "composition" }> | undefined;
+  const pending: (() => void)[] = [];
+  function flush(sections?: CompositionSections) {
+    if (composition === undefined) return;
+    const first = composition;
+    composition = undefined;
+    output.result(sections === undefined ? first : { ...first, sections });
+    for (const emit of pending.splice(0)) emit();
+  }
+  function send(emit: () => void) {
+    if (composition === undefined) emit();
+    else pending.push(emit);
+  }
+  const out: OutputPort = {
+    result(result) {
+      if (result.kind === "composition") {
+        flush();
+        composition = result;
+        return;
+      }
+      if (result.kind === "overlap") flush(result.finalComposition);
+      send(() => output.result(result));
+    },
+    step: (...args) => send(() => output.step(...args)),
+    warning: problem => send(() => output.warning(problem)),
+    error(problem) {
+      flush();
+      output.error(problem);
+    },
+  };
+  try { await handler({ ...ctx, out }, args); }
+  finally { flush(); }
+}
+
 export interface CliHooks {
   /** The resolved form of a command's arguments, for the receipt's head. */
   readonly resolved: (args: string[], command: string) => Promise<Record<string, unknown>>;
@@ -952,8 +991,10 @@ export async function runCli(argv: readonly string[], handlers: { footprint: Han
       ctx.out.error({ code: "credential_evidence.preparation_failed", problem: "Footprint could not prepare the pinned comparison.", remedy: "Check the repository and rerun the comparison." });
       return;
     }
-    try { await handlers[named](ctx, args); }
-    catch (error) {
+    try {
+      if (named === "footprint") await runFootprint(handlers.footprint, ctx, args);
+      else await handlers[named](ctx, args);
+    } catch (error) {
       if (!boundary.hasMatches()) throw error;
       throw new Error(boundary.redactText(error instanceof Error ? error.message : String(error)));
     }
