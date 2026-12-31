@@ -191,12 +191,7 @@ type ContainerParagraph = "list" | "quote" | "list-reference";
 /** Called after excluding fences and HTML blocks in the container. */
 function paragraphBody(body: string, continues: boolean, inList: boolean): ContainerParagraph | null {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return null;
-  if (continues) {
-    if (SETEXT.test(body)) return null;
-  } else {
-    if (withoutIndent(body, 4) !== null) return null;
-    if (linkReference(body)) return inList ? "list-reference" : null;
-  }
+  if (continues ? SETEXT.test(body) : withoutIndent(body, 4) !== null) return null;
   return inList ? "list" : "quote";
 }
 
@@ -225,6 +220,27 @@ function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem
     depth += 1;
   }
   return { body, indent, depth };
+}
+
+/**
+ * Strip container markers from the label, possible destination and possible
+ * title. A line can omit markers only when it is a lazy continuation.
+ */
+function containerReferenceLines(
+  lines: readonly string[], index: number, body: string, prefixes: readonly BlockPrefix[],
+): number {
+  if (!/^ {0,3}\[/.test(body)) return 0;
+  const bodies = [body];
+  while (bodies.length < 3) {
+    const next = lines[index + bodies.length];
+    if (next === undefined) break;
+    const match = matchPrefixes(next, prefixes, false);
+    if (SETEXT.test(match.body) || QUOTE_MARKER.test(match.body) ||
+        interruptsParagraph(match.body, match.depth < prefixes.length)) break;
+    bodies.push(match.body);
+  }
+  if (bodies.length === 1) return linkReference(body) ? 1 : 0;
+  return referenceLines(bodies, 0, body);
 }
 
 /** Open children at the column reached by the surviving parent containers. */
@@ -305,7 +321,11 @@ function headingsOf(text: string): readonly Heading[] {
       const listBoundary = match.depth > 0 || containerParagraph !== "quote";
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
           !interruptsParagraph(match.body, listBoundary)) {
-        if (containerParagraph === "list-reference" && !linkReference(match.body)) containerParagraph = "list";
+        if (containerParagraph === "list-reference") {
+          const reference = containerReferenceLines(lines, index, match.body, prefixes);
+          if (reference > 0) index += reference - 1;
+          else containerParagraph = "list";
+        }
         continue;
       }
       prefixes.length = match.depth;
@@ -349,7 +369,13 @@ function headingsOf(text: string): readonly Heading[] {
     }
     if (prefixes.length > 0) {
       const inList = prefixes.some((prefix) => typeof prefix === "number");
-      containerParagraph = paragraphBody(body, continues, inList);
+      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes);
+      if (reference > 0) {
+        index += reference - 1;
+        containerParagraph = inList ? "list-reference" : null;
+      } else {
+        containerParagraph = paragraphBody(body, continues, inList);
+      }
       paragraph = null;
       continue;
     }

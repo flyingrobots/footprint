@@ -291,6 +291,11 @@ test.each([
 
 test.each([
   "- > [ref]: /url",
+  "- > [ref]:\n  > /url",
+  '- > [ref]: /url\n  > "title"',
+  '- > [ref]:\n  > /url\n  > "title"',
+  "- > [ref]:\n/url",
+  '- > [ref]: /url\n"title"',
   "- > [ref]: /url\n  > [next]: /other",
   "- > [ref]: /url\n  > [next]: /other\n  > [last]: /end",
 ])("reference-only list content %j supplies no Setext title", async (definitions) => {
@@ -308,6 +313,18 @@ test.each([
   const result = await places(text, [insertion(6)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
     { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+  ]);
+});
+
+test.each([
+  "- > [ref]:\n  > /url\n  > Title",
+  "- > [ref]:\n  > /url(",
+  '- > [ref]: /url\n  > "title" and prose',
+])("a wrapped reference leaves genuine Setext text in %j", async (prefix) => {
+  const lines = [...prefix.split("\n"), "  > ===", "Real section", "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(lines.length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: lines.length - 2, newHeading: false },
   ]);
 });
 
