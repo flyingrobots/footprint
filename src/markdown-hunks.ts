@@ -103,8 +103,7 @@ function listItem(line: string, inParagraph: boolean, parentIndent = 0): { reado
 }
 
 /** Remove indentation by columns, using Markdown's four-column tab stops. */
-function withoutIndent(line: string, indent: number): string | null {
-  let column = 0;
+function withoutIndent(line: string, indent: number, column = 0): string | null {
   let index = 0;
   while (column < indent) {
     const character = line[index];
@@ -204,23 +203,50 @@ function paragraphBody(body: string, continues: boolean): boolean {
   return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
 }
 
-/** Only the innermost block on the item line can admit lazy continuations. */
-function listParagraphBody(body: string, continues: boolean, indent: number): boolean {
+// Inside a quote each continuation repeats the quote marker, but replaces
+// any intervening list marker with its width in columns.
+type BlockPrefix = "quote" | number;
+
+function quotedListBody(body: string, indent: number): { body: string; prefixes: BlockPrefix[] } {
+  const prefixes: BlockPrefix[] = [];
   while (true) {
     const quote = QUOTE_MARKER.exec(body);
     if (quote !== null) {
+      prefixes.push("quote");
       body = body.slice(quote[0].length);
       for (const character of quote[0]) indent = advanceColumn(indent, character);
     } else {
-      if (THEMATIC_BREAK.test(body)) return false;
-      const item = listItem(body, continues, indent);
-      if (item === null) return paragraphBody(body, continues);
+      if (THEMATIC_BREAK.test(body)) break;
+      const item = listItem(body, false, indent);
+      if (item === null) break;
+      prefixes.push(item.indent - indent);
       body = item.body;
       indent = item.indent;
     }
-    continues = false;
-    if (openingFence(body) !== null || htmlEnd(body, false) !== null) return false;
   }
+  return { body, prefixes };
+}
+
+interface BlockContainer {
+  readonly indent: number;
+  readonly prefixes: readonly BlockPrefix[];
+}
+
+function blockBody(line: string, { indent, prefixes }: BlockContainer): string | null {
+  let body = withoutIndent(line, indent);
+  for (const prefix of prefixes) {
+    if (body === null) return null;
+    if (prefix === "quote") {
+      const marker = QUOTE_MARKER.exec(body)?.[0];
+      if (marker === undefined) return null;
+      for (const character of marker) indent = advanceColumn(indent, character);
+      body = body.slice(marker.length);
+    } else {
+      body = withoutIndent(body, indent + prefix, indent);
+      indent += prefix;
+    }
+  }
+  return body;
 }
 
 function interruptsParagraph(line: string, atListBoundary = false): boolean {
@@ -249,10 +275,10 @@ function frontMatterEnd(lines: readonly string[]): number {
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
   const stack: Heading[] = [];
-  let fence: { readonly marker: string; readonly indent: number } | null = null;
+  let fence: (BlockContainer & { readonly marker: string }) | null = null;
   const listIndents: number[] = [];
   let listParagraph = false;
-  let html: { readonly end: HtmlEnd; readonly indent: number } | null = null;
+  let html: (BlockContainer & { readonly end: HtmlEnd }) | null = null;
   let quoted: QuoteLeaf | null = null;
   let quoteDepth = 0;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
@@ -272,8 +298,8 @@ function headingsOf(text: string): readonly Heading[] {
     const lineNo = index + 1;
     const blank = BLANK.test(line);
     if (fence !== null) {
-      if (blank) continue;
-      const body = withoutIndent(line, fence.indent);
+      if (blank && fence.prefixes.length === 0) continue;
+      const body = blockBody(line, fence);
       if (body !== null) {
         if (closesFence(body, fence.marker)) fence = null;
         continue;
@@ -282,8 +308,8 @@ function headingsOf(text: string): readonly Heading[] {
       fence = null;
     }
     if (html !== null) {
-      const body = withoutIndent(line, html.indent);
-      if (blank || body !== null) {
+      const body = blockBody(line, html);
+      if ((blank && html.prefixes.length === 0) || body !== null) {
         if (closesHtml(body ?? "", html.end)) html = null;
         continue;
       }
@@ -306,8 +332,8 @@ function headingsOf(text: string): readonly Heading[] {
     listIndents.length = depth;
     const continuesList = listParagraph && !dedented;
     listParagraph = false;
-    const quote = quoteLine(line);
-    if (quote.depth > 0) {
+    const quote = listIndent === 0 ? quoteLine(line) : null;
+    if (quote !== null && quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
       quoteDepth = quote.depth;
       paragraph = null;
@@ -337,20 +363,25 @@ function headingsOf(text: string): readonly Heading[] {
       continues = false;
       paragraph = null;
     }
+    let prefixes: readonly BlockPrefix[] = [];
+    if (listIndent > 0 && QUOTE_MARKER.test(body)) {
+      ({ body, prefixes } = quotedListBody(body, listIndent));
+      continues = false;
+    }
     const marker = openingFence(body);
     if (marker !== null) {
-      fence = { marker, indent: listIndent };
+      fence = { marker, indent: listIndent, prefixes };
       paragraph = null;
       continue;
     }
     const closingHtml = htmlEnd(body, paragraph !== null || continues);
     if (closingHtml !== null) {
-      if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent };
+      if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent, prefixes };
       paragraph = null;
       continue;
     }
     if (listIndent > 0) {
-      listParagraph = listParagraphBody(body, continues, listIndent);
+      listParagraph = paragraphBody(body, continues);
       paragraph = null;
       continue;
     }

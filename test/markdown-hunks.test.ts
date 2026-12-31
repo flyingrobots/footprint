@@ -426,6 +426,19 @@ test.each(["- - ~~~", "- - <div>"])(
   },
 );
 
+test.each([
+  ["10. > ~~~", "    > code"],
+  ["10. > <div>", "    > code"],
+  ["- - > > ~~~", "    > > code"],
+  ["10. > - > <div>", "    >   > code"],
+])("leaving the quoted block in %s restores document headings", async (opener, content) => {
+  const text = ["## Old", "", opener, content, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 5, newHeading: false },
+  ]);
+});
+
 test.each(["- > ## Quoted", "- - ## Nested", "- > 1. > ## Deep"])(
   "a contained heading in %s leaves the next Setext heading at document level",
   async (item) => {
