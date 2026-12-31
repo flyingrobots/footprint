@@ -158,7 +158,7 @@ function validDestination(destination: string): boolean {
 function referencePrefix(text: string): number {
   // Callers check the initial indentation. Later definitions continue the
   // paragraph even when indented by four or more columns.
-  const definition = /[ \t]*\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
+  const definition = /[ \t]*\[(?!\s*\])(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
   let count = 0;
   while (definition.lastIndex < text.length) {
     const match = definition.exec(text);

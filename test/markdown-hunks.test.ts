@@ -527,6 +527,14 @@ test("a multiline reference leaves adjacent prose as an independent Setext headi
   ]);
 });
 
+test.each(["[\n]: /two", "[ \t ]: /two"])("a whitespace-only label in %j remains heading prose", async (title) => {
+  const lines = ["[one]: /one", ...title.split("\n"), "===", "Body"];
+  const result = await places(lines.join("\n"), [insertion(lines.length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [title.replace("\n", " ")], line: 2, newHeading: false },
+  ]);
+});
+
 test("indented definitions after the first leave the document heading intact", async () => {
   const wrapped = ["[first]: /one", "    [next]: /two", "\t[last]:", "/three", "Section", "===", "Body"].join("\n");
   const wrappedResult = await places(wrapped, [insertion(7)]);
