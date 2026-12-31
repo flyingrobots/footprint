@@ -191,6 +191,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     if (control) return conditionalContinuation;
     return undefined;
   }
+  const genericDeclaration = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:unsafe\s+)?(?:impl(?!\p{XID_Continue})|(?:struct|enum|trait|union)\s+[\p{XID_Start}_])/u;
+  const closureField = /\s*(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:\s*(?:async\s+)?(?:move\s+)?\|/uy;
   const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
@@ -236,8 +238,14 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     let operandBlock = false;
     // A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
-    const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
-    const trackGenerics = field || (!inner && RUST_FUNCTION.test(item));
+    const header = !inner && (RUST_FUNCTION.test(item) || genericDeclaration.test(item));
+    const commaTerminated = !needsSemicolon && !header && (field || (!inner && member.test(item)));
+    const trackGenerics = field || header;
+    // Only a closure at the start of the initializer opens a parameter list.
+    // Pipes in a normal expression can be bitwise or logical operators.
+    closureField.lastIndex = index;
+    let closureParameters = commaTerminated && !field && closureField.test(code);
+    if (closureParameters) index = closureField.lastIndex;
     let groups = 0;
     let typeArguments = 0;
     // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
@@ -255,9 +263,10 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         continue;
       }
       if (groups > 0) continue;
-      // A braced const argument can close inside a field type or before a function body.
+      // A braced const argument can close inside a field type or declaration header.
       // In a guarded expression such as `if x < 0`, the comparison opens no type arguments.
       if (braces === 0) {
+        if (token === "|") closureParameters = false;
         if (token === "=" && code[index + 1] === ">") {
           armBody = true;
           continuation = controlContinuation(code.slice(index + 2).trimStart()) ?? attachedElse;
@@ -273,6 +282,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         }
         if (token === ">" && typeArguments > 0 && code[index - 1] !== "-") typeArguments -= 1;
       }
+      const canEnd = !closureParameters && typeArguments === 0;
       if (token === "{") {
         if (braces === 0) {
           operandBlock = (continuation === conditionalContinuation || continuation === forContinuation)
@@ -282,13 +292,13 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       } else if (token === "}") {
         braces -= 1;
         if (braces < 0) break;
-        if (braces === 0 && typeArguments === 0 && !needsSemicolon && !operandBlock) {
+        if (braces === 0 && canEnd && !needsSemicolon && !operandBlock) {
           const next = armBody && continuation === conditionalContinuation && !bindingPattern
             ? attachedElse : continuation;
           next.lastIndex = index + 1;
           if (inner || !next.test(code)) break;
         }
-      } else if (token === "," && (commaTerminated || armBody) && braces === 0 && typeArguments === 0) {
+      } else if (token === "," && (commaTerminated || armBody) && braces === 0 && canEnd) {
         break;
       } else if (token === ";" && braces === 0) break;
     }
