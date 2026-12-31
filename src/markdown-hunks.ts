@@ -44,7 +44,6 @@ const YAML_FIELD = /^[\w"'-][^:]*:(?:[ \t]|$)/;
 const TOML_KEY_SEGMENT = /(?:[A-Za-z0-9_-]+|"(?:\\[^\r\n]|[^"\\\r\n])*"|'[^'\r\n]*')/;
 const TOML_KEY = String.raw`${TOML_KEY_SEGMENT.source}(?:[ \t]*\.[ \t]*${TOML_KEY_SEGMENT.source})*`;
 const TOML_FIELD = new RegExp(String.raw`^(?:${TOML_KEY}[ \t]*=[ \t]*[^# \t]|\[[ \t]*${TOML_KEY}[ \t]*\][ \t]*(?:#.*)?$|\[\[[ \t]*${TOML_KEY}[ \t]*\]\][ \t]*(?:#.*)?$)`);
-const LINK_REFERENCE = /^ {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r\n])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\((?:\\.|[^()\\\r\n])*\)))?[ \t]*$/;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const RAW_HTML_OPEN = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const RAW_HTML_END = /<\/(?:pre|script|style|textarea)>/i;
@@ -115,10 +114,7 @@ function withoutIndent(line: string, indent: number): string | null {
   return " ".repeat(column - indent) + line.slice(index);
 }
 
-function linkReference(text: string): boolean {
-  const match = LINK_REFERENCE.exec(text);
-  const destination = match?.[1];
-  if (destination === undefined || match?.[0].length !== text.length) return false;
+function validDestination(destination: string): boolean {
   if (destination.startsWith("<")) return true;
 
   let depth = 0;
@@ -136,19 +132,29 @@ function linkReference(text: string): boolean {
   return depth === 0;
 }
 
-/** The destination and title may each start on the next physical line. */
+/** Match consecutive definitions only at the current line. Labels and titles can span lines. */
+function referencePrefix(text: string): number {
+  const definition = / {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
+  let count = 0;
+  while (definition.lastIndex < text.length) {
+    const match = definition.exec(text);
+    if (!match || match[1] === undefined || !validDestination(match[1])) break;
+    count += match[0].split("\n").length;
+    definition.lastIndex += 1; // Step over the line ending after the definition.
+  }
+  return count;
+}
+
+/** Collect the candidate paragraph once, even for a long run of definitions. */
 function referenceLines(lines: readonly string[], index: number, line: string): number {
   if (!/^ {0,3}\[/.test(line)) return 0;
   let count = 1;
-  while (count < 3) {
+  while (index + count < lines.length) {
     const next = lines[index + count];
     if (next === undefined || SETEXT.test(next) || QUOTE_MARKER.test(next) || interruptsParagraph(next)) break;
     count += 1;
   }
-  for (; count > 0; count -= 1) {
-    if (linkReference(lines.slice(index, index + count).join("\n"))) return count;
-  }
-  return 0;
+  return referencePrefix(lines.slice(index, index + count).join("\n"));
 }
 
 function openingFence(line: string): string | null {
@@ -201,7 +207,7 @@ function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
 /** Called after excluding fences and HTML blocks in the container. */
 function paragraphBody(body: string, continues: boolean): boolean {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return false;
-  return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
+  return continues ? !SETEXT.test(body) : referencePrefix(body) === 0 && withoutIndent(body, 4) === null;
 }
 
 /** Only the innermost block on the item line can admit lazy continuations. */

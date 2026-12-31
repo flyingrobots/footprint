@@ -288,6 +288,25 @@ test("a link reference title on its own line stays out of the heading outline", 
   ]);
 });
 
+test("a multiline reference title before a break stays out of the heading outline", async () => {
+  const text = ["## Real", "", '[ref]: /url "first', "second", "third", 'fourth"', "---", "", "Changed"].join("\n");
+  const result = await places(text, [insertion(9)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a multiline reference leaves adjacent prose as an independent Setext heading", async () => {
+  const text = [
+    "## Real", "", "[first]: /one", "[long", "label]:", "  /two", "  'a title", "continued'",
+    "Independent", "prose", "---", "", "Changed",
+  ].join("\n");
+  const result = await places(text, [insertion(13)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Independent prose"], line: 9, newHeading: false },
+  ]);
+});
+
 test("an invalid continuation remains text in a Setext heading", async () => {
   const text = ["## Old", "", "[guide]:", "  /guide(", "---", "", "Changed body"].join("\n");
   const result = await places(text, [insertion(7)]);
