@@ -1288,7 +1288,7 @@ function renderNewUses(result: NewUses, limits: { readonly hits: number; readonl
     `- #${number} · ${summarized && sharedRefusal(code) ? "Patch unavailable" : evidenceText(reason)}`);
   const omittedHits = result.hits.length - hits.length;
   const omittedPulls = result.unavailable.length - unavailable.length;
-  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
+  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests attempted. The scan accepts up to ${result.maxPatchBytes} bytes per diff.`;
   const text = [
     scope,
     "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",
