@@ -1,6 +1,6 @@
 import { parseDocument } from "yaml";
 import { z } from "zod";
-import type { IssueReference, LinkedIssueDetails, PullIssueLinks } from "../remote.ts";
+import { ISSUE_BATCH_SIZE, MAX_ISSUE_NUMBER, type IssueReference, type LinkedIssueBatch, type LinkedIssueDetails, type PullIssueLinks } from "../remote.ts";
 import type { PullReviewer } from "../pull-contacts.ts";
 import type { Failure } from "../symbols.ts";
 
@@ -8,12 +8,19 @@ const Repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[\w.-]+$/).refin
 const IssueNumber = z.int().positive();
 const Dependency = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]*\/[\w.-]+#[1-9]\d*$/);
 const Frontmatter = z.object({ ".dag": z.literal("issue-dag/2"), ".blocked_by": z.array(Dependency).optional() });
-const Issue = z.object({
-  number: IssueNumber,
-  repository_url: z.string(),
-  state: z.enum(["open", "closed"]),
-  body: z.string().nullable(),
-  pull_request: z.object({}).optional(),
+const Issue = z.discriminatedUnion("__typename", [
+  z.object({ __typename: z.literal("PullRequest") }),
+  z.object({
+    __typename: z.literal("Issue"), number: IssueNumber,
+    repository: z.object({ nameWithOwner: Repository }),
+    state: z.enum(["OPEN", "CLOSED"]), body: z.string().nullable(),
+  }),
+]);
+const GraphQLErrors = z.object({ errors: z.array(z.unknown()) });
+const RateLimit = z.object({ type: z.literal("RATE_LIMITED") });
+const Batch = z.object({
+  data: z.object({ repository: z.record(z.string(), z.unknown()) }),
+  errors: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])).optional() })).optional(),
 });
 const RequestedReviewer = z.discriminatedUnion("__typename", [
   z.object({ __typename: z.enum(["User", "Bot", "Mannequin"]), login: z.string().min(1) }),
@@ -69,7 +76,13 @@ export const LINKED_PULL_QUERY = `query($owner: String!, $name: String!, $number
 
 function decode<T>(text: string, schema: z.ZodType<T>): T | Failure {
   try {
-    const parsed = schema.safeParse(JSON.parse(text));
+    const body: unknown = JSON.parse(text);
+    // A limit applies to the whole run, even when data is null or some aliases succeeded.
+    const errors = GraphQLErrors.safeParse(body);
+    if (errors.success && errors.data.errors.some(error => RateLimit.safeParse(error).success)) {
+      return { code: "gh.rate_limited", reason: "GitHub reported a GraphQL rate limit." };
+    }
+    const parsed = schema.safeParse(body);
     if (parsed.success) return parsed.data;
   } catch {
     return { code: "gh.issue_links_invalid", reason: "GitHub returned invalid JSON for linked issue evidence." };
@@ -124,11 +137,17 @@ export function decodePullIssueLinks(text: string): PullIssueLinks | Failure {
   };
 }
 
-export function linkedIssuePath(repository: string, number: number): string | Failure {
-  if (!Repository.safeParse(repository).success || !IssueNumber.safeParse(number).success) {
-    return { code: "gh.issue_reference_invalid", reason: "The issue reference does not name a GitHub repository and issue number." };
+export function linkedIssueQuery(repository: string, numbers: readonly number[]): string | Failure {
+  if (!Repository.safeParse(repository).success || !z.array(IssueNumber.max(MAX_ISSUE_NUMBER)).min(1).max(ISSUE_BATCH_SIZE).safeParse(numbers).success) {
+    return { code: "gh.issue_reference_invalid", reason: "Invalid linked issue batch." };
   }
-  return "repos/" + repository + "/issues/" + number;
+  const fields = numbers.map(n => `i${n}: issueOrPullRequest(number: ${n}) {
+    __typename
+    ... on Issue { number repository { nameWithOwner } state body }
+  }`);
+  return `query($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) { ${fields.join("\n")} }
+  }`;
 }
 
 function dependencies(body: string): Pick<LinkedIssueDetails, "blockedBy" | "dependencyFailure"> {
@@ -146,14 +165,22 @@ function dependencies(body: string): Pick<LinkedIssueDetails, "blockedBy" | "dep
   }
 }
 
-export function decodeLinkedIssue(text: string): LinkedIssueDetails | null | Failure {
-  const decoded = decode(text, Issue);
+export function decodeLinkedIssues(text: string, numbers: readonly number[]): LinkedIssueBatch | Failure {
+  const decoded = decode(text, Batch);
   if ("code" in decoded) return decoded;
-  if (decoded.pull_request !== undefined) return null;
-  const canonical = /^https:\/\/api\.github\.com\/repos\/(.+)$/.exec(decoded.repository_url)?.[1];
-  const repository = Repository.safeParse(canonical);
-  if (!repository.success) {
-    return { code: "gh.issue_links_invalid", reason: "GitHub did not provide a canonical repository for the linked issue." };
+  const issues = new Map<number, LinkedIssueDetails | null | Failure>();
+  for (const number of numbers) {
+    const alias = "i" + number;
+    const issue = Issue.safeParse(decoded.data.repository[alias]);
+    if (!issue.success || decoded.errors?.some(error => error.path?.[1] === alias)) {
+      issues.set(number, { code: "gh.issue_links_invalid", reason: "GitHub did not return a complete linked issue." });
+    } else if (issue.data.__typename === "PullRequest") {
+      issues.set(number, null);
+    } else {
+      const { state, repository, body, number: canonical } = issue.data;
+      issues.set(number, { state: state === "OPEN" ? "open" : "closed",
+        identity: { repository: repository.nameWithOwner, number: canonical }, ...dependencies(body ?? "") });
+    }
   }
-  return { state: decoded.state, identity: { repository: repository.data, number: decoded.number }, ...dependencies(decoded.body ?? "") };
+  return issues;
 }

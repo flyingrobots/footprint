@@ -1,6 +1,6 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readLinkedIssues } from "../src/linked-issues.ts";
-import { decodeLinkedIssue, decodePullIssueLinks } from "../src/adapters/gh-issues.ts";
+import { decodeLinkedIssues, decodePullIssueLinks } from "../src/adapters/gh-issues.ts";
 import { memoryGh } from "./fakes/gh.ts";
 
 setDefaultTimeout(0);
@@ -26,11 +26,13 @@ test("merges closing and body links by repository and issue number", async () =>
           closing: [],
         };
       },
-      async linkedIssue(repository: string, number: number) {
-        reads.push(repository + "#" + number);
-        return repository === "example/footprint"
-          ? { state: "open" as const, blockedBy: ["example/footprint#3", "example/other#2"] }
-          : { state: "closed" as const };
+      async linkedIssues(repository: string, numbers: readonly number[]) {
+        return new Map(numbers.map(number => {
+          reads.push(repository + "#" + number);
+          return [number, repository === "example/footprint"
+            ? { state: "open" as const, blockedBy: ["example/footprint#3", "example/other#2"] }
+            : { state: "closed" as const }];
+        }));
       },
     },
   };
@@ -49,21 +51,25 @@ test("shares the GitHub budget and keeps unresolved issue state visible", async 
   const repository = { nameWithOwner: "example/footprint", url: "https://github.com/example/footprint" };
   const gh = memoryGh({
     repository, remoteBudget: 2,
-    pullIssueLinks: { 14: { references: [12, 13].map((number) => ({ repository: "example/footprint", number })), closing: [] } },
-    linkedIssues: { "example/footprint#12": { state: "closed" }, "example/footprint#13": { state: "open" } },
+    pullIssueLinks: { 14: { references: [{ repository: "example/footprint", number: 12 }, { repository: "example/other", number: 13 }], closing: [] } },
+    linkedIssues: { "example/footprint#12": { state: "closed" }, "example/other#13": { state: "open" } },
   });
   const report = await readLinkedIssues(gh, [14]);
   expect(report).toMatchObject({
     status: "partial",
     issues: [
       { repository: "example/footprint", number: 12, state: "closed", pullRequests: [14] },
-      { repository: "example/footprint", number: 13, state: null, unavailable: { code: "gh.budget_spent" } },
+      { repository: "example/other", number: 13, state: null, unavailable: { code: "gh.budget_spent" } },
     ],
   });
   expect(gh.remote.stats().calls).toBe(2);
 });
 
-const issueFields = { number: 12, repository_url: "https://api.github.com/repos/example/footprint" };
+function decodeIssue(body: string, state: "OPEN" | "CLOSED", kind = "Issue") {
+  const i12 = { __typename: kind, number: 12, repository: { nameWithOwner: "example/footprint" }, body, state };
+  const result = decodeLinkedIssues(JSON.stringify({ data: { repository: { i12 } } }), [12]);
+  return "code" in result ? result : result.get(12);
+}
 const issueIdentity = { number: 12, repository: "example/footprint" };
 
 test("validates GitHub references and reads only declared issue-dag dependencies", () => {
@@ -72,9 +78,9 @@ test("validates GitHub references and reads only declared issue-dag dependencies
     references: [{ number: 7, repository: "example/footprint" }], closing: [{ number: 17, repository: "example/other" }], truncated: true,
   });
   const body = "```yaml\n.dag: issue-dag/2\n.blocked_by: [example/other#7]\n```\n\nThe prose mentions #999.";
-  expect(decodeLinkedIssue(JSON.stringify({ ...issueFields, body, state: "closed" }))).toEqual({ state: "closed", identity: issueIdentity, blockedBy: ["example/other#7"] });
-  expect(decodeLinkedIssue(JSON.stringify({ ...issueFields, body, state: "open", pull_request: { url: "fixture" } }))).toBeNull();
-  expect(decodeLinkedIssue(JSON.stringify({ ...issueFields, body: body.replace("[example/other#7]", "broken"), state: "open" }))).toMatchObject({
+  expect(decodeIssue(body, "CLOSED")).toEqual({ state: "closed", identity: issueIdentity, blockedBy: ["example/other#7"] });
+  expect(decodeIssue(body, "OPEN", "PullRequest")).toBeNull();
+  expect(decodeIssue(body.replace("[example/other#7]", "broken"), "OPEN")).toMatchObject({
     state: "open", dependencyFailure: { code: "gh.issue_dag_unreadable" },
   });
 });
@@ -100,8 +106,8 @@ test("combines redirects that resolve to the same issue", async () => {
       const reference = number === 14 ? canonical : { repository: "example/old-name", number: 4 };
       return { references: [reference], closing: [] };
     },
-    async linkedIssue() {
-      return { state: "closed" as const, identity: canonical };
+    async linkedIssues(repository: string, numbers: readonly number[]) {
+      return new Map(numbers.map(number => [number, { state: "closed" as const, identity: canonical }]));
     },
   } };
   const report = await readLinkedIssues(gh, [14, 15]);
@@ -110,5 +116,5 @@ test("combines redirects that resolve to the same issue", async () => {
 
 test("does not treat a YAML example after the introduction as issue frontmatter", () => {
   const body = "An example follows.\n\n```yaml\n.dag: issue-dag/2\n.blocked_by: [example/other#7]\n```";
-  expect(decodeLinkedIssue(JSON.stringify({ ...issueFields, state: "open", body }))).toEqual({ state: "open", identity: issueIdentity });
+  expect(decodeIssue(body, "OPEN")).toEqual({ state: "open", identity: issueIdentity });
 });
