@@ -476,13 +476,14 @@ function renderTestDeclarations(tests: TestDeclarations | undefined, limit: numb
 }
 
 interface ChangedFileRow {
+  readonly measured: boolean;
   readonly where: string;
   readonly added: number | "—";
   readonly removed: number | "—";
 }
 
-function hunkRow(hunk: DiffHunk, where: string): ChangedFileRow {
-  return { where, added: hunk.head.count, removed: hunk.base.count };
+function hunkRow(hunk: DiffHunk, where: string, measured: boolean): ChangedFileRow {
+  return { where, measured, added: hunk.head.count, removed: hunk.base.count };
 }
 
 const PLACEMENT_DIAGNOSTICS: Readonly<Record<string, string>> = {
@@ -528,7 +529,7 @@ function changedFileRows(
   const listed = changes.flatMap((change) => {
     const { path } = change;
     const fileRow = (where: string): ChangedFileRow => ({
-      where, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
+      where, measured: false, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
     });
     const sourceFile = source.get(path);
     const markdownFile = markdown.get(path);
@@ -547,7 +548,7 @@ function changedFileRows(
           const where = placement.kind === "unplaced" ? unplaced(placement)
             : placement.kind === "outside" ? "Outside top-level symbols"
             : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
-          rows.push(hunkRow(hunk, where));
+          rows.push(hunkRow(hunk, where, placement.kind !== "unplaced" || placement.code === "hunk.crosses_symbol_boundary"));
         }
       }
     }
@@ -559,20 +560,20 @@ function changedFileRows(
             if (location.kind === "heading") return headingPath(location.path) + (location.newHeading ? " (new heading)" : "");
             if (location.kind === "outside") return "Outside Markdown headings";
             return unplaced(location);
-          }).join("<br>")));
+          }).join("<br>"), hunk.locations.some((location) => location.kind !== "unplaced")));
         }
       }
     }
     if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason)));
     if (configFile?.status === "unparsed") {
       const reasons = configFile.issues.map((issue) => `${issue.side}: ${unplaced(issue)}`).join("<br>");
-      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons));
+      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons, false));
     }
     if (configFile?.status === "parsed") {
       for (const hunk of configFile.hunks) {
         const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path) +
           (edit.historicalCredential === true ? " (historical credential-shaped text withheld)" : "")).join("<br>") : "Outside changed configuration keys";
-        rows.push(hunkRow(hunk, where));
+        rows.push(hunkRow(hunk, where, true));
       }
     }
     if (rows.length === 0 && !spentPaths.has(path)) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
@@ -587,7 +588,8 @@ function compositionFiles(
   limit: number,
 ): Rendered<"rows"> {
   if (fileCount === 0) return { text: section("Where it changed", "No files changed."), sizes: { rows: 0 } };
-  const visible = rows.slice(0, limit);
+  // Keep measured placements first when space runs out, then restore file and hunk order.
+  const visible = keepFirst(rows, limit, (row) => row.measured ? 0 : 1);
   const parts: string[] = [];
   if (visible.length > 0) {
     const lines = visible.map(({ path, where, added, removed }) => `| ${pipes(codeSpan(path))} | ${pipes(where)} | ${added} | ${removed} |`);

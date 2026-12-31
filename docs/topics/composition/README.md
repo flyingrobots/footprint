@@ -36,6 +36,8 @@ contain several paths from the same hunk, with its
 Git additions and removals shown once. A hunk outside those locations says where the
 placement scope ended. When the source outline budget runs out, a single line counts
 the affected hunks and files. Other unplaced hunks keep their rows and reasons.
+When space runs short, measured placements and symbol boundary crossings take
+priority. The displayed rows keep their original file and hunk order.
 The receipt retains full operational diagnostics.
 
 Files without hunk records show their file totals. Binary files use a dash for unavailable

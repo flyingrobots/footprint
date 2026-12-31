@@ -176,3 +176,35 @@ test("a partially outlined file keeps boundary and missing-kind evidence in orde
   expect(md).toMatch(/crosses a top-level symbol boundary.*\n.*did not name the enclosing symbol/);
   expect(md.match(/^\| `src\//gm)).toHaveLength(2);
 });
+
+test("failed outlines cannot crowd out later measured placements or boundary evidence (#304)", async () => {
+  const first = "src/a.ts";
+  const last = "src/z.ts";
+  const changes = [
+    { path: first, added: 200, removed: 0, binary: false },
+    { path: last, added: 3, removed: 0, binary: false },
+  ];
+  const git = memoryHunkGit({
+    ...range,
+    hunks: new Map([
+      [first, Array.from({ length: 200 }, (_, i) => hunk(i, 0, i * 2 + 1, 1))],
+      [last, [hunk(0, 0, 1, 2), hunk(2, 0, 5, 1)]],
+    ]),
+    files: new Map([[`head\0${first}`, "missing outline"], [`head\0${last}`, "available"]]),
+  });
+  const outline = memoryGraft({ outlines: { [last]: { available: [
+    { symbol: "one", kind: "function", start: 1, end: 1 },
+    { symbol: "late", kind: "function", start: 5, end: 6 },
+  ] } } });
+  const source = await sourceHunkPlacements(changes, range, git, outline);
+  const md = where(changes, source, 40000);
+  expect(md).toContain("`function` `late` (head)");
+  expect(md).toMatch(/Graft could not read the source outline.*\n.*crosses a top-level symbol boundary.*\n.*`late`/);
+  expect(md.match(/^\| `src\//gm)).toHaveLength(200);
+  expect(md).toContain("2 placement rows omitted");
+  const small = where(changes, source, 2400);
+  expect(small).toMatch(/crosses a top-level symbol boundary.*\n.*`late`/);
+  const kept = small.match(/^\| `src\//gm)?.length ?? 0;
+  expect(kept).toBeLessThan(200);
+  expect(small).toContain(`${202 - kept} placement rows omitted`);
+});

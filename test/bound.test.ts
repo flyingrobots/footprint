@@ -350,6 +350,8 @@ describe("the --human report is bounded to the comment limit", () => {
     git("add", "-A"); git("commit", "-q", "-m", "base");
     mkdirSync(join(repo, "data"));
     for (let i = 0; i < 3000; i++) writeFileSync(join(repo, "data", `a-fairly-long-file-name-${i}.dat`), "x\n");
+    // Keep the table oversized even after source hunks past the outline budget collapse.
+    for (let i = 0; i < 210; i++) writeFileSync(join(repo, "data", `icon-${i}.svg`), "<svg/>\n");
     const steps = Array.from({ length: 1500 }, (_, i) => `- [ ] Step ${i} ${"y".repeat(50)}`).join("\n");
     writeFileSync(join(repo, "RELEASE.md"), `# Releasing\n\n## After merge\n\n${steps}\n`);
     git("add", "-A"); git("commit", "-q", "-m", "head");
@@ -360,6 +362,12 @@ describe("the --human report is bounded to the comment limit", () => {
     });
     expect(out.length).toBeLessThanOrEqual(REPORT_LIMIT);
     expect(out).toMatch(/\d+ placement rows? omitted/);
+    const where = out.split("## Where it changed")[1]?.split("</details>")[0] ?? "";
+    // The 24 outline attempts each cover one source file. Every file has one row or one counted hunk.
+    expect(where).toContain("2976 hunks in 2976 files were not placed because the source hunk outline budget was spent.");
+    const visible = where.match(/^\| `(?:data\/|RELEASE\.md`)/gm)?.length ?? 0;
+    const omitted = Number(where.match(/(\d+) placement rows? omitted/)?.[1]);
+    expect(visible + omitted + 2976).toBe(3000 + 210 + 1);
     expect(out).toMatch(/\d+ more steps? omitted/);
     expect(out).toContain("## Blast radius");
   });
