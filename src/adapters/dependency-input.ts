@@ -254,8 +254,14 @@ export function gitDependencyInputs(
             const text = await read(commit, path);
             if (text === null) continue;
             if (typeof text !== "string") return null;
-            if (name === "pnpm-lock.yaml" && dir !== directory &&
-              !pnpmImporters(text).includes(posix.relative(dir, directory))) continue;
+            if (name === "pnpm-lock.yaml" && dir !== directory) {
+              const importers = pnpmImporters(text);
+              if (importers === null) {
+                unavailableManifests.push(manifest);
+                return null;
+              }
+              if (!importers.includes(posix.relative(dir, directory))) continue;
+            }
             return { path, text };
           }
           if (dir === "." || dir === workspaceRoot) return null;
@@ -309,18 +315,18 @@ export function gitDependencyInputs(
         return true;
       }
 
-      // At capacity, a pinned search can rule out an ancestor without reading
+      // A pinned search can rule out a manifest candidate without reading
       // another manifest. JSON objects require "{". A TOML workspace uses
       // a table header or an assignment, even with escaped keys.
       const candidatePaths = new Map<CommitId, ReadonlySet<string> | null>();
-      async function ruledOut(commit: CommitId, path: string) {
+      async function manifestCandidates(commit: CommitId) {
         let candidates = candidatePaths.get(commit);
         if (candidates === undefined) {
           const result = await git.targetCandidatePaths?.(commit, ["{", "[", "="]);
           candidates = Array.isArray(result) ? new Set<string>(result) : null;
           candidatePaths.set(commit, candidates);
         }
-        return candidates !== null && !candidates.has(path);
+        return candidates;
       }
 
       // Discovery selects manifests to inspect. Ownership always starts at
@@ -336,7 +342,8 @@ export function gitDependencyInputs(
           const rootPath = posix.join(root, registry === "npm" ? "package.json" : "Cargo.toml");
           if (ambiguous.has(rootPath)) return null;
           if (!reserve(commit, rootPath)) {
-            if (await ruledOut(commit, rootPath)) continue;
+            const candidates = await manifestCandidates(commit);
+            if (candidates !== null && !candidates.has(rootPath)) continue;
             return null;
           }
           const text = await read(commit, rootPath);
@@ -386,12 +393,11 @@ export function gitDependencyInputs(
         const directory = posix.dirname(path);
         const members = new Set(patterns.exact);
         if (patterns.hasGlobs) {
-          const literal = file === "Cargo.toml" ? "package" : file === "package.json" ? "{" : "project";
           const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
           const candidates = packages.length > 0
             ? packages.map((dir) => posix.join(directory, dir, file))
-            : await git.targetCandidatePaths?.(commit, [literal]);
-          if (!Array.isArray(candidates)) return null;
+            : await manifestCandidates(commit);
+          if (candidates === null) return null;
           for (const candidate of candidates) {
             if (posix.basename(candidate) !== file) continue;
             const relative = posix.relative(directory, posix.dirname(candidate));
@@ -456,7 +462,7 @@ export function gitDependencyInputs(
         const text = await read(head, root);
         const manifest = typeof text === "string" ? readManifest(registry, text) : null;
         const members = posix.basename(path) === "pnpm-lock.yaml"
-          ? pnpmImporters(lock.text).map((dir) => posix.join(posix.dirname(path), dir, "package.json"))
+          ? pnpmImporters(lock.text)?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null
           : manifest === null ? [] : (await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined))?.paths ?? null;
         if (members === null) {
           unavailableManifests.push(root);

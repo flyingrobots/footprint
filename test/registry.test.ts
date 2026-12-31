@@ -1081,3 +1081,83 @@ for (const lookup of ["present", "failed", "missing"] as const) {
     expect(result.unavailableManifests).toContain("apps/demo/package.json");
   });
 }
+
+for (const invalid of ["base", "head", "neither", "root"] as const) {
+  test("pnpm shared lock distinguishes missing importer from invalid " + invalid, async () => {
+    const member = "apps/demo/package.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === "apps/pnpm-lock.yaml") return commit === invalid ? "importers: [" : "importers: {other: {}}";
+        if (path === "pnpm-lock.yaml") {
+          if (invalid === "root" && commit === "head") return "packages: {}";
+          return "importers:\n  apps/demo:\n    dependencies:\n      sample: " + (commit === "base" ? "1.0.0" : "1.1.0");
+        }
+        return null;
+      },
+    };
+    const changes = [{ path: "pnpm-lock.yaml", added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies.map(({ previousVersion, locked }) => [previousVersion, locked?.version]))
+      .toEqual(invalid === "neither" ? [["1.0.0", "1.1.0"]] : []);
+    expect(result.unavailableManifests).toEqual(invalid === "neither" ? [] : [invalid === "root" ? "package.json" : member]);
+  });
+}
+
+for (const cargo of [true, false]) {
+  for (const escaped of [true, false]) {
+    const file = cargo ? "Cargo.toml" : "pyproject.toml";
+    test(file + " glob membership with escaped table name " + escaped, async () => {
+      const member = "crates/lib/" + file;
+      const lock = cargo ? "Cargo.lock" : "uv.lock";
+      const table = cargo ? escaped ? '"p\\u0061ckage"' : "package" : escaped ? '"pr\\u006fject"' : "project";
+      const text = "[" + table + ']\nname = "lib"\n' +
+        (cargo ? '[dependencies]\nsample = "1"' : 'dependencies = ["sample>=1"]');
+      const reader = {
+        async targetCandidatePaths(_commit: string, literals: readonly string[]) {
+          return literals.some((literal) => text.includes(literal)) ? [member] : [];
+        },
+        async readFile(commit: string, path: string) {
+          if (path === file) return (cargo ? "[workspace]" : "[tool.uv.workspace]") + '\nmembers = ["crates/*"]';
+          if (path === member) return text;
+          if (path !== lock) return null;
+          const version = commit === "base" ? "1.0.0" : "1.1.0";
+          return cargo ? cargoSamplePin(version) : '[[package]]\nname = "sample"\nversion = "' + version +
+            '"\nsource = { registry = "https://pypi.org/simple" }';
+        },
+      };
+      const changes = [{ path: lock, added: 1, removed: 1, binary: false }];
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result.dependencies.map(({ manifest, previousVersion, locked }) => [manifest, previousVersion, locked?.version]))
+        .toEqual([[member, "1.0.0", "1.1.0"]]);
+      expect(result.unavailableManifests).toEqual([]);
+    });
+  }
+}
+
+for (const layout of ["intermediate", "local", "root", "relocated"] as const) {
+  test("nested npm workspace resolves nearest sample copy for " + layout, async () => {
+    const member = "apps/demo/package.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "package.json") return JSON.stringify({ workspaces: ["apps", "apps/*"] });
+        if (path === "apps/package.json") return "{}";
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path !== "package-lock.json") return null;
+        const version = commit === "base" ? "1.0.0" : "1.1.0";
+        return JSON.stringify({ packages: {
+          apps: {}, "apps/demo": {},
+          "node_modules/sample": { version: layout === "root" ? version : "2.0.0" },
+          ...(layout === "root" ? {} : { "apps/node_modules/sample": { version } }),
+          ...(layout === "local" || (layout === "relocated" && commit === "head")
+            ? { "apps/demo/node_modules/sample": { version: layout === "local" ? "1.3.0" : version } } : {}),
+        } });
+      },
+    };
+    const changes = [{ path: "package-lock.json", added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result.dependencies.map(({ manifest, previousVersion, locked }) => [manifest, previousVersion, locked?.version]))
+      .toEqual(layout === "local" ? [] : [[member, "1.0.0", "1.1.0"]]);
+    expect(result.unavailableManifests).toEqual([]);
+  });
+}

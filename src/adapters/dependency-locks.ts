@@ -66,9 +66,16 @@ export function npmLock(text: string, importer: string, name: string): LockedDep
   const decoded = NpmLock.safeParse(json(text));
   if (!decoded.success) return null;
   const { packages, dependencies } = decoded.data;
-  const prefix = importer === "." ? "" : importer + "/";
-  const info = packages?.[prefix + "node_modules/" + name] ?? packages?.["node_modules/" + name] ??
-    (importer === "." ? dependencies?.[name] : undefined);
+  // The nearest installed copy shadows higher versions, even if its
+  // source or version cannot be used for a public registry lookup.
+  const directories = importer === "." ? [] : importer.split("/");
+  const key = "node_modules/" + name;
+  let info = packages?.[directories.concat(key).join("/")];
+  while (info === undefined && directories.length > 0) {
+    directories.pop();
+    info = packages?.[directories.concat(key).join("/")];
+  }
+  if (info === undefined && importer === ".") info = dependencies?.[name];
   const exact = ExactNode.safeParse(info?.version);
   if (!exact.success || info?.link === true || !publicNpm(info?.resolved)) return null;
   return { version: exact.data, ...(info?.integrity === undefined ? {} : { integrity: info.integrity }) };
@@ -83,9 +90,9 @@ export function npmPackagePaths(text: string): readonly string[] {
   return decoded.success ? Object.keys(decoded.data.packages ?? {}).filter(memberDirectory) : [];
 }
 
-export function pnpmImporters(text: string): readonly string[] {
+export function pnpmImporters(text: string): readonly string[] | null {
   const decoded = PnpmLock.safeParse(yaml(text));
-  if (!decoded.success) return [];
+  if (!decoded.success) return null;
   return Object.keys(decoded.data.importers).filter(memberDirectory);
 }
 
