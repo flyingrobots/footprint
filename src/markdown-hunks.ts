@@ -277,7 +277,7 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   let fence: (BlockContainer & { readonly marker: string }) | null = null;
   const listIndents: number[] = [];
-  let listParagraph = false;
+  let listParagraph: BlockContainer | null = null;
   let html: (BlockContainer & { readonly end: HtmlEnd }) | null = null;
   let quoted: QuoteLeaf | null = null;
   let quoteDepth = 0;
@@ -327,11 +327,11 @@ function headingsOf(text: string): readonly Heading[] {
       listBody = withoutIndent(line, listIndent);
     }
     const dedented = depth < listIndents.length;
-    if (dedented && listParagraph && listBody !== null &&
-        !QUOTE_MARKER.test(listBody) && !interruptsParagraph(listBody, true)) continue;
+    if (listParagraph !== null && (dedented || listParagraph.prefixes.length > 0) &&
+        listBody !== null && !QUOTE_MARKER.test(listBody) && !interruptsParagraph(listBody, dedented)) continue;
     listIndents.length = depth;
-    const continuesList = listParagraph && !dedented;
-    listParagraph = false;
+    const previous = dedented ? null : listParagraph;
+    listParagraph = null;
     const quote = listIndent === 0 ? quoteLine(line) : null;
     if (quote !== null && quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
@@ -353,7 +353,7 @@ function headingsOf(text: string): readonly Heading[] {
     // Open every list level on this line so a fence or HTML block keeps
     // the indentation of the item that owns it until it closes or dedents.
     let body = listBody ?? "";
-    let continues = continuesList;
+    let continues = previous !== null;
     while (!THEMATIC_BREAK.test(body)) {
       const item = listItem(body, paragraph !== null || continues, listIndent);
       if (item === null) break;
@@ -365,8 +365,17 @@ function headingsOf(text: string): readonly Heading[] {
     }
     let prefixes: readonly BlockPrefix[] = [];
     if (listIndent > 0 && QUOTE_MARKER.test(body)) {
-      ({ body, prefixes } = quotedListBody(body, listIndent));
-      continues = false;
+      // An underline belongs to the preceding title only inside the same
+      // containers. A list marker inside the quote becomes indentation.
+      const continuation = previous === null ? null : blockBody(line, previous);
+      if (previous !== null && continuation !== null &&
+          !QUOTE_MARKER.test(continuation) && listItem(continuation, true) === null) {
+        body = continuation;
+        prefixes = previous.prefixes;
+      } else {
+        ({ body, prefixes } = quotedListBody(body, listIndent));
+        continues = false;
+      }
     }
     const marker = openingFence(body);
     if (marker !== null) {
@@ -381,7 +390,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
     if (listIndent > 0) {
-      listParagraph = paragraphBody(body, continues);
+      if (paragraphBody(body, continues)) listParagraph = { indent: listIndent, prefixes };
       paragraph = null;
       continue;
     }

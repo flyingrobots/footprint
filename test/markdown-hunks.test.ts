@@ -439,6 +439,35 @@ test.each([
   ]);
 });
 
+test.each([
+  ["  > Title", "  > ==="],
+  ["  > Title", "  > ---"],
+  ["  > - Title", "  >   ==="],
+  ["  > - > Title", "  >   > ==="],
+])("the quoted Setext heading %s / %s ends its list paragraph", async (title, underline) => {
+  const text = ["## Old", "", "- Item", title, underline, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(8)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 6, newHeading: false },
+  ]);
+});
+
+test("an underline without its quote marker stays lazy prose in the list", async () => {
+  const text = ["## Old", "", "- > Title", "  ===", "continued", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});
+
+test("a new quote starting with === cannot underline the list item outside it", async () => {
+  const text = ["## Old", "", "- Item", "  > ===", "continued", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(7)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Old"], line: 1, newHeading: false },
+  ]);
+});
+
 test.each(["- > ## Quoted", "- - ## Nested", "- > 1. > ## Deep"])(
   "a contained heading in %s leaves the next Setext heading at document level",
   async (item) => {
