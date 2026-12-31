@@ -185,12 +185,19 @@ function closesHtml(line: string, end: HtmlEnd): boolean {
   return end === "blank" ? BLANK.test(line) : end.test(line);
 }
 
+// A list reference can accept lazy prose but supplies no Setext title itself.
+type ContainerParagraph = "list" | "quote" | "list-reference";
+
 /** Called after excluding fences and HTML blocks in the container. */
-function paragraphBody(body: string, continues: boolean, inList: boolean): boolean {
-  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return false;
-  if (continues) return !SETEXT.test(body);
-  // A reference definition can still accept lazy prose inside a list item.
-  return withoutIndent(body, 4) === null && (inList || !linkReference(body));
+function paragraphBody(body: string, continues: boolean, inList: boolean): ContainerParagraph | null {
+  if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return null;
+  if (continues) {
+    if (SETEXT.test(body)) return null;
+  } else {
+    if (withoutIndent(body, 4) !== null) return null;
+    if (linkReference(body)) return inList ? "list-reference" : null;
+  }
+  return inList ? "list" : "quote";
 }
 
 // Each list item contributes its width in columns. Nested quotes contribute
@@ -269,7 +276,7 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   const prefixes: BlockPrefix[] = [];
   let emptyItem = false;
-  let containerParagraph: "list" | "quote" | null = null;
+  let containerParagraph: ContainerParagraph | null = null;
   let fence: string | null = null;
   let html: HtmlEnd | null = null;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
@@ -295,9 +302,12 @@ function headingsOf(text: string): readonly Heading[] {
     if (leftContainer) {
       // Inside a surviving parent a new item can start at any number.
       // Lazy text from a quote alone keeps the document paragraph rules.
-      const listBoundary = match.depth > 0 || containerParagraph === "list";
+      const listBoundary = match.depth > 0 || containerParagraph !== "quote";
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
-          !interruptsParagraph(match.body, listBoundary)) continue;
+          !interruptsParagraph(match.body, listBoundary)) {
+        if (containerParagraph === "list-reference" && !linkReference(match.body)) containerParagraph = "list";
+        continue;
+      }
       prefixes.length = match.depth;
       containerParagraph = null;
       fence = null;
@@ -320,7 +330,8 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const content = openContainers(match.body, match.indent, prefixes, paragraph !== null || containerParagraph !== null);
+    const hasProse = paragraph !== null || containerParagraph === "list" || containerParagraph === "quote";
+    const content = openContainers(match.body, match.indent, prefixes, hasProse);
     const { body, continues } = content;
     emptyItem = content.emptyItem;
     containerParagraph = null;
@@ -338,7 +349,7 @@ function headingsOf(text: string): readonly Heading[] {
     }
     if (prefixes.length > 0) {
       const inList = prefixes.some((prefix) => typeof prefix === "number");
-      if (paragraphBody(body, continues, inList)) containerParagraph = inList ? "list" : "quote";
+      containerParagraph = paragraphBody(body, continues, inList);
       paragraph = null;
       continue;
     }

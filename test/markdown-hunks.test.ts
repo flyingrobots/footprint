@@ -289,6 +289,28 @@ test.each([
   ]);
 });
 
+test.each([
+  "- > [ref]: /url",
+  "- > [ref]: /url\n  > [next]: /other",
+  "- > [ref]: /url\n  > [next]: /other\n  > [last]: /end",
+])("reference-only list content %j supplies no Setext title", async (definitions) => {
+  const text = [definitions, "  > ===", "Not a document heading", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(text.split("\n").length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
+test.each([
+  "- > [ref]: /url\n  > Title",
+  "- > [ref]: /url\nTitle",
+  "- > Title\n  > [ref]: /url",
+])("prose among list references %j supplies a Setext title", async (title) => {
+  const text = [title, "  > ===", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+  ]);
+});
+
 test("a quote-only reference leaves the next document heading visible", async () => {
   const result = await places("> [ref]: /url\nReal section\n===\nBody", [insertion(4)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
