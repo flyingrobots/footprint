@@ -160,8 +160,10 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const nextAttribute = /\s*#\s*\[/y;
   const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|let\b|static\b|type\b)/uy;
   const inFields = rustFieldContext(code);
-  // A struct pattern can be followed by another alternative or the scrutinee.
-  const conditionalContinuation = /\s*(?:else\b|=(?![=>])|\|(?!\|))/y;
+  // A closing brace can belong to a struct pattern before the loop or branch body.
+  const controlFlow = /^(?:'[\p{XID_Start}_]\p{XID_Continue}*\s*:\s*)?(if|while|for)(?!\p{XID_Continue})/u;
+  const forContinuation = /\s*in(?!\p{XID_Continue})/uy;
+  const conditionalContinuation = /\s*(?:else(?!\p{XID_Continue})|=(?![=>])|\|(?!\|))/uy;
   const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
@@ -200,7 +202,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     terminated.lastIndex = index;
     const needsSemicolon = !inner && terminated.test(code);
     const item = code.slice(index).trimStart();
-    const conditional = !inner && /^if\b/.test(item);
+    const control = inner ? undefined : controlFlow.exec(item)?.[1];
+    const continuation = control === "for" ? forContinuation : conditionalContinuation;
     // Only fields and variants use a comma here. A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
     const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
@@ -235,8 +238,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         braces -= 1;
         if (braces < 0) break;
         if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
-          conditionalContinuation.lastIndex = index + 1;
-          if (!conditional || !conditionalContinuation.test(code)) break;
+          continuation.lastIndex = index + 1;
+          if (!control || !continuation.test(code)) break;
         }
       } else if (token === "," && commaTerminated && braces === 0 && typeArguments === 0) {
         break;

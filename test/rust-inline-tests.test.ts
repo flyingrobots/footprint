@@ -154,6 +154,10 @@ test.each([
   ["final tuple field", "struct State(", "Option<u8>", ");", ""],
   ["initializer", "fn make(x: i32) -> State { State {", "debug: x < 0,", "value: 1,", "} }"],
   ["initializer with another comparison", "fn make(x: i32) -> State { State {", "debug: x<limit,", "ok: x > 0,", "} }"],
+  ["for pattern", "fn f(xs: Vec<S>) {", "for S { x } in xs {\nassert!(x > 0);\n}", "production();", "}"],
+  ["labelled for pattern", "fn f(xs: Vec<S>) {", "'outer: for S { inner: V { x } }\n/* gap */ in xs {\nbreak 'outer;\n}", "inspect();", "}"],
+  ["while let pattern", "fn f(mut e: E) {", "while let E::X { x } = e {\nassert!(x > 0);\ne = next();\n}", "production();", "}"],
+  ["while let alternatives", "fn f(e: E) {", "'scan: while let E::X { x } | E::Y { x }\n= e {\nbreak 'scan;\n}", "production();", "}"],
   ["struct pattern", "fn check(x: E) {", "if let E::X { value } = x {\nassert!(value > 0)\n} else {\npanic!()\n}", "production();", "}"],
   ["nested struct pattern", "fn check(x: E) {", "if false {} else if let E::X { value: V { n } }\n= x {\nassert!(n > 0)\n}", "production();", "}"],
 ])("Rust guarded %s includes only the attributed element", async (_, scope, guarded, sibling, end) => {
