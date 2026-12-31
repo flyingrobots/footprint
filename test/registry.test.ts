@@ -1291,3 +1291,35 @@ for (const toPnpm of [false, true]) {
     });
   }
 }
+
+for (const shared of [false, true]) {
+  for (const ancestor of ["tools only", "invalid TOML", "invalid workspace", "unreadable"] as const) {
+    test("uv " + (shared ? "shared" : "standalone") + " pin under ancestor with " + ancestor, async () => {
+      const member = "repo/apps/demo/pyproject.toml";
+      const lockfile = shared ? "repo/uv.lock" : "repo/apps/demo/uv.lock";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === member) return uvMember;
+          if (path === "repo/apps/pyproject.toml") {
+            if (ancestor === "invalid TOML") return "[tool.uv.workspace";
+            if (ancestor === "invalid workspace") return '[tool.uv.workspace]\nmembers = "demo"';
+            if (ancestor === "unreadable") return { code: "git.read_failed", reason: "unavailable" };
+            return "[tool.ruff]\nline-length = 88";
+          }
+          if (shared && path === "repo/pyproject.toml") return '[tool.uv.workspace]\nmembers = ["apps/demo"]';
+          if (path === lockfile) return uvSamplePin(commit === "base" ? "1.0.0" : "1.1.0");
+          return null;
+        },
+      };
+      const changes = [{ path: lockfile, added: 1, removed: 1, binary: false }];
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result).toEqual({
+        dependencies: ancestor === "tools only" ? [{
+          name: "sample", registry: "PyPI", requested: "sample>=1", manifest: member,
+          lockfile, previousVersion: "1.0.0", locked: { version: "1.1.0", artifacts: [] },
+        }] : [],
+        unavailableManifests: ancestor === "tools only" ? [] : [member],
+      });
+    });
+  }
+}

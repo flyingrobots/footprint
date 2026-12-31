@@ -86,7 +86,7 @@ function manifestOfLock(path: string): string | null {
   return null;
 }
 
-function readManifest(registry: RegistryName, text: string): Manifest | null {
+function readManifest(registry: RegistryName, text: string, role: "input" | "ancestor" = "input"): Manifest | null {
   if (registry === "npm") {
     try {
       const parsed = NpmManifest.safeParse(JSON.parse(text));
@@ -135,7 +135,11 @@ function readManifest(registry: RegistryName, text: string): Manifest | null {
   if (!parsed.success) return null;
   const { project, tool } = parsed.data;
   const workspace = tool?.uv?.workspace;
-  if (project === undefined && workspace === undefined) return null;
+  // A valid tools-only pyproject.toml cannot own a member. Keep looking
+  // for an outer declaration without treating this file as a project input.
+  if (project === undefined && workspace === undefined) {
+    return role === "ancestor" ? { declarations: [] } : null;
+  }
   const groups = Object.values(parsed.data["dependency-groups"] ?? {}).flatMap((group) =>
     group.filter((item) => typeof item === "string"));
   const specs = [...(project?.dependencies ?? []), ...Object.values(project?.["optional-dependencies"] ?? {}).flat(), ...groups];
@@ -347,7 +351,7 @@ export function gitDependencyInputs(
           }
           const text = await read(commit, rootPath);
           if (text === null) continue;
-          const owner = typeof text === "string" ? readManifest(registry, text) : null;
+          const owner = typeof text === "string" ? readManifest(registry, text, "ancestor") : null;
           if (owner === null) return null;
           if (registry === "crates.io") {
             if (owner.cargo?.workspace === undefined) continue;
