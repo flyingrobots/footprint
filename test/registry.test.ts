@@ -1323,3 +1323,61 @@ for (const shared of [false, true]) {
     });
   }
 }
+
+for (const nearer of ["none", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"] as const) {
+  test("pnpm importer above an npm workspace with nearer lock " + nearer, async () => {
+    const member = "apps/demo/package.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "apps/package.json") return JSON.stringify({ workspaces: ["demo"] });
+        if (path === member) return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === "pnpm-lock.yaml") return "importers:\n  apps/demo:\n    dependencies:\n      sample: " +
+          (commit === "base" ? "1.0.0" : "1.1.0");
+        if (nearer !== "none" && path === "apps/" + nearer) {
+          if (nearer === "pnpm-lock.yaml") return "importers:\n  demo:\n    dependencies:\n      sample: 1.4.0";
+          return JSON.stringify({ packages: { "node_modules/sample": { version: "1.4.0" } } });
+        }
+        return null;
+      },
+    };
+    const changes = [{ path: "pnpm-lock.yaml", added: 1, removed: 1, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: nearer === "none" ? [{
+        name: "sample", registry: "npm", requested: "^1", manifest: member, lockfile: "pnpm-lock.yaml",
+        previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }] : [],
+      unavailableManifests: [],
+    });
+  });
+}
+
+for (const prior of ["absent", "no dependencies", "existing", "unreadable head"] as const) {
+  test("uv ownership with an unreadable ancestor and prior manifest " + prior, async () => {
+    const member = "apps/demo/pyproject.toml";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) {
+          if (commit === "head" || prior === "existing") return uvMember;
+          return prior === "no dependencies" ? '[project]\nname = "demo"' : null;
+        }
+        if (path === "pyproject.toml") {
+          if (commit === "base" || prior === "unreadable head") return { code: "git.read_failed", reason: "unavailable" };
+          return '[tool.uv.workspace]\nmembers = ["apps/demo"]';
+        }
+        if (path === "uv.lock") return uvSamplePin(commit === "base" ? "1.0.0" : "1.1.0");
+        return null;
+      },
+    };
+    const changes = [{ path: member, added: 1, removed: 0, binary: false }];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    const knownNew = prior === "absent" || prior === "no dependencies";
+    expect(result).toEqual({
+      dependencies: knownNew ? [{
+        name: "sample", registry: "PyPI", requested: "sample>=1", manifest: member, lockfile: "uv.lock",
+        locked: { version: "1.1.0", artifacts: [] },
+      }] : [],
+      unavailableManifests: knownNew ? [] : [member],
+    });
+  });
+}

@@ -267,7 +267,9 @@ export function gitDependencyInputs(
             }
             return { path, text };
           }
-          if (dir === "." || dir === workspaceRoot) return null;
+          // An npm workspace declaration does not bound pnpm importers.
+          // The ownership checks above still restrict npm locks to their project.
+          if (dir === ".") return null;
           dir = posix.dirname(dir);
         }
         return null;
@@ -511,16 +513,16 @@ export function gitDependencyInputs(
         const settings = registry === "npm" ? await npmSettings(head, manifest) : new Map<string, ReadonlySet<string>>();
         if (settings === null && !direct.includes(manifest)) unavailableManifests.push(manifest);
         const nextRoot = await workspaceOwner(head, manifest, registry);
-        const prevRoot = await workspaceOwner(base, previousPath, registry);
+        const hasPriorDeclarations = previous.declarations.length > 0;
+        const prevRoot = hasPriorDeclarations ? await workspaceOwner(base, previousPath, registry) : undefined;
         if (nextRoot === null || prevRoot === null) {
           unavailableManifests.push(manifest);
           continue;
         }
         const nextLock = await lockAt(head, manifest, registry, nextRoot);
-        const prevLock = previous.declarations.length === 0 ? null :
-          await lockAt(base, previousPath, registry, prevRoot);
+        const prevLock = hasPriorDeclarations ? await lockAt(base, previousPath, registry, prevRoot) : null;
         if ((nextRoot !== undefined || prevRoot !== undefined) &&
-          (nextLock === null || (previous.declarations.length > 0 && prevLock === null))) {
+          (nextLock === null || (hasPriorDeclarations && prevLock === null))) {
           unavailableManifests.push(manifest);
         }
         const nextMembers = next.declarations.some((entry) => entry.workspaceKey !== undefined)
