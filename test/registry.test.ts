@@ -1418,3 +1418,66 @@ for (const sibling of ["package-lock.json", "npm-shrinkwrap.json"]) {
     });
   }
 }
+
+for (const scenario of ["delete", "equal", "ignored", "both", "rename"] as const) {
+  test("shared shrinkwrap precedence after lock change " + scenario, async () => {
+    const member = "apps/demo/package.json";
+    const shrinkwrap = "npm-shrinkwrap.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "package.json") return JSON.stringify({ workspaces: ["apps/*"] });
+        if (path === member || path === "vendor/other/package.json") return JSON.stringify({ dependencies: { sample: "^1" } });
+        if (path === shrinkwrap && commit === "head" && scenario !== "ignored") return null;
+        if (path !== shrinkwrap && path !== "package-lock.json") return null;
+        const fallback = scenario === "equal" ? "1.0.0" : "1.1.0";
+        const version = path === shrinkwrap ? "1.0.0" : commit === "base" && (scenario === "ignored" || scenario === "both") ? "1.0.1" : fallback;
+        return JSON.stringify({ packages: { "apps/demo": {}, "vendor/other": {}, "node_modules/sample": { version } } });
+      },
+    };
+    const changes = scenario === "rename"
+      ? [{ path: "old-lock.txt", previousPath: shrinkwrap, added: 0, removed: 0, binary: false }]
+      : [
+        ...(scenario === "ignored" ? [] : [{ path: shrinkwrap, added: 0, removed: 1, binary: false }]),
+        ...(scenario === "ignored" || scenario === "both" ? [{ path: "package-lock.json", added: 1, removed: 1, binary: false }] : []),
+      ];
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: scenario === "ignored" || scenario === "equal" ? [] : [{
+        name: "sample", requested: "^1", registry: "npm", manifest: member, lockfile: "package-lock.json",
+        previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
+
+for (const scenario of ["deleted lock", "removed importer", "equal", "missing fallback", "missing fallback with edit"] as const) {
+  test("pnpm previously covered importer after " + scenario, async () => {
+    const member = "apps/demo/package.json";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member || path === "vendor/other/package.json") return JSON.stringify({
+          dependencies: { sample: "^1" }, description: scenario === "missing fallback with edit" ? commit : "demo",
+        });
+        if (path === "apps/pnpm-lock.yaml") {
+          if (commit === "base") return "importers:\n  demo:\n    dependencies:\n      sample: 1.0.0";
+          return scenario === "deleted lock" ? null : "importers: {}";
+        }
+        if (path === "pnpm-lock.yaml" && !scenario.startsWith("missing fallback")) {
+          return "importers:\n  apps/demo:\n    dependencies:\n      sample: " + (scenario === "equal" ? "1.0.0" : "1.1.0");
+        }
+        return null;
+      },
+    };
+    const changes = [{ path: "apps/pnpm-lock.yaml", added: 0, removed: 1, binary: false }];
+    if (scenario === "missing fallback with edit") changes.push({ path: member, added: 1, removed: 1, binary: false });
+    const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+    expect(result).toEqual({
+      dependencies: scenario === "equal" || scenario.startsWith("missing fallback") ? [] : [{
+        name: "sample", requested: "^1", registry: "npm", manifest: member, lockfile: "pnpm-lock.yaml",
+        previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }],
+      unavailableManifests: scenario.startsWith("missing fallback") ? [member] : [],
+    });
+  });
+}

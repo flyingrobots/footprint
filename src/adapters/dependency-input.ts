@@ -153,7 +153,14 @@ function readManifest(registry: RegistryName, text: string, role: "input" | "anc
 }
 
 export function dependencyManifestPaths(changes: readonly FileChange[]): readonly string[] {
-  return [...new Set(changes.flatMap(({ path }) => typeOfManifest(path) !== null ? [path] : manifestOfLock(path) ?? []))].sort();
+  const paths = new Set<string>();
+  for (const { path, previousPath } of changes) {
+    const current = typeOfManifest(path) !== null ? path : manifestOfLock(path);
+    if (current !== null) paths.add(current);
+    const former = previousPath === undefined ? null : manifestOfLock(previousPath);
+    if (former !== null) paths.add(former);
+  }
+  return [...paths].sort();
 }
 
 function locate(
@@ -459,47 +466,66 @@ export function gitDependencyInputs(
             ? [member.owner] : []);
       }
 
-      for (const { path } of changes) {
+      const invalidLocks = new Set<string>();
+      const renamed = new Set(changes.flatMap(({ previousPath }) => previousPath ?? []));
+      async function discoverLock(commit: CommitId, path: string) {
         const root = manifestOfLock(path);
-        if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
+        if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) return;
         const registry = typeOfManifest(root);
-        if (registry === null) continue;
+        if (registry === null) return;
+        // Only npm-family locks can change precedence or importer coverage
+        // without disappearing. Cargo and uv have a single lock per owner.
+        if (commit === base && registry !== "npm" && await read(head, path) !== null) return;
         const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         let members: readonly string[] | null;
         if (pnpm) {
           // A sibling npm lock may own the root without owning these importers.
           // Read the changed lock directly and check precedence for each member.
-          const text = await read(head, path);
-          if (text === null) continue;
+          const text = await read(commit, path);
+          if (text === null) return;
           const importers = typeof text === "string" ? pnpmImporters(text) : null;
           members = importers?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null;
         } else {
-          const lock = await lockAt(head, root, registry);
-          if (lock?.path !== path) continue;
-          const text = await read(head, root);
+          const lock = await lockAt(commit, root, registry);
+          if (lock?.path !== path) return;
+          const text = await read(commit, root);
           const manifest = typeof text === "string" ? readManifest(registry, text) : null;
-          if (manifest === null) continue;
-          members = (await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined))?.paths ?? null;
+          if (manifest === null) return;
+          const discovery = await memberPaths(commit, root, manifest, registry === "npm" ? lock.text : undefined);
+          members = discovery?.paths ?? null;
         }
         if (members === null) {
+          invalidLocks.add(path);
           unavailableManifests.push(root);
-          continue;
+          return;
         }
         for (const member of members) {
-          if (paths.has(member)) continue;
-          if (!reserve(head, member)) {
+          if (paths.has(member) || (commit === base && renamed.has(member))) continue;
+          if (!reserve(commit, member)) {
             unavailableManifests.push(member);
             continue;
           }
           // A pnpm importer can also belong to a declared npm workspace.
           // Ignore a stale package-lock.json there just as in the final comparison.
-          const workspaceRoot = pnpm ? await workspaceOwner(head, member, registry) : posix.dirname(root);
-          const owner = workspaceRoot === null ? null : await lockAt(head, member, registry, workspaceRoot);
+          const workspaceRoot = pnpm ? await workspaceOwner(commit, member, registry) : posix.dirname(root);
+          const owner = workspaceRoot === null ? null : await lockAt(commit, member, registry, workspaceRoot);
           if (owner === null) unavailableManifests.push(member);
-          else if (owner.path === path) paths.add(member);
+          else if (owner.path === path) {
+            if (!reserve(commit === head ? base : head, member)) {
+              unavailableManifests.push(member);
+              continue;
+            }
+            paths.add(member);
+          }
         }
       }
-      for (const path of paths) if (!direct.includes(path)) reserve(base, path);
+      // A removed lock or importer can expose an existing lock that did not
+      // change. Reserve head candidates first and compare each member once.
+      for (const { path } of changes) await discoverLock(head, path);
+      for (const { path, previousPath } of changes) {
+        const prior = previousPath ?? path;
+        if (!invalidLocks.has(prior)) await discoverLock(base, prior);
+      }
       const dependencies: ChangedDependency[] = [];
       for (const manifest of paths) {
         const registry = typeOfManifest(manifest);
@@ -530,7 +556,9 @@ export function gitDependencyInputs(
         }
         const nextLock = await lockAt(head, manifest, registry, nextRoot);
         const prevLock = hasPriorDeclarations ? await lockAt(base, previousPath, registry, prevRoot) : null;
-        if ((nextRoot !== undefined || prevRoot !== undefined) &&
+        const priorImporter = prevLock !== null && posix.basename(prevLock.path) === "pnpm-lock.yaml" &&
+          posix.dirname(prevLock.path) !== posix.dirname(previousPath);
+        if ((nextRoot !== undefined || prevRoot !== undefined || priorImporter) &&
           (nextLock === null || (hasPriorDeclarations && prevLock === null))) {
           unavailableManifests.push(manifest);
         }
