@@ -668,7 +668,15 @@ export function gitDependencyInputs(
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(base, previousPath, previous) : [];
-        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration), declaration]));
+        // Cargo aliases and Python markers can request several releases of
+        // one package. Only infer a switch when the prior request is unique.
+        const old = new Map<string, Map<string, Declaration>>();
+        for (const declaration of previous.declarations) {
+          const id = declarationId(declaration);
+          const requests = old.get(id) ?? new Map<string, Declaration>();
+          requests.set(declaration.requested, declaration);
+          old.set(id, requests);
+        }
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
           // Inherited Cargo pins are already attributed to the workspace declaration.
@@ -689,7 +697,9 @@ export function gitDependencyInputs(
           const request = id + "\0" + requested;
           if (seen.has(request)) continue;
           seen.add(request);
-          const before = old.get(id);
+          const alternatives = old.get(id);
+          const before = alternatives?.get(requested) ??
+            (alternatives?.size === 1 ? alternatives.values().next().value : undefined);
           const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, owners(next, declaration, nextMembers));
           const priorOwners = before === undefined ? [] : owners(previous, before, prevMembers);
           const prior = prevLock === null || before === undefined || before.external ? null :

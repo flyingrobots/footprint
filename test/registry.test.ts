@@ -1845,3 +1845,47 @@ test("Cargo package alias alone preserves the same resolved crate", async () => 
     dependencies: [], unavailableManifests: [],
   });
 });
+
+for (const cargo of [true, false]) {
+  for (const reverse of [false, true]) {
+    const root = cargo ? "Cargo.toml" : "pyproject.toml";
+    const lock = cargo ? "Cargo.lock" : "uv.lock";
+    test(lock + " keeps same-name alternatives independent of another member bump, reversed " + reverse, async () => {
+      const requirements = cargo ? [
+        'one = { package = "sample", version = "1" }',
+        'two = { package = "sample", version = "2" }',
+      ] : ["sample==1.0.0; python_version < '3.10'", "sample==2.0.0; python_version >= '3.10'"];
+      if (reverse) requirements.reverse();
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === root) return (cargo ? "[workspace]" : "[tool.uv.workspace]") + '\nmembers = ["demo", "lib"]';
+          if (path === "demo/" + root) return cargo
+            ? '[package]\nname = "demo"\n[dependencies]\n' + requirements.join("\n")
+            : '[project]\nname = "demo"\ndependencies = ' + JSON.stringify(requirements);
+          if (path === "lib/" + root) return cargo ? '[package]\nname = "lib"\n[dependencies]\nother = "3"'
+            : '[project]\nname = "lib"\ndependencies = ["other>=3"]';
+          if (path !== lock) return null;
+          const version = commit === "head" ? "3.1.0" : "3.0.0";
+          if (!cargo) return [uvSamplePin("1.0.0"), uvSamplePin("2.0.0"), uvSamplePin(version).replace("sample", "other")].join("\n");
+          return [
+            '[[package]]', 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["sample 1.0.0", "sample 2.0.0"]',
+            '[[package]]', 'name = "lib"', 'version = "0.1.0"', 'dependencies = ["other"]',
+            ...[["sample", "1.0.0"], ["sample", "2.0.0"], ["other", version]].flatMap(([name, pin]) => [
+              '[[package]]', 'name = "' + name + '"', 'version = "' + pin + '"',
+              'source = "registry+https://github.com/rust-lang/crates.io-index"',
+            ]),
+          ].join("\n");
+        },
+      };
+      const changes = [{ path: lock, added: 1, removed: 1, binary: false }];
+      expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+        dependencies: [{
+          name: "other", requested: cargo ? "3" : "other>=3", manifest: "lib/" + root,
+          registry: cargo ? "crates.io" : "PyPI", lockfile: lock, previousVersion: "3.0.0",
+          locked: { version: "3.1.0", ...(cargo ? {} : { artifacts: [] }) },
+        }],
+        unavailableManifests: [],
+      });
+    });
+  }
+}
