@@ -55,6 +55,12 @@ interface Declaration {
   readonly inheritedKey?: string;
 }
 
+function declarationId({ name, workspaceKey, inheritedKey }: Declaration): string {
+  if (workspaceKey !== undefined) return "workspace\0" + workspaceKey + "\0" + name;
+  if (inheritedKey !== undefined) return "inherited\0" + inheritedKey + "\0" + name;
+  return "direct\0" + name;
+}
+
 interface Manifest {
   readonly cargo?: z.infer<typeof CargoManifest>;
   readonly declarations: readonly Declaration[];
@@ -467,15 +473,22 @@ export function gitDependencyInputs(
       }
 
       const invalidLocks = new Set<string>();
+      const priorCandidates = new Set<string>();
       const renamed = new Set(changes.flatMap(({ previousPath }) => previousPath ?? []));
       async function discoverLock(commit: CommitId, path: string) {
         const root = manifestOfLock(path);
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) return;
         const registry = typeOfManifest(root);
         if (registry === null) return;
-        // Only npm-family locks can change precedence or importer coverage
-        // without disappearing. Cargo and uv have a single lock per owner.
-        if (commit === base && registry !== "npm" && await read(head, path) !== null) return;
+        if (registry !== "npm") {
+          const text = await read(commit, path);
+          if (text === null) return;
+          if (typeof text !== "string") {
+            invalidLocks.add(path);
+            unavailableManifests.push(root);
+            return;
+          }
+        }
         const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         let members: readonly string[] | null;
         if (pnpm) {
@@ -501,6 +514,18 @@ export function gitDependencyInputs(
         }
         for (const member of members) {
           if (paths.has(member) || (commit === base && renamed.has(member))) continue;
+          if (commit === base && registry !== "npm") {
+            // A surviving lock can lose members. Check for a new owner or a
+            // standalone lock before spending manifest slots on old paths.
+            if (priorCandidates.has(member)) continue;
+            if (priorCandidates.size >= MAX_MANIFESTS) {
+              unavailableManifests.push(member);
+              continue;
+            }
+            priorCandidates.add(member);
+            const nextOwner = await workspaceOwner(head, member, registry);
+            if (nextOwner === undefined && await read(head, posix.join(posix.dirname(member), LOCKS[registry][0])) === null) continue;
+          }
           if (!reserve(commit, member)) {
             unavailableManifests.push(member);
             continue;
@@ -566,7 +591,7 @@ export function gitDependencyInputs(
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(base, previousPath, previous) : [];
-        const old = new Map(previous.declarations.map((declaration) => [declaration.name, declaration]));
+        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration), declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
           // Inherited Cargo pins are already attributed to the workspace declaration.
@@ -583,9 +608,11 @@ export function gitDependencyInputs(
             .some((setting) => setting.toLowerCase() !== "false");
           const external = declaration.external || (privateRoute && !publicRoute);
           const routingUnknown = registry === "npm" && (settings === null || (privateRoute && publicRoute) || (omitted && !publicRoute));
-          if (seen.has(name + "\0" + requested)) continue;
-          seen.add(name + "\0" + requested);
-          const before = old.get(name);
+          const id = declarationId(declaration);
+          const request = id + "\0" + requested;
+          if (seen.has(request)) continue;
+          seen.add(request);
+          const before = old.get(id);
           const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, owners(next, declaration, nextMembers));
           const prior = prevLock === null || before === undefined || before.external ? null :
             locate(prevLock.text, prevLock.path, previousPath, before, owners(previous, before, prevMembers));

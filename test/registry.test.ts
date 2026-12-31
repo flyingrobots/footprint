@@ -1481,3 +1481,78 @@ for (const scenario of ["deleted lock", "removed importer", "equal", "missing fa
     });
   });
 }
+
+for (const edge of ["direct", "workspace", "same request"] as const) {
+  test("Cargo independent declaration owners for sample, updating " + edge, async () => {
+    const major = edge === "same request" ? "1" : "2";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "Cargo.toml") return [
+          '[package]', 'name = "root"', '[dependencies]', 'sample = "1"', 'demo = { path = "demo" }',
+          '[workspace.dependencies]', 'sample = "' + major + '"',
+        ].join("\n");
+        if (path === "demo/Cargo.toml") return '[package]\nname = "demo"\n[dependencies]\nsample.workspace = true';
+        if (path !== "Cargo.lock") return null;
+        const direct = commit === "head" && edge === "direct" ? "1.1.0" : "1.0.0";
+        const inherited = major + (commit === "head" && edge !== "direct" ? ".1.0" : edge === "same request" ? ".2.0" : ".0.0");
+        return [
+          '[[package]]', 'name = "root"', 'version = "0.1.0"', 'dependencies = ["demo", "sample ' + direct + '"]',
+          '[[package]]', 'name = "demo"', 'version = "0.1.0"', 'dependencies = ["sample ' + inherited + '"]',
+          ...[direct, inherited].flatMap((version) => [
+            '[[package]]', 'name = "sample"', 'version = "' + version + '"',
+            'source = "registry+https://github.com/rust-lang/crates.io-index"',
+          ]),
+        ].join("\n");
+      },
+    };
+    const changes = [{ path: "Cargo.lock", added: 1, removed: 1, binary: false }];
+    expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+      dependencies: [{
+        name: "sample", registry: "crates.io", manifest: "Cargo.toml", lockfile: "Cargo.lock",
+        requested: edge === "direct" ? "1" : major,
+        previousVersion: edge === "direct" ? "1.0.0" : edge === "same request" ? "1.2.0" : "2.0.0",
+        locked: { version: edge === "direct" ? "1.1.0" : major + ".1.0" },
+      }],
+      unavailableManifests: [],
+    });
+  });
+}
+
+for (const cargo of [true, false]) {
+  const root = cargo ? "Cargo.toml" : "pyproject.toml";
+  const lock = cargo ? "Cargo.lock" : "uv.lock";
+  const pin = cargo ? cargoSamplePin : uvSamplePin;
+  const member = "apps/lib/" + root;
+  for (const scenario of ["departure", "equal", "deleted", "over limit", "readable"] as const) {
+    test(lock + " surviving shared lock with " + scenario, async () => {
+      const leaves = scenario !== "over limit" && scenario !== "readable";
+      const reader = {
+        async targetCandidatePaths() { return [member]; },
+        async readFile(commit: string, path: string) {
+          if (path === root) return (cargo ? "[workspace]" : "[tool.uv.workspace]") +
+            '\nmembers = ["apps/*"]' + (leaves && commit === "head" ? '\nexclude = ["apps/lib"]' : "");
+          if (path === member) {
+            if (scenario === "deleted" && commit === "head") return null;
+            return cargo ? '[package]\nname = "lib"\n[dependencies]\nsample = "1"' : uvMember;
+          }
+          if (path === lock) {
+            if (commit === "base") return pin("1.0.0");
+            if (scenario === "over limit") return { code: "git.hunk_content_too_large", reason: "Read limit exceeded." };
+            return pin("1.1.0");
+          }
+          if (leaves && path === "apps/lib/" + lock) return pin(scenario === "equal" ? "1.0.0" : "1.2.0");
+          return null;
+        },
+      };
+      const changes = (leaves ? [root, lock] : [lock]).map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+        dependencies: scenario === "departure" || scenario === "readable" ? [{
+          name: "sample", registry: cargo ? "crates.io" : "PyPI", manifest: member, requested: cargo ? "1" : "sample>=1",
+          lockfile: leaves ? "apps/lib/" + lock : lock, previousVersion: "1.0.0",
+          locked: { version: leaves ? "1.2.0" : "1.1.0", ...(cargo ? {} : { artifacts: [] }) },
+        }] : [],
+        unavailableManifests: scenario === "over limit" ? [root] : [],
+      });
+    });
+  }
+}
