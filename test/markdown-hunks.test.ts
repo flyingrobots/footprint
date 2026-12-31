@@ -368,6 +368,27 @@ test("lazy prose after a quoted reference can still form a quoted heading", asyn
   ]);
 });
 
+test("an empty item outside a quoted list leaves the next heading in the document", async () => {
+  const result = await places("> - Item\n-\nReal section\n===\nBody", [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
+
+test.each(['> [a]: /url\n> "title"', "> [a]: /url", "> [a]:\n> /url"])(
+  "indented prose after %j continues the quote unless separated by a blank line",
+  async (definition) => {
+    const lines = [...definition.split("\n"), ">     prose", "Real section", "===", "Body"];
+    const joined = await places(lines.join("\n"), [insertion(lines.length)]);
+    const separate = [definition, ">", ...lines.slice(-4)].join("\n");
+    const code = await places(separate, [insertion(lines.length + 1)]);
+    expect(joined.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+    expect(code.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Real section"], line: lines.length - 1, newHeading: false },
+    ]);
+  },
+);
+
 test("leaving an inner quote lets the outer quote open an ordered list", async () => {
   const result = await places("> > Item\n> 2. ## Child\nReal section\n===\nBody", [insertion(5)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([

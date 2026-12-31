@@ -192,9 +192,11 @@ interface ContainerParagraph {
 }
 
 /** Called after excluding fences and HTML blocks in the container. */
-function paragraphBody(body: string, continues: boolean, inList: boolean): ContainerParagraph | null {
+function paragraphBody(body: string, continues: boolean, inList: boolean, afterReference: boolean): ContainerParagraph | null {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return null;
-  if (continues ? SETEXT.test(body) : withoutIndent(body, 4) !== null) return null;
+  if (continues && SETEXT.test(body)) return null;
+  // A reference has no Setext title, but indentation alone cannot break its paragraph.
+  if (!continues && !afterReference && withoutIndent(body, 4) !== null) return null;
   return { inList, referenceOnly: false };
 }
 
@@ -359,6 +361,7 @@ function headingsOf(text: string): readonly Heading[] {
     }
 
     const hasProse = paragraph !== null || containerParagraph?.referenceOnly === false;
+    const afterReference = containerParagraph?.referenceOnly === true;
     const content = openContainers(match.body, match.indent, prefixes, hasProse);
     const { body, continues } = content;
     emptyItem = content.emptyItem;
@@ -382,7 +385,7 @@ function headingsOf(text: string): readonly Heading[] {
         index += reference - 1;
         containerParagraph = { inList, referenceOnly: true };
       } else {
-        containerParagraph = paragraphBody(body, continues, inList);
+        containerParagraph = paragraphBody(body, continues, inList, afterReference && prefixes.length === match.depth);
       }
       paragraph = null;
       continue;
