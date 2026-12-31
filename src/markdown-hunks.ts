@@ -158,11 +158,13 @@ function validDestination(destination: string): boolean {
 function referencePrefix(text: string): number {
   // Callers check the initial indentation. Later definitions continue the
   // paragraph even when indented by four or more columns.
-  const definition = /[ \t]*\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
+  const definition = /[ \t]*\[((?:\\[^\r\n]|[^\[\]\\\r])+)\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
   let count = 0;
   while (definition.lastIndex < text.length) {
     const match = definition.exec(text);
-    if (!match || match[1] === undefined || !validDestination(match[1])) break;
+    if (!match || match[1] === undefined || match[2] === undefined) break;
+    const label = match[1];
+    if (!/[^ \t\n]/.test(label) || Array.from(label).length > 999 || !validDestination(match[2])) break;
     count += match[0].split("\n").length;
     definition.lastIndex += 1; // Step over the line ending after the definition.
   }
@@ -331,6 +333,7 @@ function headingsOf(text: string): readonly Heading[] {
   const prefixes: BlockPrefix[] = [];
   let emptyItem = false;
   let containerParagraph: ContainerParagraph | null = null;
+  let afterDefinition = -1;
   let fence: string | null = null;
   let html: HtmlEnd | null = null;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
@@ -391,7 +394,7 @@ function headingsOf(text: string): readonly Heading[] {
 
     // A reference paragraph restricts list and HTML interruptions, but
     // supplies no Setext text and can still accept another definition.
-    const inParagraph = paragraph !== null || containerParagraph !== null;
+    const inParagraph = paragraph !== null || containerParagraph !== null || index === afterDefinition;
     const content = openContainers(match.body, match.indent, prefixes, inParagraph);
     const { body, continues } = content;
     const continuedReference = continues && containerParagraph?.referenceOnly === true;
@@ -433,11 +436,14 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const reference = paragraph === null ? referenceLines(lines, index, line) : 0;
-    if (reference > 0) index += reference - 1;
+    const reference = !inParagraph ? referenceLines(lines, index, line) : 0;
+    if (reference > 0) {
+      index += reference - 1;
+      afterDefinition = index + 1;
+    }
     if (blank || underline !== undefined || THEMATIC_BREAK.test(line) || reference > 0) {
       paragraph = null;
-    } else if (paragraph !== null || withoutIndent(line, 4) === null) {
+    } else if (inParagraph || withoutIndent(line, 4) === null) {
       paragraph ??= { line: lineNo, lines: [] };
       paragraph.lines.push(line.trim());
     }
