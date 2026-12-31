@@ -324,8 +324,9 @@ function headingsOf(text: string): readonly Heading[] {
     const leftContainer = match.depth < prefixes.length;
     if (leftContainer) {
       // Inside a surviving parent a new item can start at any number.
-      // Lazy text from a quote alone keeps the document paragraph rules.
-      const listBoundary = match.depth > 0 || containerParagraph?.inList === true;
+      // A reference alone leaves no quoted prose for a new list to interrupt.
+      const listBoundary = match.depth > 0 || containerParagraph?.inList === true ||
+        containerParagraph?.referenceOnly === true;
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
           !interruptsParagraph(match.body, listBoundary)) {
         if (containerParagraph.referenceOnly) {

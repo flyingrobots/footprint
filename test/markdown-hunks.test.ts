@@ -354,6 +354,20 @@ test.each([
   ]);
 });
 
+test.each(["2. Item", "-", "3) More"])("a list starting with %j leaves a reference-only quote", async (item) => {
+  const text = ["> [ref]: /url", item, "> ===", "Not a heading", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
+test("lazy prose after a quoted reference can still form a quoted heading", async () => {
+  const text = ["> [ref]: /url", "Title", "> ===", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+  ]);
+});
+
 test("leaving an inner quote lets the outer quote open an ordered list", async () => {
   const result = await places("> > Item\n> 2. ## Child\nReal section\n===\nBody", [insertion(5)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
