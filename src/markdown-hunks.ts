@@ -207,8 +207,11 @@ function paragraphBody(body: string, continues: boolean): boolean {
 // any intervening list marker with its width in columns.
 type BlockPrefix = "quote" | number;
 
-function quotedListBody(body: string, indent: number): { body: string; prefixes: BlockPrefix[] } {
-  const prefixes: BlockPrefix[] = [];
+function quotedListBody(line: string, column: number, previous: readonly BlockPrefix[]) {
+  // A new child or sibling starts after the parent markers that still match.
+  let { body, indent, depth } = matchPrefixes(line, column, previous);
+  const prefixes = previous.slice(0, depth);
+  let continues = depth > 0 && depth === previous.length;
   while (true) {
     const quote = QUOTE_MARKER.exec(body);
     if (quote !== null) {
@@ -217,14 +220,15 @@ function quotedListBody(body: string, indent: number): { body: string; prefixes:
       for (const character of quote[0]) indent = advanceColumn(indent, character);
     } else {
       if (THEMATIC_BREAK.test(body)) break;
-      const item = listItem(body, false, indent);
+      const item = listItem(body, continues, indent);
       if (item === null) break;
       prefixes.push(item.indent - indent);
       body = item.body;
       indent = item.indent;
     }
+    continues = false;
   }
-  return { body, prefixes };
+  return { body, prefixes, continues };
 }
 
 interface BlockContainer {
@@ -232,21 +236,30 @@ interface BlockContainer {
   readonly prefixes: readonly BlockPrefix[];
 }
 
-function blockBody(line: string, { indent, prefixes }: BlockContainer): string | null {
-  let body = withoutIndent(line, indent);
+function matchPrefixes(body: string, indent: number, prefixes: readonly BlockPrefix[]) {
+  let depth = 0;
   for (const prefix of prefixes) {
-    if (body === null) return null;
     if (prefix === "quote") {
       const marker = QUOTE_MARKER.exec(body)?.[0];
-      if (marker === undefined) return null;
+      if (marker === undefined) break;
       for (const character of marker) indent = advanceColumn(indent, character);
       body = body.slice(marker.length);
     } else {
-      body = withoutIndent(body, indent + prefix, indent);
+      const remainder = withoutIndent(body, indent + prefix, indent);
+      if (remainder === null) break;
+      body = remainder;
       indent += prefix;
     }
+    depth += 1;
   }
-  return body;
+  return { body, indent, depth };
+}
+
+function blockBody(line: string, { indent, prefixes }: BlockContainer): string | null {
+  const body = withoutIndent(line, indent);
+  if (body === null || prefixes.length === 0) return body;
+  const match = matchPrefixes(body, indent, prefixes);
+  return match.depth === prefixes.length ? match.body : null;
 }
 
 function interruptsParagraph(line: string, atListBoundary = false): boolean {
@@ -365,17 +378,8 @@ function headingsOf(text: string): readonly Heading[] {
     }
     let prefixes: readonly BlockPrefix[] = [];
     if (listIndent > 0 && QUOTE_MARKER.test(body)) {
-      // An underline belongs to the preceding title only inside the same
-      // containers. A list marker inside the quote becomes indentation.
-      const continuation = previous === null ? null : blockBody(line, previous);
-      if (previous !== null && continuation !== null &&
-          !QUOTE_MARKER.test(continuation) && listItem(continuation, true) === null) {
-        body = continuation;
-        prefixes = previous.prefixes;
-      } else {
-        ({ body, prefixes } = quotedListBody(body, listIndent));
-        continues = false;
-      }
+      const parents = continues && previous !== null ? previous.prefixes : [];
+      ({ body, prefixes, continues } = quotedListBody(body, listIndent, parents));
     }
     const marker = openingFence(body);
     if (marker !== null) {

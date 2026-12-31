@@ -479,6 +479,20 @@ test.each(["- > ## Quoted", "- - ## Nested", "- > 1. > ## Deep"])(
   },
 );
 
+test.each([
+  ["- > 1. Parent", "  >    - Child"],
+  ["- > 10. Parent", "  >     - Child"],
+  ["- > 10. Parent", "  >     > Child"],
+  ["- > 10. - First", "  >     - Sibling"],
+])("lazy text after a child of %s (%s) stays in the quoted list until a break", async (parent, child) => {
+  const text = ["## Old", "", parent, child, "continued", "---", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: 7, newHeading: false }],
+  ]);
+});
+
 test.each(["- > Prose", "- - Prose", "- > 1. > Prose"])(
   "contained prose in %s permits lazy text until a thematic break",
   async (item) => {
