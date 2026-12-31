@@ -388,10 +388,12 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const hasProse = paragraph !== null || containerParagraph?.referenceOnly === false;
-    const afterReference = containerParagraph?.referenceOnly === true;
-    const content = openContainers(match.body, match.indent, prefixes, hasProse);
+    // A reference paragraph restricts list and HTML interruptions, but
+    // supplies no Setext text and can still accept another definition.
+    const inParagraph = paragraph !== null || containerParagraph !== null;
+    const content = openContainers(match.body, match.indent, prefixes, inParagraph);
     const { body, continues } = content;
+    const continuedReference = continues && containerParagraph?.referenceOnly === true;
     emptyItem = content.emptyItem;
     containerParagraph = null;
     const marker = openingFence(body);
@@ -408,13 +410,13 @@ function headingsOf(text: string): readonly Heading[] {
     }
     if (prefixes.length > 0) {
       const inList = prefixes.some((prefix) => typeof prefix === "number");
-      const continuedReference = afterReference && prefixes.length === match.depth;
-      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes, continuedReference);
+      const continuesProse = continues && !continuedReference;
+      const reference = continuesProse ? 0 : containerReferenceLines(lines, index, body, prefixes, continuedReference);
       if (reference > 0) {
         index += reference - 1;
         containerParagraph = { inList, referenceOnly: true };
       } else {
-        containerParagraph = paragraphBody(body, continues, inList, continuedReference);
+        containerParagraph = paragraphBody(body, continuesProse, inList, continuedReference);
       }
       paragraph = null;
       continue;

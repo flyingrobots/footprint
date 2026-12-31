@@ -805,3 +805,30 @@ test("a nested thematic break stops list nesting before the following code", asy
     { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
   ]);
 });
+
+// Pandoc GFM keeps the reference paragraph open for interruption rules.
+// A marker that cannot interrupt becomes the text of the inner Setext heading.
+for (const [first, next] of [["> ", "> "], ["- ", "  "]] as const) {
+  test.each(["2. x", "3) x", "-", "+", "*", "2.", "3)"])(
+    `matched ${first}after a reference treats %j as heading text`,
+    async (marker) => {
+      const text = [first + "[a]: /url", next + marker, next + "===", "Real section", "===", "Body"].join("\n");
+      const result = await places(text, [insertion(6)]);
+      expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+        { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+      ]);
+    },
+  );
+
+  test(`matched ${first}after a reference lets 1. x open a child list`, async () => {
+    const text = [first + "[a]: /url", next + "1. x", next + "===", "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  });
+
+  test(`matched ${first}after a reference keeps inline HTML in the paragraph`, async () => {
+    const text = [first + "[a]: /url", next + "<span>", "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(5)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  });
+}
