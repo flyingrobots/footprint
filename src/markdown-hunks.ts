@@ -120,6 +120,11 @@ function listItem(line: string, inParagraph: boolean, parentIndent = 0): { reado
   return { indent: column, body: line.slice(index) };
 }
 
+function emptyListMarker(line: string): boolean {
+  const marker = LIST_MARKER.exec(line);
+  return marker !== null && BLANK.test(line.slice(marker[0].length));
+}
+
 /** Remove indentation by columns, using Markdown's four-column tab stops. */
 function withoutIndent(line: string, indent: number, column = 0): string | null {
   let index = 0;
@@ -233,7 +238,10 @@ function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem
  */
 function containerReferenceLines(
   lines: readonly string[], index: number, body: string, prefixes: readonly BlockPrefix[],
+  continued: boolean,
 ): number {
+  // Indentation inside an existing reference paragraph cannot start a code block.
+  if (continued) body = body.replace(/^[ \t]+/, "");
   if (!/^ {0,3}\[/.test(body)) return 0;
   const bodies = [body];
   while (bodies.length < 3) {
@@ -252,10 +260,29 @@ function containerReferenceLines(
   return 0;
 }
 
+// A break can only occupy a suffix made of one marker and whitespace.
+// Bound it once so "- - ... - Item" never rescans every remaining marker.
+function possibleBreakLength(line: string): number {
+  let marker: string | undefined;
+  let end = line.length;
+  while (end > 0) {
+    const char = line[end - 1];
+    if (char !== " " && char !== "\t") {
+      if (char !== "-" && char !== "*" && char !== "_") break;
+      marker ??= char;
+      if (char !== marker) break;
+    }
+    end -= 1;
+  }
+  // Expanding a tab after a container may leave up to three leading spaces.
+  return line.length - end + 3;
+}
+
 /** Open children at the column reached by the surviving parent containers. */
 function openContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
   const start = prefixes.length;
-  while (!THEMATIC_BREAK.test(body)) {
+  const breakLength = possibleBreakLength(body);
+  while (body.length > breakLength || !THEMATIC_BREAK.test(body)) {
     const quote = quotePrefix(body, indent);
     if (quote !== null) {
       prefixes.push("quote");
@@ -326,13 +353,14 @@ function headingsOf(text: string): readonly Heading[] {
     const leftContainer = match.depth < prefixes.length;
     if (leftContainer) {
       // Inside a surviving parent a new item can start at any number.
-      // A reference alone leaves no quoted prose for a new list to interrupt.
+      // An empty item can also leave a quote, even after prose. Keep nonempty
+      // ordered items after 1 eligible for lazy continuation of quoted prose.
       const listBoundary = match.depth > 0 || containerParagraph?.inList === true ||
-        containerParagraph?.referenceOnly === true;
+        containerParagraph?.referenceOnly === true || emptyListMarker(match.body);
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
           !interruptsParagraph(match.body, listBoundary)) {
         if (containerParagraph.referenceOnly) {
-          const reference = containerReferenceLines(lines, index, match.body, prefixes);
+          const reference = containerReferenceLines(lines, index, match.body, prefixes, true);
           if (reference > 0) index += reference - 1;
           else containerParagraph = { inList: containerParagraph.inList, referenceOnly: false };
         }
@@ -380,12 +408,13 @@ function headingsOf(text: string): readonly Heading[] {
     }
     if (prefixes.length > 0) {
       const inList = prefixes.some((prefix) => typeof prefix === "number");
-      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes);
+      const continuedReference = afterReference && prefixes.length === match.depth;
+      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes, continuedReference);
       if (reference > 0) {
         index += reference - 1;
         containerParagraph = { inList, referenceOnly: true };
       } else {
-        containerParagraph = paragraphBody(body, continues, inList, afterReference && prefixes.length === match.depth);
+        containerParagraph = paragraphBody(body, continues, inList, continuedReference);
       }
       paragraph = null;
       continue;

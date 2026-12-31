@@ -774,3 +774,34 @@ test.each(["- > Prose", "- - Prose", "- > 1. > Prose"])(
     ]);
   },
 );
+
+// Pandoc 3.14 with -f gfm places the empty list outside the quote.
+test.each(["-", "+", "*", "2.", "3)", "   3) \t"])(
+  "empty marker %j ends quoted prose after a reference",
+  async (marker) => {
+    const text = ["> [a]: /url", ">     prose", marker, "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+      { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+    ]);
+  },
+);
+
+// Pandoc GFM keeps the underline and the following lazy lines in the quote.
+test.each([">     [b]: /b", "    [b]: /b", "> \t\t[b]: /b", "      [b]: /b"])(
+  "continued definition %j leaves no quoted title for a Setext underline",
+  async (definition) => {
+    const text = ["> [a]: /url", definition, "> ===", "Real section", "===", "Body"].join("\n");
+    const result = await places(text, [insertion(6)]);
+    expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  },
+);
+
+// Pandoc GFM renders a break inside one list item, then an indented code block.
+test("a nested thematic break stops list nesting before the following code", async () => {
+  const text = ["- * * *", "      Item", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
