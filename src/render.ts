@@ -521,19 +521,24 @@ function changedFileRows(
   changes: readonly FileChange[],
   placements: WherePlacements | undefined,
 ) {
-  const source = new Map(placements?.source.files.map((file) => [file.path, file] as const));
-  const markdown = new Map(placements?.markdown.files.map((file) => [file.path, file] as const));
-  const config = new Map(placements?.config.files.map((file) => [file.path, file] as const));
+  // Distinct Git paths can decode alike. Each analyser preserves occurrence order within a path.
+  const source = Map.groupBy(placements?.source.files ?? [], (file) => file.path);
+  const markdown = Map.groupBy(placements?.markdown.files ?? [], (file) => file.path);
+  const config = Map.groupBy(placements?.config.files ?? [], (file) => file.path);
+  const occurrences = new Map<string, number>();
   let spentHunks = 0;
-  const spentPaths = new Set<string>();
+  let spentFiles = 0;
   const listed = changes.flatMap((change) => {
     const { path } = change;
     const fileRow = (where: string): ChangedFileRow => ({
       where, measured: false, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
     });
-    const sourceFile = source.get(path);
-    const markdownFile = markdown.get(path);
-    const configFile = config.get(path);
+    const index = occurrences.get(path) ?? 0;
+    occurrences.set(path, index + 1);
+    const sourceFile = source.get(path)?.[index];
+    const markdownFile = markdown.get(path)?.[index];
+    const configFile = config.get(path)?.[index];
+    let spentInFile = 0;
     const rows: ChangedFileRow[] = [];
     if (sourceFile !== undefined) {
       if (sourceFile.hunks === null) rows.push(fileRow(unplaced(sourceFile.reason)));
@@ -541,8 +546,7 @@ function changedFileRows(
         for (const hunk of sourceFile.hunks) {
           const { placement } = hunk;
           if (placement.kind === "unplaced" && placement.code === "hunk.outline_budget_spent") {
-            spentHunks++;
-            spentPaths.add(path);
+            spentInFile++;
             continue;
           }
           const where = placement.kind === "unplaced" ? unplaced(placement)
@@ -579,10 +583,15 @@ function changedFileRows(
         rows.push(hunkRow(hunk, where, true));
       }
     }
-    if (rows.length === 0 && !spentPaths.has(path)) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
+    if (spentInFile > 0) {
+      spentFiles++;
+      spentHunks += spentInFile;
+    } else if (rows.length === 0) {
+      rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
+    }
     return rows.map((row) => ({ path, ...row }));
   });
-  return { listed, spentHunks, spentFiles: spentPaths.size };
+  return { listed, spentHunks, spentFiles };
 }
 
 function compositionFiles(

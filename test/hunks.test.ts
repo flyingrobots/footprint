@@ -131,6 +131,27 @@ function where(changes: readonly FileChange[], source: Awaited<ReturnType<typeof
     { source, markdown: empty, config: empty }).changedFiles;
 }
 
+// Different Git byte paths can decode to the same display name. The result still has one record per file.
+const collision = "src/\uFFFD.ts";
+const textFile = { path: collision, added: 1, removed: 0, binary: false };
+const binaryFile = { path: collision, added: 0, removed: 0, binary: true };
+const binaryRow = "| `src/\uFFFD.ts` | Unplaced · `Git reports a binary file without text hunks.` | — | — |";
+const oneSpent = "1 hunk in 1 file was not placed because the source hunk outline budget was spent.";
+
+test.each([
+  ["binary first", [binaryFile, textFile], [binaryRow, oneSpent]],
+  ["binary last", [textFile, binaryFile], [binaryRow, oneSpent]],
+  ["two spent files", [textFile, textFile], ["2 hunks in 2 files were not placed because the source hunk outline budget was spent."]],
+  ["mode change after spent file", [textFile, { ...textFile, added: 0 }, binaryFile],
+    ["| `src/\uFFFD.ts` | No hunk placement · source | 0 | 0 |", binaryRow, oneSpent]],
+] satisfies [string, FileChange[], string[]][])("keeps records with the same decoded path in order, %s (#304)", async (_, changes, expected) => {
+  const git = memoryGit([hunk(0, 0, 1, 1)], [collision]);
+  const source = await sourceHunkPlacements(changes, range, git, memoryGraft(), 0);
+  const md = where(changes, source);
+  const rows = md.split("\n").filter((line) => line.startsWith("| `src/") || line.includes("outline budget was spent"));
+  expect(rows).toEqual(expected);
+});
+
 test("late evidence survives a small table when budget-spent hunks sort first (#304)", async () => {
   const paths = [...Array.from({ length: 50 }, (_, i) => `src/a${i}.ts`), "src/z.ts"];
   const changes = paths.map((path) => ({ path, added: 1, removed: 0, binary: false }));
