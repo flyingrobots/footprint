@@ -125,6 +125,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const marker = /#\s*(!?)\s*\[/g;
   const nextAttribute = /\s*#\s*\[/y;
   const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|static\b|type\b)/uy;
+  const attachedElse = /\s*else\b/y;
+  const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
     let left = 0;
@@ -161,7 +163,11 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     // Initializers can have several top-level blocks before the final semicolon.
     terminated.lastIndex = index;
     const needsSemicolon = !inner && terminated.test(code);
-    const functionSignature = !inner && RUST_FUNCTION.test(code.slice(index).trimStart());
+    const item = code.slice(index).trimStart();
+    const conditional = !inner && /^if\b/.test(item);
+    // Only fields and variants use a comma here. A function's where clause can also contain commas.
+    const memberPrefix = inner ? undefined : member.exec(item)?.[0];
+    const trackGenerics = memberPrefix?.endsWith(":") || (!inner && RUST_FUNCTION.test(item));
     let groups = 0;
     let typeArguments = 0;
     // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
@@ -171,16 +177,22 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       if (token === "[" || token === "(") { groups += 1; continue; }
       if (token === "]" || token === ")") { groups -= 1; continue; }
       if (groups > 0) continue;
-      // A braced const argument can close before the function body begins.
+      // A braced const argument can close inside a field type or before a function body.
       // In a guarded expression such as `if x < 0`, the comparison opens no type arguments.
-      if (functionSignature && braces === 0) {
+      if (trackGenerics && braces === 0) {
         if (token === "<") typeArguments += 1;
         if (token === ">" && typeArguments > 0 && code[index - 1] !== "-") typeArguments -= 1;
       }
       if (token === "{") braces += 1;
       else if (token === "}") {
         braces -= 1;
-        if (braces < 0 || (braces === 0 && typeArguments === 0 && !needsSemicolon)) break;
+        if (braces < 0) break;
+        if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
+          attachedElse.lastIndex = index + 1;
+          if (!conditional || !attachedElse.test(code)) break;
+        }
+      } else if (token === "," && memberPrefix !== undefined && braces === 0 && typeArguments === 0) {
+        break;
       } else if (token === ";" && braces === 0) break;
     }
     excluded.push({ start: lineAt(match.index), end: lineAt(index) });

@@ -136,3 +136,20 @@ test("a test-only Rust comparison ends before the production return expression",
   expect((await changedLine(text, 4)).opening).toContain("No test files changed");
   expect((await changedLine(text, 3)).opening).not.toContain("No test files changed");
 });
+
+test.each([
+  ["direct else", "fn f(x: bool) {", "if x { first(); } else {\nsecond();\n}", "production();"],
+  ["else if chain", "fn f(x: i32) {", "if x < 0 {}\n/* branch */ else if x > 0 {\nfirst();\n} else {\nsecond();\n}", "production();"],
+  ["comparison after a group", "fn f(x: i32) {", "if (x > 0) && x < 5 { first(); } else {\nsecond();\n}", "production();"],
+  ["field", "struct State {", "test_only: bool,", "production: u32,"],
+  ["generic field", "struct State {", "pub(crate) callback: Result<fn(u8,\nu8) -> bool,\nOption<u32>>,", "production: u32,"],
+  ["unit variant", "enum State {", "TestOnly,", "Production,"],
+  ["tuple variant", "enum State {", "TestOnly(u32,\nbool),", "Production,"],
+])("Rust guarded %s includes only the attributed element", async (_, scope, guarded, sibling) => {
+  const guardedLines = ["#[cfg(test)]", ...guarded.split("\n")];
+  const text = [scope, ...guardedLines, sibling, "}"].join("\n");
+  // The observation belongs only on the unguarded sibling after the attributed lines.
+  const observations = await Promise.all([...guardedLines, sibling].map(async (_, index) =>
+    (await changedLine(text, index + 2)).opening.includes("No test files changed")));
+  expect(observations).toEqual([...guardedLines.map(() => false), true]);
+});
