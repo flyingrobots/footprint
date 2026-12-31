@@ -164,6 +164,13 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const controlFlow = /^(?:'[\p{XID_Start}_]\p{XID_Continue}*\s*:\s*)?(if|while|for)(?!\p{XID_Continue})/u;
   const forContinuation = /\s*in(?!\p{XID_Continue})/uy;
   const conditionalContinuation = /\s*(?:else(?!\p{XID_Continue})|=(?![=>])|\|(?!\|))/uy;
+  // Before the arrow a struct pattern may have alternatives or a guard.
+  // After it, a leading pipe can instead begin the next arm.
+  const blockExpression = /^(?:async|const|loop|try|unsafe)(?!\p{XID_Continue})/u;
+  const armPattern = /^\|?\s*&?\s*(?:(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*::\s*)*(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*\{/u;
+  const patternContinuation = /\s*(?:=>|if(?!\p{XID_Continue})|\|(?!\|))/uy;
+  const arrow = /\s*=>/y;
+  const attachedElse = /\s*else(?!\p{XID_Continue})/uy;
   const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
@@ -203,8 +210,12 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     const needsSemicolon = !inner && terminated.test(code);
     const item = code.slice(index).trimStart();
     const control = inner ? undefined : controlFlow.exec(item)?.[1];
-    const continuation = control === "for" ? forContinuation : conditionalContinuation;
-    // Only fields and variants use a comma here. A function's where clause can also contain commas.
+    let continuation = arrow;
+    if (control === "for") continuation = forContinuation;
+    else if (control) continuation = conditionalContinuation;
+    else if (!blockExpression.test(item) && armPattern.test(item)) continuation = patternContinuation;
+    let armBody = false;
+    // A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
     const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
     const trackGenerics = field || (!inner && RUST_FUNCTION.test(item));
@@ -228,6 +239,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       // A braced const argument can close inside a field type or before a function body.
       // In a guarded expression such as `if x < 0`, the comparison opens no type arguments.
       if (braces === 0) {
+        if (token === "=" && code[index + 1] === ">") armBody = true;
         if (token === "<" && (trackGenerics || typeArguments > 0 || code.slice(index - 2, index) === "::")) {
           typeArguments += 1;
         }
@@ -238,10 +250,11 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         braces -= 1;
         if (braces < 0) break;
         if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
-          continuation.lastIndex = index + 1;
-          if (!control || !continuation.test(code)) break;
+          const next = armBody ? attachedElse : continuation;
+          next.lastIndex = index + 1;
+          if (inner || !next.test(code)) break;
         }
-      } else if (token === "," && commaTerminated && braces === 0 && typeArguments === 0) {
+      } else if (token === "," && (commaTerminated || armBody) && braces === 0 && typeArguments === 0) {
         break;
       } else if (token === ";" && braces === 0) break;
     }

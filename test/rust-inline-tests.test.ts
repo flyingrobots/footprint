@@ -158,6 +158,12 @@ test.each([
   ["labelled for pattern", "fn f(xs: Vec<S>) {", "'outer: for S { inner: V { x } }\n/* gap */ in xs {\nbreak 'outer;\n}", "inspect();", "}"],
   ["while let pattern", "fn f(mut e: E) {", "while let E::X { x } = e {\nassert!(x > 0);\ne = next();\n}", "production();", "}"],
   ["while let alternatives", "fn f(e: E) {", "'scan: while let E::X { x } | E::Y { x }\n= e {\nbreak 'scan;\n}", "production();", "}"],
+  ["loop before if", "fn f(x: bool) {", "loop { break; }", "if x { production(); }", "}"],
+  ["match arm", "fn f(e: E) { match e {", "E::X { x } => {\nassert!(x > 0);\n}", "_ => production(),", "} }"],
+  ["match guard", "fn f(e: E) { match e {", "E::X { x } if x < 0 =>\ncheck(x),", "_ => production(),", "} }"],
+  ["alternative patterns", "fn f(e: E) { match e {", "| E::X { x }\n| E::Y { x } => {\ncheck(x);\n}", "| _ => production(),", "} }"],
+  ["arm expression", "fn f(e: E) { match e {", "E::X { x } => if x > 0 {\ncheck(x);\n} else {\nother();\n},", "_ => production(),", "} }"],
+  ["qualified unit arm", "fn f(e: E) { match e {", "E::Y =>\ncheck(),", "_ => production(),", "} }"],
   ["struct pattern", "fn check(x: E) {", "if let E::X { value } = x {\nassert!(value > 0)\n} else {\npanic!()\n}", "production();", "}"],
   ["nested struct pattern", "fn check(x: E) {", "if false {} else if let E::X { value: V { n } }\n= x {\nassert!(n > 0)\n}", "production();", "}"],
 ])("Rust guarded %s includes only the attributed element", async (_, scope, guarded, sibling, end) => {
