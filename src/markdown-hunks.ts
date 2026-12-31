@@ -185,41 +185,12 @@ function closesHtml(line: string, end: HtmlEnd): boolean {
   return end === "blank" ? BLANK.test(line) : end.test(line);
 }
 
-type QuoteLeaf =
-  | { readonly kind: "paragraph" }
-  | { readonly kind: "fence"; readonly marker: string }
-  | { readonly kind: "html"; readonly end: HtmlEnd };
-
-function quoteLine(line: string) {
-  let depth = 0;
-  let indent = 0;
-  let body = line;
-  for (let match = quotePrefix(body, indent); match !== null; match = quotePrefix(body, indent)) {
-    depth += 1;
-    ({ body, indent } = match);
-  }
-  return { depth, body, indent };
-}
-
-function quoteLeaf(line: string, indent: number, previous: QuoteLeaf | null): QuoteLeaf | null {
-  if (previous?.kind === "fence") return closesFence(line, previous.marker) ? null : previous;
-  if (previous?.kind === "html") return closesHtml(line, previous.end) ? null : previous;
-
-  const inParagraph = previous?.kind === "paragraph";
-  const item = listItem(line, inParagraph, indent);
-  const body = item?.body ?? line;
-  const continues = inParagraph && item === null;
-  const fence = openingFence(body);
-  if (fence !== null) return { kind: "fence", marker: fence };
-  const html = htmlEnd(body, continues);
-  if (html !== null) return closesHtml(body, html) ? null : { kind: "html", end: html };
-  return paragraphBody(body, continues) ? { kind: "paragraph" } : null;
-}
-
 /** Called after excluding fences and HTML blocks in the container. */
-function paragraphBody(body: string, continues: boolean): boolean {
+function paragraphBody(body: string, continues: boolean, inList: boolean): boolean {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return false;
-  return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
+  if (continues) return !SETEXT.test(body);
+  // A reference definition can still accept lazy prose inside a list item.
+  return withoutIndent(body, 4) === null && (inList || !linkReference(body));
 }
 
 // Each list item contributes its width in columns. Nested quotes contribute
@@ -250,10 +221,10 @@ function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem
 }
 
 /** Open children at the column reached by the surviving parent containers. */
-function openListContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
+function openContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
   const start = prefixes.length;
   while (!THEMATIC_BREAK.test(body)) {
-    const quote = prefixes.length > 0 ? quotePrefix(body, indent) : null;
+    const quote = quotePrefix(body, indent);
     if (quote !== null) {
       prefixes.push("quote");
       ({ body, indent } = quote);
@@ -298,11 +269,9 @@ function headingsOf(text: string): readonly Heading[] {
   const stack: Heading[] = [];
   const prefixes: BlockPrefix[] = [];
   let emptyItem = false;
-  let listParagraph = false;
+  let containerParagraph: "list" | "quote" | null = null;
   let fence: string | null = null;
   let html: HtmlEnd | null = null;
-  let quoted: QuoteLeaf | null = null;
-  let quoteDepth = 0;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
 
   function add(level: number, title: string, line: number, end: number): void {
@@ -324,9 +293,13 @@ function headingsOf(text: string): readonly Heading[] {
     const match = matchPrefixes(line, prefixes, emptyItem);
     const leftContainer = match.depth < prefixes.length;
     if (leftContainer) {
-      if (listParagraph && !QUOTE_MARKER.test(match.body) && !interruptsParagraph(match.body, true)) continue;
+      // Inside a surviving parent a new item can start at any number.
+      // Lazy text from a quote alone keeps the document paragraph rules.
+      const listBoundary = match.depth > 0 || containerParagraph === "list";
+      if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
+          !interruptsParagraph(match.body, listBoundary)) continue;
       prefixes.length = match.depth;
-      listParagraph = false;
+      containerParagraph = null;
       fence = null;
       html = null;
     }
@@ -340,17 +313,6 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const quote = prefixes.length === 0 ? quoteLine(line) : null;
-    if (quote !== null && quote.depth > 0) {
-      quoted = quoteLeaf(quote.body, quote.indent, quoteDepth === quote.depth ? quoted : null);
-      quoteDepth = quote.depth;
-      paragraph = null;
-      continue;
-    }
-    if (quoted?.kind === "paragraph" && !interruptsParagraph(line)) continue;
-    quoted = null;
-    quoteDepth = 0;
-
     const underline = SETEXT.exec(line)?.[1];
     if (prefixes.length === 0 && underline !== undefined && paragraph !== null) {
       add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
@@ -358,10 +320,10 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const content = openListContainers(match.body, match.indent, prefixes, paragraph !== null || listParagraph);
+    const content = openContainers(match.body, match.indent, prefixes, paragraph !== null || containerParagraph !== null);
     const { body, continues } = content;
     emptyItem = content.emptyItem;
-    listParagraph = false;
+    containerParagraph = null;
     const marker = openingFence(body);
     if (marker !== null) {
       fence = marker;
@@ -375,7 +337,8 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
     if (prefixes.length > 0) {
-      listParagraph = paragraphBody(body, continues);
+      const inList = prefixes.some((prefix) => typeof prefix === "number");
+      if (paragraphBody(body, continues, inList)) containerParagraph = inList ? "list" : "quote";
       paragraph = null;
       continue;
     }

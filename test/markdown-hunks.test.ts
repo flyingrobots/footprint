@@ -239,6 +239,70 @@ test("HTML blocks cannot supply fake headings or start a Markdown fence", async 
   ]);
 });
 
+test.each([">\t  ## Child", ">     ## Child"])("a quoted list retains its indentation before %j", async (child) => {
+  const text = ["## Old", "", "> 10. Parent", "> continued", child, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(4), insertion(8)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: 6, newHeading: false }],
+  ]);
+});
+
+test.each([
+  ["> ~~~", "> \t> Item"],
+  ["> <div>", "> \t> Item"],
+  ["> ~~~", "> Item"],
+  ["> <div>", "> Item"],
+])("quoted block %s treats %j as content", async (opener, content) => {
+  const text = [opener, content, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
+
+test("a quoted list underline missing its inner quote stays lazy text", async () => {
+  const result = await places("> - > Item\n> \t===\nReal section\n===\nBody", [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
+test.each([
+  ["> - Item", "> \t==="],
+  ["> - > Item", "> \t> ==="],
+])("a quoted list underline matching %s and %j ends its paragraph", async (item, underline) => {
+  const text = [item, underline, "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
+
+test.each([
+  ["- - [ref]: /url", "  prose"],
+  ["- - [ref]: /url", "    prose"],
+  ["- - Item", "  prose"],
+])("the nested item %s retains %j until the child heading", async (item, prose) => {
+  const text = [item, prose, "      ## Child", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 4, newHeading: false },
+  ]);
+});
+
+test("a quote-only reference leaves the next document heading visible", async () => {
+  const result = await places("> [ref]: /url\nReal section\n===\nBody", [insertion(4)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 2, newHeading: false },
+  ]);
+});
+
+test("leaving an inner quote lets the outer quote open an ordered list", async () => {
+  const result = await places("> > Item\n> 2. ## Child\nReal section\n===\nBody", [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
+
 test("a quoted paragraph can continue lazily before the next top-level heading", async () => {
   const text = ["## Old", "", "> Quoted prose", "2. ~~~", "   ## New", "", "Changed text"].join("\n");
   const result = await places(text, [insertion(7)]);
