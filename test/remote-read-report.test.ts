@@ -85,10 +85,11 @@ test.each([[1, 8192], [24, 4000]])("one failed registry lookup without gh and %i
       return JSON.stringify(url.endsWith("/1.0.0") ? { name: "example", version: "1.0.0" }
         : { time: { "1.0.0": "2026-02-01T00:00:00Z" } });
     });
-    const evidence = await readDependencyRegistry({
+    const inputs = {
       dependencies: [{ name: "example", registry: "npm", manifest: "package.json", requested: "1", locked: { version: "1.0.0" } }],
       unavailableManifests: [],
-    }, registry);
+    } as const;
+    const evidence = await readDependencyRegistry(inputs, registry);
     const overlap = renderOverlap(comparison(count), budget, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, allowance.usage());
     const md = renderDependencyRegistry(evidence, 4096) + overlap;
