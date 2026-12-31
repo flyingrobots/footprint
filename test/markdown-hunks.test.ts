@@ -328,6 +328,26 @@ test.each([
   ]);
 });
 
+test.each([
+  '- > [ref]: /url "first\n  > second\n  > third\n  > fourth"',
+  "- > [long\n  > label]:\n  > /url\n  > (title)",
+  "- > [first]: /one\n  > [long\nlabel]:\n===\n  > 'a title\ncontinued'\n  > [last]: /end",
+  "- > [first]: /one\n  >     [next]: /two\n  >     [third]:\n  > /three\n  > (a long\n  > title)",
+])("a quoted definition in %j leaves only adjacent prose for Setext", async (definitions) => {
+  // A quoted heading closes the paragraph, letting the next title escape the list.
+  const suffix = ["  > ===", "Real section", "===", "Body"];
+  const lines = definitions.split("\n");
+  const withProse = [...lines, "  > Independent prose", ...suffix];
+  const heading = await places(withProse.join("\n"), [insertion(withProse.length)]);
+  expect(heading.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Real section"], line: withProse.length - 2, newHeading: false },
+  ]);
+
+  const alone = [...lines, ...suffix];
+  const lazy = await places(alone.join("\n"), [insertion(alone.length)]);
+  expect(lazy.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
 test.each(["===", "/url"])("a lazy reference destination %j supplies no quoted title", async (destination) => {
   const text = ["- > [a]:", destination, "  > ===", "Real section", "===", "Body"].join("\n");
   const result = await places(text, [insertion(6)]);
@@ -504,6 +524,20 @@ test("a multiline reference leaves adjacent prose as an independent Setext headi
   const result = await places(text, [insertion(13)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
     { kind: "heading", path: ["Independent prose"], line: 9, newHeading: false },
+  ]);
+});
+
+test("indented definitions after the first leave the document heading intact", async () => {
+  const wrapped = ["[first]: /one", "    [next]: /two", "\t[last]:", "/three", "Section", "===", "Body"].join("\n");
+  const wrappedResult = await places(wrapped, [insertion(7)]);
+  expect(wrappedResult.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Section"], line: 5, newHeading: false },
+  ]);
+
+  const text = ["[first]: /one", "    [next]: /two", "\t[last]: /three", "Section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: ["Section"], line: 4, newHeading: false },
   ]);
 });
 

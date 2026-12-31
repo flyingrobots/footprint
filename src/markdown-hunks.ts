@@ -155,22 +155,18 @@ function validDestination(destination: string): boolean {
 }
 
 /** Match consecutive definitions only at the current line. Labels and titles can span lines. */
-function referencePrefix(text: string, mode: "prefix" | "exact" = "prefix"): number {
-  const definition = / {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
+function referencePrefix(text: string): number {
+  // Callers check the initial indentation. Later definitions continue the
+  // paragraph even when indented by four or more columns.
+  const definition = /[ \t]*\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
   let count = 0;
   while (definition.lastIndex < text.length) {
     const match = definition.exec(text);
     if (!match || match[1] === undefined || !validDestination(match[1])) break;
-    // Container lookahead must end at the first definition, even if another follows.
-    if (mode === "exact" && match[0].length !== text.length) return 0;
     count += match[0].split("\n").length;
     definition.lastIndex += 1; // Step over the line ending after the definition.
   }
   return count;
-}
-
-function linkReference(body: string): boolean {
-  return referencePrefix(body, "exact") > 0;
 }
 
 /** Collect the candidate paragraph once, even for a long run of definitions. */
@@ -245,18 +241,15 @@ function matchPrefixes(line: string, prefixes: readonly BlockPrefix[], emptyItem
 }
 
 /**
- * Strip container markers from the label, possible destination and possible
- * title. A line can omit markers only when it is a lazy continuation.
+ * Strip container markers once for the candidate paragraph. Consume the
+ * entire run of definitions so adjacent prose remains available to Setext.
  */
 function containerReferenceLines(
   lines: readonly string[], index: number, body: string, prefixes: readonly BlockPrefix[],
-  continued: boolean,
 ): number {
-  // Indentation inside an existing reference paragraph cannot start a code block.
-  if (continued) body = body.replace(/^[ \t]+/, "");
   if (!/^ {0,3}\[/.test(body)) return 0;
   const bodies = [body];
-  while (bodies.length < 3) {
+  while (index + bodies.length < lines.length) {
     const next = lines[index + bodies.length];
     if (next === undefined) break;
     const match = matchPrefixes(next, prefixes, false);
@@ -266,10 +259,7 @@ function containerReferenceLines(
         interruptsParagraph(match.body, lazy)) break;
     bodies.push(match.body);
   }
-  for (let count = bodies.length; count > 0; count -= 1) {
-    if (linkReference(bodies.slice(0, count).join("\n"))) return count;
-  }
-  return 0;
+  return referencePrefix(bodies.join("\n"));
 }
 
 // A break can only occupy a suffix made of one marker and whitespace.
@@ -372,9 +362,8 @@ function headingsOf(text: string): readonly Heading[] {
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
           !interruptsParagraph(match.body, listBoundary)) {
         if (containerParagraph.referenceOnly) {
-          const reference = containerReferenceLines(lines, index, match.body, prefixes, true);
-          if (reference > 0) index += reference - 1;
-          else containerParagraph = { inList: containerParagraph.inList, referenceOnly: false };
+          // Consecutive definitions were already consumed together.
+          containerParagraph = { inList: containerParagraph.inList, referenceOnly: false };
         }
         continue;
       }
@@ -423,7 +412,7 @@ function headingsOf(text: string): readonly Heading[] {
     if (prefixes.length > 0) {
       const inList = prefixes.some((prefix) => typeof prefix === "number");
       const continuesProse = continues && !continuedReference;
-      const reference = continuesProse ? 0 : containerReferenceLines(lines, index, body, prefixes, continuedReference);
+      const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes);
       if (reference > 0) {
         index += reference - 1;
         containerParagraph = { inList, referenceOnly: true };
