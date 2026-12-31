@@ -185,14 +185,17 @@ function closesHtml(line: string, end: HtmlEnd): boolean {
   return end === "blank" ? BLANK.test(line) : end.test(line);
 }
 
-// A list reference can accept lazy prose but supplies no Setext title itself.
-type ContainerParagraph = "list" | "quote" | "list-reference";
+// References can accept lazy prose but supply no Setext title themselves.
+interface ContainerParagraph {
+  readonly inList: boolean;
+  readonly referenceOnly: boolean;
+}
 
 /** Called after excluding fences and HTML blocks in the container. */
 function paragraphBody(body: string, continues: boolean, inList: boolean): ContainerParagraph | null {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return null;
   if (continues ? SETEXT.test(body) : withoutIndent(body, 4) !== null) return null;
-  return inList ? "list" : "quote";
+  return { inList, referenceOnly: false };
 }
 
 // Each list item contributes its width in columns. Nested quotes contribute
@@ -235,12 +238,16 @@ function containerReferenceLines(
     const next = lines[index + bodies.length];
     if (next === undefined) break;
     const match = matchPrefixes(next, prefixes, false);
-    if (SETEXT.test(match.body) || QUOTE_MARKER.test(match.body) ||
-        interruptsParagraph(match.body, match.depth < prefixes.length)) break;
+    // An underline needs matching containers. On a lazy line, === can be a URL.
+    const lazy = match.depth < prefixes.length;
+    if ((!lazy && SETEXT.test(match.body)) || QUOTE_MARKER.test(match.body) ||
+        interruptsParagraph(match.body, lazy)) break;
     bodies.push(match.body);
   }
-  if (bodies.length === 1) return linkReference(body) ? 1 : 0;
-  return referenceLines(bodies, 0, body);
+  for (let count = bodies.length; count > 0; count -= 1) {
+    if (linkReference(bodies.slice(0, count).join("\n"))) return count;
+  }
+  return 0;
 }
 
 /** Open children at the column reached by the surviving parent containers. */
@@ -318,13 +325,13 @@ function headingsOf(text: string): readonly Heading[] {
     if (leftContainer) {
       // Inside a surviving parent a new item can start at any number.
       // Lazy text from a quote alone keeps the document paragraph rules.
-      const listBoundary = match.depth > 0 || containerParagraph !== "quote";
+      const listBoundary = match.depth > 0 || containerParagraph?.inList === true;
       if (containerParagraph !== null && !QUOTE_MARKER.test(match.body) &&
           !interruptsParagraph(match.body, listBoundary)) {
-        if (containerParagraph === "list-reference") {
+        if (containerParagraph.referenceOnly) {
           const reference = containerReferenceLines(lines, index, match.body, prefixes);
           if (reference > 0) index += reference - 1;
-          else containerParagraph = "list";
+          else containerParagraph = { inList: containerParagraph.inList, referenceOnly: false };
         }
         continue;
       }
@@ -350,7 +357,7 @@ function headingsOf(text: string): readonly Heading[] {
       continue;
     }
 
-    const hasProse = paragraph !== null || containerParagraph === "list" || containerParagraph === "quote";
+    const hasProse = paragraph !== null || containerParagraph?.referenceOnly === false;
     const content = openContainers(match.body, match.indent, prefixes, hasProse);
     const { body, continues } = content;
     emptyItem = content.emptyItem;
@@ -372,7 +379,7 @@ function headingsOf(text: string): readonly Heading[] {
       const reference = continues ? 0 : containerReferenceLines(lines, index, body, prefixes);
       if (reference > 0) {
         index += reference - 1;
-        containerParagraph = inList ? "list-reference" : null;
+        containerParagraph = { inList, referenceOnly: true };
       } else {
         containerParagraph = paragraphBody(body, continues, inList);
       }

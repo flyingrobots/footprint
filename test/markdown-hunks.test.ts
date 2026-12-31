@@ -328,10 +328,29 @@ test.each([
   ]);
 });
 
-test("a quote-only reference leaves the next document heading visible", async () => {
-  const result = await places("> [ref]: /url\nReal section\n===\nBody", [insertion(4)]);
+test.each(["===", "/url"])("a lazy reference destination %j supplies no quoted title", async (destination) => {
+  const text = ["- > [a]:", destination, "  > ===", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
+test("a matching quote marker makes === an underline instead of a lazy destination", async () => {
+  const result = await places("- > [a]:\n  > ===\nReal section\n===\nBody", [insertion(5)]);
   expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
-    { kind: "heading", path: ["Real section"], line: 2, newHeading: false },
+    { kind: "heading", path: ["Real section"], line: 3, newHeading: false },
+  ]);
+});
+
+test.each([
+  ["> [ref]: /url", "Real section"],
+  ["> [a]:\n/u", "x"],
+])("a quote-only reference %j admits lazy prose until a blank line", async (definition, heading) => {
+  const lines = [...definition.split("\n"), heading, "===", "Body"];
+  const lazy = await places(lines.join("\n"), [insertion(lines.length)]);
+  const separated = await places([definition, "", heading, "===", "Body"].join("\n"), [insertion(lines.length + 1)]);
+  expect(lazy.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+  expect(separated.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [heading], line: lines.length - 1, newHeading: false },
   ]);
 });
 
