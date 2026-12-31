@@ -476,13 +476,14 @@ function renderTestDeclarations(tests: TestDeclarations | undefined, limit: numb
 }
 
 interface ChangedFileRow {
+  readonly measured: boolean;
   readonly where: string;
   readonly added: number | "—";
   readonly removed: number | "—";
 }
 
-function hunkRow(hunk: DiffHunk, where: string): ChangedFileRow {
-  return { where, added: hunk.head.count, removed: hunk.base.count };
+function hunkRow(hunk: DiffHunk, where: string, measured: boolean): ChangedFileRow {
+  return { where, measured, added: hunk.head.count, removed: hunk.base.count };
 }
 
 const PLACEMENT_DIAGNOSTICS: Readonly<Record<string, string>> = {
@@ -519,14 +520,16 @@ function keyPath(path: ConfigKeyEdit["path"]): string {
 function changedFileRows(
   changes: readonly FileChange[],
   placements: WherePlacements | undefined,
-): readonly (ChangedFileRow & { readonly path: string })[] {
+) {
   const source = new Map(placements?.source.files.map((file) => [file.path, file] as const));
   const markdown = new Map(placements?.markdown.files.map((file) => [file.path, file] as const));
   const config = new Map(placements?.config.files.map((file) => [file.path, file] as const));
-  return changes.flatMap((change) => {
+  let spentHunks = 0;
+  const spentPaths = new Set<string>();
+  const listed = changes.flatMap((change) => {
     const { path } = change;
     const fileRow = (where: string): ChangedFileRow => ({
-      where, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
+      where, measured: false, added: change.binary ? "—" : change.added, removed: change.binary ? "—" : change.removed,
     });
     const sourceFile = source.get(path);
     const markdownFile = markdown.get(path);
@@ -537,10 +540,15 @@ function changedFileRows(
       else {
         for (const hunk of sourceFile.hunks) {
           const { placement } = hunk;
+          if (placement.kind === "unplaced" && placement.code === "hunk.outline_budget_spent") {
+            spentHunks++;
+            spentPaths.add(path);
+            continue;
+          }
           const where = placement.kind === "unplaced" ? unplaced(placement)
             : placement.kind === "outside" ? "Outside top-level symbols"
             : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
-          rows.push(hunkRow(hunk, where));
+          rows.push(hunkRow(hunk, where, placement.kind !== "unplaced" || placement.code === "hunk.crosses_symbol_boundary"));
         }
       }
     }
@@ -552,45 +560,52 @@ function changedFileRows(
             if (location.kind === "heading") return headingPath(location.path) + (location.newHeading ? " (new heading)" : "");
             if (location.kind === "outside") return "Outside Markdown headings";
             return unplaced(location);
-          }).join("<br>")));
+          }).join("<br>"), hunk.locations.some((location) => location.kind !== "unplaced")));
         }
       }
     }
     if (configFile?.status === "unavailable") rows.push(fileRow(unplaced(configFile.reason)));
     if (configFile?.status === "unparsed") {
       const reasons = configFile.issues.map((issue) => `${issue.side}: ${unplaced(issue)}`).join("<br>");
-      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons));
+      for (const hunk of configFile.hunks) rows.push(hunkRow(hunk, reasons, false));
     }
     if (configFile?.status === "parsed") {
       for (const hunk of configFile.hunks) {
         const where = hunk.edits.length > 0 ? hunk.edits.map((edit) => keyPath(edit.path) +
           (edit.historicalCredential === true ? " (historical credential-shaped text withheld)" : "")).join("<br>") : "Outside changed configuration keys";
-        rows.push(hunkRow(hunk, where));
+        rows.push(hunkRow(hunk, where, true));
       }
     }
-    if (rows.length === 0) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
+    if (rows.length === 0 && !spentPaths.has(path)) rows.push(fileRow(`No hunk placement · ${classify(path)}${change.binary ? " (binary)" : ""}`));
     return rows.map((row) => ({ path, ...row }));
   });
+  return { listed, spentHunks, spentFiles: spentPaths.size };
 }
 
 function compositionFiles(
   fileCount: number,
-  rows: readonly (ChangedFileRow & { readonly path: string })[],
+  { listed: rows, spentHunks, spentFiles }: ReturnType<typeof changedFileRows>,
   limit: number,
 ): Rendered<"rows"> {
   if (fileCount === 0) return { text: section("Where it changed", "No files changed."), sizes: { rows: 0 } };
-  const visible = rows.slice(0, limit);
+  // Keep measured placements first when space runs out, then restore file and hunk order.
+  const visible = keepFirst(rows, limit, (row) => row.measured ? 0 : 1);
   const parts: string[] = [];
   if (visible.length > 0) {
     const lines = visible.map(({ path, where, added, removed }) => `| ${pipes(codeSpan(path))} | ${pipes(where)} | ${added} | ${removed} |`);
     parts.push(["| File | Where | + | − |", "| --- | --- | ---: | ---: |", ...lines].join("\n"),
       caption("Table", "Changed paths and hunk placements.", "`git diff -U0`, Graft source outlines, Markdown headings, and JSON and YAML key paths. File-only rows use `git diff --numstat`."));
   }
+  if (spentHunks > 0) {
+    parts.push(`${spentHunks} hunk${spentHunks === 1 ? "" : "s"} in ${spentFiles} file${spentFiles === 1 ? "" : "s"} ` +
+      `${spentHunks === 1 ? "was" : "were"} not placed because the source hunk outline budget was spent.`);
+  }
   const omitted = rows.length - visible.length;
   if (omitted > 0) parts.push(`${omitted} placement row${omitted === 1 ? "" : "s"} omitted to fit the report.`);
   const listing = details(`See placements for ${fileCount} changed file${fileCount === 1 ? "" : "s"}`, parts.join("\n\n"));
   return {
-    text: section("Where it changed", "Hunks are grouped by file. Files without a hunk row show their file totals.",
+    text: section("Where it changed", spentHunks > 0 ? "Hunks are grouped by file." :
+      "Hunks are grouped by file. Files without a hunk row show their file totals.",
       listing, "The receipt carries the full placement evidence and path list."),
     sizes: { rows: listing.length },
   };
@@ -674,8 +689,7 @@ function landingSection(l: Landing, limit: number): Rendered<"rows"> {
  * fits, and every cut says how many rows it left out. `limits` is where that starts.
  *
  * `impact` is the posting agent's reading of the call sites (`--impact`, flyingrobots/footprint#59):
- * given, every call-site table gains its two columns and the section says whose reading they are;
- * not given, the tables are exactly what they were. The columns count against the same budget.
+ * each table shows the supplied readings and names missing columns once under the table.
  */
 export function blastRadius(
   exports: Exports,
@@ -945,6 +959,25 @@ function heavySymbols(rows: readonly SystemRow[], above: number): HeavySymbol[] 
     .sort((a, b) => b.total - a.total || a.symbol.localeCompare(b.symbol));
 }
 
+// Decide on each optional column from the displayed rows. A supplied value that happens
+// to spell "Unavailable" or "not assessed" is still evidence.
+function callSiteColumns(count: number, unit: "call site" | "symbol") {
+  const unavailable: string[] = [];
+  const unassessed: string[] = [];
+  function include(label: string, present: boolean, missing: "Unavailable" | typeof NOT_ASSESSED) {
+    if (!present) (missing === "Unavailable" ? unavailable : unassessed).push(label);
+    return present;
+  }
+  function note() {
+    if (!count || !(unavailable.length || unassessed.length)) return "";
+    const parts = [`${count} shown ${unit}${count === 1 ? "" : "s"}.`];
+    if (unavailable.length) parts.push(`${unavailable.join(", ")} — Unavailable.`);
+    if (unassessed.length) parts.push(`${unassessed.join(", ")} — ${NOT_ASSESSED}.`);
+    return parts.join(" ");
+  }
+  return { include, note };
+}
+
 function displayedImpactFields(impact: ImpactIndex | undefined) {
   if (impact === undefined) return [];
   return IMPACT_FIELDS.filter((field) => field === "impact" || field === "dataFlow" ||
@@ -958,16 +991,20 @@ function displayedImpactFields(impact: ImpactIndex | undefined) {
  */
 function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number, impact: ImpactIndex | undefined): string {
   const shown = heavy.slice(0, Math.max(0, limit));
-  const fields = displayedImpactFields(impact);
-  const rows = shown.map((h) => {
-    const systems = [...h.bySystem.entries()].sort(([a], [b]) => a.localeCompare(b));
-    const per = systems.map(([sys, n]) => `${pipes(codeSpan(sys))} ${n}`).join(", ");
+  const optional = callSiteColumns(shown.length, "symbol");
+  const summaries = shown.map((h) => ({
+    h, systems: [...h.bySystem.entries()].sort(([a], [b]) => a.localeCompare(b))
+      .map(([system, count]) => ({ system, count, assessment: impact?.forSystem(h.symbol, system) })),
+  }));
+  const fields = displayedImpactFields(impact).filter((field) => optional.include(IMPACT_COLUMNS[field],
+    summaries.some(({ systems }) => systems.some(({ assessment }) => assessment?.[field] !== undefined)), NOT_ASSESSED));
+  const rows = summaries.map(({ h, systems }) => {
+    const per = systems.map(({ system, count }) => `${pipes(codeSpan(system))} ${count}`).join(", ");
     // A summarised symbol is assessed per system: one line per system it is called in.
     const row = `| ${pipes(codeSpan(h.symbol))} | ${h.total} | ${per} | ${h.needLook} |`;
-    if (impact === undefined) return row;
-    const assessments = systems.map(([system]) => ({ label: pipes(codeSpan(system)), assessment: impact.forSystem(h.symbol, system) }));
+    if (!fields.length) return row;
     const assessed = fields.map((field) =>
-      assessments.map(({ label, assessment }) => `${label}: ${cellText(assessment?.[field] ?? NOT_ASSESSED)}`).join("<br>"));
+      systems.map(({ system, assessment }) => `${pipes(codeSpan(system))}: ${cellText(assessment?.[field] ?? NOT_ASSESSED)}`).join("<br>"));
     return `${row} ${assessed.join(" | ")} |`;
   });
   const out = [
@@ -977,6 +1014,7 @@ function heavyTable(heavy: readonly HeavySymbol[], above: number, limit: number,
   columns.push(...fields.map((field) => IMPACT_COLUMNS[field]));
   const head = `| ${columns.join(" | ")} |\n| ${columns.map((_, index) => index === 1 || index === 3 ? "---:" : "---").join(" | ")} |`;
   if (rows.length > 0) out.push("", `${head}\n${rows.join("\n")}`, "", caption("Table", "Identifier matches counted by system.", IDENTIFIER_SOURCE));
+  if (optional.note()) out.push("", `<sub>${optional.note()}</sub>`);
   const left = heavy.length - shown.length;
   if (left > 0) {
     out.push("", `<sub>${left} more symbol${left === 1 ? "" : "s"} with more than ${above} call sites omitted; the blast-radius result line carries every one.</sub>`);
@@ -1008,7 +1046,6 @@ function ownerCell(owners: readonly string[]): string {
 function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string>, impact: ImpactIndex | undefined, owners: ReadonlyMap<string, readonly string[]> | undefined, contributions?: Contributions): string {
   const columns = ["Symbol", "Call site", "Mitigation"];
   if (owners !== undefined) columns.push("Declared owners");
-  if (contributions !== undefined) columns.push("File author", "Last line contributor");
   const candidates: SystemRow[] = [];
   const elided = new Map<string, number>();
   let symbol: string | null = null;
@@ -1028,26 +1065,37 @@ function systemTable(group: SystemGroup, limit: number, skip: ReadonlySet<string
     else elided.set(row.symbol, (elided.get(row.symbol) ?? 0) + 1);
   }
   const kept = keepFirst(candidates, limit, (r) => (r.site.mitigation === NONE_NEEDED ? 1 : 0));
-  const fields = displayedImpactFields(impact);
-  columns.push(...fields.map((field) => IMPACT_COLUMNS[field]));
-  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
-  const assessed = (row: SystemRow): string => {
-    if (impact === undefined) return "";
-    const a = impact.forRow(row.symbol, row.site.system, row.site.file);
-    return ` ${fields.map((field) => cellText(a?.[field] ?? NOT_ASSESSED)).join(" | ")} |`;
-  };
-  const body = kept.map((row) => {
-    const declared = owners === undefined ? "" : ` ${ownerCell(owners.get(row.site.file) ?? [])} |`;
+  const optional = callSiteColumns(kept.length, "call site");
+  const sites = kept.map((row) => {
     const file = contributions?.files.get(row.site.file);
     const line = file?.lines.get(row.site.line);
-    const missing = file?.unavailable !== undefined || contributions?.unavailable !== undefined ? "Unavailable" : "None";
-    const missingLine = line?.baseLine != null ? "Unavailable" : missing;
-    const attribution = contributions === undefined ? "" :
-      ` ${cellText(file?.fileAuthor ?? missing)} | ${cellText(line?.contributor ?? missingLine)} |`;
-    return `| ${pipes(codeSpan(row.symbol))} | ${pipes(codeSpan(`${row.site.file}:${row.site.line}`))} | ${pipes(mitigationCell(row))} |${declared}${attribution}${assessed(row)}`;
+    const unavailable = file?.unavailable !== undefined || contributions?.unavailable !== undefined;
+    return {
+      row,
+      author: file?.fileAuthor ?? (unavailable ? undefined : "None"),
+      contributor: line?.contributor ?? (unavailable || line?.baseLine != null ? undefined : "None"),
+      assessment: impact?.forRow(row.symbol, row.site.system, row.site.file),
+    };
+  });
+  const showAuthor = contributions !== undefined && optional.include("File author", sites.some((s) => s.author !== undefined), "Unavailable");
+  const showContributor = contributions !== undefined && optional.include("Last line contributor", sites.some((s) => s.contributor !== undefined), "Unavailable");
+  if (showAuthor) columns.push("File author");
+  if (showContributor) columns.push("Last line contributor");
+  const fields = displayedImpactFields(impact).filter((field) => optional.include(IMPACT_COLUMNS[field],
+    sites.some(({ assessment }) => assessment?.[field] !== undefined), NOT_ASSESSED));
+  columns.push(...fields.map((field) => IMPACT_COLUMNS[field]));
+  const head = `| ${columns.join(" | ")} |\n| ${columns.map(() => "---").join(" | ")} |`;
+  const body = sites.map(({ row, author, contributor, assessment }) => {
+    const cells = [pipes(codeSpan(row.symbol)), pipes(codeSpan(`${row.site.file}:${row.site.line}`)), pipes(mitigationCell(row))];
+    if (owners !== undefined) cells.push(ownerCell(owners.get(row.site.file) ?? []));
+    if (showAuthor) cells.push(cellText(author ?? "Unavailable"));
+    if (showContributor) cells.push(cellText(contributor ?? "Unavailable"));
+    cells.push(...fields.map((field) => cellText(assessment?.[field] ?? NOT_ASSESSED)));
+    return `| ${cells.join(" | ")} |`;
   });
   const title = `**${codeSpan(group.system)}** — ${group.rows.length} call site${group.rows.length === 1 ? "" : "s"}`;
   const notes: string[] = [];
+  if (optional.note()) notes.push(optional.note());
   if (owners !== undefined && summarised > 0) {
     const grouped = [...new Set(group.rows.filter((row) => skip.has(row.symbol)).flatMap((row) => owners.get(row.site.file) ?? []))].sort();
     const shownOwners = grouped.slice(0, Math.min(10, limit));
