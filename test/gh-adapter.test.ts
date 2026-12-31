@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { ghCli, resolveGh } from "../src/adapters/gh.ts";
 import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
 import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
+import { readLinkedIssues } from "../src/linked-issues.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
 import { computeOverlap } from "../src/overlap.ts";
@@ -92,7 +93,9 @@ interface Scenario {
   readonly repository?: boolean;
   readonly repositoryOverride?: { nameWithOwner: string; url: string };
   /** The stand-in's `api` answers, and the fake's compares and contents for the same calls. */
-  readonly api?: { readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>; readonly compares?: GhWorld["compares"]; readonly contents?: GhWorld["contents"]; readonly commitPulls?: GhWorld["commitPulls"] };
+  readonly api?: Pick<GhWorld, "compares" | "contents" | "commitPulls" | "linkedIssues" | "pullIssueLinks" | "linkedIssueFailure"> & {
+    readonly raw: Record<string, { out?: string; err?: string; code?: number; sleep?: number }>;
+  };
   /** A call that fails: the stand-in's argument list and stderr, and the fake's answer for it. */
   readonly fail?: { readonly args: string; readonly err: string; readonly code?: number; readonly world: GhWorld };
   readonly remoteBudget?: number;
@@ -132,7 +135,8 @@ function fake(s: Scenario): GhPort {
     comments: s.comments ?? [],
     ...(s.lists === true ? { listings: [LISTED], files: FILES } : {}),
     ...(s.repository === true ? { repository: REPOSITORY } : {}),
-    ...(s.api === undefined ? {} : { compares: s.api.compares ?? {}, contents: s.api.contents ?? {}, commitPulls: s.api.commitPulls ?? {} }),
+    linkedIssues: s.api?.linkedIssues, pullIssueLinks: s.api?.pullIssueLinks, linkedIssueFailure: s.api?.linkedIssueFailure,
+    compares: s.api?.compares, contents: s.api?.contents, commitPulls: s.api?.commitPulls,
     ...(s.remoteBudget === undefined ? {} : { remoteBudget: s.remoteBudget }),
     ...s.fail?.world,
   });
@@ -145,6 +149,51 @@ const PORTS: Array<[string, (s: Scenario) => GhPort]> = [
 
 for (const [name, make] of PORTS) {
   describe(`GhPort: ${name}`, () => {
+    test("a rate-limited batch stops later batches and searches", async () => {
+      const port = make({ api: {
+        raw: { "issueOrPullRequest(number: 1)": {
+          out: JSON.stringify({ data: { repository: { i1: null } }, errors: [{ type: "RATE_LIMITED" }] }),
+          err: "gh: API rate limit exceeded", code: 1,
+        } },
+        linkedIssueFailure: { code: "gh.rate_limited", reason: "gh: API rate limit exceeded" },
+      } });
+      expect(await port.remote.linkedIssues("o/r", [1])).toMatchObject({ code: "gh.rate_limited" });
+      expect(await port.remote.linkedIssues("o/r", [2])).toMatchObject({ code: "gh.rate_limited" });
+      expect(await port.remote.searchOpenIssues("o/r", "file")).toMatchObject({ code: "gh.rate_limited" });
+      expect(port.remote.stats().calls).toBe(1);
+    });
+
+    test("a partial GraphQL batch preserves sibling states and excludes pull requests", async () => {
+      const references = [1, 2, 3].map(number => ({ number, repository: "o/r" }));
+      const closingIssuesReferences = { nodes: references.map(({ number }) => ({ number, repository: REPOSITORY })),
+        pageInfo: { hasNextPage: false } };
+      const pullRequest = { bodyHTML: "", closingIssuesReferences };
+      const repository = {
+        i1: { __typename: "Issue", number: 4, repository: REPOSITORY, state: "CLOSED", body: "" },
+        i2: null, i3: { __typename: "PullRequest" },
+      };
+      const port = make({ api: {
+        raw: {
+          "graphql:7": { out: JSON.stringify({ data: { repository: { pullRequest } } }) },
+          "issueOrPullRequest(number: 1),issueOrPullRequest(number: 2),issueOrPullRequest(number: 3)": {
+            out: JSON.stringify({ data: { repository }, errors: [{ path: ["repository", "i2"], message: "missing" }] }),
+            err: "gh: missing", code: 1,
+          },
+        },
+        pullIssueLinks: { 7: { closing: references, references: [] } },
+        linkedIssues: {
+          "o/r#1": { state: "closed", identity: { repository: "o/r", number: 4 } },
+          "o/r#2": { code: "gh.issue_links_invalid", reason: "Missing issue." }, "o/r#3": null,
+        },
+      } });
+      const report = await readLinkedIssues(port, [7]);
+      expect(report).toMatchObject({ status: "partial", issues: [
+        { number: 2, state: null, unavailable: { code: "gh.issue_links_invalid" } },
+        { number: 4, state: "closed" },
+      ] });
+      expect(port.remote.stats().calls).toBe(2);
+    });
+
     test("names the gh that answers", () => {
       const s: Scenario = {};
       const port = make(s);

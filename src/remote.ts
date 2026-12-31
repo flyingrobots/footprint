@@ -23,7 +23,7 @@ import type { PullDates } from "./pull-timeline.ts";
 import type { IssueSearchPage, IssueSearchPort } from "./open-issue-mentions.ts";
 import type { PullRoleDetails } from "./pull-contacts.ts";
 
-/** At most this many `gh api` calls per run: a compare per pull request and a contents read per end of each shared file. */
+/** Shared cap on evidence reads, including registry requests. */
 export const REMOTE_BUDGET = 32;
 /** Each call is stopped after this long. */
 export const REMOTE_TIMEOUT_MS = 20_000;
@@ -65,42 +65,77 @@ export interface LinkedIssueDetails {
   readonly dependencyFailure?: Failure;
 }
 
+export const ISSUE_BATCH_SIZE = 32;
+export const MAX_ISSUE_NUMBER = 2147483647; // GraphQL Int
+export type IssueRead = LinkedIssueDetails | null | Failure;
+export type LinkedIssueBatch = ReadonlyMap<number, IssueRead>;
+
 export interface Remote extends IssueSearchPort {
   compare(base: string, head: string): Promise<RemoteCompare | SymbolFailure>;
   content(sha: string, path: string): Promise<string | SymbolFailure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   pullIssueLinks(number: number): Promise<PullIssueLinks | Failure>;
-  linkedIssue(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
+  linkedIssues(repository: string, numbers: readonly number[]): Promise<LinkedIssueBatch | Failure>;
   rateLimit(): Failure<"gh.rate_limited"> | null;
   recordRateLimit(failure: Failure): void;
   stats(): { readonly calls: number; readonly budget: number; readonly timeoutMs: number };
 }
 
-/** The two unbounded reads an adapter answers; `boundedRemote` adds the budget, the cache and the rate-limit stop. */
+/** The unbounded reads an adapter answers; `boundedRemote` adds the budget, the cache and the rate-limit stop. */
 export interface RemoteApi {
   compare(base: string, head: string): Promise<RemoteCompare | SymbolFailure>;
   content(sha: string, path: string): Promise<string | SymbolFailure>;
   commitPullRequests(commit: string): Promise<readonly CommitPullRequest[] | Failure>;
   pullIssueLinks?(number: number): Promise<PullIssueLinks | Failure>;
-  linkedIssue?(repository: string, number: number): Promise<LinkedIssueDetails | null | Failure>;
+  linkedIssues?(repository: string, numbers: readonly number[]): Promise<LinkedIssueBatch | Failure>;
   searchOpenIssues?(repository: string, term: string): Promise<IssueSearchPage | Failure>;
   readonly timeoutMs: number;
 }
 
+const reserves = { tests: 2, symbols: 3, patches: 1, merged: 1, pulls: 4, issues: 4, search: 4, registry: 2 };
+type Consumer = keyof typeof reserves;
+export interface RemoteUsage {
+  readonly limit: number;
+  readonly used: number;
+  readonly refused: boolean;
+  readonly counts: Readonly<typeof reserves>;
+}
+
 export interface RemoteAllowance {
   readonly limit: number;
-  tryRead(): boolean;
+  tryRead(consumer: Consumer): boolean;
+  finish(...consumers: Consumer[]): void;
+  usage(): RemoteUsage;
 }
 
 export function remoteAllowance(limit: number = REMOTE_BUDGET): RemoteAllowance {
   let used = 0;
+  let refused = false;
+  const counts = { tests: 0, symbols: 0, patches: 0, merged: 0, pulls: 0, issues: 0, search: 0, registry: 0 };
+  // Tiny explicit budgets used by single-reader callers cannot hold the run's reserves.
+  const remaining = limit >= REMOTE_BUDGET ? { ...reserves } : { ...counts };
+  let reserved = Object.values(remaining).reduce((sum, n) => sum + n, 0);
   return {
     limit,
-    tryRead() {
-      if (used >= limit) return false;
-      used += 1;
+    tryRead(consumer) {
+      if (remaining[consumer] > 0) {
+        remaining[consumer]--;
+        reserved--;
+      } else if (used + reserved >= limit) {
+        refused = true;
+        return false;
+      }
+      counts[consumer]++;
+      used++;
       return true;
     },
+    finish(...consumers) {
+      for (const consumer of consumers) {
+        reserved -= remaining[consumer];
+        remaining[consumer] = 0;
+      }
+    },
+    usage: () => ({ limit, used, refused, counts: { ...counts } }),
   };
 }
 
@@ -126,20 +161,24 @@ function isRateLimit(failure: Failure): failure is Failure<"gh.rate_limited"> {
 export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance?: RemoteAllowance } = {}): Remote {
   const allowance = opts.allowance ?? remoteAllowance(opts.budget);
   const budget = allowance.limit;
-  const readLabel = opts.allowance === undefined ? "gh api call" : "remote read";
   let calls = 0;
   let limited: Failure<"gh.rate_limited"> | null = null;
   const compares = new Map<string, Promise<RemoteCompare | SymbolFailure>>();
   const contents = new Map<string, Promise<string | SymbolFailure>>();
   const pullRequests = new Map<string, Promise<readonly CommitPullRequest[] | Failure>>();
   const issueLinks = new Map<number, Promise<PullIssueLinks | Failure>>();
-  const linkedIssues = new Map<string, Promise<LinkedIssueDetails | null | Failure>>();
+  const linkedIssues = new Map<string, Promise<LinkedIssueBatch | Failure>>();
   const issueSearches = new Map<string, Promise<IssueSearchPage | Failure>>();
 
   /** Why no call may be made for `what` now, or null when one may; a call allowed is counted. */
-  const refused = (what: string): Failure<"gh.rate_limited" | "gh.budget_spent"> | null => {
+  const refused = (consumer: Consumer, what: string): Failure<"gh.rate_limited" | "gh.budget_spent"> | null => {
     if (limited !== null) return limited;
-    if (!allowance.tryRead()) return { code: "gh.budget_spent", reason: `the run's budget of ${budget} ${readLabel}${budget === 1 ? "" : "s"} was spent before ${what} was read` };
+    if (!allowance.tryRead(consumer)) {
+      const reason = budget < REMOTE_BUDGET
+        ? `the run's budget of ${budget} gh api call${budget === 1 ? "" : "s"} was spent before ${what} was read`
+        : "No remote reads remained available for " + consumer + ".";
+      return { code: "gh.budget_spent", reason };
+    }
     calls += 1;
     return null;
   };
@@ -159,7 +198,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       let p = compares.get(key);
       if (p === undefined) {
         p = (async () => {
-          const no = refused(compareLabel(base, head));
+          const no = refused("symbols", compareLabel(base, head));
           if (no !== null) return no;
           const r = await api.compare(base, head);
           return "code" in r ? note(r) : r;
@@ -174,7 +213,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       let p = contents.get(key);
       if (p === undefined) {
         p = (async () => {
-          const no = refused(contentLabel(sha, path));
+          const no = refused("symbols", contentLabel(sha, path));
           if (no !== null) return no;
           const r = await api.content(sha, path);
           return typeof r === "string" ? r : note(r);
@@ -188,7 +227,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       let request = pullRequests.get(commit);
       if (request === undefined) {
         request = (async () => {
-          const no = refused(`pull requests associated with ${commit.slice(0, 12)}`);
+          const no = refused("merged", `pull requests associated with ${commit.slice(0, 12)}`);
           if (no !== null) return no;
           const result = await api.commitPullRequests(commit);
           return "code" in result ? note(result) : result;
@@ -202,7 +241,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       if (existing !== undefined) return existing;
       const request = (async () => {
         if (api.pullIssueLinks === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot read pull request links." };
-        const no = refused("linked issues on pull request #" + number);
+        const no = refused("pulls", "linked issues on pull request #" + number);
         if (no !== null) return no;
         const result = await api.pullIssueLinks(number);
         return "code" in result ? note(result) : result;
@@ -210,16 +249,16 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       issueLinks.set(number, request);
       return request;
     },
-    linkedIssue(repository, number) {
-      const key = repository.toLowerCase() + "#" + number;
+    linkedIssues(repository, numbers) {
+      const key = repository.toLowerCase() + "#" + numbers.join(",");
       const existing = linkedIssues.get(key);
       if (existing !== undefined) return existing;
       const request = (async () => {
-        if (api.linkedIssue === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot read linked issues." };
-        const no = refused("issue " + key);
+        if (api.linkedIssues === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot read linked issues." };
+        const no = refused("issues", "issues " + key);
         if (no !== null) return no;
-        const result = await api.linkedIssue(repository, number);
-        return result !== null && "code" in result ? note(result) : result;
+        const result = await api.linkedIssues(repository, numbers);
+        return "code" in result ? note(result) : result;
       })();
       linkedIssues.set(key, request);
       return request;
@@ -230,7 +269,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
       if (existing !== undefined) return existing;
       const request = (async () => {
         if (api.searchOpenIssues === undefined) return { code: "gh.remote_failed", reason: "The GitHub adapter cannot search open issues." };
-        const no = refused("open issue search in " + repository);
+        const no = refused("search", "open issue search in " + repository);
         if (no !== null) return no;
         const result = await api.searchOpenIssues(repository, term);
         return "code" in result ? note(result) : result;

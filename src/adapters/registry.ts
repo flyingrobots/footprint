@@ -142,7 +142,7 @@ export function dependencyRegistry(allowance: RemoteAllowance, transport: ReadRe
   function read(url: string, maxBytes = RELEASE_BYTES): Promise<string | Failure> {
     const hit = responses.get(url);
     if (hit !== undefined) return hit;
-    const next = allowance.tryRead() ? transport(url, maxBytes) : Promise.resolve({
+    const next = allowance.tryRead("registry") ? transport(url, maxBytes) : Promise.resolve({
       code: "registry.budget_spent", reason: "The run's shared budget of " + allowance.limit + " remote reads was spent.",
     });
     responses.set(url, next);
@@ -160,7 +160,11 @@ export function dependencyRegistry(allowance: RemoteAllowance, transport: ReadRe
         }
       }
       function unavailable(label: string, url: string, evidence: string | Failure): void {
-        limitations.push({ field: label, reason: typeof evidence === "string" ? "The registry response did not match the expected release fields." : evidence.reason, url });
+        limitations.push({ field: label,
+          reason: typeof evidence === "string" ? "The registry response did not match the expected release fields." : evidence.reason,
+          url,
+          ...(typeof evidence !== "string" && evidence.code === "registry.budget_spent" ? { sharedAllowance: true } : {}),
+        });
       }
       const escapedName = encodeURIComponent(name);
       const version = encodeURIComponent(locked.version);

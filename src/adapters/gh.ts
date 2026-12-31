@@ -146,7 +146,7 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
     async addedLines(pullRequest, maxBytes) {
       const paused = rateLimit();
       if (paused !== null) return paused;
-      if (!allowance.tryRead()) return { code: "gh.remote_budget_spent", reason: "The shared remote-read allowance was spent." };
+      if (!allowance.tryRead("patches")) return { code: "gh.remote_budget_spent", reason: "No remote reads remained available for patches." };
       const decoder = new TextDecoder();
       let bytes = 0;
       const limited = {

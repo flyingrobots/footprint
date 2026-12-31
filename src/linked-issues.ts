@@ -1,5 +1,5 @@
 import type { GhPort } from "./ports/index.ts";
-import type { IssueReference } from "./remote.ts";
+import { ISSUE_BATCH_SIZE, MAX_ISSUE_NUMBER, type IssueReference, type IssueRead } from "./remote.ts";
 import type { Failure } from "./symbols.ts";
 
 export interface LinkedIssue {
@@ -51,9 +51,32 @@ export async function readLinkedIssues(gh: GhPort, pullRequests: readonly number
     }
   }
 
+  const repositories = new Map<string, number[]>();
+  const results = new Map<string, IssueRead>();
+  for (const [key, { repository, number }] of references) {
+    if (!Number.isInteger(number) || number < 1 || number > MAX_ISSUE_NUMBER) {
+      results.set(key, { code: "gh.issue_reference_invalid", reason: "The issue number is outside the GraphQL Int range." });
+      continue;
+    }
+    const numbers = repositories.get(repository) ?? [];
+    numbers.push(number);
+    repositories.set(repository, numbers);
+  }
+  for (const [repository, numbers] of repositories) {
+    for (let start = 0; start < numbers.length; start += ISSUE_BATCH_SIZE) {
+      const batch = numbers.slice(start, start + ISSUE_BATCH_SIZE);
+      const answer = await gh.remote.linkedIssues(repository, batch);
+      for (const number of batch) {
+        const result = "code" in answer ? answer : answer.get(number);
+        if (result !== undefined) results.set(repository + "#" + number, result);
+      }
+    }
+  }
+
   const byResolvedIssue = new Map<string, LinkedIssue>();
-  for (const ref of references.values()) {
-    const result = await gh.remote.linkedIssue(ref.repository, ref.number);
+  for (const [reference, ref] of references) {
+    const value = results.get(reference);
+    const result = value === undefined ? { code: "gh.issue_links_invalid", reason: "GitHub omitted the linked issue." } : value;
     if (result === null) continue;
     const failure = "code" in result ? result : undefined;
     const identity = "code" in result ? ref : result.identity ?? ref;
