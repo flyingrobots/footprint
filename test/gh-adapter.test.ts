@@ -11,9 +11,11 @@ import { ghCli, resolveGh } from "../src/adapters/gh.ts";
 import { githubTestEvidence } from "../src/adapters/gh-remote.ts";
 import { decodeTestCheck } from "../src/adapters/gh-test-evidence.ts";
 import { readLinkedIssues } from "../src/linked-issues.ts";
+import { readNewUses } from "../src/new-uses.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
 import { computeOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
@@ -146,6 +148,57 @@ const PORTS: Array<[string, (s: Scenario) => GhPort]> = [
   ["the in-memory fake", fake],
   ["the real adapter over the stand-in gh", real],
 ];
+
+test.each([
+  { code: 1, data: { repository: { i1: null } }, pull: false },
+  { code: 0, data: { repository: { i1: null } }, pull: false },
+  { code: 1, data: null, pull: true },
+])("structured GraphQL rate limit stops subsequent reads with generic stderr %j", async ({ code, data, pull }) => {
+  const port = real({ api: { raw: {
+    [pull ? "graphql:7" : "issueOrPullRequest(number: 1)"]: {
+      out: JSON.stringify({ data, errors: [{ type: "RATE_LIMITED" }] }), err: "gh: GraphQL error", code,
+    },
+  } } });
+  const first = pull ? await port.remote.pullIssueLinks(7) : await port.remote.linkedIssues("o/r", [1]);
+  const second = await port.remote.linkedIssues("o/r", [2]);
+  const search = await port.remote.searchOpenIssues("o/r", "file");
+  expect(port.remote.stats().calls).toBe(1);
+  for (const result of [first, second, search]) expect(result).toMatchObject({ code: "gh.rate_limited" });
+});
+
+test("two patch attempts with one grant distinguish the scan limit from remote reads", async () => {
+  const { gh, dir } = standIn({ fail: { args: "pr diff 7 --color never", err: "HTTP 404", world: {} } });
+  const allowance = remoteAllowance();
+  allowance.finish("tests");
+  for (let i = 0; i < 16; i++) expect(allowance.tryRead("symbols")).toBe(true);
+  const port = ghCli(gh, dir, { allowance });
+  const pullRequests = LISTED.map(peer => ({ ...peer, files: ["src/a.ts"] }));
+  const uses = await readNewUses(port, { pullRequests, branchSnapshot: LISTED, limit: 70 },
+    { commit: null, branch: null }, ["oldName"]);
+  expect(uses?.requestsAttempted).toBe(2);
+  expect(uses?.unavailable[1]).toMatchObject({ number: 8, code: "gh.remote_budget_spent" });
+  const md = renderOverlap(computeOverlap(["src/a.ts"], pullRequests), 16384, undefined, undefined, undefined,
+    undefined, undefined, uses, undefined, undefined, allowance.usage());
+  expect(md.match(/Remote reads/g) ?? []).toHaveLength(1);
+  expect(md).toContain("symbols 16, patches 1, merged 0");
+  expect(md).not.toContain("2 of 8 patch requests used");
+  expect(md).toContain("2 of 8 patch requests attempted");
+});
+
+test.each(["tests", "patches"])("a failed %s read alone triggers a breakdown", async consumer => {
+  const { gh, dir } = standIn({ api: { raw: {} } });
+  const allowance = remoteAllowance();
+  if (consumer === "tests") {
+    await githubTestEvidence(gh, dir, { app: 20, head: 93 }, allowance).read({ repository: "o/r", base: BASE, head: HEAD });
+  } else {
+    await ghCli(gh, dir, { allowance }).addedLines(7, 1024);
+  }
+  const md = renderOverlap(computeOverlap([], []), 8192, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, allowance.usage());
+  expect(md.match(/Remote reads/g) ?? []).toHaveLength(1);
+  expect(md).toContain("1 of 32 used");
+  expect(md).toContain(consumer + " 1");
+});
 
 for (const [name, make] of PORTS) {
   describe(`GhPort: ${name}`, () => {

@@ -16,6 +16,8 @@ const Issue = z.discriminatedUnion("__typename", [
     state: z.enum(["OPEN", "CLOSED"]), body: z.string().nullable(),
   }),
 ]);
+const GraphQLErrors = z.object({ errors: z.array(z.unknown()) });
+const RateLimit = z.object({ type: z.literal("RATE_LIMITED") });
 const Batch = z.object({
   data: z.object({ repository: z.record(z.string(), z.unknown()) }),
   errors: z.array(z.object({ path: z.array(z.union([z.string(), z.number()])).optional() })).optional(),
@@ -74,7 +76,13 @@ export const LINKED_PULL_QUERY = `query($owner: String!, $name: String!, $number
 
 function decode<T>(text: string, schema: z.ZodType<T>): T | Failure {
   try {
-    const parsed = schema.safeParse(JSON.parse(text));
+    const body: unknown = JSON.parse(text);
+    // A limit applies to the whole run, even when data is null or some aliases succeeded.
+    const errors = GraphQLErrors.safeParse(body);
+    if (errors.success && errors.data.errors.some(error => RateLimit.safeParse(error).success)) {
+      return { code: "gh.rate_limited", reason: "GitHub reported a GraphQL rate limit." };
+    }
+    const parsed = schema.safeParse(body);
     if (parsed.success) return parsed.data;
   } catch {
     return { code: "gh.issue_links_invalid", reason: "GitHub returned invalid JSON for linked issue evidence." };

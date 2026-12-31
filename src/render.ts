@@ -1157,11 +1157,11 @@ function cell(signature: string | undefined): string {
  */
 export function renderOverlap(o: Overlap, budget: number = REPORT_LIMIT, merged?: MergedTarget, linked?: LinkedIssues, issueMentions?: IssueMentionSearch, contacts?: PullContacts, timeline?: PullTimeline, newUses?: NewUses, driftOnly?: ReadonlyMap<number, readonly string[]>, measure: (text: string) => number = text => text.length, usage?: RemoteUsage): string {
   let reads = "";
-  if (usage && (usage.refused || linked?.status === "partial" || linked?.status === "unavailable" ||
-    issueMentions?.terms.some(term => term.status === "unavailable"))) {
+  if (usage && (usage.refused || usage.failed || linked?.status === "partial" || linked?.status === "unavailable" ||
+    issueMentions?.status === "partial" || issueMentions?.status === "unavailable")) {
     const counts = Object.entries(usage.counts).map(([name, count]) => name + " " + count).join(", ");
     const note = `\n\n**Remote reads** · ${usage.used} of ${usage.limit} used. ${counts}. ` +
-      (usage.refused ? "Some reads were skipped to stay within the allowance." : "Some issue evidence was unavailable.");
+      (usage.refused ? "Some reads were skipped to stay within the allowance." : "Some remote evidence was unavailable.");
     const size = Math.max(note.length, measure(note));
     if (size < budget / 2) {
       reads = note;
@@ -1288,7 +1288,7 @@ function renderNewUses(result: NewUses, limits: { readonly hits: number; readonl
     `- #${number} · ${summarized && sharedRefusal(code) ? "Patch unavailable" : evidenceText(reason)}`);
   const omittedHits = result.hits.length - hits.length;
   const omittedPulls = result.unavailable.length - unavailable.length;
-  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests used, with an accepted size limit of ${result.maxPatchBytes} bytes per diff.`;
+  const scope = `${result.scanned.length} PR diffs fully scanned. ${result.requestsAttempted} of ${result.requestLimit} patch requests attempted. The scan accepts up to ${result.maxPatchBytes} bytes per diff.`;
   const text = [
     scope,
     "Whole-word matches in added lines from `gh pr diff` for names this change removes or re-signs. The evidence shows lexical mentions. A match can separate the two pull requests in the proposed waves when the listing confirms the evaluated head.",

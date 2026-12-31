@@ -98,12 +98,15 @@ export interface RemoteUsage {
   readonly limit: number;
   readonly used: number;
   readonly refused: boolean;
+  readonly failed: boolean;
   readonly counts: Readonly<typeof reserves>;
 }
 
 export interface RemoteAllowance {
   readonly limit: number;
   tryRead(consumer: Consumer): boolean;
+  /** A granted read failed to return usable evidence. */
+  recordFailure(): void;
   finish(...consumers: Consumer[]): void;
   usage(): RemoteUsage;
 }
@@ -111,6 +114,7 @@ export interface RemoteAllowance {
 export function remoteAllowance(limit: number = REMOTE_BUDGET): RemoteAllowance {
   let used = 0;
   let refused = false;
+  let failed = false;
   const counts = { tests: 0, symbols: 0, patches: 0, merged: 0, pulls: 0, issues: 0, search: 0, registry: 0 };
   // Tiny explicit budgets used by single-reader callers cannot hold the run's reserves.
   const remaining = limit >= REMOTE_BUDGET ? { ...reserves } : { ...counts };
@@ -135,7 +139,8 @@ export function remoteAllowance(limit: number = REMOTE_BUDGET): RemoteAllowance 
         remaining[consumer] = 0;
       }
     },
-    usage: () => ({ limit, used, refused, counts: { ...counts } }),
+    recordFailure() { failed = true; },
+    usage: () => ({ limit, used, refused, failed, counts: { ...counts } }),
   };
 }
 
@@ -187,6 +192,7 @@ export function boundedRemote(api: RemoteApi, opts: { budget?: number; allowance
   };
 
   const note = <T extends Failure>(failure: T): T => {
+    allowance.recordFailure();
     recordRateLimit(failure);
     return failure;
   };
