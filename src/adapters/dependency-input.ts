@@ -55,9 +55,18 @@ interface Declaration {
   readonly inheritedKey?: string;
 }
 
-function declarationId({ name, workspaceKey, inheritedKey }: Declaration): string {
+function ambiguousPackages(declarations: readonly Declaration[], ambiguous: Set<string>): void {
+  const seen = new Set<string>();
+  for (const { name, workspaceKey } of declarations) {
+    if (workspaceKey !== undefined) continue;
+    if (seen.has(name)) ambiguous.add(name);
+    seen.add(name);
+  }
+}
+
+function declarationId({ name, workspaceKey, inheritedKey }: Declaration, ambiguous: ReadonlySet<string>): string {
   if (workspaceKey !== undefined) return "workspace\0" + workspaceKey + "\0" + name;
-  if (inheritedKey !== undefined) return "inherited\0" + inheritedKey + "\0" + name;
+  if (inheritedKey !== undefined && ambiguous.has(name)) return "inherited\0" + inheritedKey + "\0" + name;
   return "direct\0" + name;
 }
 
@@ -591,7 +600,14 @@ export function gitDependencyInputs(
           ? await workspaceMembers(head, manifest, next) : [];
         const prevMembers = previous.declarations.some((entry) => entry.workspaceKey !== undefined)
           ? await workspaceMembers(base, previousPath, previous) : [];
-        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration), declaration]));
+        // A package edge can switch between a direct and an inherited
+        // requirement. Pair by name only if unique on both sides.
+        const duplicates = new Set<string>();
+        if (registry === "crates.io") {
+          ambiguousPackages(previous.declarations, duplicates);
+          ambiguousPackages(next.declarations, duplicates);
+        }
+        const old = new Map(previous.declarations.map((declaration) => [declarationId(declaration, duplicates), declaration]));
         const seen = new Set<string>();
         for (const declaration of next.declarations) {
           // Inherited Cargo pins are already attributed to the workspace declaration.
@@ -608,16 +624,20 @@ export function gitDependencyInputs(
             .some((setting) => setting.toLowerCase() !== "false");
           const external = declaration.external || (privateRoute && !publicRoute);
           const routingUnknown = registry === "npm" && (settings === null || (privateRoute && publicRoute) || (omitted && !publicRoute));
-          const id = declarationId(declaration);
+          const id = declarationId(declaration, duplicates);
           const request = id + "\0" + requested;
           if (seen.has(request)) continue;
           seen.add(request);
           const before = old.get(id);
           const locked = nextLock === null || external || routingUnknown ? null : locate(nextLock.text, nextLock.path, manifest, declaration, owners(next, declaration, nextMembers));
+          const priorOwners = before === undefined ? [] : owners(previous, before, prevMembers);
           const prior = prevLock === null || before === undefined || before.external ? null :
-            locate(prevLock.text, prevLock.path, previousPath, before, owners(previous, before, prevMembers));
+            locate(prevLock.text, prevLock.path, previousPath, before, priorOwners);
           if (before?.requested === requested) {
-            if (locked !== null && prior === null) unavailableManifests.push(manifest);
+            // A complete traversal includes the root. With no prior consumers
+            // there was no inherited pin to measure before the package switch.
+            const unused = before.workspaceKey !== undefined && prevMembers.length > 0 && priorOwners.length === 0;
+            if (locked !== null && prior === null && !unused) unavailableManifests.push(manifest);
             if (locked === null || prior === null || locked.version === prior.version) continue;
           }
           if (before !== undefined && locked !== null && locked.version === prior?.version) continue;

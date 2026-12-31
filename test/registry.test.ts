@@ -846,9 +846,9 @@ for (const [disable, version] of [[true, "1.2.0"], [true, "1.1.0"], [false, "1.2
   });
 }
 
-function cargoSamplePin(version: string) {
+function cargoSamplePin(version: string, owner = "lib") {
   return [
-    "[[package]]", 'name = "lib"', 'version = "0.1.0"', 'dependencies = ["sample"]',
+    "[[package]]", 'name = "' + owner + '"', 'version = "0.1.0"', 'dependencies = ["sample"]',
     "[[package]]", 'name = "sample"', 'version = "' + version + '"',
     'source = "registry+https://github.com/rust-lang/crates.io-index"',
   ].join("\n");
@@ -1553,6 +1553,30 @@ for (const cargo of [true, false]) {
         }] : [],
         unavailableManifests: scenario === "over limit" ? [root] : [],
       });
+    });
+  }
+}
+
+for (const inherit of [false, true]) {
+  for (const bump of [false, true]) {
+    test("Cargo package requirement switch to " + (inherit ? "inherited" : "direct") + ", pin changed " + bump, async () => {
+      const member = "demo/Cargo.toml";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === "Cargo.toml") return '[workspace]\nmembers = ["demo"]\n[workspace.dependencies]\nsample = "1"';
+          if (path === member) return '[package]\nname = "demo"\n[dependencies]\n' +
+            ((commit === "head") === inherit ? "sample.workspace = true" : 'sample = "1"');
+          if (path === "Cargo.lock") return cargoSamplePin(commit === "head" && bump ? "1.1.0" : "1.0.0", "demo");
+          return null;
+        },
+      };
+      const changes = (bump ? [member, "Cargo.lock"] : [member]).map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result.dependencies).toEqual(bump ? [{
+        name: "sample", requested: inherit ? "workspace" : "1", manifest: member, registry: "crates.io",
+        lockfile: "Cargo.lock", previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }] : []);
+      expect(result.unavailableManifests).toEqual([]);
     });
   }
 }
