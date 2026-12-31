@@ -464,18 +464,27 @@ export function gitDependencyInputs(
         if (root === null || !paths.has(root) || ambiguous.has(root) || ambiguous.has(path)) continue;
         const registry = typeOfManifest(root);
         if (registry === null) continue;
-        const lock = await lockAt(head, root, registry);
-        if (lock?.path !== path) continue;
-        const text = await read(head, root);
-        const manifest = typeof text === "string" ? readManifest(registry, text) : null;
-        const members = posix.basename(path) === "pnpm-lock.yaml"
-          ? pnpmImporters(lock.text)?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null
-          : manifest === null ? [] : (await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined))?.paths ?? null;
+        const pnpm = posix.basename(path) === "pnpm-lock.yaml";
+        let members: readonly string[] | null;
+        if (pnpm) {
+          // A sibling npm lock may own the root without owning these importers.
+          // Read the changed lock directly and check precedence for each member.
+          const text = await read(head, path);
+          if (text === null) continue;
+          const importers = typeof text === "string" ? pnpmImporters(text) : null;
+          members = importers?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null;
+        } else {
+          const lock = await lockAt(head, root, registry);
+          if (lock?.path !== path) continue;
+          const text = await read(head, root);
+          const manifest = typeof text === "string" ? readManifest(registry, text) : null;
+          if (manifest === null) continue;
+          members = (await memberPaths(head, root, manifest, registry === "npm" ? lock.text : undefined))?.paths ?? null;
+        }
         if (members === null) {
           unavailableManifests.push(root);
           continue;
         }
-        const pnpm = posix.basename(path) === "pnpm-lock.yaml";
         for (const member of members) {
           if (paths.has(member)) continue;
           if (!reserve(head, member)) {

@@ -1381,3 +1381,40 @@ for (const prior of ["absent", "no dependencies", "existing", "unreadable head"]
     });
   });
 }
+
+for (const sibling of ["package-lock.json", "npm-shrinkwrap.json"]) {
+  for (const scenario of ["untouched", "description", "npm member", "nearer pnpm", "malformed", "unreadable"] as const) {
+    test("pnpm discovery beside " + sibling + " with " + scenario, async () => {
+      const manifest = "repo/apps/demo/package.json";
+      const lockfile = "repo/pnpm-lock.yaml";
+      const reader = {
+        async readFile(commit: string, path: string) {
+          if (path === "repo/package.json") {
+            return scenario === "npm member" ? JSON.stringify({ workspaces: ["apps/*"] }) : "{}";
+          }
+          if (path === "repo/" + sibling) return JSON.stringify({ packages: { "node_modules/sample": { version: "1.4.0" } } });
+          if (path === manifest || path === "repo/vendor/other/package.json") {
+            return JSON.stringify({ dependencies: { sample: "^1" }, description: scenario === "description" ? commit : "demo" });
+          }
+          if (scenario === "nearer pnpm" && path === "repo/apps/pnpm-lock.yaml") {
+            return "importers:\n  demo:\n    dependencies:\n      sample: 1.3.0";
+          }
+          if (path !== lockfile) return null;
+          if (scenario === "malformed") return "importers: [";
+          if (scenario === "unreadable") return { code: "git.read_failed", reason: "unavailable" };
+          return "importers:\n  apps/demo:\n    dependencies:\n      sample: " + (commit === "base" ? "1.0.0" : "1.1.0");
+        },
+      };
+      const files = scenario === "description" ? [lockfile, manifest] : [lockfile];
+      const changes = files.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+      const result = await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set());
+      expect(result).toEqual({
+        dependencies: scenario === "untouched" || scenario === "description" ? [{
+          name: "sample", requested: "^1", registry: "npm", manifest, lockfile,
+          previousVersion: "1.0.0", locked: { version: "1.1.0" },
+        }] : [],
+        unavailableManifests: scenario === "malformed" || scenario === "unreadable" ? ["repo/package.json"] : [],
+      });
+    });
+  }
+}
