@@ -1641,3 +1641,51 @@ for (const lock of ["package-lock.json", "npm-shrinkwrap.json"]) {
     });
   }
 }
+
+for (const scenario of ["shrinkwrap removed", "departing member", "shadowed", "stale local"] as const) {
+  test("malformed npm fallback with " + scenario, async () => {
+    const member = "apps/demo/package.json";
+    const local = scenario === "departing member" || scenario === "stale local";
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === member) return '{"dependencies":{"sample":"^1"}}';
+        if (path === "package.json") return scenario === "departing member" && commit === "head"
+          ? "{}" : '{"workspaces":["apps/demo"]}';
+        if (path === (local ? "apps/demo/package-lock.json" : "package-lock.json")) return "{";
+        if (path === (local ? "package-lock.json" : "npm-shrinkwrap.json")) {
+          if (scenario === "shrinkwrap removed" && commit === "head") return null;
+          return JSON.stringify({ packages: { "node_modules/sample": { version: commit === "head" ? "1.1.0" : "1.0.0" } } });
+        }
+        return null;
+      },
+    };
+    const paths = local ? ["package-lock.json"] : ["npm-shrinkwrap.json"];
+    if (scenario === "departing member") paths.push("package.json");
+    const changes = paths.map((path) => ({ path, added: 1, removed: 1, binary: false }));
+    const measured = scenario === "shadowed" || scenario === "stale local";
+    expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+      dependencies: measured ? [{
+        name: "sample", requested: "^1", manifest: member, registry: "npm",
+        lockfile: local ? "package-lock.json" : "npm-shrinkwrap.json", previousVersion: "1.0.0", locked: { version: "1.1.0" },
+      }] : [],
+      unavailableManifests: measured ? [] : [member],
+    });
+  });
+}
+
+for (const failure of ["oversized", "malformed", "empty project"] as const) {
+  test("standalone uv lock disclosure for " + failure, async () => {
+    const reader = {
+      async readFile(commit: string, path: string) {
+        if (path === "pyproject.toml") return failure === "empty project" ? '[project]\nname = "demo"' : uvMember;
+        if (path !== "uv.lock") return null;
+        if (commit === "base") return uvSamplePin("1.0.0");
+        return failure === "malformed" ? "[[package" : { code: "git.hunk_content_too_large", reason: "Read limit exceeded." };
+      },
+    };
+    const changes = [{ path: "uv.lock", added: 1, removed: 1, binary: false }];
+    expect(await gitDependencyInputs(reader).changedDependencies(changes, "base", "head", new Set())).toEqual({
+      dependencies: [], unavailableManifests: failure === "empty project" ? [] : ["pyproject.toml"],
+    });
+  });
+}

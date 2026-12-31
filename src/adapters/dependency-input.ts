@@ -256,18 +256,38 @@ export function gitDependencyInputs(
         reads.set(key, result);
         return result;
       }
+      // Discovery and owner lookup may inspect the same shared lock many
+      // times. Cache its validity and directories once per pinned path.
+      const directories = new Map<string, readonly string[] | null>();
+      function lockDirectories(commit: CommitId, path: string, registry: RegistryName, text: string) {
+        const key = commit + "\0" + path;
+        const cached = directories.get(key);
+        if (cached !== undefined) return cached;
+        const result = registry !== "npm" ? (readableTomlLock(registry, text) ? [] : null)
+          : posix.basename(path) === "pnpm-lock.yaml" ? pnpmImporters(text) : npmPackagePaths(text);
+        directories.set(key, result);
+        return result;
+      }
       async function lockAt(
         commit: CommitId, manifest: string, registry: RegistryName,
-        workspaceRoot?: string,
+        workspaceRoot?: string, requiredBy?: string,
       ) {
         const directory = posix.dirname(manifest);
         const owner = workspaceRoot ?? directory;
+        function selected(path: string, text: Awaited<ReturnType<typeof read>>) {
+          if (text === null) return null;
+          if (requiredBy !== undefined &&
+            (typeof text !== "string" || lockDirectories(commit, path, registry, text) === null)) {
+            unavailableManifests.push(requiredBy);
+            return null;
+          }
+          return typeof text === "string" ? { path, text } : null;
+        }
         // Cargo and uv use the verified workspace lock even when a
         // member retains a lock from standalone development.
         if (registry !== "npm") {
           const path = posix.join(owner, LOCKS[registry][0]);
-          const text = await read(commit, path);
-          return typeof text === "string" ? { path, text } : null;
+          return selected(path, await read(commit, path));
         }
         let dir = directory;
         for (let level = 0; level <= MAX_PARENT_DEPTH; level += 1) {
@@ -278,16 +298,15 @@ export function gitDependencyInputs(
             const path = posix.join(dir, name);
             const text = await read(commit, path);
             if (text === null) continue;
-            if (typeof text !== "string") return null;
-            if (name === "pnpm-lock.yaml") {
-              const importers = pnpmImporters(text);
+            if (name === "pnpm-lock.yaml" && typeof text === "string") {
+              const importers = lockDirectories(commit, path, registry, text);
               if (importers === null) {
                 unavailableManifests.push(manifest);
                 return null;
               }
               if (dir !== directory && !importers.includes(posix.relative(dir, directory))) continue;
             }
-            return { path, text };
+            return selected(path, text);
           }
           // An npm workspace declaration does not bound pnpm importers.
           // The ownership checks above still restrict npm locks to their project.
@@ -399,9 +418,9 @@ export function gitDependencyInputs(
       }
       const cargoMembership = new Map<string, Membership | null>();
       async function memberPaths(
-        commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
+        commit: CommitId, path: string, manifest: Manifest, packages?: readonly string[],
       ): Promise<Membership | null> {
-        if (manifest.cargo === undefined) return discoverMembers(commit, path, manifest, npmLockText);
+        if (manifest.cargo === undefined) return discoverMembers(commit, path, manifest, packages);
         const key = commit + "\0" + path;
         const cached = cargoMembership.get(key);
         if (cached !== undefined) return cached;
@@ -411,7 +430,7 @@ export function gitDependencyInputs(
       }
 
       async function discoverMembers(
-        commit: CommitId, path: string, manifest: Manifest, npmLockText?: string,
+        commit: CommitId, path: string, manifest: Manifest, packages: readonly string[] = [],
       ): Promise<Membership | null> {
         let complete = true;
         const file = posix.basename(path);
@@ -421,8 +440,6 @@ export function gitDependencyInputs(
         if (patterns === null) return null;
         const directory = posix.dirname(path);
         const members = new Set(patterns.exact);
-        const packages = npmLockText === undefined ? [] : npmPackagePaths(npmLockText);
-        if (packages === null) return null;
         if (patterns.hasGlobs) {
           const candidates = packages.length > 0
             ? packages.map((dir) => posix.join(directory, dir, file))
@@ -501,15 +518,15 @@ export function gitDependencyInputs(
         if (pnpm) {
           // A sibling npm lock may own the root without owning these importers.
           // Read the changed lock directly and check precedence for each member.
-          const importers = typeof lock === "string" ? pnpmImporters(lock) : null;
+          const importers = typeof lock === "string" ? lockDirectories(commit, path, registry, lock) : null;
           members = importers?.map((dir) => posix.join(posix.dirname(path), dir, "package.json")) ?? null;
         } else {
           const text = await read(commit, root);
           const manifest = typeof text === "string" ? readManifest(registry, text) : null;
           if (manifest === null) return;
           if (!manifest.members?.length && !manifest.exclude?.length && manifest.cargo?.workspace === undefined) return;
-          const discovery = typeof lock !== "string" || (registry !== "npm" && !readableTomlLock(registry, lock))
-            ? null : await memberPaths(commit, root, manifest, registry === "npm" ? lock : undefined);
+          const packages = typeof lock === "string" ? lockDirectories(commit, path, registry, lock) : null;
+          const discovery = packages === null ? null : await memberPaths(commit, root, manifest, packages);
           members = discovery?.paths ?? null;
         }
         if (members === null) {
@@ -583,8 +600,9 @@ export function gitDependencyInputs(
           unavailableManifests.push(manifest);
           continue;
         }
-        const nextLock = await lockAt(head, manifest, registry, nextRoot);
-        const prevLock = hasPriorDeclarations ? await lockAt(base, previousPath, registry, prevRoot) : null;
+        const requiredBy = next.declarations.some((entry) => !entry.external) ? manifest : undefined;
+        const nextLock = await lockAt(head, manifest, registry, nextRoot, requiredBy);
+        const prevLock = hasPriorDeclarations ? await lockAt(base, previousPath, registry, prevRoot, requiredBy) : null;
         const priorImporter = prevLock !== null && posix.basename(prevLock.path) === "pnpm-lock.yaml" &&
           posix.dirname(prevLock.path) !== posix.dirname(previousPath);
         if ((nextRoot !== undefined || prevRoot !== undefined || priorImporter) &&
