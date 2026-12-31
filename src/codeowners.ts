@@ -45,7 +45,8 @@ function ruleOf(line: string): Rule | null {
   if (!owners.every((owner) => /^@[\w-]+(?:\/[\w.-]+)?$|^[^\s@/]+@[^\s@/]+\.[^\s@/]+$/u.test(owner))) return null;
 
   const directoryOnly = path.endsWith("/");
-  const parts = path.replace(/^\//, "").replace(/\/$/, "").split("/");
+  // The root directory has zero components. Empty components in other patterns remain invalid.
+  const parts = path === "/" ? [] : path.replace(/^\//, "").replace(/\/$/, "").split("/");
   if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
   const segments = parts.map(segment).filter((part) => part !== null);
   if (segments.length !== parts.length) return null;
