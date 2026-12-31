@@ -2872,6 +2872,24 @@ describe("the CLI speaks the Parley output protocol", () => {
 });
 
 describe("attributable CI test results", () => {
+  test("a rate-limited base check reports one tests read even when search has no terms", async () => {
+    const tools = mkdtempSync(join(OUTLINE_SCRATCH, "limited-ci-gh-"));
+    for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
+    symlinkSync(process.execPath, join(tools, "bun"));
+    symlinkSync(join(ROOT, "test", "fixtures", "fake-gh", "gh"), join(tools, "gh"));
+    const state = join(tools, "state.json");
+    writeFileSync(state, JSON.stringify({
+      login: "fixture", pr: 100, comments: [], calls: [], pulls: [],
+      repository: { nameWithOwner: "example/project", url: "https://github.com/example/project" },
+      api: { "repos/example/project/check-runs/92": { err: "API rate limit exceeded", code: 1 } },
+    }));
+    const human = await cli([RANGE, "--no-fetch", "--ci-checks", "42:92:93", "--human"],
+      historyClone(), { PATH: tools, FAKE_GH_STATE: state });
+    expect(human.status).toBe(0);
+    expect(human.stdout.match(/Remote reads/g)).toHaveLength(1);
+    expect(human.stdout).toContain("tests 1, symbols 0, patches 0, merged 0, pulls 0, issues 0, search 0, registry 0");
+  });
+
   test("emits an independent validated result for the selected revisions and reads the same finding in the report", async () => {
     const tools = mkdtempSync(join(OUTLINE_SCRATCH, "ci-check-gh-"));
     for (const exe of ["git", "node"]) symlinkSync(join(BIN, exe), join(tools, exe));
