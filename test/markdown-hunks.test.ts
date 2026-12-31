@@ -520,6 +520,49 @@ test("a lazy line can omit both a nested quote and its ordered list indentation"
   ]);
 });
 
+test.each([
+  ["- > 1. ## Child", "  >    Prose"],
+  ["- > 10. ## Child", "  >     Prose"],
+])("the quoted item %s still owns prose after its heading", async (item, prose) => {
+  const text = ["## Old", "", item, prose, "continued", "---", "Real section", "===", "Body"].join("\n");
+  const result = await places(text, [insertion(5), insertion(9)]);
+  expect(result.files[0]?.hunks?.map((h) => h.locations)).toEqual([
+    [{ kind: "heading", path: ["Old"], line: 1, newHeading: false }],
+    [{ kind: "heading", path: ["Real section"], line: 7, newHeading: false }],
+  ]);
+});
+
+test.each([
+  ["- > q", "  -", "Title"],
+  ["- > q", "  2.", "Title"],
+  ["- > > foo", "  > 2. ## Heading", "Real section"],
+])("leaving %s for %s ends the quoted paragraph", async (item, marker, heading) => {
+  const result = await places([item, marker, heading, "===", "Body"].join("\n"), [insertion(5)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [heading], line: 3, newHeading: false },
+  ]);
+});
+
+test.each([
+  ["    x", "Title"],
+  ["    code", "Real section"],
+])("a blank after an empty item leaves %s as document code", async (code, heading) => {
+  const result = await places(["-", "", code, heading, "===", "Body"].join("\n"), [insertion(6)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([
+    { kind: "heading", path: [heading], line: 4, newHeading: false },
+  ]);
+});
+
+test.each([
+  ["a quoted Setext heading", "- > - Title\n  >   ===\n  >     prose\nNot a document heading\n===\nBody"],
+  ["a lazy reference-like line", "- > - Item\n  >   continued\n  > [ref]: /url\nReal section\n===\nBody"],
+  ["a blank in a nonempty item", "- item\n\n    x\nTitle\n===\nBody"],
+  ["immediate content in an empty item", "-\n  x\nTitle\n===\nBody"],
+])("list prose after %s still accepts lazy text", async (_, text) => {
+  const result = await places(text, [insertion(text.split("\n").length)]);
+  expect(result.files[0]?.hunks?.[0]?.locations).toEqual([{ kind: "outside" }]);
+});
+
 test.each(["- > Prose", "- - Prose", "- > 1. > Prose"])(
   "contained prose in %s permits lazy text until a thematic break",
   async (item) => {

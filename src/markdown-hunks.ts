@@ -203,43 +203,14 @@ function paragraphBody(body: string, continues: boolean): boolean {
   return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
 }
 
-// Inside a quote each continuation repeats the quote marker, but replaces
-// any intervening list marker with its width in columns.
+// Each list item contributes its width in columns. Nested quotes contribute
+// an explicit marker that can appear between any two list levels.
 type BlockPrefix = "quote" | number;
 
-function quotedListBody(line: string, column: number, previous: readonly BlockPrefix[]) {
-  // A new child or sibling starts after the parent markers that still match.
-  let { body, indent, depth } = matchPrefixes(line, column, previous);
-  // Lazy prose can omit several inner markers without closing their paragraph.
-  const omitted = previous[depth];
-  if (omitted !== undefined && lazyContinuation(body, typeof omitted === "number")) return null;
-  const prefixes = previous.slice(0, depth);
-  let continues = depth > 0 && depth === previous.length;
-  while (true) {
-    const quote = QUOTE_MARKER.exec(body);
-    if (quote !== null) {
-      prefixes.push("quote");
-      body = body.slice(quote[0].length);
-      for (const character of quote[0]) indent = advanceColumn(indent, character);
-    } else {
-      if (THEMATIC_BREAK.test(body)) break;
-      const item = listItem(body, continues, indent);
-      if (item === null) break;
-      prefixes.push(item.indent - indent);
-      body = item.body;
-      indent = item.indent;
-    }
-    continues = false;
-  }
-  return { body, prefixes, continues };
-}
-
-interface BlockContainer {
-  readonly indent: number;
-  readonly prefixes: readonly BlockPrefix[];
-}
-
-function matchPrefixes(body: string, indent: number, prefixes: readonly BlockPrefix[]) {
+// A blank line can stay in a list without repeating its indentation, except
+// immediately after an empty marker. Quote markers are always explicit here.
+function matchPrefixes(body: string, prefixes: readonly BlockPrefix[], emptyItem: boolean) {
+  let indent = 0;
   let depth = 0;
   for (const prefix of prefixes) {
     if (prefix === "quote") {
@@ -248,9 +219,10 @@ function matchPrefixes(body: string, indent: number, prefixes: readonly BlockPre
       for (const character of marker) indent = advanceColumn(indent, character);
       body = body.slice(marker.length);
     } else {
+      if (emptyItem && depth === prefixes.length - 1 && BLANK.test(body)) break;
       const remainder = withoutIndent(body, indent + prefix, indent);
-      if (remainder === null) break;
-      body = remainder;
+      if (remainder === null && !BLANK.test(body)) break;
+      body = remainder ?? "";
       indent += prefix;
     }
     depth += 1;
@@ -258,19 +230,30 @@ function matchPrefixes(body: string, indent: number, prefixes: readonly BlockPre
   return { body, indent, depth };
 }
 
-function blockBody(line: string, { indent, prefixes }: BlockContainer): string | null {
-  const body = withoutIndent(line, indent);
-  if (body === null || prefixes.length === 0) return body;
-  const match = matchPrefixes(body, indent, prefixes);
-  return match.depth === prefixes.length ? match.body : null;
-}
-
-function lazyContinuation(body: string, atListBoundary: boolean): boolean {
-  return !QUOTE_MARKER.test(body) && !interruptsParagraph(body, atListBoundary);
+/** Open children at the column reached by the surviving parent containers. */
+function openListContainers(body: string, indent: number, prefixes: BlockPrefix[], continues: boolean) {
+  const start = prefixes.length;
+  while (!THEMATIC_BREAK.test(body)) {
+    const quote = prefixes.length > 0 ? QUOTE_MARKER.exec(body) : null;
+    if (quote !== null) {
+      prefixes.push("quote");
+      body = body.slice(quote[0].length);
+      for (const character of quote[0]) indent = advanceColumn(indent, character);
+    } else {
+      const item = listItem(body, continues, indent);
+      if (item === null) break;
+      prefixes.push(item.indent - indent);
+      body = item.body;
+      indent = item.indent;
+    }
+    continues = false;
+  }
+  const emptyItem = prefixes.length > start && typeof prefixes.at(-1) === "number" && BLANK.test(body);
+  return { body, continues, emptyItem };
 }
 
 function interruptsParagraph(line: string, atListBoundary = false): boolean {
-  // At a dedent the marker can start a sibling, including an ordered item after 1.
+  // Leaving a container allows a new list, including an ordered item after 1.
   return BLANK.test(line) || ATX.test(line) || THEMATIC_BREAK.test(line) ||
     openingFence(line) !== null || htmlEnd(line, true) !== null || listItem(line, !atListBoundary) !== null;
 }
@@ -295,10 +278,11 @@ function frontMatterEnd(lines: readonly string[]): number {
 function headingsOf(text: string): readonly Heading[] {
   const headings: Heading[] = [];
   const stack: Heading[] = [];
-  let fence: (BlockContainer & { readonly marker: string }) | null = null;
-  const listIndents: number[] = [];
-  let listParagraph: BlockContainer | null = null;
-  let html: (BlockContainer & { readonly end: HtmlEnd }) | null = null;
+  const prefixes: BlockPrefix[] = [];
+  let emptyItem = false;
+  let listParagraph = false;
+  let fence: string | null = null;
+  let html: HtmlEnd | null = null;
   let quoted: QuoteLeaf | null = null;
   let quoteDepth = 0;
   let paragraph: { readonly line: number; readonly lines: string[] } | null = null;
@@ -317,42 +301,28 @@ function headingsOf(text: string): readonly Heading[] {
     const line = lines[index] ?? "";
     const lineNo = index + 1;
     const blank = BLANK.test(line);
-    if (fence !== null) {
-      if (blank && fence.prefixes.length === 0) continue;
-      const body = blockBody(line, fence);
-      if (body !== null) {
-        if (closesFence(body, fence.marker)) fence = null;
-        continue;
-      }
-      // A fenced block in a list ends when the list item's indentation ends.
+    // A list can stay open after its paragraph ends or a contained block closes.
+    // Only discard unmatched containers after checking for lazy prose.
+    const match = matchPrefixes(line, prefixes, emptyItem);
+    const leftContainer = match.depth < prefixes.length;
+    if (leftContainer) {
+      if (listParagraph && !QUOTE_MARKER.test(match.body) && !interruptsParagraph(match.body, true)) continue;
+      prefixes.length = match.depth;
+      listParagraph = false;
       fence = null;
-    }
-    if (html !== null) {
-      const body = blockBody(line, html);
-      if ((blank && html.prefixes.length === 0) || body !== null) {
-        if (closesHtml(body ?? "", html.end)) html = null;
-        continue;
-      }
       html = null;
     }
-
-    // Find the enclosing container before discarding any list levels. Lazy
-    // prose still belongs to the deepest open paragraph, even at column zero.
-    let depth = listIndents.length;
-    let listIndent = listIndents[depth - 1] ?? 0;
-    let listBody = withoutIndent(line, listIndent);
-    while (!blank && listBody === null) {
-      depth -= 1;
-      listIndent = listIndents[depth - 1] ?? 0;
-      listBody = withoutIndent(line, listIndent);
+    emptyItem = false;
+    if (fence !== null) {
+      if (closesFence(match.body, fence)) fence = null;
+      continue;
     }
-    const dedented = depth < listIndents.length;
-    if (listParagraph !== null && (dedented || listParagraph.prefixes.length > 0) &&
-        listBody !== null && lazyContinuation(listBody, dedented)) continue;
-    listIndents.length = depth;
-    const previous = dedented ? null : listParagraph;
-    listParagraph = null;
-    const quote = listIndent === 0 ? quoteLine(line) : null;
+    if (html !== null) {
+      if (closesHtml(match.body, html)) html = null;
+      continue;
+    }
+
+    const quote = prefixes.length === 0 ? quoteLine(line) : null;
     if (quote !== null && quote.depth > 0) {
       quoted = quoteLeaf(quote.body, quoteDepth === quote.depth ? quoted : null);
       quoteDepth = quote.depth;
@@ -364,49 +334,30 @@ function headingsOf(text: string): readonly Heading[] {
     quoteDepth = 0;
 
     const underline = SETEXT.exec(line)?.[1];
-    if (listIndent === 0 && underline !== undefined && paragraph !== null) {
+    if (prefixes.length === 0 && underline !== undefined && paragraph !== null) {
       add(underline[0] === "=" ? 1 : 2, paragraph.lines.join(" "), paragraph.line, lineNo);
       paragraph = null;
       continue;
     }
 
-    // Open every list level on this line so a fence or HTML block keeps
-    // the indentation of the item that owns it until it closes or dedents.
-    let body = listBody ?? "";
-    let continues = previous !== null;
-    while (!THEMATIC_BREAK.test(body)) {
-      const item = listItem(body, paragraph !== null || continues, listIndent);
-      if (item === null) break;
-      listIndent = item.indent;
-      listIndents.push(listIndent);
-      body = item.body;
-      continues = false;
-      paragraph = null;
-    }
-    let prefixes: readonly BlockPrefix[] = [];
-    if (listIndent > 0 && QUOTE_MARKER.test(body)) {
-      const parents: readonly BlockPrefix[] = continues && previous !== null ? previous.prefixes : [];
-      const content = quotedListBody(body, listIndent, parents);
-      if (content === null) {
-        listParagraph = { indent: listIndent, prefixes: parents };
-        continue;
-      }
-      ({ body, prefixes, continues } = content);
-    }
+    const content = openListContainers(match.body, match.indent, prefixes, paragraph !== null || listParagraph);
+    const { body, continues } = content;
+    emptyItem = content.emptyItem;
+    listParagraph = false;
     const marker = openingFence(body);
     if (marker !== null) {
-      fence = { marker, indent: listIndent, prefixes };
+      fence = marker;
       paragraph = null;
       continue;
     }
-    const closingHtml = htmlEnd(body, paragraph !== null || continues);
+    const closingHtml = htmlEnd(body, continues);
     if (closingHtml !== null) {
-      if (!closesHtml(body, closingHtml)) html = { end: closingHtml, indent: listIndent, prefixes };
+      if (!closesHtml(body, closingHtml)) html = closingHtml;
       paragraph = null;
       continue;
     }
-    if (listIndent > 0) {
-      if (paragraphBody(body, continues)) listParagraph = { indent: listIndent, prefixes };
+    if (prefixes.length > 0) {
+      listParagraph = paragraphBody(body, continues);
       paragraph = null;
       continue;
     }
