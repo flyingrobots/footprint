@@ -158,7 +158,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const code = codeLines(text, "rust").join("\n");
   const marker = /#\s*(!?)\s*\[/g;
   const nextAttribute = /\s*#\s*\[/y;
-  const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|static\b|type\b)/uy;
+  const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|let\b|static\b|type\b)/uy;
   const inFields = rustFieldContext(code);
   // A struct pattern can be followed by another alternative or the scrutinee.
   const conditionalContinuation = /\s*(?:else\b|=(?![=>])|\|(?!\|))/y;
@@ -203,7 +203,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     const conditional = !inner && /^if\b/.test(item);
     // Only fields and variants use a comma here. A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
-    const commaTerminated = field || (!inner && member.test(item));
+    const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
     const trackGenerics = field || (!inner && RUST_FUNCTION.test(item));
     let groups = 0;
     let typeArguments = 0;

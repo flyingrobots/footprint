@@ -138,6 +138,9 @@ test("a test-only Rust comparison ends before the production return expression",
 });
 
 test.each([
+  ["let initializer", "fn f(x: bool) {", "let value = if x { 1 } else {\n2\n};", "production();", "}"],
+  ["let with a separate semicolon", "fn f() {", "let value = { 1 }\n+ 2\n;", "production();", "}"],
+  ["let pattern", "fn f() {", "let (value): Result<u8,\nu32> = Ok(1);", "production();", "}"],
   ["direct else", "fn f(x: bool) {", "if x { first(); } else {\nsecond();\n}", "production();", "}"],
   ["else if chain", "fn f(x: i32) {", "if x < 0 {}\n/* branch */ else if x > 0 {\nfirst();\n} else {\nsecond();\n}", "production();", "}"],
   ["comparison after a group", "fn f(x: i32) {", "if (x > 0) && x < 5 { first(); } else {\nsecond();\n}", "production();", "}"],
