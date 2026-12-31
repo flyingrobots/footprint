@@ -239,9 +239,14 @@ export function githubTestEvidence(
     if (!allowance.tryRead("tests")) return { state: "unavailable", reason: "budget-exhausted" };
     const args = ["api", `repos/${repository}/check-runs/${id}`, "--hostname", "github.com"];
     const result = await runGh(gh, cwd, args, REMOTE_TIMEOUT_MS, MAX_CONTENT_BYTES);
+    if (typeof result !== "string" && result.code === 0) {
+      const check = decodeTestCheck(result.out, repository, id, selection.app);
+      if (check.state === "unavailable" && check.reason !== "pending") allowance.recordFailure();
+      return check;
+    }
+    allowance.recordFailure();
     if (result === "timeout" || result === "interrupted") return { state: "unavailable", reason: "provider-error" };
     if (result === "too_large") return { state: "unavailable", reason: "unreadable" };
-    if (result.code === 0) return decodeTestCheck(result.out, repository, id, selection.app);
     const failure = classifyFailure(result.err, result.code);
     if (failure.code === "gh.rate_limited") {
       rateLimited = true;

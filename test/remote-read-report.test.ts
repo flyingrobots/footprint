@@ -17,7 +17,7 @@ function comparison(count: number) {
   })));
 }
 
-async function target(count: number, scanLimited: boolean) {
+async function target(count: number, scanLimited: boolean, missing = false) {
   const allowance = remoteAllowance();
   allowance.finish("tests", "symbols", "patches");
   const entries = Array.from({ length: count }, (_, index) => ({
@@ -25,7 +25,7 @@ async function target(count: number, scanLimited: boolean) {
   }));
   const gh = memoryGh({
     allowance, repository: { nameWithOwner: "o/r", url: "https://github.com/o/r" },
-    commitPulls: Object.fromEntries(entries.map(({ commit }) => [commit, []])),
+    commitPulls: missing ? {} : Object.fromEntries(entries.map(({ commit }) => [commit, []])),
   });
   const merged = await mergedTarget({
     async history() { return { entries, scanLimited }; },
@@ -65,6 +65,54 @@ test("18 merged reads leave the allowance warning absent", async () => {
   expect(usage.counts.merged).toBe(18);
   expect(renderOverlap(comparison(1), 8192, merged, undefined, undefined, undefined, undefined,
     undefined, undefined, undefined, usage)).not.toContain("Remote reads");
+});
+
+test.each([[1, 8192], [24, 4000]])("one failed merged lookup with complete search and %i peers", async (count, budget) => {
+  const { merged, usage } = await target(1, false, true);
+  const md = renderOverlap(comparison(count), budget, merged, undefined, { status: "available", terms: [] },
+    undefined, undefined, undefined, undefined, undefined, usage);
+  expect(md.match(/Remote reads/g) ?? []).toHaveLength(1);
+  expect(md).toContain("1 of 32 used");
+  expect(md).toContain("merged 1");
+  expect(md.length).toBeLessThanOrEqual(budget);
+});
+
+test.each([[1, 8192], [24, 4000]])("one failed registry lookup without gh and %i peers", async (count, budget) => {
+  for (const status of ["disabled", "healthy", "404"]) {
+    const allowance = remoteAllowance();
+    const registry = status === "disabled" ? null : dependencyRegistry(allowance, async url => {
+      if (status === "404") return { code: "registry.http", reason: "HTTP 404" };
+      return JSON.stringify(url.endsWith("/1.0.0") ? { name: "example", version: "1.0.0" }
+        : { time: { "1.0.0": "2026-02-01T00:00:00Z" } });
+    });
+    const evidence = await readDependencyRegistry({
+      dependencies: [{ name: "example", registry: "npm", manifest: "package.json", requested: "1", locked: { version: "1.0.0" } }],
+      unavailableManifests: [],
+    }, registry);
+    const overlap = renderOverlap(comparison(count), budget, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, allowance.usage());
+    const md = renderDependencyRegistry(evidence, 4096) + overlap;
+    expect(overlap.length).toBeLessThanOrEqual(budget);
+    expect(md.match(/Remote reads/g) ?? []).toHaveLength(status === "404" ? 1 : 0);
+    if (status === "404") {
+      expect(md).toContain("HTTP 404");
+      expect(md).toContain("tests 0, symbols 0, patches 0, merged 0, pulls 0, issues 0, search 0, registry 1");
+      expect(md).not.toContain("Some issue evidence");
+    }
+  }
+});
+
+test("failed reads from multiple consumers share one breakdown", async () => {
+  const allowance = remoteAllowance();
+  const { remote } = memoryGh({ allowance, linkedIssueFailure: { code: "gh.remote_failed", reason: "HTTP 404" } });
+  await remote.content("a".repeat(40), "src/a.ts");
+  await remote.pullIssueLinks(1);
+  await remote.linkedIssues("o/r", [1]);
+  await remote.searchOpenIssues("o/r", "src/a.ts");
+  const md = renderOverlap(comparison(1), 8192, undefined, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, allowance.usage());
+  expect(md.match(/Remote reads/g) ?? []).toHaveLength(1);
+  expect(md).toContain("tests 0, symbols 1, patches 0, merged 0, pulls 1, issues 1, search 1, registry 0");
 });
 
 test("multiple registry refusals retain field status and independent failures", async () => {

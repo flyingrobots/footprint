@@ -157,13 +157,20 @@ export function ghCli(location: string, cwd: string, opts: GhCliOptions = {}): G
       };
       const diff = await runBounded([location, "pr", "diff", String(pullRequest), "--color", "never"],
         cwd, opts.remoteTimeoutMs ?? REMOTE_TIMEOUT_MS, `gh pr diff #${pullRequest}`, undefined, limited);
-      if (!diff.ok) return { code: "gh.pull_patch_failed", reason: "GitHub did not return the pull request diff within the run limits." };
+      if (!diff.ok) {
+        allowance.recordFailure();
+        return { code: "gh.pull_patch_failed", reason: "GitHub did not return the pull request diff within the run limits." };
+      }
       if (diff.code !== 0) {
+        allowance.recordFailure();
         const failure = noteFailure(classifyFailure(diff.err, diff.code));
         return { code: failure.code, reason: "GitHub could not read the pull request diff." };
       }
-      if (bytes > maxBytes) return { code: "gh.pull_patch_budget", reason: "The pull request diff exceeded the byte limit." };
-      return addedPatchLines(diff.out);
+      const lines = bytes > maxBytes
+        ? { code: "gh.pull_patch_budget", reason: "The pull request diff exceeded the byte limit." }
+        : addedPatchLines(diff.out);
+      if ("code" in lines) allowance.recordFailure();
+      return lines;
     },
     repository,
     remote,

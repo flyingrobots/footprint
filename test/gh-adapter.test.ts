@@ -14,6 +14,7 @@ import { readLinkedIssues } from "../src/linked-issues.ts";
 import { remoteAllowance } from "../src/remote.ts";
 import { MARKER, type PullComment } from "../src/comment.ts";
 import { computeOverlap } from "../src/overlap.ts";
+import { renderOverlap } from "../src/render.ts";
 import { listOpenPullRequests, type ListedPullRequest } from "../src/pulls.ts";
 import type { GhPort } from "../src/ports/index.ts";
 import { MAX_CONTENT_BYTES, type RemoteCompare } from "../src/remote.ts";
@@ -162,6 +163,21 @@ test.each([
   const search = await port.remote.searchOpenIssues("o/r", "file");
   expect(port.remote.stats().calls).toBe(1);
   for (const result of [first, second, search]) expect(result).toMatchObject({ code: "gh.rate_limited" });
+});
+
+test.each(["tests", "patches"])("a failed %s read alone triggers a breakdown", async consumer => {
+  const { gh, dir } = standIn({ api: { raw: {} } });
+  const allowance = remoteAllowance();
+  if (consumer === "tests") {
+    await githubTestEvidence(gh, dir, { app: 20, head: 93 }, allowance).read({ repository: "o/r", base: BASE, head: HEAD });
+  } else {
+    await ghCli(gh, dir, { allowance }).addedLines(7, 1024);
+  }
+  const md = renderOverlap(computeOverlap([], []), 8192, undefined, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, allowance.usage());
+  expect(md.match(/Remote reads/g) ?? []).toHaveLength(1);
+  expect(md).toContain("1 of 32 used");
+  expect(md).toContain(consumer + " 1");
 });
 
 for (const [name, make] of PORTS) {
