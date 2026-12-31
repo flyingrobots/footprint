@@ -133,12 +133,14 @@ function validDestination(destination: string): boolean {
 }
 
 /** Match consecutive definitions only at the current line. Labels and titles can span lines. */
-function referencePrefix(text: string): number {
+function referencePrefix(text: string, mode: "prefix" | "exact" = "prefix"): number {
   const definition = / {0,3}\[(?:\\[^\r\n]|[^\[\]\\\r])+\]:[ \t]*(?:\n[ \t]*)?(<(?:\\[^\r\n]|[^<>\\\r\n])*>|(?!<)[^\u0000-\u0020\u007f]+)(?:(?:[ \t]+|[ \t]*\n[ \t]*)(?:"(?:\\.|[^"\\\r])*"|'(?:\\.|[^'\\\r])*'|\((?:\\.|[^()\\\r])*\)))?[ \t]*(?=\n|$)/y;
   let count = 0;
   while (definition.lastIndex < text.length) {
     const match = definition.exec(text);
     if (!match || match[1] === undefined || !validDestination(match[1])) break;
+    // Container lookahead must end at the first definition, even if another follows.
+    if (mode === "exact" && match[0].length !== text.length) return 0;
     count += match[0].split("\n").length;
     definition.lastIndex += 1; // Step over the line ending after the definition.
   }
@@ -146,7 +148,7 @@ function referencePrefix(text: string): number {
 }
 
 function linkReference(body: string): boolean {
-  return referencePrefix(body) > 0;
+  return referencePrefix(body, "exact") > 0;
 }
 
 /** Collect the candidate paragraph once, even for a long run of definitions. */
