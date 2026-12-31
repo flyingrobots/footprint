@@ -118,6 +118,40 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
   });
 }
 
+/** Follow enclosing declarations once, in attribute order. A colon alone cannot
+ * distinguish a field type from a struct literal's initializer expression. */
+function rustFieldContext(code: string) {
+  const tokens = /\b(struct|enum|union)\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*|[<>{}()[\];#]/gu;
+  const scopes: ("fields" | "variants" | "other")[] = [];
+  let declaration: "fields" | "variants" | undefined;
+  let parameters = 0;
+  return (attribute: number): boolean => {
+    while (tokens.lastIndex < attribute) {
+      const match = tokens.exec(code);
+      if (!match) break;
+      const token = match[0];
+      // Ignore delimiters in bounds such as State<F: Fn() -> u8>.
+      if (declaration && token === "<") {
+        parameters += 1;
+      } else if (parameters > 0) {
+        if (token === ">" && code[match.index - 1] !== "-") parameters -= 1;
+      } else if (match[1]) {
+        declaration = match[1] === "enum" ? "variants" : "fields";
+      } else if (token === "(" || token === "{") {
+        scopes.push(declaration ?? (scopes.at(-1) === "variants" ? "fields" : "other"));
+        declaration = undefined;
+      } else if (token === "[") {
+        scopes.push("other");
+      } else if (token === ")" || token === "}" || token === "]") {
+        scopes.pop();
+      } else if (token === ";") {
+        declaration = undefined;
+      }
+    }
+    return scopes.at(-1) === "fields";
+  };
+}
+
 /** Line ranges of Rust items or modules explicitly guarded by a test attribute. */
 export function rustTestItemLines(text: string): readonly { readonly start: number; readonly end: number }[] {
   if (!text.includes("test")) return [];
@@ -125,7 +159,9 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const marker = /#\s*(!?)\s*\[/g;
   const nextAttribute = /\s*#\s*\[/y;
   const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|static\b|type\b)/uy;
-  const attachedElse = /\s*else\b/y;
+  const inFields = rustFieldContext(code);
+  // A struct pattern can be followed by another alternative or the scrutinee.
+  const conditionalContinuation = /\s*(?:else\b|=(?![=>])|\|(?!\|))/y;
   const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
@@ -166,8 +202,9 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     const item = code.slice(index).trimStart();
     const conditional = !inner && /^if\b/.test(item);
     // Only fields and variants use a comma here. A function's where clause can also contain commas.
-    const memberPrefix = inner ? undefined : member.exec(item)?.[0];
-    const trackGenerics = memberPrefix?.endsWith(":") || (!inner && RUST_FUNCTION.test(item));
+    const field = !inner && inFields(match.index);
+    const commaTerminated = field || (!inner && member.test(item));
+    const trackGenerics = field || (!inner && RUST_FUNCTION.test(item));
     let groups = 0;
     let typeArguments = 0;
     // An inner attribute guards the enclosing scope, ending at its closing brace or the file end.
@@ -175,12 +212,22 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     for (; index < code.length; index += 1) {
       const token = code[index];
       if (token === "[" || token === "(") { groups += 1; continue; }
-      if (token === "]" || token === ")") { groups -= 1; continue; }
+      if (token === "]" || token === ")") {
+        if (groups === 0) {
+          // A final tuple field can omit the comma. Leave the enclosing delimiter outside.
+          do { index -= 1; } while (index > match.index && /\s/.test(code[index] ?? ""));
+          break;
+        }
+        groups -= 1;
+        continue;
+      }
       if (groups > 0) continue;
       // A braced const argument can close inside a field type or before a function body.
       // In a guarded expression such as `if x < 0`, the comparison opens no type arguments.
-      if (trackGenerics && braces === 0) {
-        if (token === "<") typeArguments += 1;
+      if (braces === 0) {
+        if (token === "<" && (trackGenerics || typeArguments > 0 || code.slice(index - 2, index) === "::")) {
+          typeArguments += 1;
+        }
         if (token === ">" && typeArguments > 0 && code[index - 1] !== "-") typeArguments -= 1;
       }
       if (token === "{") braces += 1;
@@ -188,10 +235,10 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         braces -= 1;
         if (braces < 0) break;
         if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
-          attachedElse.lastIndex = index + 1;
-          if (!conditional || !attachedElse.test(code)) break;
+          conditionalContinuation.lastIndex = index + 1;
+          if (!conditional || !conditionalContinuation.test(code)) break;
         }
-      } else if (token === "," && memberPrefix !== undefined && braces === 0 && typeArguments === 0) {
+      } else if (token === "," && commaTerminated && braces === 0 && typeArguments === 0) {
         break;
       } else if (token === ";" && braces === 0) break;
     }

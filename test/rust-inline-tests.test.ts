@@ -138,17 +138,25 @@ test("a test-only Rust comparison ends before the production return expression",
 });
 
 test.each([
-  ["direct else", "fn f(x: bool) {", "if x { first(); } else {\nsecond();\n}", "production();"],
-  ["else if chain", "fn f(x: i32) {", "if x < 0 {}\n/* branch */ else if x > 0 {\nfirst();\n} else {\nsecond();\n}", "production();"],
-  ["comparison after a group", "fn f(x: i32) {", "if (x > 0) && x < 5 { first(); } else {\nsecond();\n}", "production();"],
-  ["field", "struct State {", "test_only: bool,", "production: u32,"],
-  ["generic field", "struct State {", "pub(crate) callback: Result<fn(u8,\nu8) -> bool,\nOption<u32>>,", "production: u32,"],
-  ["unit variant", "enum State {", "TestOnly,", "Production,"],
-  ["tuple variant", "enum State {", "TestOnly(u32,\nbool),", "Production,"],
-])("Rust guarded %s includes only the attributed element", async (_, scope, guarded, sibling) => {
+  ["direct else", "fn f(x: bool) {", "if x { first(); } else {\nsecond();\n}", "production();", "}"],
+  ["else if chain", "fn f(x: i32) {", "if x < 0 {}\n/* branch */ else if x > 0 {\nfirst();\n} else {\nsecond();\n}", "production();", "}"],
+  ["comparison after a group", "fn f(x: i32) {", "if (x > 0) && x < 5 { first(); } else {\nsecond();\n}", "production();", "}"],
+  ["field", "struct State {", "test_only: bool,", "production: u32,", "}"],
+  ["generic field", "struct State {", "pub(crate) callback: Result<fn(u8,\nu8) -> bool,\nOption<u32>>,", "production: u32,", "}"],
+  ["unit variant", "enum State {", "TestOnly,", "Production,", "}"],
+  ["tuple variant", "enum State {", "TestOnly(u32,\nbool),", "Production,", "}"],
+  ["tuple field", "struct State(", "Option<u8>,", "u32,", ");"],
+  ["tuple field after a bound", "struct State<F: Fn() -> u8>(", "Result<u8,\nF>,", "u32,", ");"],
+  ["nested tuple field", "struct State(", "pub Result<Option<u8>,\nVec<u32>>,", "u32,", ");"],
+  ["final tuple field", "struct State(", "Option<u8>", ");", ""],
+  ["initializer", "fn make(x: i32) -> State { State {", "debug: x < 0,", "value: 1,", "} }"],
+  ["initializer with another comparison", "fn make(x: i32) -> State { State {", "debug: x<limit,", "ok: x > 0,", "} }"],
+  ["struct pattern", "fn check(x: E) {", "if let E::X { value } = x {\nassert!(value > 0)\n} else {\npanic!()\n}", "production();", "}"],
+  ["nested struct pattern", "fn check(x: E) {", "if false {} else if let E::X { value: V { n } }\n= x {\nassert!(n > 0)\n}", "production();", "}"],
+])("Rust guarded %s includes only the attributed element", async (_, scope, guarded, sibling, end) => {
   const guardedLines = ["#[cfg(test)]", ...guarded.split("\n")];
-  const text = [scope, ...guardedLines, sibling, "}"].join("\n");
-  // The observation belongs only on the unguarded sibling after the attributed lines.
+  const text = [scope, ...guardedLines, sibling, end].join("\n");
+  // Only the sibling or the enclosing tuple's closing delimiter lies outside the guard.
   const observations = await Promise.all([...guardedLines, sibling].map(async (_, index) =>
     (await changedLine(text, index + 2)).opening.includes("No test files changed")));
   expect(observations).toEqual([...guardedLines.map(() => false), true]);
