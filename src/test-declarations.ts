@@ -171,6 +171,13 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
   const patternContinuation = /\s*(?:=>|if(?!\p{XID_Continue})|\|(?!\|))/uy;
   const arrow = /\s*=>/y;
   const attachedElse = /\s*else(?!\p{XID_Continue})/uy;
+  const letKeyword = /(?<!\p{XID_Continue})let(?!\p{XID_Continue})/uy;
+  function controlContinuation(expression: string): RegExp | undefined {
+    const control = controlFlow.exec(expression)?.[1];
+    if (control === "for") return forContinuation;
+    if (control) return conditionalContinuation;
+    return undefined;
+  }
   const member = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*(?::(?!:)|[,=(])/u;
   const starts = [0, ...Array.from(code.matchAll(/\n/g), ({ index }) => index + 1)];
   function lineAt(position: number): number {
@@ -209,12 +216,10 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     terminated.lastIndex = index;
     const needsSemicolon = !inner && terminated.test(code);
     const item = code.slice(index).trimStart();
-    const control = inner ? undefined : controlFlow.exec(item)?.[1];
-    let continuation = arrow;
-    if (control === "for") continuation = forContinuation;
-    else if (control) continuation = conditionalContinuation;
-    else if (!blockExpression.test(item) && armPattern.test(item)) continuation = patternContinuation;
+    let continuation = controlContinuation(item)
+      ?? (!blockExpression.test(item) && armPattern.test(item) ? patternContinuation : arrow);
     let armBody = false;
+    let bindingPattern = false;
     // A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
     const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
@@ -239,7 +244,16 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       // A braced const argument can close inside a field type or before a function body.
       // In a guarded expression such as `if x < 0`, the comparison opens no type arguments.
       if (braces === 0) {
-        if (token === "=" && code[index + 1] === ">") armBody = true;
+        if (token === "=" && code[index + 1] === ">") {
+          armBody = true;
+          continuation = controlContinuation(code.slice(index + 2).trimStart()) ?? attachedElse;
+        } else if (armBody && continuation === conditionalContinuation) {
+          // Only a pending let pattern can continue across a pipe inside an arm.
+          if (token === "l") {
+            letKeyword.lastIndex = index;
+            if (letKeyword.test(code)) bindingPattern = true;
+          } else if (token === "=") bindingPattern = false;
+        }
         if (token === "<" && (trackGenerics || typeArguments > 0 || code.slice(index - 2, index) === "::")) {
           typeArguments += 1;
         }
@@ -250,7 +264,8 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         braces -= 1;
         if (braces < 0) break;
         if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
-          const next = armBody ? attachedElse : continuation;
+          const next = armBody && continuation === conditionalContinuation && !bindingPattern
+            ? attachedElse : continuation;
           next.lastIndex = index + 1;
           if (inner || !next.test(code)) break;
         }
