@@ -81,7 +81,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
       const rows = siteRows(blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([...parsed.entries])));
       for (const row of rows) {
         const separators = [...row.matchAll(/(\\*)\|/g)].filter((match) => (match[1]?.length ?? 0) % 2 === 0);
-        expect(separators).toHaveLength(9);
+        expect(separators).toHaveLength(row.includes("`src/") ? 9 : 4);
         expect(row).not.toContain("@reviewer");
       }
     }
@@ -94,15 +94,20 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
   });
 
   // IM-1a
-  test("rows an entry covers carry its Impact and Data flow; every other row says not assessed", () => {
+  test("rows carry their readings and tables without any say not assessed once", () => {
     const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([{ symbol: "alpha", system: "src", impact: "alpha now throws on empty input", dataFlow: "reads the parsed config; its result is written to the cache" }]));
     const rows = siteRows(md);
     expect(rows).toHaveLength(6);
+    expect(md.match(/1 shown call site\. Impact, Data flow — not assessed\./g)).toHaveLength(2);
     for (const r of rows) {
       const c = cells(r);
-      expect(c).toHaveLength(5);
       for (const x of c) expect(x.trim()).not.toBe("");
-      const covered = c[0] === "`alpha`" && c[1]!.startsWith("`src/");
+      if (!c[1]?.startsWith("`src/")) {
+        expect(c).toHaveLength(3);
+        continue;
+      }
+      expect(c).toHaveLength(5);
+      const covered = c[0] === "`alpha`";
       expect(c[3]).toBe(covered ? "alpha now throws on empty input" : NOT_ASSESSED);
       expect(c[4]).toBe(covered ? "reads the parsed config; its result is written to the cache" : NOT_ASSESSED);
     }
@@ -114,11 +119,13 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
       { symbol: "alpha", system: "src", impact: "system-wide", dataFlow: "sw" },
       { symbol: "alpha", system: "src", file: "src/use.ts", impact: "in use.ts", dataFlow: "u" },
     ]));
-    const byFile = new Map(siteRows(md).filter((r) => r.startsWith("| `alpha`")).map((r) => [cells(r)[1]!, cells(r)[3]!]));
+    const byFile = new Map(siteRows(md).filter((r) => r.startsWith("| `alpha`")).map((r) => [cells(r)[1]!, cells(r)[3]]));
     expect(byFile.get("`src/use.ts:4`")).toBe("in use.ts");
     expect(byFile.get("`src/other.ts:9`")).toBe("system-wide");
     expect(byFile.get("`src/lib.ts:1`")).toBe("system-wide");
-    expect(byFile.get("`test/lib.test.ts:2`")).toBe(NOT_ASSESSED);
+    expect(byFile.has("`test/lib.test.ts:2`")).toBe(true);
+    expect(byFile.get("`test/lib.test.ts:2`")).toBeUndefined();
+    expect(md).toMatch(/\*\*`test`\*\*[^]*?1 shown call site\. Impact, Data flow — not assessed\./);
   });
 
   // IM-1c
@@ -136,7 +143,7 @@ describe("the impact columns (flyingrobots/footprint#59)", () => {
 
   // IM-1d
   test("the columns are labelled as the agent's reading, and absent without an index", () => {
-    const withIt = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([]));
+    const withIt = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([{ symbol: "alpha", system: "src", impact: "changed", dataFlow: "flow" }]));
     expect(withIt).toContain(`| Symbol | Call site | Mitigation | ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
     expect(withIt).toMatch(new RegExp(`\\*\\*${IMPACT_COLUMNS.impact}\\*\\* and \\*\\*${IMPACT_COLUMNS.dataFlow}\\*\\* are the reading of the agent that posted this report`));
     expect(withIt).toContain("Footprint measures identifier matches.");
@@ -273,7 +280,9 @@ describe("the impact columns through the CLI", () => {
     expect(String(warn!.problem)).toContain("no_such_symbol_anywhere");
     const human = await cli([RANGE, "--impact", file, "--human"]);
     expect(human.status).toBe(0);
-    if (human.stdout.includes("Call sites by system")) expect(human.stdout).toContain(`| ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
+    expect(human.stdout).toContain("Call sites by system");
+    expect(human.stdout).toContain("Impact, Data flow — not assessed.");
+    expect(human.stdout).not.toContain(`| ${IMPACT_COLUMNS.impact} | ${IMPACT_COLUMNS.dataFlow} |`);
     expect(human.stdout).toContain("## Blast radius");
   });
 
@@ -335,4 +344,33 @@ describe("a system name cannot inject Markdown in the summarised table either (f
       expect(md.split("\n").some((l) => /^no breaking changes$/i.test(l))).toBe(false);
     }
   });
+});
+
+test("ten sites with no readings or contributor evidence share one counted note (#304)", () => {
+  const ten = surface({ foo: Array.from({ length: 10 }, (_, i) => ({ file: "src/foo.ts", line: i + 1 })) });
+  const md = blastRadius(ten, [], REPORT_LIMIT, BLAST_LIMITS, index([]), undefined, undefined, {
+    baseCommit: null, files: new Map(), unavailable: { code: "git.unavailable", reason: "No history" },
+  });
+  expect(md).toContain("| Symbol | Call site | Mitigation |\n");
+  expect(siteRows(md).map((row) => cells(row).length)).toEqual(Array(10).fill(3));
+  expect(md).toContain("10 shown call sites. File author, Last line contributor — Unavailable. Impact, Data flow — not assessed.");
+});
+
+test("one contributor or assessment preserves just the columns with evidence in that table (#304)", () => {
+  const md = blastRadius(SMALL, [], REPORT_LIMIT, BLAST_LIMITS, index([
+    { symbol: "alpha", system: "src", impact: "changed", dataFlow: "flow" },
+  ]), undefined, undefined, {
+    baseCommit: null, files: new Map([["src/lib.ts", { fileAuthor: "Pat", lines: new Map() }]]),
+    unavailable: { code: "git.unavailable", reason: "Partial history" },
+  });
+  expect(md).toContain("| Symbol | Call site | Mitigation | File author | Impact | Data flow |\n");
+  expect(siteRows(md).find((row) => row.includes("src/lib.ts:20"))).toContain("| Pat | not assessed | not assessed |");
+  expect(md).toContain("4 shown call sites. Last line contributor — Unavailable.");
+});
+
+test("summarised symbols count missing system readings once (#304)", () => {
+  const wide = surface({ foo: Array.from({ length: 60 }, (_, i) => ({ file: "src/foo.ts", line: i + 1 })) });
+  const md = blastRadius(wide, [], REPORT_LIMIT, BLAST_LIMITS, index([]));
+  expect(md).toContain("| Symbol | Call sites | By system | Not `None needed` |\n");
+  expect(md).toContain("1 shown symbol. Impact, Data flow — not assessed.");
 });

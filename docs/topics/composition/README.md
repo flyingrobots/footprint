@@ -34,10 +34,11 @@ symbol and the compared side. Markdown rows name heading paths. JSON and YAML ro
 name changed key paths and label array indices and non-string YAML keys. One row can
 contain several paths from the same hunk, with its
 Git additions and removals shown once. A hunk outside those locations says where the
-placement scope ended. When a placement could not be measured, the row gives the reason.
+placement scope ended. When the source outline budget runs out, a single line counts
+the affected hunks and files. Other unplaced hunks keep their rows and reasons.
 The receipt retains full operational diagnostics.
 
-Files without a hunk row show their file totals. Binary files use a dash for unavailable
+Files without hunk records show their file totals. Binary files use a dash for unavailable
 line counts. The table states how many rows it omitted for space, and the composition
 result and receipt retain the measured placements and paths.
 
