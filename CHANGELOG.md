@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); version
 
 ## [Unreleased]
 
+### Fixed
+
+- Report direct dependency version changes in workspace members when only the shared lockfile changes. The registry check follows npm, Cargo and uv workspace declarations and pnpm lockfile importers (flyingrobots/footprint#270).
+
 ## [0.8.3] — 2026-12-07
 
 ### Fixed

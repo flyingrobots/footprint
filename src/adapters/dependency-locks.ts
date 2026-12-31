@@ -22,6 +22,10 @@ const PnpmLock = z.object({
   importers: z.record(z.string(), PnpmImporter),
   packages: z.record(z.string(), PnpmRelease).optional(),
 });
+const PnpmWorkspace = z.object({
+  packages: z.array(z.string()).optional(),
+  sharedWorkspaceLockfile: z.union([z.boolean(), z.enum(["true", "false"])]).optional(),
+});
 const CargoPackage = z.object({
   name: z.string(), version: ExactNode, source: z.string().optional(), checksum: z.string().optional(),
   dependencies: z.array(z.string()).optional(),
@@ -41,6 +45,16 @@ function json(text: string): unknown {
 
 export function readToml(text: string): unknown {
   try { return Bun.TOML.parse(text); } catch { return null; }
+}
+
+// An empty TOML lock can omit the package array. If records are
+// present they must decode with the same schema used for pin lookup.
+const CargoDiscovery = CargoLock.partial();
+const PyPIDiscovery = PypiLock.partial();
+
+export function readableTomlLock(registry: "crates.io" | "PyPI", text: string): boolean {
+  const schema = registry === "crates.io" ? CargoDiscovery : PyPIDiscovery;
+  return schema.safeParse(readToml(text)).success;
 }
 
 function yaml(text: string): unknown {
@@ -66,12 +80,39 @@ export function npmLock(text: string, importer: string, name: string): LockedDep
   const decoded = NpmLock.safeParse(json(text));
   if (!decoded.success) return null;
   const { packages, dependencies } = decoded.data;
-  const prefix = importer === "." ? "" : importer + "/";
-  const info = packages?.[prefix + "node_modules/" + name] ?? packages?.["node_modules/" + name] ??
-    (importer === "." ? dependencies?.[name] : undefined);
+  // The nearest installed copy shadows higher versions, even if its
+  // source or version cannot be used for a public registry lookup.
+  const directories = importer === "." ? [] : importer.split("/");
+  const key = "node_modules/" + name;
+  let info = packages?.[directories.concat(key).join("/")];
+  while (info === undefined && directories.length > 0) {
+    directories.pop();
+    info = packages?.[directories.concat(key).join("/")];
+  }
+  if (info === undefined && importer === ".") info = dependencies?.[name];
   const exact = ExactNode.safeParse(info?.version);
   if (!exact.success || info?.link === true || !publicNpm(info?.resolved)) return null;
   return { version: exact.data, ...(info?.integrity === undefined ? {} : { integrity: info.integrity }) };
+}
+
+function memberDirectory(dir: string): boolean {
+  return dir.split("/").every((part) => part !== "" && part !== "." && part !== ".." && part !== "node_modules");
+}
+
+export function npmPackagePaths(text: string): readonly string[] | null {
+  const decoded = NpmLock.safeParse(json(text));
+  return decoded.success ? Object.keys(decoded.data.packages ?? {}).filter(memberDirectory) : null;
+}
+
+export function pnpmImporters(text: string): readonly string[] | null {
+  const decoded = PnpmLock.safeParse(yaml(text));
+  if (!decoded.success) return null;
+  return Object.keys(decoded.data.importers).filter(memberDirectory);
+}
+
+export function pnpmWorkspace(text: string) {
+  const decoded = PnpmWorkspace.safeParse(text.trim() === "" ? {} : yaml(text));
+  return decoded.success ? decoded.data : null;
 }
 
 export function pnpmLock(text: string, importer: string, name: string): LockedDependency | null {
