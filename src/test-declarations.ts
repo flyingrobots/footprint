@@ -67,7 +67,7 @@ const LEXICAL_START = {
 } as const;
 
 /** Keep positions while blanking strings and comments before looking for declaration syntax. */
-function codeLines(text: string, language: Exclude<Language, "javascript">): string[] {
+function codeLines(text: string, language: Exclude<Language, "javascript">, literalMarker: " " | "0" = " "): string[] {
   const start = new RegExp(LEXICAL_START[language]);
   let delimiter: Delimiter | undefined;
   let depth = 0;
@@ -107,7 +107,7 @@ function codeLines(text: string, language: Exclude<Language, "javascript">): str
       code += line.slice(offset, match.index);
       if (token === "//" || token === "#") return code + " ".repeat(line.length - match.index);
       offset = start.lastIndex;
-      code += " ".repeat(token.length);
+      code += (token === "/*" ? " " : literalMarker).repeat(token.length);
       if (language === "rust" && token.startsWith("'")) continue;
       depth = 1;
       delimiter = token === "/*"
@@ -155,13 +155,16 @@ function rustFieldContext(code: string) {
 /** Line ranges of Rust items or modules explicitly guarded by a test attribute. */
 export function rustTestItemLines(text: string): readonly { readonly start: number; readonly end: number }[] {
   if (!text.includes("test")) return [];
-  const code = codeLines(text, "rust").join("\n");
+  // Preserve a token for literal operands so a following body does not look like the operand.
+  const code = codeLines(text, "rust", "0").join("\n");
   const marker = /#\s*(!?)\s*\[/g;
   const nextAttribute = /\s*#\s*\[/y;
   const terminated = /\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:const\s+(?:r#)?[\p{XID_Start}_]\p{XID_Continue}*\s*:|let\b|static\b|type\b)/uy;
   const inFields = rustFieldContext(code);
   // A closing brace can belong to a struct pattern before the loop or branch body.
   const controlFlow = /^(?:'[\p{XID_Start}_]\p{XID_Continue}*\s*:\s*)?(if|while|for)(?!\p{XID_Continue})/u;
+  // A block directly after one of these tokens supplies an operand.
+  const operandPrefix = /(?:(?<![#\p{XID_Continue}])(?:if|while|in)|=|&&|\|\|)$/u;
   const forContinuation = /\s*in(?!\p{XID_Continue})/uy;
   const conditionalContinuation = /\s*(?:else(?!\p{XID_Continue})|=(?![=>])|\|(?!\|))/uy;
   // Before the arrow a struct pattern may have alternatives or a guard.
@@ -220,6 +223,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       ?? (!blockExpression.test(item) && armPattern.test(item) ? patternContinuation : arrow);
     let armBody = false;
     let bindingPattern = false;
+    let operandBlock = false;
     // A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
     const commaTerminated = !needsSemicolon && (field || (!inner && member.test(item)));
@@ -259,11 +263,16 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         }
         if (token === ">" && typeArguments > 0 && code[index - 1] !== "-") typeArguments -= 1;
       }
-      if (token === "{") braces += 1;
-      else if (token === "}") {
+      if (token === "{") {
+        if (braces === 0) {
+          operandBlock = (continuation === conditionalContinuation || continuation === forContinuation)
+            && operandPrefix.test(code.slice(0, index).trimEnd());
+        }
+        braces += 1;
+      } else if (token === "}") {
         braces -= 1;
         if (braces < 0) break;
-        if (braces === 0 && typeArguments === 0 && !needsSemicolon) {
+        if (braces === 0 && typeArguments === 0 && !needsSemicolon && !operandBlock) {
           const next = armBody && continuation === conditionalContinuation && !bindingPattern
             ? attachedElse : continuation;
           next.lastIndex = index + 1;
