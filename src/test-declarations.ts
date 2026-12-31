@@ -205,6 +205,11 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     }
     return left + 1;
   }
+  // A final field can omit its comma. Leave the enclosing delimiter outside the range.
+  function beforeDelimiter(position: number): number {
+    do { position -= 1; } while (position > 0 && /\s/.test(code[position] ?? ""));
+    return position;
+  }
   const excluded: { start: number; end: number }[] = [];
   for (let match = marker.exec(code); match !== null; match = marker.exec(code)) {
     // Outer attributes belong to the same item regardless of their order.
@@ -239,12 +244,14 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
     // A function's where clause can also contain commas.
     const field = !inner && inFields(match.index);
     const header = !inner && (RUST_FUNCTION.test(item) || genericDeclaration.test(item));
-    const commaTerminated = !needsSemicolon && !header && (field || (!inner && member.test(item)));
+    const memberPrefix = inner || needsSemicolon || header ? undefined : member.exec(item)?.[0];
+    const commaTerminated = field || memberPrefix !== undefined;
+    const initializer = !field && memberPrefix?.endsWith(":");
     const trackGenerics = field || header;
     // Only a closure at the start of the initializer opens a parameter list.
     // Pipes in a normal expression can be bitwise or logical operators.
     closureField.lastIndex = index;
-    let closureParameters = commaTerminated && !field && closureField.test(code);
+    let closureParameters = initializer && closureField.test(code);
     if (closureParameters) index = closureField.lastIndex;
     let groups = 0;
     let typeArguments = 0;
@@ -255,8 +262,7 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
       if (token === "[" || token === "(") { groups += 1; continue; }
       if (token === "]" || token === ")") {
         if (groups === 0) {
-          // A final tuple field can omit the comma. Leave the enclosing delimiter outside.
-          do { index -= 1; } while (index > match.index && /\s/.test(code[index] ?? ""));
+          index = beforeDelimiter(index);
           break;
         }
         groups -= 1;
@@ -291,8 +297,11 @@ export function rustTestItemLines(text: string): readonly { readonly start: numb
         braces += 1;
       } else if (token === "}") {
         braces -= 1;
-        if (braces < 0) break;
-        if (braces === 0 && canEnd && !needsSemicolon && !operandBlock) {
+        if (braces < 0) {
+          if (initializer) index = beforeDelimiter(index);
+          break;
+        }
+        if (braces === 0 && canEnd && !needsSemicolon && !initializer && !operandBlock) {
           const next = armBody && continuation === conditionalContinuation && !bindingPattern
             ? attachedElse : continuation;
           next.lastIndex = index + 1;
@@ -341,11 +350,17 @@ function normalizeRustAttributes(lines: readonly string[]): string[] {
   return (normalized + code.slice(copiedThrough, attributeStart)).split("\n");
 }
 
-function* declarations(text: string, language: Exclude<Language, "javascript">): Iterable<Declaration> {
+function* declarations(
+  text: string,
+  language: Exclude<Language, "javascript">,
+  onPropertyBody: (start: number, end: number) => void,
+): Iterable<Declaration> {
   let testAttribute = false;
   let braces = 0;
   let opensProptest = false;
   let proptestDepth: number | undefined;
+  let propertyStart: number | undefined;
+  let propertyParameters = 0;
   const lines = codeLines(text, language);
   const declarationLines = language === "rust" ? normalizeRustAttributes(lines) : lines;
   for (const [index, masked] of declarationLines.entries()) {
@@ -363,14 +378,31 @@ function* declarations(text: string, language: Exclude<Language, "javascript">):
         if (opensProptest && proptestDepth === undefined) proptestDepth = braces;
       } else if (token === "}") {
         braces -= 1;
-        if (proptestDepth !== undefined && braces < proptestDepth) proptestDepth = undefined;
+        if (propertyStart !== undefined && braces === proptestDepth && propertyParameters === 0) {
+          onPropertyBody(propertyStart, line);
+          propertyStart = undefined;
+        }
+        if (proptestDepth !== undefined && braces < proptestDepth) {
+          proptestDepth = undefined;
+          propertyStart = undefined;
+        }
       }
       opensProptest = RUST_PROPERTY_MACRO.test(token);
       const markers = RUST_TEST_MARKERS.exec(token)?.[0] ?? "";
       testAttribute ||= markers !== "";
       const item = token.slice(markers.length);
       const name = RUST_FUNCTION.exec(item)?.[1];
-      if (name !== undefined && (testAttribute || proptestDepth === braces)) yield { name, line };
+      if (name !== undefined && (testAttribute || proptestDepth === braces)) {
+        if (proptestDepth === braces) {
+          propertyStart = line;
+          propertyParameters = 0;
+        }
+        yield { name, line };
+      }
+      // A strategy can contain its own block inside the parameter list.
+      if (propertyStart !== undefined && braces === proptestDepth) {
+        for (const [paren] of item.matchAll(/[()]/g)) propertyParameters += paren === "(" ? 1 : -1;
+      }
       if (item !== "") testAttribute = false;
     }
   }
@@ -435,7 +467,11 @@ export async function collectTestDeclarations(
         rustTestsChanged = rustTestItemLines(text).some(({ start, end }) => overlapsLines(ranges, start, end));
       }
       const output = side === "base" ? removed : added;
-      const candidates = language === "javascript" ? await javascriptDeclarations(text, sidePath) : declarations(text, language);
+      // Property bodies affect the scan, while only declaration lines add or remove names.
+      const candidates = language === "javascript" ? await javascriptDeclarations(text, sidePath)
+        : declarations(text, language, (start, end) => {
+          rustTestsChanged ||= overlapsLines(ranges, start, end);
+        });
       for (const { name, line, endLine = line } of candidates) {
         if (overlapsLines(ranges, line, endLine)) {
           if (language === "rust") rustTestsChanged = true;

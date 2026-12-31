@@ -168,6 +168,9 @@ test.each([
   ["tuple field after a bound", "struct State<F: Fn() -> u8>(", "Result<u8,\nF>,", "u32,", ");"],
   ["nested tuple field", "struct State(", "pub Result<Option<u8>,\nVec<u32>>,", "u32,", ");"],
   ["final tuple field", "struct State(", "Option<u8>", ");", ""],
+  ["conditional initializer", "fn make(flag: bool) -> State { State {", "value: if flag { 1 } else {\n2\n},", "production: 1,", "} }"],
+  ["continued initializer", "fn make() -> State { State {", "value: { 1 }\n+ 2,", "production: 1,", "} }"],
+  ["last initializer", "fn make(flag: bool) -> State { State {", "value: if flag { 1 } else {\n2\n}", "}", "}"],
   ["initializer", "fn make(x: i32) -> State { State {", "debug: x < 0,", "value: 1,", "} }"],
   ["initializer with another comparison", "fn make(x: i32) -> State { State {", "debug: x<limit,", "ok: x > 0,", "} }"],
   ["for pattern", "fn f(xs: Vec<S>) {", "for S { x } in xs {\nassert!(x > 0);\n}", "production();", "}"],
@@ -194,4 +197,37 @@ test.each([
   const observations = await Promise.all([...guardedLines, sibling].map(async (_, index) =>
     (await changedLine(text, index + 2)).opening.includes("No test files changed")));
   expect(observations).toEqual([...guardedLines.map(() => false), true]);
+});
+
+test.each(["base", "head"] as const)("Rust proptest bodies count without changing declarations on %s", async (side) => {
+  const lines = [
+    "proptest! {",
+    "    fn generated(n in 0u8..=9) {",
+    '        if n > 0 { prop_assert!(n <= 9, "}"); }',
+    "        prop_assert!(n < 10);",
+    "    }",
+    "    fn another(n in { 0u8..=9 }) {",
+    "        prop_assert!(n <= 9);",
+    "    }",
+    "}",
+    "fn production() {}",
+  ];
+  const range = { base: "base", head: "head" };
+  const observed = await Promise.all([3, 4, 5, 7, 10].map(async (line) => {
+    const base = { start: line, count: Number(side === "base") };
+    const head = { start: line, count: Number(side === "head") };
+    const git = memoryHunkGit({
+      ...range,
+      files: new Map([[`${side}\0${path}`, lines.join("\n")]]),
+      hunks: new Map([[path, [{ base, head }]]]),
+    });
+    const { rustTestScan, testDeclarations } = await collectTestDeclarations(
+      [{ path, added: head.count, removed: base.count, binary: false }], range, git, new Set(),
+    );
+    return [rustTestScan, testDeclarations.added, testDeclarations.removed];
+  }));
+  // Body edits affect the observation alone. The final line is outside the macro.
+  expect(observed).toEqual([
+    ["changed", [], []], ["changed", [], []], ["changed", [], []], ["changed", [], []], ["unchanged", [], []],
+  ]);
 });
