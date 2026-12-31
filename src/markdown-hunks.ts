@@ -145,6 +145,10 @@ function referencePrefix(text: string): number {
   return count;
 }
 
+function linkReference(body: string): boolean {
+  return referencePrefix(body) > 0;
+}
+
 /** Collect the candidate paragraph once, even for a long run of definitions. */
 function referenceLines(lines: readonly string[], index: number, line: string): number {
   if (!/^ {0,3}\[/.test(line)) return 0;
@@ -207,7 +211,7 @@ function quoteLeaf(line: string, previous: QuoteLeaf | null): QuoteLeaf | null {
 /** Called after excluding fences and HTML blocks in the container. */
 function paragraphBody(body: string, continues: boolean): boolean {
   if (BLANK.test(body) || ATX.test(body) || THEMATIC_BREAK.test(body)) return false;
-  return continues ? !SETEXT.test(body) : referencePrefix(body) === 0 && withoutIndent(body, 4) === null;
+  return continues ? !SETEXT.test(body) : !linkReference(body) && withoutIndent(body, 4) === null;
 }
 
 /** Only the innermost block on the item line can admit lazy continuations. */
