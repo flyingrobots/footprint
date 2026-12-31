@@ -208,7 +208,9 @@ invalid input produces `impact.invalid` with the line number.
 
 A file-specific entry applies to that symbol in the named file and takes precedence over the
 system entry. The summarised-symbols table uses the system entry. Missing readings appear as
-`not assessed`. The readings appear only in human reports and the Markdown stored in receipts.
+`not assessed`. When every displayed row lacks a reading or has unavailable contributor data
+for a column, one note below the table names the column and counts the affected rows.
+The readings appear only in human reports and the Markdown stored in receipts.
 They count against the report's size bound.
 
 An entry that matches no call-site row of the range is an

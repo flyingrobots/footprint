@@ -1,7 +1,8 @@
 import { expect, setDefaultTimeout, test } from "bun:test";
-import type { FileChange } from "../src/footprint.ts";
+import { compose, type FileChange } from "../src/footprint.ts";
 import { sourceHunkPlacements, type DiffHunk } from "../src/hunks.ts";
 import type { HunkGitPort } from "../src/ports/git.ts";
+import { compositionSections } from "../src/render.ts";
 import { memoryGraft } from "./fakes/graft.ts";
 import { memoryHunkGit } from "./fakes/git-hunks.ts";
 
@@ -122,4 +123,88 @@ test("keeps unavailable Git ranges distinct from a file without changed lines", 
     { path: mode.path, hunks: [] },
     { path, hunks: null, reason: { code: "git.hunks_failed" } },
   ]);
+});
+
+function where(changes: readonly FileChange[], source: Awaited<ReturnType<typeof sourceHunkPlacements>>, budget?: number) {
+  const empty = { baseCommit: range.base, headCommit: range.head, files: [] };
+  return compositionSections(compose(changes), changes, "base..head", undefined, budget, undefined, undefined,
+    { source, markdown: empty, config: empty }).changedFiles;
+}
+
+test("late evidence survives a small table when budget-spent hunks sort first (#304)", async () => {
+  const paths = [...Array.from({ length: 50 }, (_, i) => `src/a${i}.ts`), "src/z.ts"];
+  const changes = paths.map((path) => ({ path, added: 1, removed: 0, binary: false }));
+  const outline = memoryGraft({ outlines: { "src/z.ts": {
+    "head:src/z.ts": [{ symbol: "late", kind: "function", start: 1, end: 3 }],
+  } } });
+  // Analyse z first, then present in path order.
+  const source = await sourceHunkPlacements([...changes].reverse(), range, memoryGit([hunk(0, 0, 1, 1)], paths), outline, 1);
+  const md = where(changes, source, 2400);
+  expect(md).toContain("| `src/z.ts` | `function` `late` (head) | 1 | 0 |");
+  expect(md).toContain("50 hunks in 50 files");
+  expect(md).not.toContain("omitted");
+});
+
+test("one outline per head covers three hunks, with a counted line for the remaining files (#304)", async () => {
+  const paths = Array.from({ length: 30 }, (_, i) => `src/f${i}.ts`);
+  const changes = paths.map((path) => ({ path, added: 3, removed: 0, binary: false }));
+  const git = memoryGit([hunk(0, 0, 1, 1), hunk(2, 0, 4, 1), hunk(4, 0, 7, 1)], paths);
+  const outline = memoryGraft({ outlines: Object.fromEntries(paths.map((path) =>
+    [path, { ["head:" + path]: [{ symbol: "run", kind: "function", start: 1, end: 8 }] }])) });
+  const source = await sourceHunkPlacements(changes, range, git, outline, 24);
+  const md = where(changes, source, 20000);
+  expect(md.match(/outline budget was spent/g)).toHaveLength(1);
+  expect(md).toContain("18 hunks in 6 files");
+  const rows = md.split("\n").filter((line) => line.startsWith("| `src/"));
+  expect(rows).toHaveLength(72);
+  expect(rows.length + 18).toBe(source.files.reduce((sum, file) => sum + (file.hunks?.length ?? 0), 0));
+  const small = where(changes, source, 2400);
+  expect(small).toContain("18 hunks in 6 files");
+  const omitted = Number(small.match(/(\d+) placement rows? omitted/)?.[1]);
+  expect((small.match(/^\| `src\//gm)?.length ?? 0) + omitted).toBe(rows.length);
+});
+
+test("a partially outlined file keeps boundary and missing-kind evidence in order (#304)", async () => {
+  const changes = [{ path, added: 3, removed: 3, binary: false }];
+  const git = memoryGit([hunk(1, 2, 1, 1), hunk(5, 1, 4, 1), hunk(8, 0, 8, 1)]);
+  const outline = memoryGraft({ outlines: { [path]: {
+    ["base:" + path]: [{ symbol: "one", start: 1, end: 1 }, { symbol: "two", start: 5, end: 6 }],
+  } } });
+  const source = await sourceHunkPlacements(changes, range, git, outline, 1);
+  const md = where(changes, source);
+  expect(md).toContain("1 hunk in 1 file was not placed");
+  expect(md).toMatch(/crosses a top-level symbol boundary.*\n.*did not name the enclosing symbol/);
+  expect(md.match(/^\| `src\//gm)).toHaveLength(2);
+});
+
+test("failed outlines cannot crowd out later measured placements or boundary evidence (#304)", async () => {
+  const first = "src/a.ts";
+  const last = "src/z.ts";
+  const changes = [
+    { path: first, added: 200, removed: 0, binary: false },
+    { path: last, added: 3, removed: 0, binary: false },
+  ];
+  const git = memoryHunkGit({
+    ...range,
+    hunks: new Map([
+      [first, Array.from({ length: 200 }, (_, i) => hunk(i, 0, i * 2 + 1, 1))],
+      [last, [hunk(0, 0, 1, 2), hunk(2, 0, 5, 1)]],
+    ]),
+    files: new Map([[`head\0${first}`, "missing outline"], [`head\0${last}`, "available"]]),
+  });
+  const outline = memoryGraft({ outlines: { [last]: { available: [
+    { symbol: "one", kind: "function", start: 1, end: 1 },
+    { symbol: "late", kind: "function", start: 5, end: 6 },
+  ] } } });
+  const source = await sourceHunkPlacements(changes, range, git, outline);
+  const md = where(changes, source, 40000);
+  expect(md).toContain("`function` `late` (head)");
+  expect(md).toMatch(/Graft could not read the source outline.*\n.*crosses a top-level symbol boundary.*\n.*`late`/);
+  expect(md.match(/^\| `src\//gm)).toHaveLength(200);
+  expect(md).toContain("2 placement rows omitted");
+  const small = where(changes, source, 2400);
+  expect(small).toMatch(/crosses a top-level symbol boundary.*\n.*`late`/);
+  const kept = small.match(/^\| `src\//gm)?.length ?? 0;
+  expect(kept).toBeLessThan(200);
+  expect(small).toContain(`${202 - kept} placement rows omitted`);
 });
