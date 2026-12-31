@@ -548,7 +548,10 @@ function changedFileRows(
           const where = placement.kind === "unplaced" ? unplaced(placement)
             : placement.kind === "outside" ? "Outside top-level symbols"
             : `${codeSpan(placement.symbolKind)} ${codeSpan(placement.name)} (${hunk.side})`;
-          rows.push(hunkRow(hunk, where, placement.kind !== "unplaced" || placement.code === "hunk.crosses_symbol_boundary"));
+          // A boundary or a span without a kind still tells us where the hunk fell.
+          const measured = placement.kind !== "unplaced" || placement.code === "hunk.crosses_symbol_boundary" ||
+            placement.code === "graft.outline_kind_missing";
+          rows.push(hunkRow(hunk, where, measured));
         }
       }
     }
